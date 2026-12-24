@@ -14,12 +14,15 @@
 
 import { createStore, delMany, get, getMany, keys, set, update } from 'idb-keyval';
 import { create } from 'zustand';
-import { pickFolder, samePlace, sourceOf, type FolderSource, type Listed, type Picked, type Place } from '../folders/folderSource';
+import { pickFolder, samePlace, sourceOf, type FolderSource, type HeardSong, type Listed, type Picked, type Place } from '../folders/folderSource';
 import { readDetails, type Bytes, type SoundDetails } from '../core/soundFiles';
 
+/** Another number has the files read anew for what they say of themselves: there is more to know. */
+const READ = 2;
+
 export interface FolderSound extends Listed, SoundDetails {
-    /** What the file says of itself was read. */
-    read?: true;
+    /** What the file says of itself was read, as {@link READ} has it. */
+    read?: number;
 }
 export interface Folder {
     id: string;
@@ -71,6 +74,23 @@ async function keepFolder(id: string): Promise<void> {
     if (folder) await keep(FOLDER + id, folder);
 }
 
+/** Folders kept a moment ago, and whether they changed since. */
+const justKept = new Map<string, boolean>();
+/** Keep a folder now, and what follows within a few seconds together: many songs are listened to one after the other, and each time the whole list is written. */
+function keepOften(id: string): void {
+    if (justKept.has(id)) {
+        justKept.set(id, true);
+        return;
+    }
+    justKept.set(id, false);
+    void keepFolder(id);
+    setTimeout(() => {
+        const again = justKept.get(id);
+        justKept.delete(id);
+        if (again) keepOften(id);
+    }, 3000);
+}
+
 /** Keep what changed of what was said. Another tab says things of other sounds, which stay. */
 async function keepSaid(was: FolderState['said'], now: FolderState['said']): Promise<void> {
     const changed = Object.keys({ ...was, ...now }).filter((id) => was[id] !== now[id]);
@@ -100,7 +120,10 @@ useFolderStore.subscribe((now, was) => {
         if (!had || had.off !== folder.off) void keepFolder(id);
         // Just added, there from an earlier visit, or brought back.
         if ((!had || had.off) && !folder.off) void lookThrough(id);
-        else if (had && !had.off && folder.off) void delMany(had.sounds.map(waveKey), kept).catch(lost);
+        else if (had && !had.off && folder.off) {
+            leave(id);
+            void delMany(had.sounds.map(waveKey), kept).catch(lost);
+        }
     }
 });
 
@@ -160,6 +183,51 @@ export function movedTo(gone: readonly Listed[], fresh: readonly Listed[]): Map<
     }));
 }
 
+/** Folders the page hears of when something changes in them. */
+const watched = new Map<string, { source: FolderSource; leave: Promise<(() => void | Promise<void>) | undefined> }>();
+/** The watch of a folder that ends: the next one begins after it. */
+const leaving = new Map<string, Promise<void>>();
+/** Paths that changed in a folder since it was listed last. */
+const changedIn = new Map<string, Set<string>>();
+/** A folder is listed again when nothing changed in it for so long, and at the latest so long after the first change, in milliseconds: a song being copied changes all the time. */
+const QUIET = 700;
+const LATEST = 5000;
+
+/** Hear what changes in a folder from now on. Without a word where that is not possible: it is looked through as the page comes to the front. */
+function watch(id: string, source: FolderSource): void {
+    if (watched.get(id)?.source === source || !source.watch) return;
+    leave(id);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let first = 0;
+    const list = () => {
+        timer = undefined;
+        // One that is being listed may have passed the change by.
+        void (looking.get(id) ?? Promise.resolve()).then(() => lookThrough(id));
+    };
+    const begun = {
+        source,
+        leave: (leaving.get(id) ?? Promise.resolve()).then(() => source.watch!((paths) => {
+            const all = changedIn.get(id) ?? new Set();
+            for (const path of paths) all.add(path);
+            changedIn.set(id, all);
+            if (timer === undefined) first = Date.now();
+            clearTimeout(timer);
+            timer = setTimeout(list, Math.max(0, Math.min(QUIET, first + LATEST - Date.now())));
+        })).catch(() => {
+            // It is tried again as it is looked through next: its disk may be back then.
+            if (watched.get(id) === begun) watched.delete(id);
+            return undefined;
+        }),
+    };
+    watched.set(id, begun);
+}
+function leave(id: string): void {
+    const had = watched.get(id);
+    if (!had) return;
+    watched.delete(id);
+    leaving.set(id, had.leave.then((stop) => stop?.()).catch(() => undefined));
+}
+
 const looking = new Map<string, Promise<void>>();
 /** When each folder was looked through last. */
 const looked = new Map<string, number>();
@@ -173,7 +241,11 @@ export function lookAgain(): void {
 
 /** Bring the list of a folder up to what is in it now. Without a word when it may not be looked at, or is not there: it stays as it was. */
 export function lookThrough(id: string): Promise<void> {
-    const running = looking.get(id) ?? look(id).catch((error: unknown) => console.warn('[folders] not looked through:', error)).finally(() => looking.delete(id));
+    const running = looking.get(id) ?? look(id).catch((error: unknown) => {
+        // What watched it may have gone with its disk.
+        leave(id);
+        console.warn('[folders] not looked through:', error);
+    }).finally(() => looking.delete(id));
     looking.set(id, running);
     return running;
 }
@@ -183,7 +255,13 @@ async function look(id: string): Promise<void> {
     if (!folder || folder.off) return;
     const source = sourceOfFolder(folder);
     if (!(await source.open(false))) return;
+    watch(id, source);
     const had = new Map(folder.sounds.map((sound) => [sound.path, sound]));
+    /** Whether what is new came since the folder was put here. */
+    const known = looked.has(id) || had.size > 0;
+    const changed = changedIn.get(id);
+    changedIn.delete(id);
+    for (const path of changed ?? []) had.delete(path);
     const found: Listed[] = [];
     // The first time it shows as it is found, half of it anew each time: the list is not drawn more often for a big folder.
     let next = 100;
@@ -195,65 +273,103 @@ async function look(id: string): Promise<void> {
             await new Promise((done) => setTimeout(done));
             since = performance.now();
         }
-        if (had.size || found.length < next) continue;
+        if (known || found.length < next) continue;
         change(id, () => ({ sounds: [...found] }));
         next = found.length * 2;
     }
-    settle(id, found);
+    const fresh = settle(id, found, known);
     looked.set(id, Date.now());
-    await keepFolder(id);
+    // Nothing is written of a look that found nothing: the page's own files may lie in the folder, and that would be the next change.
+    if (fresh) await keepFolder(id);
+    // A folder that was just added is listened to as its songs are looked at: it may have thousands.
+    if (known) arrived.set(id, [...arrived.get(id) ?? [], ...fresh ?? []]);
     void readAll(id, source);
 }
 
-/** The whole list is known: what is gone goes, and what was moved keeps all that is known of it. */
-function settle(id: string, found: readonly Listed[]): void {
+/** Files that came into a folder and are not read yet. */
+const arrived = new Map<string, string[]>();
+/** Told of each file that came into a folder, once it was read. */
+let heardOf: (folder: string, path: string) => void = () => undefined;
+export const onNewSound = (tell: typeof heardOf): void => { heardOf = tell; };
+
+/** What went from a folder and what came into it a short while ago: a file may be moved by being copied first and deleted later, or the other way round. */
+const lately = new Map<string, { gone: Map<string, { sound: FolderSound; at: number }>; came: Map<string, number> }>();
+/** So long, in milliseconds. */
+const LATELY = 10 * 60_000;
+
+/** The whole list is known: what is gone goes, and what was moved keeps all that is known of it. Answers what is new or changed, or null when it is all as it was. */
+function settle(id: string, found: readonly Listed[], known: boolean): string[] | null {
     const { folders, said } = useFolderStore.getState();
-    if (!folders[id]) return;
+    if (!folders[id]) return null;
     const had = new Map(folders[id].sounds.map((sound) => [sound.path, sound]));
     const paths = new Set(found.map(({ path }) => path));
-    const moved = movedTo([...had.values()].filter(({ path }) => !paths.has(path)), found.filter(({ path }) => !had.has(path)));
-    const cameFrom = new Map([...moved].map(([from, to]) => [to, from]));
+    const now = Date.now();
+    const { gone, came } = lately.get(id) ?? { gone: new Map<string, { sound: FolderSound; at: number }>(), came: new Map<string, number>() };
+    if (known) lately.set(id, { gone, came });
+    for (const [path, { at }] of gone) if (paths.has(path) || now - at > LATELY) gone.delete(path);
+    for (const [path, at] of came) if (!paths.has(path) || now - at > LATELY) came.delete(path);
+    for (const sound of had.values()) if (!paths.has(sound.path)) gone.set(sound.path, { sound, at: now });
+    if (known) for (const { path } of found) if (!had.has(path)) came.set(path, now);
+    const moved = movedTo([...gone.values()].map(({ sound }) => sound), found.filter(({ path }) => !had.has(path) || came.has(path)));
+    const cameFrom = new Map([...moved].map(([from, to]) => [to, gone.get(from)!.sound]));
+    const before = ({ path }: Listed) => had.get(path) ?? cameFrom.get(path);
     const same = (was: FolderSound | undefined, is: Listed) => was?.size === is.size && was.modified === is.modified;
     const sounds = found.map((is): FolderSound => {
-        const was = had.get(is.path) ?? had.get(cameFrom.get(is.path) ?? '');
-        return !was ? is : same(was, is) ? { ...was, path: is.path } : is;
+        const was = before(is);
+        return !was || !same(was, is) ? is : was.path === is.path ? was : { ...was, path: is.path };
     });
     const says = { ...said };
+    let words = false;
     for (const [from, to] of moved) {
-        const words = says[soundId(id, from)];
-        if (!words) continue;
-        says[soundId(id, to)] = words;
+        gone.delete(from);
+        came.delete(to);
+        const about = says[soundId(id, from)];
+        // What was said of it where it is now counts more.
+        if (!about || says[soundId(id, to)]) continue;
+        says[soundId(id, to)] = about;
         delete says[soundId(id, from)];
+        words = true;
     }
-    useFolderStore.setState({ folders: { ...folders, [id]: { ...folders[id], sounds } }, ...(moved.size ? { said: says } : {}) });
+    if (known && !words && sounds.length === had.size && sounds.every((is) => had.get(is.path) === is)) return null;
+    useFolderStore.setState({ folders: { ...folders, [id]: { ...folders[id], sounds } }, ...(words ? { said: says } : {}) });
+    return found.flatMap((is) => (same(before(is), is) ? [] : [is.path]));
 }
 
 /** How many files are read together for what they say of themselves. */
 const TOGETHER = 6;
 const reading = new Set<string>();
 
-/** Read what the files say of themselves, one small part of a few files at a time. */
+/** Read what the files say of themselves, one small part of a few files at a time, until all are read: more may come meanwhile. */
 async function readAll(id: string, source: FolderSource): Promise<void> {
     if (reading.has(id)) return;
     reading.add(id);
-    const left = (useFolderStore.getState().folders[id]?.sounds ?? []).filter(({ read }) => !read);
-    let facts = new Map<string, Partial<FolderSound>>();
-    let since = performance.now();
     let wait = 500;
-    for (let at = 0; at < left.length; at += TOGETHER) {
-        if (useFolderStore.getState().folders[id]?.off) break;
-        await Promise.all(left.slice(at, at + TOGETHER).map(async ({ path }) => {
-            const details = await source.at(path).then((file) => readDetails(file.part, file.size)).catch(() => ({}));
-            facts.set(path, { ...details, read: true });
-        }));
-        if (performance.now() - since < wait) continue;
-        learn(id, facts);
-        facts = new Map();
-        since = performance.now();
-        wait *= 2;
+    for (;;) {
+        const { sounds = [], off } = useFolderStore.getState().folders[id] ?? {};
+        const left = off ? [] : sounds.filter(({ read }) => read !== READ);
+        const came = arrived.get(id) ?? [];
+        if (!left.length) {
+            arrived.delete(id);
+            for (const path of off ? [] : came) heardOf(id, path);
+            break;
+        }
+        let facts = new Map<string, Partial<FolderSound>>();
+        let since = performance.now();
+        for (let at = 0; at < left.length; at += TOGETHER) {
+            if (useFolderStore.getState().folders[id]?.off) break;
+            await Promise.all(left.slice(at, at + TOGETHER).map(async ({ path }) => {
+                const details = await source.at(path).then((file) => readDetails(file.part, file.size)).catch(() => ({}));
+                facts.set(path, { ...details, read: READ });
+            }));
+            if (performance.now() - since < wait) continue;
+            learn(id, facts);
+            facts = new Map();
+            since = performance.now();
+            wait *= 2;
+        }
+        if (facts.size) learn(id, facts);
+        await keepFolder(id);
     }
-    if (facts.size) learn(id, facts);
-    if (left.length) await keepFolder(id);
     reading.delete(id);
 }
 
@@ -306,7 +422,7 @@ export async function fileOfSound(folder: string, path: string, ask = true): Pro
         const file = await source.at(path);
         const known = useFolderStore.getState().folders[folder]?.sounds.find((sound) => sound.path === path);
         if (known && (known.size !== file.size || known.modified !== file.modified)) {
-            learn(folder, new Map([[path, { size: file.size, modified: file.modified, read: undefined, bpm: undefined }]]));
+            learn(folder, new Map([[path, { size: file.size, modified: file.modified, read: undefined, bpm: undefined, key: undefined }]]));
         }
         return await file.whole();
     } catch {
@@ -323,12 +439,19 @@ export function learnLength(folder: string, path: string, seconds: number): void
     void keepFolder(folder);
 }
 
-/** The tempo that was found in a song whose file does not say it, 0 where there is no beat. */
-export function learnTempo(folder: string, path: string, bpm: number): void {
+/** What was found in a song by listening to it, where its file does not say it: 0 where there is no beat, nothing where there is no key. */
+export function learnHeard(folder: string, { path, size, modified }: Listed, heard: { bpm: number; key: string }): void {
     const sound = useFolderStore.getState().folders[folder]?.sounds.find((one) => one.path === path);
-    if (!sound || sound.bpm !== undefined) return;
-    learn(folder, new Map([[path, { bpm }]]));
-    void keepFolder(folder);
+    // The file may have been written anew meanwhile.
+    if (!sound || sound.size !== size || sound.modified !== modified) return;
+    learn(folder, new Map([[path, { bpm: sound.bpm ?? heard.bpm, key: sound.key ?? heard.key }]]));
+    keepOften(folder);
+}
+
+/** What the folder itself hears in one of its songs, undefined where the page listens. */
+export async function heardIn(folder: string, path: string): Promise<HeardSong | null | undefined> {
+    const known = useFolderStore.getState().folders[folder];
+    return known && !known.off ? sourceOfFolder(known).hear?.(path) : null;
 }
 
 /** Whether a sound can be put into a folder. */
@@ -343,6 +466,6 @@ export async function addToFolder(id: string, name: string, bytes: Bytes, detail
     await lookThrough(id);
     // A look that had begun before may have passed it by.
     if (!there()) await lookThrough(id);
-    if (details && there()) learn(id, new Map([[path, { ...details, read: true }]]));
+    if (details && there()) learn(id, new Map([[path, { ...details, read: READ }]]));
     return path;
 }

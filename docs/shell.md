@@ -322,6 +322,22 @@ same key closes it.
   `SongSource`, if it lets an app search and keep: Jamendo's terms forbid keeping songs offline, the Free Music Archive
   has no door for programs, and Freesound asks for a key.
 
+### Lists of songs
+
+A playlist or a set list names songs and holds none (`src/songs/lists.ts`, kept by `src/store/listStore.ts`). Let go on
+the shelf or the canvas, chosen with +, or pasted onto the shelf as lines of `Artist - Title`, it stands among the tags.
+Pressed, it shows its songs in their order: those that are here, and those that are not, with the shops that sell them
+(`src/songs/shops.ts`: their own search, Bandcamp first). `not here` leaves only these. A file that comes into a folder
+takes its place in the list by itself.
+
+- **Read are** M3U, PLS, XSPF, tables as services and DJ programs write them (CSV, or with tabs), and plain lines.
+- **A person's own export of YouTube Music** (Google Takeout, the zip or its files, in any language) gives lists only:
+  the songs heard most, the library, and the playlists. These say no names, only ids: a song is named by the history or
+  the library, and the ones neither names are counted in a message.
+- **A song is the same** (`src/songs/sameSong.ts`) when its title and one of its artists are, however they are written.
+  A remaster, a radio edit or an extended mix is the same song, a remix or a live take is another. The name of its file
+  counts too, where the list says it.
+
 ### The person's own folders
 
 The folder button adds one, and so does a folder let go on the shelf. Its files are listed, not copied. The names of
@@ -333,9 +349,17 @@ off the shelf; what was said of its sounds is there again when it comes back.
 - **It is listed at once in the next visit**, from IndexedDB, also while its disk is away, and looked through again in
   the background: when the shelf opens, and when the window comes back after a minute. Where the browser asks again,
   the first press on a sound does that and then plays it. Firefox and Safari keep no folder: it is chosen once more.
+- **A folder is watched** once it was listed (`watch` in `folderSource.ts`: the system tells the desktop app,
+  `src-tauri/src/folder_watch.rs`; `FileSystemObserver` tells Chrome and Edge). A file that comes into it, from
+  whichever program, is on the shelf about a second after it is there whole, and is listened to at once. A long copy is
+  listed every five seconds. Nobody asks where a file came from.
+- **Tempo and key** are what the file says, in any of the usual ways to write a key (`core/songKeys.ts`), else what is
+  found by listening, as a player does (`core/oj-player`): one song at a time, those in sight first. A folder that is
+  added is listened to as its songs come into sight. `120-126` finds a tempo, `Am` or `8A` a key. A song in no clear
+  key says none.
 - **Name and tags belong to the folder and the path.** A file that was moved within its folder keeps them when one file
   alone has its name and size.
-- **Length, tempo, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
+- **Length, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
   and MP4), read in small parts after the list is there.
 - **A wave is drawn once** (`folders/waves.ts`), one at a time and only for a row that rests in sight or is heard, and
   kept. A file over 256 MiB, the most a project keeps of one, has none.
