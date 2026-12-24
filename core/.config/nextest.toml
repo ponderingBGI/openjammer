@@ -9,6 +9,18 @@ alone = { max-threads = 1 }
 # that is not in this list.
 [[profile.default.overrides]]
 filter = '''
+binary(next) & (
+    test(=a_held_key_rings_on_into_the_next_patch_and_new_keys_play_there)
+    | test(=a_note_for_a_patch_that_waits_is_refused_and_one_just_after_the_change_is_on_time)
+    | test(=stopping_the_patch_that_rings_out_leaves_no_hole)
+    | test(=the_next_song_starts_on_the_beat_it_is_due_at)
+)
+'''
+test-group = "alone"
+threads-required = "num-test-threads"
+
+[[profile.default.overrides]]
+filter = '''
 binary(notes) & (
     test(=a_burst_of_a_thousand_notes_is_all_taken_without_an_underrun)
     | test(=a_device_pulled_out_with_a_key_down_lets_it_go)
@@ -46,5 +58,5 @@ fail-fast = false
 # Without the programs that hold a test of the group `alone`: what is said here
 # comes before the list above.
 [[profile.ci.overrides]]
-filter = 'not (binary(jobs) | binary(pictures) | binary(plugins) | binary(sound) | binary(notes) | binary(render))'
+filter = 'not (binary(jobs) | binary(pictures) | binary(plugins) | binary(sound) | binary(notes) | binary(render) | binary(next))'
 threads-required = 2

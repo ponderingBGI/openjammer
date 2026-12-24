@@ -2044,6 +2044,51 @@ fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
 }
 
 #[test]
+fn the_plugins_of_the_next_patch_are_open_before_it_plays_and_stay() {
+    let s = Scratch::new("next");
+    s.scan();
+    let song = |name: &str, gain: &str| {
+        s.write(
+            name,
+            &format!(
+                "node osc audio.sine freq=440\nnode g {GAIN} gain={gain}\nnode out audio.out\n\
+                 wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+            ),
+        )
+    };
+    let (first, second) = (song("a.oj", "0.2"), song("b.oj", "0.7"));
+    let capture = s.path("set.wav");
+    let mut served = Serving::start(&s, &first, &["--capture", &capture]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let said = served.tell(&[&format!("next \"{second}\"")]);
+    assert!(said.contains("next opens"), "{said}");
+    served.wait_for("next", "next ready", Duration::from_secs(30));
+    served.tell(&["next go"]);
+    served.patch = second;
+    // Its host lives on after the first patch and its own have ended.
+    let ended = Instant::now();
+    while Path::new(&format!("{first}.sock")).exists() {
+        assert!(ended.elapsed().as_secs() < 30, "the first patch rings on");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("running"), "{said}");
+    served.stop();
+    let (heard, channels) = read_wav(Path::new(&capture));
+    let peak = |sound: &[f32]| sound.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    // Never silent from the first sound on, and never the sine as it is
+    // without its plugin, which would be a block the plugin was not there for.
+    let from = heard.iter().position(|x| x.abs() > 0.05).unwrap();
+    let blocks = heard[from..].chunks_exact(480 * channels);
+    let loud: Vec<f32> = blocks.map(peak).collect();
+    let loud = &loud[..loud.len() - 10];
+    assert!(loud.iter().all(|peak| *peak > 0.08), "{loud:?}");
+    let last = loud[loud.len() - 1];
+    assert!((last - 0.35).abs() < 0.01, "{last}");
+}
+
+#[test]
 fn an_unconfined_host_says_so_whatever_its_engine_was_told() {
     let s = Scratch::new("said-confined");
     s.scan();
