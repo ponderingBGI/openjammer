@@ -302,6 +302,8 @@ describe('music lines', () => {
         expect([then, click]).toEqual([{ record: 'take', countIn: 2 }, true]);
         expect(write('play 3', song).then).toEqual({ play: true, from: 7680 });
         expect(write('stop\nclick off', song)).toMatchObject({ then: { play: false }, click: false });
+        expect(write('keys on')).toMatchObject({ keys: { on: true } });
+        expect(write('keys off')).toMatchObject({ keys: { on: false } });
     });
 
     it('move a number over the bars, on the track it belongs to, and are read back the same', () => {
@@ -353,6 +355,8 @@ describe('music lines', () => {
         ['track a -> drums\nnotes a 1 C4:0', 'its length in beats is over 0'],
         ['track a -> drums\nnotes a 1 C4!200', '1 to 127'],
         ['click on', 'the click needs a song'],
+        ['keys on drums', 'drums is no keyboard'],
+        ['keys maybe', 'a line is one of'],
         ['record take', 'there is no track take'],
         ['tempo fast', 'beats a minute'],
         ['loop 4 2', 'a line is one of'],

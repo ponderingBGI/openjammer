@@ -24,6 +24,7 @@ import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, A
 import { toldApart } from '../../components/Arrangement/trackTint';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
+import { KEYS_KIND } from '../../core/keysModes';
 import type { sendsOf } from '../../core/sends';
 import { hearsOthers } from '../../song/groups';
 import { isKeptFree } from '../../core/keptFree';
@@ -80,6 +81,8 @@ export const MUSIC_LINES = [
     'set <track>.pan <-1 to 1>',
     'click on',
     'click off',
+    'keys on [<keyboard>]',
+    'keys off',
     'share <name> <kind> <input>=<value> ... <- <track>=<0 to 1> <track>=<0 to 1> ...',
     'share <name> <- <track>=<0 to 1> ...',
     'del <track>',
@@ -116,6 +119,7 @@ export type MusicOp =
     | { op: 'record'; track: string; countIn: 0 | 1 | 2; bar?: number; ready?: true }
     | { op: 'take'; track: string; take: number; bars?: [number, number] }
     | { op: 'click'; on: boolean }
+    | { op: 'keys'; on: boolean; node?: string }
     | { op: 'automate'; node: string; port: string; steps: boolean; points: Placed[] }
     | { op: 'level'; track: string; port: 'gain' | 'pan'; value: number }
     | { op: 'share'; name: string; kind?: string; sets: [input: string, value: string][]; of: { track: string; amount: number }[] }
@@ -123,7 +127,7 @@ export type MusicOp =
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'share']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'share']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -317,6 +321,8 @@ export function parseMusic(line: string): MusicOp | string {
         }
         case 'click':
             return words.length === 1 && /^(on|off)$/.test(words[0]!) ? { op, on: words[0] === 'on' } : shape;
+        case 'keys':
+            return /^(on( \S+)?|off)$/.test(words.join(' ')) ? { op, on: words[0] === 'on', ...(words[1] !== undefined ? { node: words[1] } : {}) } : shape;
         case 'automate': {
             const [, node, port] = /^(\S+)\.([^\s.]+)$/.exec(words[0] ?? '') ?? [];
             const steps = words.at(-1) === 'steps';
@@ -425,6 +431,8 @@ export interface PlannedMusic {
     then?: { play: true; from?: number } | { play: false } | { go: string; now: boolean } | { stay: true } | { record: string; countIn: 0 | 1 | 2; from?: number; ready?: true };
     /** The metronome switched on or off. */
     click?: boolean;
+    /** The keys of the computer play this keyboard, or the first there is, or are shortcuts again. */
+    keys?: { on: boolean; node?: string };
     /** What the song moves now, by track: the lane to open under it. */
     lanes: Map<string, string>;
     /** The lanes that are gone: one that is open closes. */
@@ -591,6 +599,10 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'click':
                 if (op.on && !now.tracks.length) return { refused: 'the click needs a song to keep the time of: add a track with it, track <id> -> <instrument they play>' };
                 plan.click = op.on;
+                break;
+            case 'keys':
+                if (op.node !== undefined && players.kindOf(op.node) !== KEYS_KIND) return { refused: `${op.node} is no keyboard of theirs: the keys of the computer play a ${KEYS_KIND}` };
+                plan.keys = { on: op.on, ...(op.node !== undefined ? { node: op.node } : {}) };
                 break;
             case 'share': {
                 const { name, kind, sets, of } = op;
