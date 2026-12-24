@@ -979,6 +979,23 @@ fn candidates(
     }
 }
 
+/// The plugin files a scan of `dirs` would load, by format, of those the host
+/// hosts. None is loaded: it says what is there by its name alone.
+pub fn files(dirs: &[PathBuf], host: &Path) -> Vec<(String, PathBuf)> {
+    let formats = host_formats(host);
+    let mut files = Vec::new();
+    for dir in dirs {
+        candidates(dir, &formats, 0, &mut files, &mut Vec::new());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    files.retain(|file| seen.insert(file.clone()));
+    let format = |file: &Path| formats.iter().find(|f| is_of(file, f)).cloned();
+    files
+        .into_iter()
+        .filter_map(|file| Some((format(&file)?, file)))
+        .collect()
+}
+
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
 const PROBE: u64 = 6;
@@ -1397,20 +1414,42 @@ pub(crate) fn kinds_in(host: &Path, file: &Path, format: &str) -> Result<Vec<Str
 /// A file that did not change since it was last probed is not probed again,
 /// and one that failed is not tried again until it changes.
 pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, String> {
-    scan_retrying(dirs, index, host, &FORMATS, &|_| false)
+    scan_retrying(dirs, index, host, &FORMATS, &|_| false, None)
+}
+
+/// A file that somebody waits for: it is read before all others, and `found`
+/// hears its kinds as soon as they are in the index.
+pub struct First<'a> {
+    /// The file, as [`files`] names it.
+    pub file: &'a Path,
+    /// Told the kinds it holds.
+    pub found: &'a dyn Fn(&[String]),
+}
+
+/// Write the kind a plugin makes into the index: its id.
+fn write_kind(index: &Path, probed: &Probed) -> std::io::Result<(String, Plugin)> {
+    let (text, plugin) = manifest(probed, None);
+    let id = kind_id(&plugin.format, &plugin.id);
+    let dir = index.join(&id);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("kind.oj"), &text)?;
+    std::fs::write(dir.join(PLUGIN_FILE), plugin.text(true))?;
+    std::fs::write(dir.join(PARAMS_FILE), &probed.source)?;
+    Ok((id, plugin))
 }
 
 /// [`scan`], probing again the files that were left out for which `retry`
 /// is true, though they did not change: a person who fixed what made a
 /// plugin fail (a library it needed, a licence) says to try it again. Only
 /// plugins of the formats in `only` are looked for; what is known of the
-/// others stays as it is.
+/// others stays as it is. `first` is read before the others.
 pub fn scan_retrying(
     dirs: &[PathBuf],
     index: &Path,
     host: &Path,
     only: &[&str],
     retry: &dyn Fn(&Path) -> bool,
+    first: Option<First<'_>>,
 ) -> Result<Scanned, String> {
     may_probe(host)?;
     let cannot = |e: std::io::Error| format!("{}: {e}", index.display());
@@ -1424,6 +1463,35 @@ pub fn scan_retrying(
         candidates(dir, &formats, 0, &mut files, &mut scanned.unread);
     }
     files.dedup();
+    // Probed once: the scan takes this when it comes to the file, so which of
+    // two files with one plugin wins does not depend on who was waited for.
+    let mut ahead = None;
+    if let Some(first) = first.filter(|first| files.iter().any(|file| file == first.file)) {
+        let known = seen.get(first.file).filter(|known| {
+            let there = |kind: &String| index.join(kind).join(PLUGIN_FILE).is_file();
+            known.stamp == stamp(first.file)
+                && known.failed.is_none()
+                && known.kinds.iter().chain(&known.others).all(there)
+        });
+        match known {
+            Some(known) => (first.found)(&[known.kinds.clone(), known.others.clone()].concat()),
+            None => {
+                let probed = probe(host, first.file);
+                if let Ok(found) = &probed {
+                    let mut kinds = Vec::new();
+                    for probed in found {
+                        let id = kind_id(&probed.plugin.format, &probed.plugin.id);
+                        if !index.join(&id).join(PLUGIN_FILE).is_file() {
+                            write_kind(index, probed).map_err(cannot)?;
+                        }
+                        kinds.push(id);
+                    }
+                    (first.found)(&kinds);
+                }
+                ahead = Some((first.file.to_path_buf(), probed));
+            }
+        }
+    }
     let mut list = String::new();
     let mut keep: Vec<String> = Vec::new();
     for (file, known) in &seen {
@@ -1476,23 +1544,22 @@ pub fn scan_retrying(
             _ => {}
         }
         scanned.probed += 1;
-        match probe(host, &file) {
+        let probed = match ahead.take_if(|(first, _)| *first == file) {
+            Some((_, probed)) => probed,
+            None => probe(host, &file),
+        };
+        match probed {
             Ok(found) => {
                 let mut kinds = Vec::new();
                 let mut others = Vec::new();
                 for probed in &found {
-                    let (text, plugin) = manifest(probed, None);
-                    let id = kind_id(&plugin.format, &plugin.id);
+                    let id = kind_id(&probed.plugin.format, &probed.plugin.id);
                     // The first file that holds a plugin id wins.
                     if keep.contains(&id) {
                         others.push(id);
                         continue;
                     }
-                    let dir = index.join(&id);
-                    std::fs::create_dir_all(&dir).map_err(cannot)?;
-                    std::fs::write(dir.join("kind.oj"), &text).map_err(cannot)?;
-                    std::fs::write(dir.join(PLUGIN_FILE), plugin.text(true)).map_err(cannot)?;
-                    std::fs::write(dir.join(PARAMS_FILE), &probed.source).map_err(cannot)?;
+                    let (id, plugin) = write_kind(index, probed).map_err(cannot)?;
                     keep.push(id.clone());
                     kinds.push(id.clone());
                     scanned.kinds.push((id, plugin));

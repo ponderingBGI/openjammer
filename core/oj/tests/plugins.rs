@@ -128,7 +128,6 @@ impl Scratch {
         said
     }
 
-    /// Render a patch and read back its samples and channels.
     /// Leave `kind` in the index as it was made before plugins were told of
     /// the bar and the meter, to be read anew by the next scan.
     fn read_as_before(&self, kind: &str) {
@@ -155,6 +154,7 @@ impl Scratch {
         std::fs::write(&files, known.replace("ok\t", "ok\tbefore-")).unwrap();
     }
 
+    /// Render a patch and read back its samples and channels.
     fn render(&self, patch: &str, seconds: &str) -> (bool, String, Vec<f32>, usize) {
         let out = format!("{patch}.wav");
         let (ok, said) = self.oj(&[
@@ -3260,6 +3260,50 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         heard.contains(&"scanned kinds=11 probed=0 known=2 left-out=0".to_string()),
         "{heard:#?}"
     );
+}
+
+#[test]
+fn a_plugin_that_is_waited_for_is_there_before_the_scan_ends() {
+    let s = Scratch::new("served-scan-first");
+    // Two files with one plugin: which of them wins stays as it is.
+    let wanted = s.0.join("clap/z last.clap");
+    std::fs::copy(&built().1, &wanted).unwrap();
+    let wanted = wanted.canonicalize().unwrap().display().to_string();
+    let clap = s.path("clap");
+    let addons = s.path("addons");
+    // Its name is known without loading it.
+    let (ok, files) = s.oj(&["plugins", "files", "--json", "--dir", &clap]);
+    let named = format!("[\"clap\",{}]", oj_core::json::quote(&wanted));
+    assert!(ok && files.contains(&named), "{files}");
+    let patch = s.write("p.oj", "node out audio.out\n");
+    let envs = [("OJ_CLAP_DIRS", &*clap), ("OJ_ADDONS", &*addons)];
+    let served = Serving::start_with(&s, &patch, &[], &envs);
+    let listener = Listener::join(&patch);
+    served.tell(&["addon", "add", "clap"]);
+    for probed in [2, 0] {
+        served.tell(&["scan", "first", &wanted]);
+        let heard = listener.until("found ", Duration::from_secs(60));
+        let found = heard.last().unwrap();
+        assert!(
+            found.starts_with(&format!("found {} ", oj_core::Const::Text(wanted.clone())))
+                && found.split(' ').any(|kind| kind == GAIN),
+            "{found}"
+        );
+        let heard = listener.until("scanned ", Duration::from_secs(60));
+        assert_eq!(
+            heard.last().unwrap(),
+            &format!(
+                "scanned kinds=11 probed={probed} known={} left-out=0",
+                2 - probed
+            )
+        );
+    }
+    let added = served.tell(&["node", "g", GAIN]);
+    assert!(added.trim_end().ends_with("ok"), "{added}");
+    // One that is not there is not waited for.
+    served.tell(&["scan", "first", "/not/there.clap"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(heard.iter().all(|l| !l.starts_with("found ")), "{heard:#?}");
 }
 
 #[test]
