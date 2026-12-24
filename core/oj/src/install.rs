@@ -6,6 +6,9 @@
 //! process of its own, as a scan does. One that does not load (made for
 //! another system, half a bundle) is taken away again, and the one that was
 //! there stays. Only then is it moved to its place, in one step.
+//!
+//! What was put there is noted ([`noted_in`]), so that it can be taken out
+//! again ([`remove`]): that, and never a plugin the person got another way.
 
 use crate::plugins::{self, FORMATS};
 use std::path::{Path, PathBuf};
@@ -174,10 +177,163 @@ impl Drop for Stage {
     }
 }
 
+/// A plugin that was installed from here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Noted {
+    /// The hash it had then, as it is written.
+    hash: String,
+    /// Where it is.
+    pub file: PathBuf,
+    /// The kinds it makes.
+    pub kinds: Vec<String>,
+    /// A folder that came with it, such as its sounds, and goes with the last
+    /// plugin it came with.
+    with: Option<PathBuf>,
+    /// What it came in, by name; empty when it came by itself.
+    pub came_in: String,
+}
+
+/// The file that says which plugins were installed from here: `OJ_INSTALLED`,
+/// or `~/.config/openjammer/installed`. A line each: the hash, the file, the
+/// kinds, the folder that came with it and what it came in, a tab between them.
+fn noted_in() -> PathBuf {
+    crate::kinds::config_file("OJ_INSTALLED", "installed")
+}
+
+impl Noted {
+    fn line(&self) -> String {
+        let with = self.with.as_deref().unwrap_or(Path::new(""));
+        let (file, kinds) = (self.file.display(), self.kinds.join(" "));
+        let (hash, with, came_in) = (&self.hash, with.display(), &self.came_in);
+        format!("{hash}\t{file}\t{kinds}\t{with}\t{came_in}\n")
+    }
+
+    fn read(line: &str) -> Option<Self> {
+        let [hash, file, kinds, with, came_in] = line.split('\t').collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        Some(Noted {
+            hash: hash.to_string(),
+            file: PathBuf::from(file),
+            kinds: kinds.split_whitespace().map(String::from).collect(),
+            with: (!with.is_empty()).then(|| PathBuf::from(with)),
+            came_in: came_in.to_string(),
+        })
+    }
+
+    /// Whether the plugin is there as it was installed.
+    fn stands(&self) -> bool {
+        plugins::file_hash(&self.file).is_ok_and(|hash| oj_core::hash::hex(&hash) == self.hash)
+    }
+}
+
+/// Every plugin installed from here that is still there.
+pub fn installed() -> Vec<Noted> {
+    let text = std::fs::read_to_string(noted_in()).unwrap_or_default();
+    let noted = text.lines().filter_map(Noted::read);
+    noted.filter(|one| one.file.exists()).collect()
+}
+
+/// Write the list anew: `all`, and nothing else.
+fn note(all: &[Noted]) -> Result<(), String> {
+    let list = noted_in();
+    let cannot = |e: std::io::Error| format!("{}: {e}", list.display());
+    if let Some(dir) = list.parent() {
+        std::fs::create_dir_all(dir).map_err(cannot)?;
+    }
+    let text: String = all.iter().map(Noted::line).collect();
+    crate::replace(&list, &text).map_err(cannot)
+}
+
+/// Whether anything in a folder was written after `then`. A file put in it
+/// with a date of its own is told by the folder's.
+fn written_since(folder: &Path, then: std::time::SystemTime) -> std::io::Result<bool> {
+    if std::fs::symlink_metadata(folder)?.modified()? > then {
+        return Ok(true);
+    }
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let about = entry.metadata()?;
+        if about.modified()? > then || (about.is_dir() && written_since(&entry.path(), then)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Take out a plugin that was installed from here, and the folder that came
+/// with it when no other one needs it and nobody put anything in it since.
+/// One that was changed since, by its maker's own installer say, is the
+/// person's and stays.
+pub fn remove(file: &Path) -> Result<(), String> {
+    let shown = file.display();
+    let (mut these, others): (Vec<_>, Vec<_>) =
+        installed().into_iter().partition(|one| one.file == file);
+    let one = these
+        .pop()
+        .ok_or_else(|| format!("{shown} was not installed from here"))?;
+    if !one.stands() {
+        note(&others)?;
+        return Err(format!(
+            "{shown} was changed since it was installed, so it stays"
+        ));
+    }
+    let dir = file
+        .parent()
+        .ok_or_else(|| format!("{shown} is in no folder"))?;
+    let cannot = |e: std::io::Error| format!("{shown}: {e}");
+    let made = std::fs::metadata(file).and_then(|about| about.modified());
+    let made = made.map_err(cannot)?;
+    // Out of its place in one step: a bundle is never there by half.
+    let stage = Stage(dir.join(format!("{STAGE}{}", std::process::id())));
+    std::fs::create_dir(&stage.0).map_err(cannot)?;
+    std::fs::rename(file, stage.0.join("old")).map_err(cannot)?;
+    note(&others)?;
+    match one.with {
+        Some(with)
+            if others.iter().all(|o| o.with.as_ref() != Some(&with))
+                && written_since(&with, made).is_ok_and(|written| !written) =>
+        {
+            std::fs::remove_dir_all(&with).map_err(|e| format!("{}: {e}", with.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Install a plugin that was looked at, and return the kinds it makes.
 /// Another one of its name is replaced only with `replace`; the same one is
-/// left as it is.
-pub fn install(plugin: &Install, host: &Path, replace: bool) -> Result<Vec<String>, String> {
+/// left as it is. `with` is a folder that came with it ([`remove`]), and
+/// `came_in` what both came in, by name.
+pub fn install(
+    plugin: &Install,
+    host: &Path,
+    replace: bool,
+    with: Option<&Path>,
+    came_in: &str,
+) -> Result<Vec<String>, String> {
+    let kinds = put(plugin, host, replace)?;
+    if plugin.there != There::Same {
+        let (old, mut all): (Vec<_>, Vec<_>) = installed()
+            .into_iter()
+            .partition(|one| one.file == plugin.to);
+        let before = old.into_iter().find_map(|one| one.with);
+        let hash = plugins::file_hash(&plugin.to)?;
+        all.push(Noted {
+            hash: oj_core::hash::hex(&hash),
+            file: plugin.to.clone(),
+            kinds: kinds.clone(),
+            with: with.map(Path::to_path_buf).or(before),
+            came_in: came_in.replace(char::is_control, " "),
+        });
+        // It is installed all the same: only taking it out is up to the person then.
+        if let Err(why) = note(&all) {
+            eprintln!("oj: {why}");
+        }
+    }
+    Ok(kinds)
+}
+
+fn put(plugin: &Install, host: &Path, replace: bool) -> Result<Vec<String>, String> {
     plugins::may_probe(host)?;
     let to = &plugin.to;
     if !plugins::host_formats(host)

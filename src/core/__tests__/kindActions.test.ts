@@ -39,6 +39,9 @@ describe('kind actions', () => {
         const actions = kindActions([plugin('vst3.acme.mid', 'vst3', 'Mid', []), plugin('clap.com.acme.mid', 'clap', 'Mid', ['reverb']), ...kinds], () => {});
         // One name in two formats: the group tells them apart.
         expect(actions.filter((a) => a.title === 'Add Mid').map((a) => a.group)).toEqual(['CLAP', 'VST3']);
+        // One that a song plays without, for it is not on this computer, is no card to pick.
+        const gone = plugin('clap.com.acme.gone', 'clap', 'Gone', []);
+        expect(kindActions([{ ...gone, plugin: { ...gone.plugin!, installed: false } }], () => {})).toEqual([]);
         registerAll(actions);
         expect(searchCommands('acme').map((a) => a.title)).toEqual(['Add Mid', 'Add Mid']);
         expect(searchCommands('reverb').map((a) => a.id)).toContain(kindActionId('clap.com.acme.mid'));
