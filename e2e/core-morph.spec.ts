@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { openCard } from './helpers/openCard';
 import { showCanvas } from './journeys/coreSupport';
 
 /**
@@ -93,4 +94,25 @@ test('the plus at an end goes there and listens until it is pressed again, or Es
     await pull(page, 'lp', '[data-bead="0"] circle', 40);
     await expect.poll(() => holds(page, 'lp', 'cutoff')).toBeGreaterThan(600);
     expect((await wires(page))['lp.cutoff']).toBeUndefined();
+});
+
+test('a cable pulled from a dial onto the fader joins it, and both ends hold what the dial was at', async ({ page }) => {
+    await withFader(page);
+    await page.keyboard.press('Escape');
+    // One dial of the filter is held already, so that this one has to find a place of its own.
+    expect((await edit(page, ['set morph.a1 1', 'set morph.b1 5', 'wire morph.v1 -> lp.resonance'])).ok).toBe(true);
+    await expect(card(page, 'morph').locator('[data-joined="lp.resonance"]')).toHaveCount(1);
+    await openCard(page, 'lp');
+    const [x, y] = await centre(page, 'lp', '[data-port-id="cutoff"]');
+    const [toX, toY] = await centre(page, 'morph', '.morph-fader');
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 20, y + 20, { steps: 4 });
+    // The card has one socket to offer it, not one for each of its sixteen places.
+    await expect.poll(() => card(page, 'morph').locator('[data-port-id^="v"]').count()).toBeLessThanOrEqual(2);
+    await page.mouse.move(toX, toY, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => (await wires(page))['lp.cutoff']).toBe('morph.v2');
+    expect((await wires(page))['lp.resonance']).toBe('morph.v1');
+    expect([await holds(page, 'morph', 'a2'), await holds(page, 'morph', 'b2')]).toEqual([500, 500]);
 });

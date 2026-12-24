@@ -34,7 +34,6 @@ in  a15   value default=0
 in  b15   value default=0
 in  a16   value default=0
 in  b16   value default=0
-out now   value
 out v1    value
 out v2    value
 out v3    value
@@ -51,3 +50,4 @@ out v13   value
 out v14   value
 out v15   value
 out v16   value
+out now   value
