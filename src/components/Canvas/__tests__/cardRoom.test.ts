@@ -48,6 +48,21 @@ describe('room for an opened card', () => {
         expect(useCanvasStore.getState().pan.y).toBeCloseTo(0);
     });
 
+    it('follows a card that a slow computer draws late, until it has stopped growing', () => {
+        let height = 100;
+        const element = card('a', () => height);
+        makeRoomFor('a');
+        vi.advanceTimersByTime(300);
+        for (; height < 320; height += 10) vi.advanceTimersByTime(17);
+        vi.advanceTimersByTime(100);
+        expect(element.getBoundingClientRect().bottom).toBeLessThan(400);
+        // It is left alone from then on.
+        const { pan } = useCanvasStore.getState();
+        height = 380;
+        vi.advanceTimersByTime(500);
+        expect(useCanvasStore.getState().pan).toBe(pan);
+    });
+
     it('goes from one opened card to the next, and leaves a canvas moved by hand where it was put', () => {
         card('a', () => 320);
         makeRoomFor('a');

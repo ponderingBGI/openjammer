@@ -20,8 +20,23 @@ export function earlyKeys(): KeyboardEvent[] {
     return keys;
 }
 
+/** The way into the picture that is held, while it is on it, and the longest it is waited for, in milliseconds. */
+let way: Promise<void> | null = null;
+const LONGEST = 900;
+
+/** The next page takes the place of this one once this is over: a picture taken on the way would stand still there. */
+export function nextPageAfter(over: Promise<void>): void {
+    way = over;
+    void over.then(() => { if (way === over) way = null; });
+}
+
 /** Load the page anew, with what is on it now in sight meanwhile. A plain reload keeps no picture. */
 export function loadNextPage(): void {
+    if (way) void Promise.race([way, new Promise((over) => { setTimeout(over, LONGEST); })]).then(load);
+    else load();
+}
+
+function load(): void {
     try {
         sessionStorage.setItem('openjammer.next-page', '1');
     } catch {
