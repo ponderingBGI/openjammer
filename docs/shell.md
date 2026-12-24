@@ -9,8 +9,9 @@ way. The rules, in the order they win:
    nothing to answer first. `2` switches its keyboard on, and the letters are notes: those its
    keys show, and not `L`, which loops the song. With Shift a letter is never a note and always its
    shortcut (`Shift+E` goes inside), and a hint shows it so while the keyboard is on.
-3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
-   hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
+3. **Show, then say.** A thing teaches by moving: in the Explain mode a hand does it on the very
+   thing. Words and shortcuts live in one place, the hover hint and the Explain mode
+   (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
    something to do about it.
 
@@ -129,6 +130,9 @@ over the paper, until a word is typed.
 - **It is pulled out by hand.** The card hangs from the hand, as large as it will be, and lies where
   it is let go. Over a cable for sound an effect shows its two plugs, and let go there it goes into
   that cable. A press adds it where the field was opened. Both are one undo.
+- **It goes onto the timeline too** (`goal.ts`). The card makes itself small there. An instrument let go
+  anywhere on it has a track of its own, whose place shows while it is held; an effect goes on the lane
+  or the one clip that lights up under it.
 - Down goes to the shelf, the arrows go along it, Enter adds.
 
 ## Going inside
@@ -330,6 +334,22 @@ between the controls. **Left:** the name of the app, which opens into File / Edi
 hand comes near, and the way out of a node when inside one. **Right:** settings, undo and redo once
 there is something to take back, and anything that is wrong. The project, versions, sharing and "?"
 (the Explain mode) come when a hand comes near (`.oj-topbar__near`), and stay for a finger.
+
+**Explain shows it on the thing itself.** While "?" is open, a hand plays what can be done with
+the thing under the pointer, on that thing, over and over: it pulls the cable to the card that
+would take it, turns the dial, carries the card, opens room in the song (`src/components/Show`).
+It rests as soon as the person's own hand does something, and no press reaches it. `shown.ts` finds
+the gesture from what is on the screen, so a new thing to pull gets one row there, a name in
+`src/hints.ts`, and a line in `e2e/core-shown.spec.ts`, which does what the hand shows with the
+mouse and sees it happen. A slider needs nothing but its true `aria-orientation`. The card in the
+corner has only the few words to it; "Shortcuts" opens the drawn keyboard in the settings.
+
+**Somebody new sees the hand without asking**, once for each of three steps (`firstSteps.ts`): the
+number that switches the keys on, then, after they played something, that a card can be gone into,
+then where more things come from. It comes when they did nothing for 4.5 seconds, does the thing
+twice, and is gone at the first press, key or note. It never comes while the song plays or something
+is open, never for what they did already, and never to anybody whose first canvas is a project of
+their own. No words, and nothing to press away.
 
 The topbar and the pill release focus after a pointer activation and keep it after a keyboard one
 (`chromeFocus.ts`, by `event.detail`), so a click on chrome never keeps the keys from the music.

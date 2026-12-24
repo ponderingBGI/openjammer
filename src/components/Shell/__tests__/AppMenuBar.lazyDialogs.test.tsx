@@ -35,14 +35,14 @@ afterEach(() => {
 describe('the dialogs the menu bar loads when first needed', () => {
     it('shows the import report once there is one', async () => {
         render(<AppMenuBar />);
-        expect(screen.queryByRole('dialog', { name: 'Imported two-takes' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Imported two-takes' })).not.toBeInTheDocument();
         act(() => useImportReport.getState().show(report));
-        expect(await screen.findByRole('dialog', { name: 'Imported two-takes' })).toBeInTheDocument();
+        expect(await screen.findByRole('region', { name: 'Imported two-takes' })).toBeInTheDocument();
     });
 
     it('shows the relink sheet when it is opened', async () => {
         render(<AppMenuBar />);
         act(() => useCoreRelink.getState().show());
-        expect(await screen.findByRole('dialog', { name: 'Missing samples' })).toBeInTheDocument();
+        expect(await screen.findByRole('region', { name: 'Missing samples' })).toBeInTheDocument();
     });
 });

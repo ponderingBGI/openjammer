@@ -54,8 +54,8 @@ import {
     useCoreAudioSettings,
     type BufferChoice,
 } from '../../core/coreAudioSettings';
-import { LowLatencyGuide } from '../Guides';
-import { useLowLatencyGuide } from '../../store/guideStore';
+import { openExternal } from '../../ai/tauri';
+import { latencyDocsUrl } from './latencyDocs';
 import './AudioSettingsPanel.css';
 
 const LATENCY_VERDICT: Record<LatencyClassification, string> = {
@@ -124,7 +124,6 @@ export function CoreAudioSettings() {
     const velocity = useAudioStore((s) => s.defaultVelocity);
     const setVelocity = useAudioStore((s) => s.setDefaultVelocity);
     const playingSong = useArrangementStore((s) => s.isPlaying);
-    const lowLatencyGuide = useLowLatencyGuide();
     const [outputOpen, setOutputOpen] = useState(false);
     const [inputOpen, setInputOpen] = useState(false);
 
@@ -406,14 +405,11 @@ export function CoreAudioSettings() {
                             <li>Close other apps using audio.</li>
                             <li>Play through a USB audio interface.</li>
                         </ul>
+                        <Button variant="link" hint={HINTS.latencyDocs} onClick={() => void openExternal(latencyDocsUrl())}>
+                            On this computer
+                        </Button>
                     </Callout>
                 )}
-
-                <div className="oj-set-actions">
-                    <Button variant="secondary" onClick={lowLatencyGuide.open}>
-                        Set up low latency…
-                    </Button>
-                </div>
             </section>
 
             <details className="oj-aud-advanced">
@@ -524,8 +520,6 @@ export function CoreAudioSettings() {
                     {changing === 'latency' || changing === 'rate' ? 'Reopening…' : 'Apply — reopens the sound card briefly'}
                 </Button>
             )}
-
-            <LowLatencyGuide />
         </div>
     );
 }

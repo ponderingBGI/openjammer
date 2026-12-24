@@ -53,7 +53,7 @@ import { Piano } from './Piano';
 import { pointerVelocity } from './pointerVelocity';
 import { DeviceFace, type Socket } from './DeviceFace';
 import { useDeviceFace } from './useDeviceFace';
-import { openWebMidi } from '../../core/coreDevices';
+import { openWebMidi } from '../../midi/webMidi';
 import { useDevices } from '../../midi/deviceStore';
 import { SamplerPanel } from './CoreSamplerPanel';
 import { VoicePicker } from './CoreVoicePicker';

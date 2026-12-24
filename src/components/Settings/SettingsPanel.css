@@ -9,8 +9,6 @@
 
 /* ── The column ─────────────────────────────────────────────────────────── */
 
-:root:has(.oj-settings) { --beside-width: 384px; }
-
 .oj-settings .oj-panel-header {
     flex: none;
     padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);

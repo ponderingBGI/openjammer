@@ -270,6 +270,13 @@ export function AppMenuBar() {
         submenu: examples.map(({ id, name, open }) => ({ id: `example-${id}`, label: name, onClick: open })),
     }] : [];
 
+    /** Samples the patch or its song plays whose files are not here. */
+    const missingItems = missingSamples > 0 ? [{
+        id: 'relink-samples',
+        label: `Find Missing Samples (${missingSamples})...`,
+        onClick: () => useCoreRelink.getState().show(),
+    }] : [];
+
     // Menu definitions
     const fileMenuItems: MenuItemOrSeparator[] = webCore ? [
         // The engine in the page: no folders and no Save; every edit is kept as it is made.
@@ -294,6 +301,7 @@ export function AppMenuBar() {
             { type: 'separator' as const },
         ] as MenuItemOrSeparator[] : []),
         ...exportItems,
+        ...missingItems,
     ] : [
         // Desktop on the core: the app serves a project folder.
         ...(desktopCore ? [
@@ -346,12 +354,7 @@ export function AppMenuBar() {
             onClick: handleImport,
         },
         ...exportItems,
-        // Samples the served patch plays whose bytes are not beside it.
-        ...(missingSamples > 0 ? [{
-            id: 'relink-samples',
-            label: `Find Missing Samples (${missingSamples})...`,
-            onClick: () => useCoreRelink.getState().show(),
-        }] : []),
+        ...missingItems,
     ];
 
     const editMenuItems: MenuItemOrSeparator[] = [

@@ -1,5 +1,6 @@
 import { nodeName } from '../engine/registry';
 import { songId } from '../core/coreSongNotes';
+import { MACHINE } from '../core/machines';
 import { CORE_KIND_KEY } from '../core/nodeKeys';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
@@ -91,7 +92,7 @@ export function instruments(graph: Graph = useGraphStore.getState()): string[] {
     }
     return [...graph.nodes.values()].filter((node) => !node.parentId && !played.has(node.id)
         && node.ports.some((port) => port.id === 'notes' && port.direction === 'input')
-        && node.ports.some((port) => port.direction === 'output' && port.type === 'audio')
+        && (node.data[CORE_KIND_KEY] === MACHINE || node.ports.some((port) => port.direction === 'output' && port.type === 'audio'))
         && !node.ports.some((port) => port.direction === 'input' && port.type === 'audio')).map((node) => node.id);
 }
 

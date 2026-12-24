@@ -76,6 +76,9 @@ function closeTo(card: HTMLElement): View {
     };
 }
 
+/** The card that was come close to, until it is left. */
+export const cardClose = (): string | null => close;
+
 /** Come close to this card, until {@link stepBack} or it is closed. */
 export function comeClose(nodeId: string): void {
     close = nodeId;

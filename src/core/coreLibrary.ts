@@ -182,7 +182,7 @@ export const endingOf = (blob: StoredBlob): string => SOUND_FILE.exec(fileOf(blo
 export const inUse = (blob: StoredBlob): boolean => blob.readers.length > 0 || blob.name !== '';
 
 /** Where a sound is in use, in words: the cards that play it, or the song. */
-export function placesOf(blob: StoredBlob): string {
+export function placesOf(blob: Pick<StoredBlob, 'readers'>): string {
     const { nodes } = useGraphStore.getState();
     const cards = new Set(blob.readers.map((reader) => nodes.get(splitRef(reader)[0])).flatMap((node) => (node ? [nodeName(node)] : [])));
     return cards.size ? `On ${[...cards].join(', ')}` : 'In the song';

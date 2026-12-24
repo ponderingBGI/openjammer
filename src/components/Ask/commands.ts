@@ -182,6 +182,9 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
 /** What it is called where it is clear that a press adds it. */
 export const nameOf = (action: Action): string => action.title.replace(/^Add /, '');
 
+/** Whether what it adds can play on a track of its own. */
+export const hasATrack = (action: Action): boolean => action.plays === true || action.kind === 'audio.in';
+
 /**
  * What can be added before a word is typed: what was copied, the shelf, and
  * under it what else the person adds, most of all first, and what their
@@ -189,9 +192,7 @@ export const nameOf = (action: Action): string => action.title.replace(/^Add /, 
  */
 export function firstCommands(ctx: ActionCtx): Fitting[] {
     const { scoreFor } = usePaletteLearningStore.getState();
-    // Asked for a track, it is what can play on one.
-    const fits = (action: Action) => !ctx.ownTrack || action.plays || action.kind === 'audio.in';
-    const all = new Map(queryActions(ctx, { surface: 'palette' }).filter((action) => !action.disabledReason && !action.away && fits(action)).map((action) => [action.id, action]));
+    const all = new Map(queryActions(ctx, { surface: 'palette' }).filter((action) => !action.disabledReason && !action.away && (!ctx.ownTrack || hasATrack(action))).map((action) => [action.id, action]));
     const habit = (action: Action) => scoreFor(action.frecencyKey ?? action.id, ctx);
     const first = [PASTE, ...SHELF].flatMap((id) => all.get(id) ?? []);
     const more = [...all.values()].filter((action) => !first.includes(action) && (action.surfaces?.includes('menu') || (action.title.startsWith('Add ') && habit(action) > 0)));
