@@ -64,14 +64,14 @@ test('a cable is pulled, and pulled out, as the hand shows it', async ({ page })
 
     const [from, to] = [await middle(page, '[data-node-id="synth"][data-port-id="audio"]'), await middle(page, '[data-node-id="out"][data-port-id="audio"]')];
     const x = Math.round((from.x + to.x) / 2);
-    const under = () => page.evaluate(([x, y]) => {
+    const top = () => page.evaluate(([x, y]) => {
         for (let down = -10; down < 60; down++) if (document.elementFromPoint(x!, y! + down)?.closest('[data-cable]')) return y! + down;
-        return null;
+        return -1;
     }, [x, from.y]);
-    // It swings until it hangs.
-    let hangs = await under();
-    await expect.poll(async () => { const was = hangs; hangs = await under(); return hangs !== null && hangs === was; }, { intervals: [300] }).toBe(true);
-    await doAsShown(page, { x, y: hangs! + 5 }, 'shownOut');
+    // It swings a little until it hangs: seen in one place four times.
+    const seen: number[] = [];
+    await expect.poll(async () => { seen.push(await top()); return seen.length > 3 && new Set(seen.slice(-4)).size === 1; }, { intervals: [200] }).toBe(true);
+    await doAsShown(page, { x, y: seen.at(-1)! + 6 }, 'shownOut');
     await expect.poll(() => wires(page)).not.toContain(cable);
 });
 
