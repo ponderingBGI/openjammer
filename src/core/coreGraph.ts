@@ -1162,10 +1162,15 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const noted = new Map<string, string>();
         const asked = coreVerbs(verbs);
         let there: ReadonlySet<string> | undefined;
+        // The keyboard may have gone on to what is taken away now, by itself: no step says where it was.
+        const all = asked.flatMap(({ lines }) => lines);
+        const handed = handedOn(session, all).slice(all.length);
+        let open = asked.length;
         const answered = (result: CoreEditResult) => {
             if (result.ok && there) chooseNew(there);
             choosing = null;
             moved(step, result, noted);
+            if (--open === 0 && result.ok && handed.length && !detached) void binding.applyEdit(() => handed, 'Play', { aside: true });
         };
         // The other way is what the engine says takes this back, not what was asked for once: what came to a
         // node since (its track's cables) went with it, and comes back with it. The last of them is the first back.

@@ -52,6 +52,7 @@ function ProjectName() {
                     autoFocus
                     value={editing}
                     maxLength={80}
+                    onFocus={(event) => event.target.select()}
                     onChange={(event) => setEditing(event.target.value)}
                     onBlur={() => done(true)}
                     onKeyDown={(event) => { if (event.key === 'Escape') done(false); }}

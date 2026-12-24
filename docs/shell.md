@@ -201,10 +201,14 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
-  "solo bass", "marker", "import", "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "solo bass", "marker", "bar 9", "next bar", "zoom in", "import", "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
+- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic". Of two
+  with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
+  both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
+  the shelf: a track is what something plays, and comes with it.
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".
@@ -360,7 +364,7 @@ same name. Never another number, because that is somebody's dial.
 or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
 track yet stands for its card. So each part is
 played alone and kept in its own lane, and what was played before stays with its instrument. Undo
-passes over that move. A layer, a split, a cable pulled out or a second keyboard is somebody's own
+passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
 
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the

@@ -57,7 +57,7 @@ const rank = (kind: string) => {
     return at < 0 ? order.length : at;
 };
 
-/** The timeline makes its own tracks. */
+/** The timeline makes its own tracks: one alone would play nothing. */
 const TRACK = 'timeline.track';
 
 /** Whether a kind can go on a sound wire: it takes a sound in and gives one out, and is no instrument. */
@@ -77,7 +77,7 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
  */
 export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true, known: (kind: Kind) => Pick<Action, 'keywords' | 'goodFor'> | undefined = () => undefined): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
-    const sorted = [...kinds].filter(({ id }) => !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !OLDER_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
+    const sorted = [...kinds].filter(({ id }) => id !== TRACK && !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !OLDER_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     return sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
         // Every instrument has the same inputs: their names find what is made for them.
@@ -93,7 +93,7 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
             goodFor: more?.goodFor,
             plays: isInstrument(kind),
             targets: ['global', 'canvasPoint', 'selection'],
-            surfaces: on(kind) && kind.addon !== 'core' && kind.id !== TRACK ? ['palette', 'menu'] : ['palette'],
+            surfaces: on(kind) && kind.addon !== 'core' ? ['palette', 'menu'] : ['palette'],
             run: (ctx) => add(kind.id, ctx),
         };
     });
