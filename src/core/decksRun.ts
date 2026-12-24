@@ -184,13 +184,14 @@ export async function bringIn(binding: CoreGraphBinding, player: string, bars: n
     return went.ok && played ? played : went;
 }
 
-/** Bring a row in, or call off the one that waits or comes: what a press on it asks for. */
+/** Bring a row in, or call off the one that waits or comes: what a press on it asks for. In front already, a song that stands begins. */
 export async function callRow(binding: CoreGraphBinding, decks: string, row: number): Promise<CoreAnswer> {
     const { session } = binding;
     const { front, coming, waiting } = saidBy(session, decks);
     if ((row === waiting || row === coming) && front) return session.fire(`${decks}.go`, front);
     const [player, ...more] = playersIn(session.patch, decks, row);
-    if (player && !more.length && row !== front && rowOf(session.patch, player)?.row === row) return bringIn(binding, player);
+    if (player && !more.length && rowOf(session.patch, player)?.row === row
+        && (row !== front || (await askNow(session, `${player}.playing`)) <= 0)) return bringIn(binding, player);
     const cut = row !== front && goesOn(binding.model(), { decks, row }, front, await soundingNow(session));
     return session.fire(`${decks}.${cut ? 'cut' : 'go'}`, row);
 }

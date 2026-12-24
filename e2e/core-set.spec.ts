@@ -140,6 +140,14 @@ test('a skip', async ({ page }, testInfo) => {
     expect(await page.evaluate(() => (window as unknown as { __held?: boolean }).__held)).toBe(true);
     await expect(page.locator('[data-canvas-node-root="click"]')).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.getAnimations().some(({ effect }) => (effect as KeyframeEffect).pseudoElement?.startsWith('::view-transition'))), { timeout: 2000 }).toBe(false);
+
+    // Where the desktop app says that its window can hold none, none is asked for.
+    await page.addInitScript(() => Object.assign(window, { __ojHoldsNoPicture: true }));
+    await page.reload();
+    await expect(name(page)).toHaveText('Dusk', { timeout: 20_000 });
+    await page.keyboard.press('PageUp');
+    await expect(name(page)).toHaveText('Noon', { timeout: 20_000 });
+    expect(await page.evaluate(() => (window as unknown as { __held?: boolean }).__held)).toBe(false);
 });
 
 // Noon has no words: the canvas is seen there, and the words again in the song after it.

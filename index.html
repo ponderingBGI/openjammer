@@ -69,6 +69,8 @@
       }
     </style>
     <script>
+      // Some of WebKit's ways to draw on Linux cannot hold a picture, and end the whole app (src-tauri/src/lib.rs).
+      if(window.__ojHoldsNoPicture){let {sheet}=document.querySelector('style');sheet.insertRule('@view-transition{navigation:none}',sheet.cssRules.length)}
       {let next;try{next=sessionStorage['openjammer.next-page'];delete sessionStorage['openjammer.next-page']}catch{}
       if(next){window.__ojKeys=[];addEventListener('keydown',e=>window.__ojKeys?.push(e),true)}
       addEventListener('pagereveal',({viewTransition:v})=>{if(v)next?window.__ojBefore=v:v.skipTransition()})}
