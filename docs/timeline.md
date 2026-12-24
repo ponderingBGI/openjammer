@@ -459,7 +459,7 @@ of the transport, so the engine's click, its count-in and its bars are those of 
 in the song stays where it is. "One bar of 2/4" is for a bar that is shorter or longer than the others:
 what is behind it comes up or makes room, and goes on in the meter it had. With several meters, one from
 the list ("3/4") is meant for where the playhead stands. The ruler shows a meter beside the number of the
-bar it begins.
+bar it begins. A part that is carried elsewhere takes its meters along.
 
 **`src/song/time.ts` is the one place that knows where bars lie.** Ask it for a bar (`barStart`, `barEnd`,
 `barOf`, `barToTick`, `barsOn`) and never divide by `ticksPerBar`: that of the timebase is the meter the

@@ -189,7 +189,7 @@ describe('the meters of a part carried elsewhere', () => {
 
     it('go along, and come back', () => {
         const { next, inverse } = carry(odd(), 1, 3, 4);
-        expect(meters(next)).toEqual(['0 4/4', '8 5/4', '13 3/4']);
+        expect(meters(next)).toEqual(['0 4/4', '8 5/4', '13 3/4', '16 4/4']);
         expect(applyVerb(next, inverse).next).toEqual(odd());
     });
 
@@ -201,7 +201,7 @@ describe('the meters of a part carried elsewhere', () => {
     });
 
     it('are there twice with a copy', () => {
-        expect(meters(carry(odd(), 1, 3, 4, true).next)).toEqual(['0 4/4', '4 5/4', '9 3/4', '12 4/4', '16 5/4', '21 3/4']);
+        expect(meters(carry(odd(), 1, 3, 4, true).next)).toEqual(['0 4/4', '4 5/4', '9 3/4', '12 4/4', '16 5/4', '21 3/4', '24 4/4']);
     });
 });
 
