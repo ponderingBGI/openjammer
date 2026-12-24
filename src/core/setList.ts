@@ -4,8 +4,8 @@
  *
  * The next song is made ready while this one plays (`next "<patch>"`), so a
  * press changes to it at once. While a transport plays, the press waits for the
- * line of eight bars, where a song begins, and a second press calls it off. The
- * engine changes the songs (`core/docs/live.md`, "From one song to the next");
+ * line a jump within the song waits for too (`nextLine`), and a second press
+ * calls it off. The engine changes the songs (`core/docs/live.md`, "From one song to the next");
  * the desktop app hears it and has the page follow.
  *
  * The order belongs to this computer, not to a project: it is kept here.
@@ -17,7 +17,10 @@ import { useCoreRuntime } from './coreRuntime';
 import { firstTransport, parseTransportLine } from './coreTransport';
 import { takePadsAlong } from './padsAlong';
 import { formatNumber, quoteText, unquoteText } from './protocol';
-import { nextPhrase } from './songGrid';
+import { nextLine } from './songGrid';
+import { partsOf } from '../song/sections';
+import { PPQ } from './wire';
+import { useArrangementStore } from '../store/arrangementStore';
 import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore } from '../store/keybindingsStore';
 
 /** A project of the set: its patch, as the app names it, and its name for people. */
@@ -181,6 +184,9 @@ function fails(id: string, why: string): void {
     useSetList.setState({ failed: { id, why, pressed }, ready: null, pressed: null, waits: null });
 }
 
+/** Half a beat at least to come to a line, or the next one. */
+const COMES = 0.5;
+
 /** The beat a song that comes now waits for, and in how many milliseconds; null while nothing plays. */
 async function line(on: CoreSession): Promise<{ beat: number; ms: number } | null> {
     const node = firstTransport(on.patch);
@@ -191,7 +197,10 @@ async function line(on: CoreSession): Promise<{ beat: number; ms: number } | nul
     if (status?.state !== 'playing') return null;
     // Beats are quarter notes: a bar of 6/8 has three.
     const [perBar, unit] = status.meter;
-    const beat = nextPhrase(status.position, (perBar * 4) / unit);
+    const { arrangement, loopEnabled } = useArrangementStore.getState();
+    const ppq = arrangement?.ppq ?? PPQ;
+    const parts = arrangement ? partsOf(arrangement, loopEnabled).map(({ from, to }) => ({ from: from / ppq, to: to / ppq })) : [];
+    const beat = nextLine(status.position + COMES, (perBar * 4) / unit, parts);
     return { beat, ms: ((beat - status.position) * 60_000) / status.bpm };
 }
 
@@ -232,6 +241,9 @@ export function goToSong(song: SetSong): void {
     if (pressed && going) void session?.request('next stay');
     going = false;
     useSetList.setState({ pressed: song, waits: null, failed: null });
+    // Of the next song and another part of this one, what was pressed last comes.
+    const { comesNext, goOn } = useArrangementStore.getState();
+    if (comesNext) goOn(null);
     prepare();
 }
 

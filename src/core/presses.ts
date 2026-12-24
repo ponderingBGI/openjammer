@@ -5,10 +5,11 @@
  */
 
 import { loopFromSelection } from '../song/editingActions';
+import { goToSection, sectionOf, stayHere } from '../song/goTo';
 import { recordNow } from '../song/recordNow';
 import { tapTempo } from '../song/tapTempo';
 import { useArrangementStore } from '../store/arrangementStore';
-import type { Does } from '../midi/does';
+import { PRESSES as NAMES, type Does } from '../midi/does';
 import { useCoreTransport, transportRolling } from './coreTransport';
 import { stepSong } from './setList';
 import { toggleTransport } from './toggleTransport';
@@ -36,7 +37,18 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     tap: () => tapTempo(),
     /** On in the set, or not after all while the song waits for its line. */
     next: () => void stepSong(1),
+    section: (_, about) => {
+        const id = sectionOf(about)?.id;
+        if (id) goToSection(id);
+    },
+    stay: () => stayHere(),
 };
+
+/** What a button is called: a part of the song by its own name. */
+export function pressName(word: string): string {
+    const [name = '', about = ''] = word.split('.');
+    return NAMES[name] ?? (name === 'section' ? sectionOf(about)?.name : undefined) ?? word;
+}
 
 /** Press a button by its word, and what it is about where it says so: `section.chorus`. */
 export function press(word: string, does: Does): void {

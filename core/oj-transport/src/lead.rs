@@ -100,6 +100,11 @@ impl Led {
         self.between
     }
 
+    /// It does not go where a seek asked it to go. Whether one did.
+    pub(crate) fn stays(&mut self) -> bool {
+        self.jump.take().is_some()
+    }
+
     /// The playhead was put so many beats back, and the clock went on.
     pub(crate) fn went(&mut self, back: f64) {
         self.apart += back;
@@ -290,7 +295,9 @@ impl Transport {
             let there = at + off;
             let there = there + if there < 0.0 { bar } else { 0.0 };
             led.between = 0.0;
+            let goes = self.goes;
             self.seek(there);
+            self.goes = goes;
             return;
         }
         let most = PULL * frames as f64;
@@ -335,6 +342,7 @@ impl Transport {
             (Command::Seek(to), Motion::Playing) => {
                 let (place, bar) = phase(&self.map, to);
                 led.jump = Some((to, first_at(place, led.beat, bar)));
+                self.goes = None;
             }
             (Command::Seek(to), Motion::Waiting { .. }) => {
                 let beat = led.beat;
@@ -566,6 +574,24 @@ mod tests {
         let (beat, at) = both.heard.beats[0];
         assert_eq!(beat, 3.0);
         assert!((at - 102.0).abs() < 1e-3, "{at}");
+    }
+
+    #[test]
+    fn another_part_comes_next_and_the_clock_is_still_kept_to() {
+        let mut both = Both::new(120.0, 120.0);
+        (both.slow, both.shaky) = (1e-4, 1e-3);
+        both.t.ask(Command::Play).unwrap();
+        both.run(5.0);
+        both.t.ask(Command::SeekAt(32.0, 8.0)).unwrap();
+        both.run(20.0);
+        let ninth = both.heard.bars.iter().position(|bar| bar.0 == 9.0);
+        let ninth = ninth.expect("it went there");
+        // On the clock's bar, two bars after the first, and on from there.
+        let (first, on) = (both.heard.bars[0].1, both.heard.bars[ninth].1);
+        assert!((on - first - 8.0).abs() < 1e-3, "{first} {on}");
+        assert_eq!(both.heard.bars[ninth + 1].0, 10.0);
+        assert!(both.furthest(8) < 0.5, "{} ms", both.furthest(8));
+        assert_eq!(both.heard.jumps, 2);
     }
 
     #[test]

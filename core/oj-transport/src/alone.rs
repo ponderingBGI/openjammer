@@ -18,6 +18,10 @@ impl Led {
         match *self {}
     }
 
+    pub(crate) fn stays(&mut self) -> bool {
+        match *self {}
+    }
+
     pub(crate) fn went(&mut self, _: f64) {
         match *self {}
     }

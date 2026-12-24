@@ -279,3 +279,14 @@ test('the keyboard plays on when undo takes away what it was on', async ({ page 
     await byName(page, 'undo');
     await expect.poll(played).toEqual(['drums.notes']);
 });
+
+test('dark for a stage and light again', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const ground = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary'));
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    const light = await ground();
+    await byName(page, 'dark mode', 'Dark');
+    await expect.poll(ground).not.toBe(light);
+    await byName(page, 'light', 'Light');
+    await expect.poll(ground).toBe(light);
+});

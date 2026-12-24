@@ -21,7 +21,7 @@
  */
 
 import { tempoIsShared } from '../core/coreClock';
-import { useArrangementStore } from '../store/arrangementStore';
+import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, type OpenLane } from './beginSong';
@@ -87,15 +87,20 @@ const OFF_BEAT = [0, 0.18, 0.06, 0.18];
 const HEARD_BPM = [60, FASTEST_BPM] as const;
 /** A last stroke that comes this much of a beat behind the bar line, or before it, is on it. */
 const ON_THE_LINE = 0.15;
+/** What it counts against a beat that it closes in three bars, five or six, which people play less. */
+const ODD = 0.05;
 /** Strokes this near to each other are one, a chord that is rolled. */
 const ROLLED_MS = 70;
+
+/** How many bars it takes until a stroke `last` milliseconds in was played; one on the bar line is the end, not a bar of its own. */
+const barsOf = (last: number, bpm: number, beatsPerBar: number): number => Math.max(1, Math.ceil(((last * bpm) / 60_000 - ON_THE_LINE) / beatsPerBar));
 
 /**
  * The beat that strokes lie on best, the first of them on the one: its tempo and
  * how many bars it goes on for. Of two that fit, the one is meant that closes: from
  * the last stroke to the end of its bars is about as long as from one stroke to
- * another. That finds it, or its half or double, for 97 of 100 beats that are up
- * to 25 ms off, where the grid alone finds 88. Null where there are too few to tell.
+ * another. That finds it, or its half or double, for nine in ten beats of two, four or
+ * eight bars that are up to 25 ms off, and for seven in ten of three, five or six. Null where there are too few to tell.
  */
 export function beatHeard(strokes: readonly { ms: number }[], beatsPerBar: number, tempo: number): { bpm: number; bars: number } | null {
     const all = strokes.map(({ ms }) => ms).sort((a, b) => a - b);
@@ -104,8 +109,7 @@ export function beatHeard(strokes: readonly { ms: number }[], beatsPerBar: numbe
     if (times.length < 3 || last < LEAST_MS) return null;
     const pause = Math.max(...times.slice(1).map((ms, i) => ms - times[i]!));
     const meant = Math.abs(tempo - 120) < 0.01 ? USUAL_BPM : tempo;
-    // A last stroke on the bar line is the end, not a bar of its own.
-    const barsAt = (bpm: number) => 2 ** Math.ceil(Math.log2(Math.max(1, Math.ceil(((last * bpm) / 60_000 - ON_THE_LINE) / beatsPerBar))));
+    const barsAt = (bpm: number) => 2 ** Math.ceil(Math.log2(barsOf(last, bpm, beatsPerBar)));
     let best = { bpm: 0, worth: Infinity };
     for (let bpm = HEARD_BPM[0]; bpm <= HEARD_BPM[1]; bpm += 0.25) {
         const sixteenth = 15_000 / bpm;
@@ -113,8 +117,11 @@ export function beatHeard(strokes: readonly { ms: number }[], beatsPerBar: numbe
             const place = Math.round(ms / sixteenth);
             return sum + Math.abs(ms / sixteenth - place) + OFF_BEAT[place % 4]!;
         }, 0) / (times.length - 1);
-        const end = (barsAt(bpm) * beatsPerBar * 60_000) / bpm - last;
-        const closes = end < ON_THE_LINE * 60_000 / bpm ? 0.03 : 0.1 * Math.min(2, Math.abs(Math.log2(end / pause)));
+        const closesIn = (bars: number) => {
+            const end = (bars * beatsPerBar * 60_000) / bpm - last;
+            return end < ON_THE_LINE * 60_000 / bpm ? 0.03 : 0.1 * Math.min(2, Math.abs(Math.log2(end / pause)));
+        };
+        const closes = Math.min(closesIn(barsAt(bpm)), ODD + closesIn(barsOf(last, bpm, beatsPerBar)));
         const worth = off + 0.1 * Math.abs(Math.log2(bpm / meant)) + closes;
         if (worth < best.worth) best = { bpm, worth };
     }
@@ -209,8 +216,35 @@ export function roundHeard(all: readonly Played[], at: number): { bpm: number; b
     const { arrangement } = useArrangementStore.getState();
     if (tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length)) return null;
     const tempo = arrangement?.tempoBpm ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
-    const { ticksPerBar, ppq } = timebase(arrangement ?? { tempoBpm: tempo });
+    const { ticksPerBar, ppq } = timebase(arrangement ?? { ...songClock(), tempoBpm: tempo });
     return beatHeard(strokesOf(all, at), ticksPerBar / ppq, tempo);
+}
+
+/** What was played by hand last while the song stood. */
+export interface RoundByHand {
+    /** When its first stroke came. */
+    since: number;
+    bpm: number;
+    /** The bars its beat closes in, and how many of them something was played in. */
+    bars: number;
+    played: number;
+    /** Beats a bar. */
+    beats: number;
+    /** The phrases it is made of. */
+    phrases: number[];
+}
+
+/** The round that was played by hand last while the song stood; in a song that has a tempo already it is whole bars of that. Null for what a microphone heard, or where no beat is found. */
+export function roundByHand(at = performance.now()): RoundByHand | null {
+    const all = freshlyPlayed(at);
+    if (!all.length || all.some(({ phrase }) => phrase.along || phrase.take)) return null;
+    const { arrangement } = useArrangementStore.getState();
+    const { ticksPerBar, ppq } = timebase(arrangement ?? { tempoBpm: 120, ...songClock() });
+    const beats = ticksPerBar / ppq;
+    const last = Math.max(...strokesOf(all, at).map(({ ms }) => ms));
+    const set = tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length) ? arrangement?.tempoBpm : undefined;
+    const heard = set ? { bpm: set, bars: barsOf(last, set, beats) } : roundHeard(all, at);
+    return heard && { ...heard, played: barsOf(last, heard.bpm, beats), beats, since: Math.min(...all.map(({ phrase }) => phrase.startedAt)), phrases: all.map(({ phrase }) => phrase.id) };
 }
 
 /** Close the loop around what was played while the song stands: the first beat there is sets the tempo. */

@@ -18,7 +18,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { loopFromSelection } from '../editingActions';
 import { useInk } from '../ink';
-import { barsPlayed, beatHeard, beatLength, oneRound, tempoOf } from '../loopInk';
+import { barsPlayed, beatHeard, beatLength, oneRound, roundByHand, tempoOf } from '../loopInk';
 import { buildTempoMap, tickToSample } from '../tempoMap';
 import type { Arrangement, ArrangementClip } from '../types';
 
@@ -180,6 +180,7 @@ describe('the beat that is heard in strokes', () => {
         ['syncopes over two bars', 96, [0, 1, 1.75, 2.5, 3, 4, 5, 5.75, 6.5, 7], 2],
         ['four on the floor with offbeats', 128, [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5], 2],
         ['four rolled chords, two beats each', 93, [0, 0.03, 0.05, 2, 2.03, 4, 4.03, 6, 6.04], 2],
+        ['quarters for five bars', 100, Array.from({ length: 20 }, (_, i) => i), 8],
         ['fast sixteenths', 110, [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.25, 2.5, 3], 1],
     ])('is right for %s', (_, bpm, beats, bars) => {
         const heard = beatHeard(on(bpm, beats, 9), 4, 120)!;
@@ -193,6 +194,41 @@ describe('the beat that is heard in strokes', () => {
 
     it('needs more than two strokes', () => {
         expect(beatHeard([{ ms: 0 }, { ms: 900 }], 4, 120)).toBeNull();
+    });
+});
+
+describe('the round that was played while the song stands', () => {
+    const four: [number, number][] = [[0, 36], [600, 38], [1200, 36], [1800, 38]];
+
+    it('is found by its beat, from its first stroke, whenever it is asked for', () => {
+        store().setArrangement(songWith());
+        const since = beat(four);
+        now += 9000;
+        expect(roundByHand()).toMatchObject({ since, bpm: 100, bars: 1, played: 1, beats: 4, phrases: [expect.any(Number)] });
+    });
+
+    it('says how many of its bars were played', () => {
+        store().setArrangement(songWith());
+        beat([0, 1, 2, 3, 4].flatMap((n) => [0, 1, 1.5, 2, 3].map((at): [number, number] => [(n * 4 + at) * 600, 36])));
+        expect(roundByHand()).toMatchObject({ bpm: 100, bars: 8, played: 5 });
+    });
+
+    it('is whole bars of the tempo a song has already', () => {
+        store().setArrangement(songWith([bar('a', 4 * BAR)]));
+        beat([...four, [2400, 36], [3000, 38]]);
+        expect(roundByHand()).toMatchObject({ bpm: 120, bars: 2 });
+    });
+
+    it('is none where nothing was played, too little, or a loop has it already', () => {
+        store().setArrangement(songWith());
+        expect(roundByHand()).toBeNull();
+        beat([[0, 36], [600, 38]]);
+        expect(roundByHand()).toBeNull();
+        now += 9000;
+        beat(four);
+        const [id] = roundByHand()!.phrases;
+        useInk.getState().turned(id!, { looped: true });
+        expect(roundByHand()).toBeNull();
     });
 });
 
