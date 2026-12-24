@@ -183,7 +183,6 @@ pub fn run() {
             agent_program::agent_program,
             agent_program::agent_extension_open,
             awake::core_playing,
-            paper::window_paper,
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_stop,
             chatgpt::chatgpt_token,
@@ -210,7 +209,8 @@ pub fn run() {
             core_engine::core_rust_install,
             core_engine::core_rust_install_from_settings,
             core_engine::core_rust_cancel,
-            core_engine::core_rust_remove
+            core_engine::core_rust_remove,
+            paper::window_paper
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenJammer tauri application")
