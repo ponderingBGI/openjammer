@@ -142,6 +142,10 @@ struct Segment {
     course: Option<Course>,
     /// The clip's gain.
     gain: f32,
+    /// The line that gain follows, straight as far as this stretch goes: the
+    /// frame of the patch from its origin where it begins, the cube root of
+    /// what the gain is multiplied by there, and what comes to it a frame.
+    swell: Option<(f64, f32, f64)>,
     /// The frames of the patch from its origin to where the clip begins and
     /// to the end of its fade in (the same for none), and its curve.
     fade_in: (f64, f64, Curve),
@@ -157,6 +161,10 @@ impl Segment {
     /// fades and all, before the clip's own gain.
     fn fade(&self, p: f64) -> f32 {
         let mut g = 1.0;
+        if let Some((from, root, by)) = self.swell {
+            let root = root + ((p - from) * by) as f32;
+            g = root * root * root;
+        }
         let (from, to, curve) = self.fade_in;
         if p < to && to > from {
             g *= curve.gain(((p - from) / (to - from)) as f32);
@@ -1503,11 +1511,9 @@ impl Follower for Conductor {
                 }
             }
             // Notes that start in it.
-            let notes: &[Note] = self
-                .song
-                .tracks
-                .get(&player.node)
-                .map_or(&[], |t| t.notes.as_slice());
+            let track = self.song.tracks.get(&player.node);
+            let notes: &[Note] = track.map_or(&[], |t| t.notes.as_slice());
+            let swells = track.map_or(&[][..], |t| t.swells.as_slice());
             if jumped || player.changed {
                 // Where it lands, the notes that fall before it are passed,
                 // and so are those a change of the song put behind it.
@@ -1558,12 +1564,15 @@ impl Follower for Conductor {
                 }
             }
             // The gain of the clip that is heard: of the note about to
-            // begin, or else of the last one begun or passed.
+            // begin, or else of the last one begun or passed; where the clip
+            // draws a line for it, as that has it on the stretch's first frame.
             let next = notes.partition_point(|n| n.on <= player.done);
             let soon = to + (map.rate() * GAIN_LEAD) as i64;
             let near = notes.get(next).filter(|n| map.frame_at(n.on) < soon);
             if let Some(note) = near.or_else(|| notes[..next].last()) {
-                player.clip_gain = note.gain;
+                let line = note.swell.map(|at| &swells[at]);
+                let beat = map.beat_at(from as f64).max(note.on);
+                player.clip_gain = note.gain * line.map_or(1.0, |line| line.gain(beat));
             }
             // What is on where the take begins is let go there: what began
             // before it, not what begins after a punch that ends in the
@@ -1582,11 +1591,7 @@ impl Follower for Conductor {
             }
             // The stretches of its sound that the playhead runs through,
             // where its own sound is not replaced by what it records.
-            let sounds = self
-                .song
-                .tracks
-                .get(&player.node)
-                .map_or(&[][..], |t| t.audio.as_slice());
+            let sounds = track.map_or(&[][..], |t| t.audio.as_slice());
             for audio in sounds {
                 let on = map.frame_at(audio.on);
                 if on >= to {
@@ -1607,31 +1612,51 @@ impl Follower for Conductor {
                 let begin = since(audio.from);
                 let fade_in = (begin, since(audio.from + audio.fade_in.0), audio.fade_in.1);
                 let fade_out = (since(audio.end - audio.fade_out.0), end, audio.fade_out.1);
-                for (first, last) in pieces {
-                    if last <= first || player.segments.len() == SEGMENTS {
-                        continue;
+                let line = audio.swell.map(|at| &swells[at]);
+                for (mut first, end) in pieces {
+                    while first < end && player.segments.len() < SEGMENTS {
+                        // As far as the line of its gain goes straight on.
+                        let (last, swell) = match line {
+                            None => (end, None),
+                            Some(line) => {
+                                let points = line.points();
+                                let on = |(beat, root): (f64, f32)| (map.frame_at(beat), root);
+                                let next = points.partition_point(|p| on(*p).0 <= first);
+                                let (at, root) = on(points[next.saturating_sub(1)]);
+                                let (to, by) = match points.get(next).map(|p| on(*p)) {
+                                    None => (end, 0.0),
+                                    Some((to, _)) if next == 0 => (to, 0.0),
+                                    Some((to, then)) => {
+                                        (to, (then - root) as f64 / (to - at) as f64)
+                                    }
+                                };
+                                (end.min(to), Some(((at - origin) as f64, root, by)))
+                            }
+                        };
+                        let course = (audio.bpm > 0.0).then(|| {
+                            let beat = map.beat_at(first as f64 + between);
+                            let to = map.beat_at(last as f64 + between);
+                            Course {
+                                beat: beat - audio.origin,
+                                per: (to - beat) / (last - first) as f64,
+                                bpm: audio.bpm,
+                            }
+                        });
+                        player.segments.push(Segment {
+                            course,
+                            at: (at as i64 + first - from) as u32,
+                            frames: (last - first) as u32,
+                            offset: (first - origin) as f64 + between,
+                            start: audio.start,
+                            sound: audio.sound,
+                            gain: audio.gain,
+                            swell,
+                            fade_in,
+                            fade_out,
+                            clip: audio.clip,
+                        });
+                        first = last;
                     }
-                    let course = (audio.bpm > 0.0).then(|| {
-                        let beat = map.beat_at(first as f64 + between);
-                        let to = map.beat_at(last as f64 + between);
-                        Course {
-                            beat: beat - audio.origin,
-                            per: (to - beat) / (last - first) as f64,
-                            bpm: audio.bpm,
-                        }
-                    });
-                    player.segments.push(Segment {
-                        course,
-                        at: (at as i64 + first - from) as u32,
-                        frames: (last - first) as u32,
-                        offset: (first - origin) as f64 + between,
-                        start: audio.start,
-                        sound: audio.sound,
-                        gain: audio.gain,
-                        fade_in,
-                        fade_out,
-                        clip: audio.clip,
-                    });
                 }
             }
             player.following = true;

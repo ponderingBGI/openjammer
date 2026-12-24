@@ -117,6 +117,7 @@ in mute value default=0 min=0 max=1
 in name value text
 in layer value default=0 min=0 max=1000000
 in gain value default=1 min=0 max=4 unit=x
+in gain_points value text
 in fade_in value default=0 min=0 max=16777216 unit=ticks
 in fade_out value default=0 min=0 max=16777216 unit=ticks
 in fade_in_curve value text
@@ -211,6 +212,13 @@ pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
                 }
             }
         }
+        let wrong = match parse_points(text(node, "gain_points")) {
+            Err(why) => Some(why),
+            Ok(points) => (points.iter())
+                .find(|(_, by)| !(0.0..=4.0).contains(by))
+                .map(|(at, by)| format!("the point {at}:{by} is no gain from 0 to 4")),
+        };
+        problems.extend(wrong.map(|why| format!("{}.gain_points: {why}", node.id)));
     }
     for node in song.nodes.iter().filter(|n| n.kind == "automation") {
         problems.extend(lane_problems(node));
@@ -274,6 +282,47 @@ pub struct Note {
     /// The gain of the clip it is in, from 0 to 4: what the track is
     /// played at from here until a note of another clip begins.
     pub gain: f32,
+    /// The line that gain follows along its clip: which of its track's
+    /// [`Swell`]s, for a clip that has one.
+    pub swell: Option<usize>,
+}
+
+/// The line a clip's gain follows along the clip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swell {
+    /// For each of its points its beat in the song, and the cube root of
+    /// what the clip's gain is multiplied by there. In order; at least one.
+    points: Vec<(f64, f32)>,
+}
+
+impl Swell {
+    /// The line a checked clip's `gain_points` draw, for a clip of `gain`
+    /// that begins at the tick `at`: with both, no more than four times.
+    fn of(points: &str, gain: f32, at: f64, ppq: f64) -> Option<Swell> {
+        let most = 4.0 / gain.max(1.0);
+        let points: Vec<(f64, f32)> = (parse_points(points).ok()?.into_iter())
+            .map(|(tick, by)| ((at + tick) / ppq, libm::cbrtf(by.clamp(0.0, most))))
+            .collect();
+        (!points.is_empty()).then_some(Swell { points })
+    }
+
+    /// Its points. Between two of them the cube root goes straight from one
+    /// to the other, so a line is heard to rise as evenly as it is drawn;
+    /// before the first and after the last it stays as it is there.
+    pub fn points(&self) -> &[(f64, f32)] {
+        &self.points
+    }
+
+    /// What the gain is multiplied by at `beat`.
+    pub fn gain(&self, beat: f64) -> f32 {
+        let next = self.points.partition_point(|(at, _)| *at <= beat);
+        let (from, a) = self.points[next.saturating_sub(1)];
+        let root = match self.points.get(next) {
+            Some((to, b)) if next > 0 => a + (b - a) * ((beat - from) / (to - from)) as f32,
+            _ => a,
+        };
+        root * root * root
+    }
 }
 
 /// The shape of a clip's fade, by the names the old timeline gave them.
@@ -520,6 +569,8 @@ pub struct Audio {
     pub bpm: f64,
     /// The clip's gain: 1 plays the sound as it is.
     pub gain: f32,
+    /// The line that gain follows along the clip, as a [`Note`]'s.
+    pub swell: Option<usize>,
     /// How long the clip's fade in lasts from `from`, in beats (0 for
     /// none), and its curve.
     pub fade_in: (f64, Curve),
@@ -561,6 +612,8 @@ pub struct Track {
     /// The stretches of sound it plays, in the order they start. Empty
     /// when it is not heard.
     pub audio: Vec<Audio>,
+    /// The lines the gains of its clips follow, for the clips that have one.
+    pub swells: Vec<Swell>,
 }
 
 /// Whether the track `n` is soloed. An effect that tracks share is not: alone
@@ -863,8 +916,8 @@ impl Song {
     /// played from the clip's start, and one that runs past its end is cut
     /// there, as the old timeline did. A clip with a `round` plays that much
     /// of its source again and again ([`rounds`]). A clip of an audio source plays its
-    /// sound where no clip of a higher layer lies, with its gain and fades,
-    /// which run over the whole clip whatever covers part of it. A muted clip, a clip of
+    /// sound where no clip of a higher layer lies, with its gain, the line that
+    /// follows and its fades, which run over the whole clip whatever covers part of it. A muted clip, a clip of
     /// no length and a clip whose source is missing play nothing.
     pub fn from_patch(song: &Patch) -> Song {
         Song::build(song, None)
@@ -961,6 +1014,7 @@ impl Song {
                 pan: number(n, "pan", 0.0).clamp(-1.0, 1.0) as f32,
                 notes: Vec::new(),
                 audio: Vec::new(),
+                swells: Vec::new(),
             };
             tracks.insert(n.id.clone(), track);
         }
@@ -986,6 +1040,10 @@ impl Song {
             let at = number(clip, "at", 0.0);
             let start = number(clip, "start", 0.0);
             let gain = number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32;
+            let swell = Swell::of(text(clip, "gain_points"), gain, at, ppq).map(|swell| {
+                track.swells.push(swell);
+                track.swells.len() - 1
+            });
             // Where clips of a higher layer on the same track lie: this one
             // is not heard there.
             let over: Vec<(f64, f64)> = clips
@@ -1019,6 +1077,7 @@ impl Song {
                             end: (at + len) / ppq,
                             bpm,
                             gain,
+                            swell,
                             fade_in: fade("fade_in", "fade_in_curve"),
                             fade_out: fade("fade_out", "fade_out_curve"),
                             sound,
@@ -1059,6 +1118,7 @@ impl Song {
                         key: number(note, "key", 60.0).round().clamp(0.0, 127.0) as u8,
                         velocity: (vel / 127.0) as f32,
                         gain,
+                        swell,
                     });
                 }
             }
