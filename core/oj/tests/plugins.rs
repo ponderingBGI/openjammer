@@ -2419,6 +2419,33 @@ fn a_preset_is_kept_in_its_turn_and_never_over_what_came_after_it() {
 }
 
 #[test]
+fn a_preset_picked_just_after_the_plugin_was_given_one_is_kept_too() {
+    let s = Scratch::new("preset-soon");
+    s.scan();
+    let patch = preset_patch(&s);
+    // The value is the picked preset's already, so all the plugin says of
+    // the pick is that its state changed.
+    let own = s.write("own.state", "ojtest1 value=0.25 shape=0 played=0");
+    let served = Serving::start(&s, &patch, &["--latency", "300"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let patience = Duration::from_secs(20);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.state blob:", patience);
+    served.tell(&["editor-close", "p"]);
+    listener.during(Duration::from_millis(2500));
+    // As an undo gives it back, with the next pick right behind it: the
+    // plugin takes 600 ms for each.
+    let (ok, said) = s.oj(&["blob", "add", &patch, &own, "p.state"]);
+    assert!(ok, "{said}");
+    listener.until("reloaded", patience);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.state blob:", patience);
+    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+    assert!(state.starts_with("ojtest1 value=0.25 shape=1 "), "{state}");
+}
+
+#[test]
 fn a_plugin_that_takes_long_leaves_the_rest_of_the_patch_playing() {
     let s = Scratch::new("takes-long");
     s.scan();
