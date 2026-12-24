@@ -4833,22 +4833,33 @@ fn a_large_blob_is_kept_beside_the_engine_and_answered_once_it_is() {
         assert!(ask(&line).0);
     }
     assert!(!ask("missing").1.iter().any(|l| l.contains(&name)));
-    // Bytes that came whole are kept, also when who sent them has left.
-    let three = song(0.5);
-    let name = hex(&three);
-    let mut lines = blob_lines(&name, &three);
-    let last = lines.pop().unwrap() + "\n";
-    lines.insert(0, format!("keep {name} {}", three.len()));
-    let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
-    write
-        .write_all((lines.join("\n") + "\n").as_bytes())
-        .unwrap();
-    let mut read = std::io::BufReader::new(read);
-    let taken = (&mut read).lines().filter(|l| l.as_ref().unwrap() == "ok");
-    assert_eq!(taken.take(lines.len()).count(), lines.len());
-    write.write_all(last.as_bytes()).unwrap();
-    drop((read, write));
-    until("it is kept", || file(&name).as_ref() == Some(&three));
+    // Bytes that came whole are kept, also when who sent them has left, and
+    // when the service stops right after.
+    for (level, end) in [(0.5, ""), (0.75, "stop\n")] {
+        let one = song(level);
+        let name = hex(&one);
+        let mut lines = blob_lines(&name, &one);
+        let last = lines.pop().unwrap();
+        lines.insert(0, format!("keep {name} {}", one.len()));
+        let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+        write
+            .write_all((lines.join("\n") + "\n").as_bytes())
+            .unwrap();
+        let mut read = std::io::BufReader::new(read);
+        let taken = (&mut read).lines().filter(|l| l.as_ref().unwrap() == "ok");
+        assert_eq!(taken.take(lines.len()).count(), lines.len());
+        write
+            .write_all(format!("{last}\n{end}").as_bytes())
+            .unwrap();
+        if !end.is_empty() {
+            let said: Vec<_> = read.lines().map_while(Result::ok).collect();
+            assert!(said.contains(&format!("kept {name}")), "{said:?}");
+            assert_eq!(file(&name).as_ref(), Some(&one));
+            continue;
+        }
+        drop((read, write));
+        until("it is kept", || file(&name).as_ref() == Some(&one));
+    }
 }
 
 #[test]
