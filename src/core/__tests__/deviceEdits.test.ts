@@ -138,6 +138,16 @@ describe('a device that is plugged in', () => {
         expect(swap(FACE, new Map()).node).not.toBe('m');
     });
 
+    it('presses what its own transport is for, and the pads of the one before it press what they pressed', () => {
+        const pads = (n: number): Control[] => Array.from({ length: 4 }, (_, i): Control => ['pad', `${i + 1}`, `n${n + i}@10`]);
+        const face = { ...FACE, controls: [...controls, ...pads(60)], does: 'play=20 stop=21' };
+        const does = (lines: string[]) => lines.filter((line) => line.includes('.does'));
+        expect(does(arrive(model(START, PLACES), [], face)!.lines)).toEqual(['set keys.does "play=20 stop=21"']);
+        const patch = ['node m midi.in name="Old" does="play=107 loop=n38@10 record=64"', 'node synth audio.poly', 'wire m.notes -> synth.notes'];
+        const was = { ...FACE, controls: pads(36), does: 'play=107' };
+        expect(does(arriveLines(model(patch), emptyOverlay(), 'Box MIDI', face, new Set(), new Set(), new Map([['m', { face: was, gone: true }]]))!.lines)).toEqual(['set m.does "play=20 stop=21 loop=n62@10 record=64"']);
+    });
+
     it('plays the instrument together with the device that plays it, and takes the dials still free', () => {
         const patch = ['node m midi.in name="Other" map="k1=20:0.001..5x~0.005"', 'node synth audio.poly', 'node out audio.out', 'wire m.notes -> synth.notes', 'wire m.bend -> synth.bend', 'wire m.k1 -> synth.attack', 'wire synth.audio -> out.audio'];
         const { node, lines } = arrive(model(patch, ['node m place x=0 y=0', 'node synth place x=400 y=0', 'node out place x=800 y=0']))!;
