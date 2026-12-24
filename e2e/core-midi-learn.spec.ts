@@ -183,3 +183,29 @@ test('a pad has one job: given another it leaves the first, and one undo gives t
     await page.waitForTimeout(400);
     await expect(state).toHaveAttribute('data-looper-state', '0');
 });
+
+test('the modulation strip plays the instrument, until it is given to a dial', async ({ page }) => {
+    await installWebMidiShim(page, { name: 'Minilab3 MIDI', granted: true });
+    const midi = new VirtualMidiInput(page);
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    await page.goto('/?core=web');
+    const synth = page.locator('[data-canvas-node-root="synth"]');
+    await expect(synth).toBeVisible({ timeout: 30_000 });
+    await page.mouse.click(5, 450);
+    await midi.turn(1, 0, 127);
+    await expect.poll(() => wire(page, 'synth.wheel')).toBe('keys.wheel');
+    expect(await wire(page, 'synth.bend')).toBe('keys.bend');
+    if (process.env.SHOT) { await page.waitForTimeout(600); await page.screenshot({ path: process.env.SHOT }); }
+
+    await synth.click({ position: { x: 12, y: 12 } });
+    await page.keyboard.press('e');
+    await learning(page);
+    await synth.getByRole('slider', { name: 'Room', exact: true }).click();
+    await midi.turn(1, 0, 90);
+    await expect.poll(() => wire(page, 'synth.room')).toMatch(/^keys\./);
+    expect(await wire(page, 'synth.wheel')).toBeUndefined();
+    expect(await wire(page, 'synth.bend')).toBe('keys.bend');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => wire(page, 'synth.wheel')).toBe('keys.wheel');
+});

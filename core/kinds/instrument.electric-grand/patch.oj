@@ -1,5 +1,7 @@
 # An electric grand, a Yamaha CP80, in a room.
 node player audio.multisample sound=blob:5578a54c077e0061992771bdc780ad4defad3e46aa2423f597c129f721c4b850:cp80
 node space  audio.reverb size=0.45 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

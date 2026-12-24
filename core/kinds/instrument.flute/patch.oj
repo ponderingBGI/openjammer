@@ -1,5 +1,7 @@
 # One flute with vibrato, in a room.
 node player audio.multisample sound=blob:e15d804304e9c68346a3344db01f29b5ca4a9123c1d5f89a21fdbca15d33be49:flute
 node space  audio.reverb size=0.7 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

@@ -5,7 +5,7 @@
  */
 
 import { PEDAL, readDoes, writeDoes } from '../midi/does';
-import { entryFor, isMappedOutput, joined, mapBack, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
+import { entryFor, isMappedOutput, joined, mapBack, outputsOf, outputWithoutMap, readMap, writeMap, type Entry } from '../midi/controls';
 import { controlName, hasDrumPads, nameMatches, portNamed, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
 import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage';
@@ -159,7 +159,7 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
     return lines;
 }
 
-/** The lines by which a control lets go of all it turns or presses with a cable, each where it stood, if that was kept, but for what goes `to` it next. */
+/** The lines by which a control lets go of all it turns, plays or presses with a cable, each where it stood, if that was kept, but for what goes `to` it next. */
 export function letGo(model: CoreModel, id: string, source: string, to?: string): string[] {
     const map = readMap(textOf(model, id, 'map'));
     const joints = jointsOf(model.patch);
@@ -175,6 +175,9 @@ export function letGo(model: CoreModel, id: string, source: string, to?: string)
         }
         map.delete(output);
     }
+    // A wheel that turns a dial no longer moves what is played as well.
+    const played = outputWithoutMap(source);
+    for (const [input, from] of model.patch.wires) if (from === `${id}.${played}` && input !== to) lines.push(`unwire ${input}`);
     return lines.length ? [...lines, ...tidyLines(model.patch, lines), `set ${id}.map ${quoteText(writeMap(map))}`] : [];
 }
 
@@ -211,11 +214,11 @@ function playedFrom(model: CoreModel, id: string): string[] {
     return [...played];
 }
 
-/** Wires from a device's pitch wheel and pedal to what it plays, where nothing else is wired. */
+/** Wires from a device's wheels and pedal to what it plays, where nothing else is wired. */
 function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id)): string[] {
     return targets.flatMap((target) => {
         const inputs = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '')?.in ?? [];
-        return ['bend', 'sustain'].flatMap((output) => {
+        return ['bend', 'sustain', 'wheel'].flatMap((output) => {
             const input = inputNameFor(output, inputs);
             return inputs.some((port) => port.name === input) && !model.patch.wires.has(`${target}.${input}`) ? [`wire ${id}.${output} -> ${target}.${input}`] : [];
         });

@@ -25,6 +25,7 @@ node synth instrument.synth
 node echo  audio.delay time=0.4167 feedback=0.35 mix=0.25
 wire keys.notes   -> synth.notes
 wire keys.bend    -> synth.bend
+wire keys.wheel   -> synth.wheel
 wire keys.sustain -> synth.pedal
 wire synth.audio  -> echo.audio
 

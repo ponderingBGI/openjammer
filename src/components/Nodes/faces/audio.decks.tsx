@@ -26,7 +26,7 @@ import { useCoreValue } from '../../../core/useCoreValue';
 import { useOnScreen } from '../../../core/useCorePicture';
 import { nodeName } from '../../../engine/registry';
 import { HINTS } from '../../../hints';
-import { everyFrame } from '../../../motion/spring';
+import { everyLive } from '../../../motion/live';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
 import { useLibraryStore } from '../../../store/libraryStore';
@@ -210,7 +210,7 @@ function SoundRow({ from, colours, seen }: { from: string; colours: Colours | nu
                 const reading = said === undefined ? null : readCable({ flow: 'stream', type: 'audio' }, said);
                 heard.peak = Math.max(heard.peak, reading?.carries === 'sound' ? reading.peak : 0);
             }),
-            everyFrame((seconds) => {
+            everyLive((seconds) => {
                 heard.along += Math.min(0.2, seconds) / LASTS;
                 while (heard.along >= 1) {
                     heard.bars.push(heard.peak);

@@ -224,6 +224,44 @@ fn a_key_let_go_ends_its_note_and_the_pedal_holds_it() {
 }
 
 #[test]
+fn the_modulation_wheel_is_heard_on_every_instrument_with_a_pitch() {
+    let mut with = Vec::new();
+    for kind in std::fs::read_dir(core().join("kinds")).unwrap() {
+        let kind = kind.unwrap();
+        let name = kind.file_name().into_string().unwrap();
+        if name.starts_with("instrument.") {
+            let ports = std::fs::read_to_string(kind.path().join("kind.oj")).unwrap();
+            // Drums have no pitch that a vibrato would suit.
+            let drums = name.contains("drum");
+            assert_eq!(ports.contains("in  wheel "), !drums, "{name}");
+            with.push(name);
+        }
+    }
+    assert!(with.len() >= 37, "{}", with.len());
+    let scratch = Scratch::new("wheel");
+    // One of each way to make a sound: a recording, a synth and the organ.
+    for kind in ["instrument.strings", "instrument.synth", "instrument.organ"] {
+        let play = |sets: &str| {
+            let node = format!("{kind} {sets}");
+            scratch.play(&node, &[(0.0, 1.5, 60, 100)], 1.5, None)
+        };
+        let (still, moved) = (play(""), play("wheel=1"));
+        let apart: Vec<[f32; 2]> = still
+            .iter()
+            .zip(&moved)
+            .map(|(a, b)| [a[0] - b[0], a[1] - b[1]])
+            .collect();
+        let half = at(0.75);
+        let (sound, change) = (loudness(&still[half..]), loudness(&apart[half..]));
+        assert!(
+            change > sound - 12.0,
+            "{kind}: {change} dB beside {sound} dB"
+        );
+        assert!((loudness(&moved[half..]) - sound).abs() < 3.0, "{kind}");
+    }
+}
+
+#[test]
 fn a_harder_hit_is_louder_and_a_touch_of_nothing_makes_all_alike() {
     let scratch = Scratch::new("touch");
     let hit = |node: &str, velocity| {
