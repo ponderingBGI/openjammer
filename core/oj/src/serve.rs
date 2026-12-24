@@ -7286,7 +7286,12 @@ impl Service {
         settings.rate = Some(asked_rate.unwrap_or(rate));
         // While nothing is heard the device is tried first, off this thread:
         // the sound system may be what is stuck.
-        let open = match sound.standing_in() {
+        // So is a card somebody goes back to: it was gone a moment ago, and
+        // may be listed and not play.
+        let returns = what == "device"
+            && (self.left.as_ref())
+                .is_some_and(|left| settings.device.as_deref() == Some(left.card()));
+        let open = match sound.standing_in() || returns {
             true => crate::sound::open_tried,
             false => crate::sound::open,
         };
@@ -7487,13 +7492,28 @@ impl Service {
         true
     }
 
-    /// Somebody chose `device`. A card that was `away` then is looked for from
-    /// now on, as is one they left before that is still away.
-    fn leave_card(&mut self, away: Option<String>, device: &str) {
+    /// The card chosen by its name that is away now, or was at the start.
+    fn card_missed(&self) -> Option<String> {
+        let named = |device: &Option<String>| device.as_deref().is_some_and(|d| d != "default");
+        let sound = self.stage.sound.as_ref();
+        let lost = sound.filter(|sound| named(&sound.settings().device));
+        let lost = lost.and_then(Sound::lost).map(str::to_string);
+        lost.or_else(|| self.chosen.as_ref()?.device.clone())
+    }
+
+    /// Somebody chose another device. A card that was `away` then is looked
+    /// for from now on, as is one they left before that is still away; none
+    /// is that they play on now.
+    fn leave_card(&mut self, away: Option<String>) {
+        let sound = self.stage.sound.as_ref();
+        let plays = sound.map(Sound::name).unwrap_or_default();
+        // Starting a thread is nothing the sound waits for.
+        self.stage.leave();
+        let other = |card: &str| sound::pair(card).0 != sound::pair(&plays).0;
         let before = self.left.take();
-        self.left = match away.filter(|card| card != device) {
-            Some(card) => Left::look_for(card),
-            None => before.filter(|left| !left.is_there() && left.card() != device),
+        self.left = match away {
+            Some(card) => Some(card).filter(|c| other(c)).and_then(Left::look_for),
+            None => before.filter(|left| !left.is_there() && other(left.card())),
         };
     }
 
@@ -7937,15 +7957,11 @@ impl Service {
             ["audio", what @ ("device" | "input" | "rate" | "latency"), _, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
                 let value = rest.trim_start_matches(what).trim();
-                let away = self.stage.sound.as_ref();
-                let away = away
-                    .filter(|sound| sound.lost().is_some())
-                    .and_then(|sound| sound.settings().device.clone())
-                    .filter(|device| device != "default");
+                let away = self.card_missed();
                 match self.change_audio(what, value) {
                     Ok(_) if *what == "device" => {
                         self.chosen = None;
-                        self.leave_card(away, &crate::sound::unquote(value));
+                        self.leave_card(away);
                         Ok(self.audio_lines())
                     }
                     done => done,

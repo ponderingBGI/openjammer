@@ -274,8 +274,9 @@ impl Losses {
 
 /// How often a card that somebody switched away from is looked for, and how
 /// many looks in a row must find it: a loose cable gives it back for a moment.
-const LOOK_EVERY: Duration = Duration::from_secs(1);
-const STEADY: u32 = 5;
+/// Only Linux says without listing them whether the cards are others.
+const LOOK_EVERY: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 1 } else { 5 });
+const STEADY: u32 = if cfg!(target_os = "linux") { 5 } else { 2 };
 
 /// A card chosen by its name that went away, and that somebody switched away
 /// from meanwhile. Going back is theirs to choose: `audio` only says when the

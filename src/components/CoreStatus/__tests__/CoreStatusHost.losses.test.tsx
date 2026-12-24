@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Toaster, toast } from 'sonner';
 import { useCoreLive } from '../../../core/coreLiveStore';
@@ -34,12 +34,19 @@ describe('a card that goes away', () => {
         say(lost(1, 'no', 'M4 (USB)'));
         expect(container.textContent).not.toContain('is back');
         say(`${lost(1, 'no', 'M4 (USB)')} back="M4 (USB)"`);
-        const session = { changeAudio: vi.fn(async () => ({ audio: null, input: null, answer: { ok: true } })), devices: async () => null };
+        const session = { changeAudio: vi.fn(async () => ({ audio: null, input: null, answer: { ok: false, reasons: ['A take is being recorded.'] } })), devices: async () => null, request: async () => ({ ok: true, lines: [] }) };
         act(() => useCoreRuntime.setState({ binding: { session, onNotice: () => () => undefined } as never }));
         const button = await screen.findByRole('button', { name: 'Play on M4 (USB)' });
         expect(session.changeAudio).not.toHaveBeenCalled();
         act(() => button.click());
         expect(session.changeAudio).toHaveBeenCalledWith('device', 'M4 (USB)');
+        // Refused, it says why and can be pressed again.
+        expect(await screen.findByText('A take is being recorded.')).toBeTruthy();
+        await act(() => new Promise((done) => setTimeout(done, 400)));
+        expect(screen.getByRole('button', { name: 'Play on M4 (USB)' })).toBeTruthy();
+        // It goes with the card.
+        say(lost(1, 'no', 'M4 (USB)'));
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'Play on M4 (USB)' })).toBeNull());
         act(() => useCoreRuntime.setState({ binding: null }));
     });
 

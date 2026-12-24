@@ -73,6 +73,7 @@ pub struct Handed {
     kept_by: crate::keeper::Keeper,
     watch: Option<Watch>,
     losses: Losses,
+    left: Option<Left>,
     card_away: bool,
     nowhere: bool,
     late_input: Option<crate::input::Settings>,
@@ -452,6 +453,7 @@ impl Service {
             kept_by: std::mem::take(&mut self.kept_by).handed(),
             watch: self.watch.take(),
             losses: std::mem::take(&mut self.losses),
+            left: self.left.take(),
             card_away: std::mem::take(&mut self.card_away),
             nowhere: std::mem::take(&mut self.nowhere),
             late_input: self.late_input.take(),
@@ -481,6 +483,7 @@ impl Service {
         self.kept_by = handed.kept_by;
         self.watch = handed.watch;
         self.losses = handed.losses;
+        self.left = handed.left;
         self.card_away = handed.card_away;
         self.nowhere = handed.nowhere;
         self.late_input = handed.late_input;

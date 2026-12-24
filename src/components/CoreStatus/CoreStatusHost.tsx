@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
-import { changeAudio } from '../../core/coreAudioSettings';
+import { changeAudio, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { describeLosses } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -91,13 +91,30 @@ export function CoreStatusHost() {
     const back = useCoreLive((state) => state.audio?.back);
     useEffect(() => {
         if (!back) return undefined;
-        toast(`${back} is back`, {
+        let over = false;
+        const offer = (title: string, description: string) => toast(title, {
             id: 'core-card-back',
-            description: 'Going back to it pauses the sound for a moment.',
+            description,
             duration: Infinity,
-            action: { label: `Play on ${back}`, onClick: () => void changeAudio(useCoreRuntime.getState().binding?.session ?? null, 'device', back) },
+            action: {
+                label: `Play on ${back}`,
+                onClick: (event) => {
+                    // It stays until the card plays, or says why it does not.
+                    event.preventDefault();
+                    void goBack();
+                },
+            },
         });
-        return () => { toast.dismiss('core-card-back'); };
+        const goBack = async () => {
+            const moved = await changeAudio(useCoreRuntime.getState().binding?.session ?? null, 'device', back);
+            // Said with the press again: during a take it may have to wait.
+            if (!moved && !over) offer(`${back} can't play yet`, useCoreAudioSettings.getState().refused ?? 'The engine did not answer.');
+        };
+        offer(`${back} is back`, 'Going back to it pauses the sound for a moment.');
+        return () => {
+            over = true;
+            toast.dismiss('core-card-back');
+        };
     }, [back]);
 
     const start = (safe: boolean) => {

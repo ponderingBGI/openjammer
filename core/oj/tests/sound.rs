@@ -2014,11 +2014,15 @@ fn hearing(scratch: &Scratch, input: &[f32], more: &[&str]) -> (String, String, 
 
 /// Wait until `done` says so, for ten seconds at most: progress of the
 /// engine's threads, which a busy computer may make late.
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+fn until(what: &str, done: impl FnMut() -> bool) {
+    until_within(10, what, done);
+}
+
+fn until_within(seconds: u64, what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(seconds),
             "timed out waiting until {what}"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -2839,12 +2843,12 @@ fn a_card_that_was_left_while_it_was_away_is_said_to_be_back_and_nothing_goes_ba
     let serving = Serving::start_with(&patch, &["--device", "null-plug"], "1", &env);
     let audio = || oj(&["tell", &patch, "audio"]).1;
     std::fs::remove_file(&plug).unwrap();
-    until("the card is lost", || audio().contains("away=yes"));
+    until_within(30, "the card is lost", || audio().contains("away=yes"));
     let (ok, said) = oj(&["tell", &patch, "audio device null"]);
     assert!(ok && !said.contains(" back="), "{said}");
     let (heard, _tell) = client(&patch);
     std::fs::write(&plug, "").unwrap();
-    until("it is said to be back", || {
+    until_within(30, "it is said to be back", || {
         audio().contains(" back=\"null-plug\"")
     });
     assert!(audio().contains("device=\"null\""), "{}", audio());
@@ -2852,9 +2856,11 @@ fn a_card_that_was_left_while_it_was_away_is_said_to_be_back_and_nothing_goes_ba
     assert!(heard.try_iter().any(changed), "clients are told");
     // Gone again, there is nothing to go back to.
     std::fs::remove_file(&plug).unwrap();
-    until("it is not said any more", || !audio().contains(" back="));
+    until_within(30, "it is not said any more", || {
+        !audio().contains(" back=")
+    });
     std::fs::write(&plug, "").unwrap();
-    until("it is back", || audio().contains(" back="));
+    until_within(30, "it is back", || audio().contains(" back="));
     let (ok, said) = oj(&["tell", &patch, "audio device null-plug"]);
     assert!(
         ok && said.contains("device=\"null-plug\"") && !said.contains(" back="),
