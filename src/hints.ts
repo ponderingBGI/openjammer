@@ -362,8 +362,8 @@ export const HINTS = {
     remoteLinked: { hint: 'Linked', explain: 'Edits of the patch and its layout go both ways. Notes you play stay on your computer.' },
     remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
     remoteHold: {
-        hint: 'Hold unpinned kinds',
-        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
+        hint: 'Ask before their plugins run here',
+        explain: 'What they add with a plugin you don’t have waits until you let it through: it would run on your computer.',
     },
     remoteTravels: {
         hint: 'What travels',
