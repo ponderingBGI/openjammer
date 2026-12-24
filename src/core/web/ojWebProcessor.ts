@@ -144,7 +144,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             this.hub?.addonsChanged();
         }
         else if (data.type === 'sound') {
-            const changed = this.running !== data.running;
+            const changed = this.running !== data.running || this.latencyMs !== data.latencyMs;
             this.running = data.running;
             this.latencyMs = data.latencyMs;
             if (changed) this.hub?.soundChanged();
