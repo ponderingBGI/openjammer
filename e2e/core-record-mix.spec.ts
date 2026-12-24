@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { needsPageCore } from './journeys/coreSupport';
@@ -10,9 +11,6 @@ const asked = (page: Page, line: string) =>
     page.evaluate((line) => (window as unknown as { __ojCore: { session: { request(line: string): Promise<{ lines: { head: string; rest: string }[] }> } } }).__ojCore.session.request(line).then((a) => a.lines.map((l) => `${l.head} ${l.rest}`)), line);
 const edit = (page: Page, lines: string[]) =>
     page.evaluate((lines) => (window as unknown as { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean }> } } }).__ojCore.session.edit(lines).then((a) => a.ok), lines);
-
-/** The sounds that are kept here, by what names them. */
-const sounds = async (page: Page) => (await asked(page, 'blobs')).flatMap((line) => /^stored ([0-9a-f]{64}) \d+ here/.exec(line)?.[1] ?? []);
 
 async function say(page: Page, words: string): Promise<void> {
     await page.keyboard.press('Control+k');
@@ -38,7 +36,6 @@ test('all that is heard is recorded, also an instrument that comes while it reco
     await page.goto('/?core=web');
     await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
     expect(await edit(page, ['node low audio.sine freq=200', 'node both audio.mix', 'unwire out.audio', 'wire synth.audio -> both.a', 'wire low.audio -> both.b', 'wire both.audio -> out.audio'])).toBe(true);
-    const before = await sounds(page);
     await say(page, 'record my set');
     const recorder = page.locator('[data-canvas-node-root="recorder"]');
     await expect(recorder).toBeVisible();
@@ -50,18 +47,35 @@ test('all that is heard is recorded, also an instrument that comes while it reco
     await page.waitForTimeout(1200);
     await say(page, 'stop recording');
 
-    let hash = '';
-    await expect.poll(async () => {
-        hash = (await sounds(page)).find((one) => !before.includes(one)) ?? '';
-        return hash;
-    }).not.toBe('');
-    // The engine hands out the bytes of what the patch names.
-    expect(await edit(page, [`node take audio.sample sample=blob:${hash}:take.wav`])).toBe(true);
-    await expect.poll(() => asked(page, 'missing')).toEqual([]);
-    const bytes = Buffer.concat((await asked(page, `fetch ${hash}`)).filter((line) => line.startsWith('blob ')).map((line) => Buffer.from(line.split(' ')[4]!, 'base64')));
+    // The take is a file of the person's own with one press.
+    const saved = page.waitForEvent('download');
+    await recorder.getByRole('button', { name: 'Save Take 1' }).click();
+    const file = await saved;
+    expect(file.suggestedFilename()).toMatch(/ take 1\.wav$/);
+    const bytes = await readFile(await file.path());
     const { sampleRate, sound } = leftOf(bytes);
     const part = Math.round(sampleRate * 0.5);
     expect(sound.length).toBeGreaterThan(4 * part);
     expect(pitch(sound.subarray(part / 5, part), sampleRate)).toBeCloseTo(200, -1);
     expect(pitch(sound.subarray(-part), sampleRate)).toBeCloseTo(900, -1);
+});
+
+test('a take is heard by a press or by its name, and Space ends it', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await say(page, 'record my set');
+    const recorder = page.locator('[data-canvas-node-root="recorder"]');
+    await expect(recorder.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await page.waitForTimeout(6000);
+    await say(page, 'stop recording');
+    const ends = recorder.getByRole('button', { name: 'Stop Take 1' });
+    await recorder.getByText('Take 1').click();
+    await expect(ends).toBeVisible();
+    await ends.click();
+    const plays = recorder.getByRole('button', { name: 'Hear Take 1' });
+    await expect(plays).toBeVisible();
+    await say(page, 'play the recording');
+    await expect(ends).toBeVisible();
+    await page.locator('body').press('Space');
+    await expect(plays).toBeVisible();
 });

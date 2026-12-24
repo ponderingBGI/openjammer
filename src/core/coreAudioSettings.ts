@@ -153,6 +153,12 @@ export function routeItems(outputs: readonly { name: string; current: boolean }[
     return items;
 }
 
+/** The output that is headphones by its name, where there is just one and the main sound is not on it. */
+export function headphonesIn(outputs: readonly { name: string; current: boolean }[]): string | undefined {
+    const named = outputs.filter(({ name, current }) => !current && /headphone|headset|earphone|earbud|airpods|kopfh/i.test(name));
+    return named.length === 1 ? named[0]!.name : undefined;
+}
+
 /**
  * Play the `audio.out` node `node` on an output of its own (a name as
  * `devices` listed it), or on the main output again with `null`. The engine

@@ -67,6 +67,8 @@ pub fn patch_identity(manifest: &str, inner: &str) -> [u8; 32] {
 const HOST_KINDS: &[&str] = &[
     // Where a patch is heard. Its manifest and README lie in `oj/host`.
     include_str!("../host/audio.out/kind.oj"),
+    // What only the headphones hear.
+    include_str!("../host/audio.cue/kind.oj"),
     // What a sound card's input takes, in a served patch.
     include_str!("../host/audio.in/kind.oj"),
     // A stream recorded into stored bytes.

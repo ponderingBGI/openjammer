@@ -3,6 +3,7 @@ title Core
 says  Keys, a voice, the sound out and the clock
 stays
 kind  audio.out
+kind  audio.cue
 kind  audio.in
 kind  keys.in
 kind  ctl.transport

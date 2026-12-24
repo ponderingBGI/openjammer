@@ -20,7 +20,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconCheck, IconChevronRight, KeyTile, List, ListRow, NodeFold, StatusPill, WaveformView, Toggle, Hint, type DeviceSelectItem } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconChevronRight, KeyTile, List, NodeFold, StatusPill, WaveformView, Toggle, Hint, type DeviceSelectItem } from '@openjammer/oj-ui';
 import { nodeName } from '../../engine/registry';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
@@ -57,6 +57,8 @@ import { DeviceFace, type Socket } from './DeviceFace';
 import { useDeviceFace } from './useDeviceFace';
 import { openWebMidi } from '../../midi/webMidi';
 import { useDevices } from '../../midi/deviceStore';
+import { stopHearing } from '../../core/audition';
+import { TakeRow } from './TakeRow';
 import { SamplerPanel } from './CoreSamplerPanel';
 import { VoicePicker } from './CoreVoicePicker';
 import { playedBy, playedName } from './playedBy';
@@ -419,6 +421,7 @@ function RecorderPanel({ node }: { node: GraphNode }) {
     const press = async () => {
         if (!session) return;
         setSaid(null);
+        if (!recording) stopHearing();
         const { refused, shut } = await pressCard(session, recording ? 'Stop' : 'Record', RECORDER_KIND, node.id);
         setSaid(refused.join('; ') || (shut?.why ?? null));
     };
@@ -443,24 +446,7 @@ function RecorderPanel({ node }: { node: GraphNode }) {
         </TakesPad>
         {said && <p className="core-play__note core-play__note--problem" role="alert">{said}</p>}
         {takes.length > 0 && <List aria-label={`${node.id} takes`} className="recorder-takes">
-            {takes.map((take, index) => {
-                const ref = parseBlobRef(take.constant);
-                const takeName = ref?.name || 'take';
-                return <Hint key={take.constant} hint={`${takeName}: drag to play it`} explain={HINTS.recorderTake.explain}><ListRow
-                    className="core-recorder__take"
-                    draggable
-                    onDragStart={(event) => {
-                        event.dataTransfer.setData(BLOB_DRAG_TYPE, take.constant);
-                        event.dataTransfer.effectAllowed = 'copy';
-                    }}
-                    actions={<Hint {...HINTS.recorderSaved}><span className="recorder-saved">
-                        <IconCheck size={14} aria-hidden="true" />
-                    </span></Hint>}
-                >
-                    <span className="recorder-take__name">Take {index + 1}</span>
-                    <span className="recorder-take__length">{formatClock(take.seconds)}</span>
-                </ListRow></Hint>;
-            })}
+            {takes.map((take, index) => <TakeRow key={take.constant} session={session} take={take} number={index + 1} />)}
         </List>}
         {/* So long a take is the side of a record, or a whole set. */}
         {session && !recording && (takes.at(-1)?.seconds ?? 0) + (takes.at(-2)?.seconds ?? 0) >= SIDE && <Button hint={HINTS.sideSplit} onClick={() => void openTakes(session, takes)}>Split into songs</Button>}

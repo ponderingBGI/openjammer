@@ -2758,6 +2758,11 @@ impl Hosts {
             || (self.nodes.values()).any(|n| n.plugin.file.as_deref() == Some(file))
     }
 
+    /// The nodes of plugin kinds, those inside groups too.
+    pub fn names(&self) -> Vec<String> {
+        self.nodes.keys().cloned().collect()
+    }
+
     /// Take the hosts started for the swap that comes now.
     pub fn take_ahead(&mut self, ahead: Ahead) {
         self.ahead = ahead.0;
@@ -3055,9 +3060,11 @@ impl Hosts {
                             (None, Param::Index(i)) => n.more_sent.insert(*i, new),
                             _ => None,
                         };
-                        let was = match sent.is_some_and(|sent| !sent.is_nan()) {
-                            true => None,
-                            false => was.first().and_then(|was| was.parse().ok()),
+                        let was = match sent.filter(|sent| !sent.is_nan()) {
+                            // The patch says what it gave an input. A
+                            // parameter with none may have it from a preset.
+                            Some(sent) => port.is_none().then_some(f64::from(sent)),
+                            None => was.first().and_then(|was| was.parse().ok()),
                         };
                         Edited::Value(param, value, was)
                     }
