@@ -46,3 +46,48 @@ for (const [name, node, count] of [['Beat', 'arp', 10], ['Loop station', 'loop',
         await page.keyboard.up('e');
     });
 }
+
+test('Lofi stays in place: Tab brings a card into sight as a pan, and a movement put in the song leaves the timeline at its beginning', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    await newFromExample(page, 'Lofi');
+    const room = page.locator('[data-canvas-node-root="room"]');
+    await expect(room).toBeVisible({ timeout: 30_000 });
+    await expect.poll(async () => (await cards(page)).length).toBe(9);
+    const dial = room.locator('.sound-picture__bead').last();
+    const left = async () => Math.round((await dial.boundingBox())!.x);
+    /** How far the browser has scrolled `selector` by itself. */
+    const scrolled = (selector: string) => page.locator(selector).first().evaluate((box) => [box.scrollLeft, box.scrollTop]);
+    // At rest once two looks agree.
+    let home = NaN;
+    await expect.poll(async () => { const before = home; home = await left(); return home === before; }, { intervals: [300] }).toBe(true);
+
+    const { width } = page.viewportSize()!;
+    await page.mouse.move(width / 2, 60);
+    for (let i = 0; i < 10; i++) await page.mouse.wheel(-100, 0);
+    await expect.poll(left).toBeGreaterThan(width);
+    await page.keyboard.press('Shift+Tab');
+    await expect.poll(async () => {
+        await page.keyboard.press('Tab');
+        return left();
+    }, { intervals: [50], timeout: 15_000 }).toBeLessThan(width);
+    await expect.poll(() => scrolled('.node-canvas')).toEqual([0, 0]);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Alt+0');
+    await expect.poll(left).toBe(home);
+
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    const { x, y, width: size } = (await dial.boundingBox())!;
+    await page.mouse.move(x + size / 2, y + size / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 15; i++) {
+        await page.mouse.move(x + size / 2 - 3 * i, y + size / 2);
+        await page.waitForTimeout(40);
+    }
+    await page.mouse.up();
+    await page.getByRole('button', { name: 'Put this movement in the song' }).click();
+    await expect(page.locator('.arrangement-automation__field')).toBeVisible();
+    // Past the frame in which the line is brought into sight.
+    await page.waitForTimeout(300);
+    expect((await scrolled('.arrangement-scroll'))[0]).toBe(0);
+});
