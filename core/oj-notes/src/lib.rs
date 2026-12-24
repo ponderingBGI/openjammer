@@ -233,6 +233,40 @@ struct Turned {
     by_hand: bool,
     /// Whether something else than its control moved it last.
     put: bool,
+    /// How often a pad or a button went down that its output has not shown.
+    presses: u8,
+    /// How hard it went down last.
+    hit: f32,
+    /// Whether its output showed it down in the block before.
+    down: bool,
+}
+
+impl Turned {
+    /// What the output shows in this block of a pad or a button that is at
+    /// `now`. It says one thing a block, so of one that went down and up
+    /// again within a block, or up and down, nobody would hear: each press
+    /// has a block of its own, and so has the gap before it.
+    fn shows(&mut self, now: f32) -> f32 {
+        if self.presses == 0 {
+            self.down = self.stands.is_some_and(|v| pressed(self.mapped.follows, v));
+            return now;
+        }
+        self.down = !self.down;
+        if !self.down {
+            return self.mapped.at(0.0);
+        }
+        self.presses -= 1;
+        self.mapped.at(self.hit)
+    }
+}
+
+/// Whether a control at `v` is down: a key however softly, a button or a
+/// pedal from half way on.
+fn pressed(follows: Follows, v: f32) -> bool {
+    match follows {
+        Follows::Key(_) => v > 0.0,
+        _ => v >= 0.5,
+    }
 }
 
 /// How far a knob may be from what it turns and still take it at once, in
@@ -727,6 +761,9 @@ impl Held {
                 stood: was.and_then(|was| was.stood),
                 by_hand: was.is_some_and(|was| was.by_hand),
                 put: put.is_some(),
+                presses: was.map_or(0, |was| was.presses),
+                hit: was.map_or(0.0, |was| was.hit),
+                down: was.is_some_and(|was| was.down),
             });
         }
     }
@@ -742,11 +779,8 @@ impl Held {
                 continue;
             }
             // A switch waits for the next press: to let go of it is none.
-            let pressed = match moved {
-                Follows::Key(_) => v > 0.0,
-                _ => v >= 0.5,
-            };
-            if mapped.toggle && !pressed {
+            let down = pressed(moved, v);
+            if mapped.toggle && !down {
                 continue;
             }
             // A worn knob that trembles between two places is no hand.
@@ -754,6 +788,10 @@ impl Held {
             slot.by_hand |= !trembles;
             let before = slot.stands.replace(v);
             slot.stood = before;
+            let again = down && !before.is_some_and(|v| pressed(moved, v));
+            if again && i >= DEGREES && !mapped.toggle && mapped.steps.is_none() {
+                (slot.presses, slot.hit) = (slot.presses.saturating_add(1), v);
+            }
             let from = slot.place.or(mapped.start.map(|start| mapped.place(start)));
             let to = match (mapped.steps, from) {
                 _ if mapped.toggle => (from.unwrap_or(0.0) < 0.5) as u8 as f32,
@@ -800,6 +838,14 @@ impl Held {
             Some(place) => mapped.at(place),
             None => mapped.start.unwrap_or(mapped.low),
         }
+    }
+
+    /// What the output `i` of the map shows in this block.
+    fn shows(&mut self, i: usize) -> f32 {
+        let Some(now) = self.map[i].as_ref().map(|slot| self.gives(slot)) else {
+            return 0.0;
+        };
+        self.map[i].as_mut().map_or(now, |slot| slot.shows(now))
     }
 
     /// Let go of the keys in `keys` on channel `c`, whoever put them down.
@@ -1194,8 +1240,8 @@ impl Inbox {
             io.set_value(*slot, value);
         }
         if source == Source::Midi {
-            for (slot, mapped) in outs.iter().skip(5).zip(&held.map) {
-                io.set_value(*slot, mapped.as_ref().map_or(0.0, |m| held.gives(m)));
+            for (i, slot) in outs.iter().skip(5).take(MAPPED.len()).enumerate() {
+                io.set_value(*slot, held.shows(i));
             }
             for (slot, mapped) in outs.iter().skip(5).zip(&mut held.map) {
                 let moved = (mapped.as_mut()).is_some_and(|m| std::mem::take(&mut m.by_hand));
@@ -1695,6 +1741,52 @@ mod tests {
             held.turn(DRUMS, Follows::Key(key), 0.0);
             assert_eq!(gives(&held), now);
         }
+    }
+
+    #[test]
+    fn a_press_is_shown_however_short_it_or_the_gap_before_it_is() {
+        // Each row is a block: what came in it, and what the pad showed.
+        let shown = |map: &str, control: Follows, blocks: &[(&[f32], f32)]| {
+            let mut held = Held::default();
+            held.read_map(map.as_bytes());
+            let i = held.map.iter().position(Option::is_some).unwrap();
+            for (n, (came, expected)) in blocks.iter().enumerate() {
+                for v in *came {
+                    if let Follows::Key(key) = control {
+                        match *v > 0.0 {
+                            true => held.down(None, DRUMS, key),
+                            false => held.up(DRUMS, 1 << key),
+                        }
+                        held.velocity[key as usize] = *v;
+                    }
+                    held.turn(DRUMS, control, *v);
+                }
+                assert_eq!(held.shows(i), *expected, "{map}, block {n}");
+            }
+        };
+        let blocks: &[(&[f32], f32)] = &[
+            (&[1.0], 1.0),
+            (&[], 1.0),
+            (&[0.0, 0.75], 0.0),
+            (&[], 0.75),
+            (&[], 0.75),
+            (&[0.0], 0.0),
+            (&[1.0, 0.0], 1.0),
+            (&[], 0.0),
+            (&[1.0, 0.0, 1.0, 0.0], 1.0),
+            (&[], 0.0),
+            (&[], 1.0),
+            (&[], 0.0),
+            (&[], 0.0),
+        ];
+        shown("p3=n38@10", Follows::Key(38), blocks);
+        shown("b1=74", Follows::Control(74), blocks);
+        // A knob that runs through is where it is: it is no press.
+        shown(
+            "k1=74",
+            Follows::Control(74),
+            &[(&[1.0, 0.0], 0.0), (&[], 0.0)],
+        );
     }
 
     #[test]
