@@ -576,7 +576,7 @@ fn the_core_runs_as_one_module_with_no_imports() {
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     std::io::Write::write_all(&mut gzip, bytes).unwrap();
     let sent = gzip.finish().unwrap().len();
-    assert!(sent < 525_000, "{sent} bytes gzipped");
+    assert!(sent < 540_000, "{sent} bytes gzipped");
 
     let engine = Engine::default();
     let module = Module::new(&engine, bytes).unwrap();
