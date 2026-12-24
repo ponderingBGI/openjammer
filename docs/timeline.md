@@ -774,7 +774,8 @@ before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of
 set now, turned by what turns that one, and is heard where the track it comes from is, behind effects of
 its own, set and turned alike (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`,
 `src/core/effectsLike.ts`), as is a track doubled with **Ctrl/Cmd+D**: the two are two channels, and the
-fader of one moves nothing of the other. What more than one sound goes through stays shared, and as much
+fader of one moves nothing of the other. The curves drawn for a dial of its instrument or its effects are
+drawn for those of the new one too. What more than one sound goes through stays shared, and as much
 of the new track goes to the effects that tracks share. Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
