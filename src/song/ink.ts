@@ -290,12 +290,27 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar
     const found: Landing[] = [];
     const last = phrase.startTick + phraseTicks(phrase, at) + ticksPerBar;
     const heard = clips.filter((clip) => !clip.mute && clipEnd(clip) > phrase.startTick - ticksPerBar && clip.startTick < last);
-    for (const note of placed(phrase.startTick)) {
-        const clip = clipToJoin(heard, note.tick);
+    const place = (tick: number) => {
+        const clip = clipToJoin(heard, tick);
+        const before = heard.map(clipEnd).filter((end) => end <= tick);
+        const next = Math.min(...heard.map((item) => item.startTick).filter((start) => start > tick));
+        const landing = found.find((item) => (clip ? item.clip === clip : !item.clip && !before.some((end) => end > item.from)));
+        return { clip, before, next, landing };
+    };
+    const early = Math.min(EARLY_MS * phrase.ticksPerMs, ticksPerBar / 32);
+    const struck = placed(phrase.startTick);
+    for (let note of struck) {
+        let { clip, before, next, landing } = place(note.tick);
+        // Struck a little before a clip, its next round or the first bar of a new one begins, it is the first
+        // note there, as the hand meant it: left where it was it would end there, and hardly be heard.
+        const begins = clip ? roundAt(clip, note.tick).to : Math.min(next, landing ? Infinity : (Math.floor(note.tick / ticksPerBar) + 1) * ticksPerBar);
+        const over = note.tick + note.durTick - begins;
+        const goesOn = () => struck.some((other) => other.tick >= begins) && !struck.some((other) => other.pitch === note.pitch && other.tick >= begins && other.tick <= begins + early);
+        if (begins - note.tick <= early && (over > begins - note.tick || goesOn())) {
+            note = { ...note, tick: begins, durTick: over > 0 ? over : note.durTick };
+            ({ clip, before, next, landing } = place(begins));
+        }
         const end = Math.ceil((note.tick + note.durTick) / ticksPerBar) * ticksPerBar;
-        const before = heard.map(clipEnd).filter((tick) => tick <= note.tick);
-        const next = Math.min(...heard.map((item) => item.startTick).filter((tick) => tick > note.tick));
-        const landing = found.find((item) => (clip ? item.clip === clip : !item.clip && !before.some((tick) => tick > item.from)));
         if (landing) {
             landing.notes.push(note);
             if (!clip) landing.to = Math.max(landing.to, Math.min(end, next));

@@ -2,7 +2,8 @@
     width: 100%;
     height: 100%;
     position: relative;
-    overflow: hidden;
+    /* Not hidden: a box that hides can still be scrolled, by a button in it that is focused, and then every card lies beside where the hand finds it. */
+    overflow: clip;
     background: var(--bg-primary);
     /* A drag here moves things and never marks text: WebKit paints the gaps
        between marked text too, which laid the accent over half the canvas. */

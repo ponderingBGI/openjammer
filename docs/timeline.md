@@ -261,6 +261,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **Played over a clip, it joins that clip**, so all that was heard together stays. Between
   clips it gets one of its own. A clip that is muted, locked or sound is left
   as it is and heard with the new one; a copy that shares its notes with others gets its own.
+- **Struck a hair early, it is not lost.** A note that comes up to 60 ms before a clip, the next round
+  of a loop or the first bar of a new clip begins, and is held over that line, is the first note
+  there.
 - **Three seconds without a key** begin another phrase. The arrows on the ink look at the ones
   before; the cross wipes one away.
 - An instrument that has no track gets a lane of its own once it is played.
