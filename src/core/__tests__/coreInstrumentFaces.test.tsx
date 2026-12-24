@@ -1,4 +1,4 @@
-import { getHintState } from '@openjammer/oj-ui';
+import { getHintState, NodeRestContext } from '@openjammer/oj-ui';
 /**
  * The old Sampler, Sampler Visual, Instrument, Recorder and Microphone cards
  * on the core, against the fake engine: a real `CoreSession` and the graph
@@ -14,7 +14,7 @@ import { getHintState } from '@openjammer/oj-ui';
  * - the Microphone's meter reads `peak` and its device moves the engine's input.
  */
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CoreFace } from '../../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
@@ -36,7 +36,7 @@ import { CORE_PLUGIN_PREFIX, genericDefinition, settle as placeLoose } from '../
 import { docFromLines, printConst, type Kind } from '../protocol';
 import { faceInputs } from '../faceInputs';
 import { hiddenInputCount, inputShown } from '../shownInputs';
-import { writeWav } from '../coreSamples';
+import { writeWav, type SoundLetGo } from '../coreSamples';
 import { FakeEngine } from './fakeEngine';
 import shipped from './fixtures/kinds';
 
@@ -115,6 +115,13 @@ function dials(): { face: string[]; fold: string[] } {
     return { face: names(all.filter((slider) => !isFolded(slider))), fold: names(all.filter(isFolded)) };
 }
 
+/** What a person chooses in the library for the card that waits. */
+const choose = (sound: SoundLetGo) => act(() => {
+    const library = useCoreLibraryPanel.getState();
+    library.waits!.take(sound);
+    library.waitedFor(library.waits!.node);
+});
+
 describe('the Sampler card on an audio.sampler', () => {
     it('sets a root by typing it, one undo step, and -1 leaves it to the file', async () => {
         const { engine } = await served([`node smp audio.sampler zone1=blob:${A}:piano.wav`]);
@@ -135,16 +142,18 @@ describe('the Sampler card on an audio.sampler', () => {
     it('takes a library row dropped on the slot, and removes the sample with unset', async () => {
         const { engine } = await served(['node smp audio.sampler']);
         const { rerender } = render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        const slot = document.querySelector('[data-sample-state]') as HTMLElement;
+        const slot = document.querySelector('.pads')!;
         const data = { types: ['application/x-openjammer-blob'], getData: (type: string) => (type === 'application/x-openjammer-blob' ? `blob:${B}:kick.wav` : ''), files: [] };
         // The drag type the canvas and the library use.
         const { BLOB_DRAG_TYPE } = await import('../nodeKeys');
         data.types = [BLOB_DRAG_TYPE];
         data.getData = (type: string) => (type === BLOB_DRAG_TYPE ? `blob:${B}:kick.wav` : '');
-        fireEvent.drop(slot, { dataTransfer: data });
+        // jsdom's drag events say no place.
+        const drop = Object.defineProperties(createEvent.drop(slot, { dataTransfer: data }), { clientX: { value: 100 }, clientY: { value: 30 } });
+        fireEvent(slot, drop);
         await waitFor(() => expect(set(engine, 'smp.zone1')).toBe(`blob:${B}:kick.wav`));
         rerender(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Remove kick.wav' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Remove zone 1' }));
         await settle();
         expect(heard(engine, 'unset smp.zone1')).toHaveLength(1);
         expect(set(engine, 'smp.zone1')).toBeUndefined();
@@ -154,13 +163,16 @@ describe('the Sampler card on an audio.sampler', () => {
         const { engine } = await served(['node smp audio.sampler']);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
         const library = useCoreLibraryPanel.getState;
-        const button = screen.getByRole('button', { name: 'Library…' });
-        const slot = document.querySelector('.sampler-slot')!;
+        const button = screen.getByRole('button', { name: 'Choose a sound for this pad' });
+        const waits = () => document.querySelector('[data-empty-pad]')!.classList.contains('is-drop-target');
         fireEvent.click(button);
-        expect([library().open, library().waits?.node, slot.classList.contains('is-drop-target')]).toEqual([true, 'smp', true]);
-        // Pressed again, nothing waits, and the library that was opened for it goes.
+        expect([library().open, library().waits?.node, waits()]).toEqual([true, 'smp', true]);
+        // Pressed again it still waits; closed, the library waits for nothing.
         fireEvent.click(button);
-        expect([library().open, library().waits, slot.classList.contains('is-drop-target')]).toEqual([false, null, false]);
+        await settle();
+        expect([library().open, waits()]).toEqual([true, true]);
+        act(() => library().close());
+        expect([library().open, library().waits, waits()]).toEqual([false, null, false]);
         // One that stood there before stays.
         act(() => library().show());
         fireEvent.click(button);
@@ -176,13 +188,13 @@ describe('the Sampler card on an audio.sampler', () => {
     it('waits for no sound once its card is gone', async () => {
         await served(['node smp audio.sampler']);
         const { unmount } = render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Library…' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Choose a sound for this pad' }));
         unmount();
         expect(useCoreLibraryPanel.getState()).toMatchObject({ open: false, waits: null });
     });
 
     it('lists more zones, maps each key to the nearest root, and offers the next free zone', async () => {
-        await served([`node smp audio.sampler zone1=blob:${A}:low.wav root1=48 zone2=blob:${B}:high.wav root2=72`]);
+        const { engine } = await served([`node smp audio.sampler zone1=blob:${A}:low.wav root1=48 zone2=blob:${B}:high.wav root2=72`]);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
         expect(screen.getByLabelText('Zone 2: high.wav')).toBeTruthy();
         const zoneAt = (key: number) => document.querySelector(`[data-map-key="${key}"]`)!.getAttribute('data-map-zone');
@@ -191,8 +203,9 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(zoneAt(60)).toBe('1');
         expect(zoneAt(61)).toBe('2');
         expect(zoneAt(84)).toBe('2');
-        expect(screen.getByRole('button', { name: '+ Add a zone…' })).toBeTruthy();
-        expect(document.querySelector('[data-core-blob-input="smp.zone3"]')).not.toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: '+ Add a zone…' }));
+        choose({ constant: `blob:${A}:third.wav` });
+        await waitFor(() => expect(set(engine, 'smp.zone3')).toBe(`blob:${A}:third.wav`));
     });
 
     it('removes a zone with its root in one step of undo, and a row with only a root goes too', async () => {
@@ -217,9 +230,9 @@ describe('the Sampler card on an audio.sampler', () => {
     it('lets a later choice stand over a file still being read for the same zone', async () => {
         const { engine } = await served([`node smp audio.sampler zone1=blob:${A}:low.wav`]);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        const input = document.querySelector('[data-core-blob-input="smp.zone1"]') as HTMLInputElement;
         const file = new File([writeWav([new Float32Array(64)], 48_000).buffer as ArrayBuffer], 'late.wav');
-        fireEvent.change(input, { target: { files: [file] } });
+        fireEvent.click(screen.getByRole('button', { name: 'Replace low.wav' }));
+        choose({ name: 'a.wav', file: async () => file });
         fireEvent.click(screen.getByRole('button', { name: 'Remove low.wav' }));
         await settle();
         await settle();
@@ -238,33 +251,47 @@ describe('the Sampler card on an audio.sampler', () => {
     });
 
     it('adds a zone past a wired one, and says why a file for it was refused', async () => {
-        await served([`node smp audio.sampler zone1=blob:${A}:a.wav`, 'node rec audio.recorder', 'wire rec.take -> smp.zone2']);
+        const { engine } = await served([`node smp audio.sampler zone1=blob:${A}:a.wav`, 'node rec audio.recorder', 'wire rec.take -> smp.zone2']);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        // The add button's file goes to zone 3: zone 2 plays what its wire brings.
-        const input = screen.getByRole('button', { name: '+ Add a zone…' }).parentElement!.querySelector(':scope > input[type="file"]') as HTMLInputElement;
-        expect(input.getAttribute('data-core-blob-input')).toBe('smp.zone3');
-        fireEvent.change(input, { target: { files: [new File([new Uint8Array([1, 2, 3, 4])], 'noise.bin')] } });
+        fireEvent.click(screen.getByRole('button', { name: '+ Add a zone…' }));
+        choose({ name: 'a.wav', file: async () => new File([new Uint8Array([1, 2, 3, 4])], 'noise.bin') });
         await settle();
         expect(screen.getByRole('alert').textContent).toMatch(/noise\.bin/);
+        // The next one goes to zone 3: zone 2 plays what its wire brings.
+        fireEvent.click(screen.getByRole('button', { name: '+ Add a zone…' }));
+        choose({ constant: `blob:${B}:b.wav` });
+        await waitFor(() => expect(set(engine, 'smp.zone3')).toBe(`blob:${B}:b.wav`));
     });
 
-    it('turns gain and the envelope as edits, and a driven dial does not turn', async () => {
-        await served(['node smp audio.sampler level=1', 'node lfo ctl.lfo', 'wire lfo.value -> smp.release']);
-        render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        const gain = screen.getByRole('slider', { name: /GAIN/ });
-        expect(gain.getAttribute('aria-valuenow')).toBe('1');
-        expect(screen.getByRole('slider', { name: /RELEASE/ }).getAttribute('aria-readonly')).toBe('true');
-    });
-
-    it('leaves no second dial or well below for what the card draws, and folds the rarely turned dials away', async () => {
-        await served(['node smp audio.sampler loop=1 bend=0.5']);
+    /** The whole card, as it stands on the canvas. */
+    const samplerCard = () => {
         const kind = kindOf('audio.sampler');
-        render(<CoreFace node={node('smp')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
-        const { face, fold } = dials();
-        for (const drawn of ['root', 'level', 'attack', 'release', 'transpose', 'loop']) expect(face.some((name) => name.toLowerCase().includes(drawn))).toBe(false);
-        expect(document.querySelectorAll('[data-core-blob]')).toHaveLength(0);
-        expect(fold).toEqual(['Loop start', 'Loop end', 'Bend', 'Range', 'Transpose']);
-        for (const [name, on] of [['Loop', true], ['Pedal', false]] as const) expect(screen.getByRole<HTMLInputElement>('checkbox', { name }).checked).toBe(on);
+        return <>
+            <CoreLivePanel kind={kind.id} node={node('smp')} />
+            <CoreFace node={node('smp')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />
+        </>;
+    };
+
+    it('shows one place for a sound and nothing else while it has none', async () => {
+        const { engine } = await served(['node smp audio.sampler loop=1 bend=0.5']);
+        const { rerender } = render(samplerCard());
+        expect(document.querySelectorAll('[data-empty-pad]')).toHaveLength(1);
+        expect([screen.queryAllByRole('slider'), screen.queryAllByRole('checkbox'), document.querySelectorAll('[data-core-blob], [data-map-key]')].map((all) => all.length)).toEqual([0, 0, 0]);
+        // Its first sound brings the pads, and the dials that shape them.
+        fireEvent.click(screen.getByRole('button', { name: 'Choose a sound for this pad' }));
+        choose({ constant: `blob:${B}:kick.wav` });
+        await waitFor(() => expect(set(engine, 'smp.zone1')).toBe(`blob:${B}:kick.wav`));
+        rerender(samplerCard());
+        expect(document.querySelectorAll('[data-pad]')).toHaveLength(1);
+        expect(dials()).toEqual({ face: [], fold: ['Attack', 'Level'] });
+    });
+
+    it('has the dials a hand goes to first behind its wave, and a driven one at rest too, which does not turn', async () => {
+        await served([`node smp audio.sampler zone1=blob:${A}:low.wav level=1`, 'node lfo ctl.lfo', 'wire lfo.value -> smp.release']);
+        render(<NodeRestContext.Provider value={{ open: false, tucked: (port) => port !== 'release' }}>{samplerCard()}</NodeRestContext.Provider>);
+        expect(dials()).toEqual({ face: ['Release'], fold: ['Attack', 'Decay', 'Sustain', 'Transpose', 'Level'] });
+        expect(screen.getByRole('slider', { name: 'Level' }).getAttribute('aria-valuenow')).toBe('1');
+        expect(screen.getByRole('slider', { name: 'Release' }).getAttribute('aria-readonly')).toBe('true');
     });
 
     it('has a socket for each input once: at its dial, or in the list, where a panel\'s wait until wired', () => {
@@ -286,7 +313,7 @@ describe('the Sampler card on an audio.sampler', () => {
         placeLoose(modelOf(), auto);
         // What comes later goes under everything: b starts below a's sockets and its panel.
         placeLoose(modelOf('node b audio.sampler'), auto);
-        expect(auto.get('b')!.y - auto.get('a')!.y).toBeGreaterThan(32 * (sampler.in.length - faceInputs(sampler).size) + 560);
+        expect(auto.get('b')!.y - auto.get('a')!.y).toBeGreaterThan(32 * (sampler.in.length - faceInputs(sampler).size) + 200);
     });
 
     it('reads out no output the card already shows: the recorder\'s take, recording and length, the microphone\'s peak', () => {

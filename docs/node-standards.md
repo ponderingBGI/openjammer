@@ -42,6 +42,7 @@ Then run `bun run kinds`: it writes the kind's ports, as the engine says them, i
 | a panel above the dials (a keyboard, a list of takes) | `panel` in its card, drawn in `faces/<kind>.tsx` |
 | to fold away inputs that are seldom turned | `folded` in its card |
 | more dials than a card has room for, as a synthesizer has | `groups` in its card, each with a name and at most six to a row, and in `front` the few a hand goes to first: those are on the card, all of them inside it |
+| a card that does nothing until it has its sound, as a sampler | the inputs that hold it in `plays` in its card: with a sound in none of them the card is one place for it (`SoundWell.tsx`) and its other controls come with the sound |
 | an input that is a socket and no control | `socketOnly` in its card |
 | a name that says more than the id's last word | `name` in its card: the field and the card both use it, and no two kinds have the same |
 | a picture of a note of an instrument, or of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/drawn/` (`note.ts`, `effects.ts`), and the inputs its beads turn in `pictured` in its card |

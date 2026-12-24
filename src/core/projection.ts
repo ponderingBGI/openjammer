@@ -20,6 +20,7 @@
 import { fromCards } from './cards';
 import { isKeptFree } from './keptFree';
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
+import { emptyCard } from './emptyCard';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
 import { isMappedOutput } from '../midi/controls';
@@ -470,6 +471,9 @@ const TALL_AT_REST: Record<string, number> = { ...fromCards((card) => card.tallA
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { ...fromCards((card) => card.wideAtRest) };
 
+/** How tall a card is that has no sound yet: its sockets and the place for one. */
+const EMPTY_CARD_HEIGHT = 171;
+
 /** The card of a track of sound: its wave, and one socket. */
 export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
 
@@ -481,6 +485,7 @@ export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
  */
 export function restingSize(model: CoreModel, kindId: string, id?: string, shown?: { in: ReadonlySet<string>; out: ReadonlySet<string> }): { width: number; height: number } {
     const { width, height } = nodeSize(model, kindId, id);
+    if (height === EMPTY_CARD_HEIGHT) return { width, height };
     const kind = model.kinds.get(kindId);
     if (kind?.patch && kindId.startsWith('group.') && shown) {
         const wired = id ? (drivenByNode(model).get(id) ?? {}) : {};
@@ -553,10 +558,13 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
     if (kindId === TRACK_KIND && id && isSoundTrack(model.patch, id)) return { ...SOUND_TRACK_CARD };
-    const wired = id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : [];
+    const live = liveFaceOf(kind, kindId);
+    const wiredInto = () => (id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : []);
+    const node = id ? model.patch.nodes.get(id) : undefined;
+    if (node && emptyCard(kindId, (port) => Boolean(node.sets.get(port)), wiredInto)) return { width: live?.width ?? 200, height: EMPTY_CARD_HEIGHT };
+    const wired = wiredInto();
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
-    const live = liveFaceOf(kind, kindId);
     // The dial panel lays its dials in rows of three, about 78 px each; four stand in one row.
     const dials = kind?.plugin ? pluginFaceParams(kind, [], {}).size : kind ? kind.in.filter((port) => isDial(port) && !isSocketOnly(kindId, port.name)).length : 0;
     // A plugin's few stand in one row.

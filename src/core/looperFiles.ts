@@ -5,14 +5,13 @@
 
 import { keptInfo } from './audition';
 import type { CoreGraphBinding } from './coreGraph';
-import { addToLibrary, constantOf, itemIdOf } from './coreLibrary';
+import { addToLibrary, constantOfAdded } from './coreLibrary';
 import { parseBlobRef } from './coreLive';
 import type { SoundLetGo } from './coreSamples';
 import { onceKept } from './keptDrag';
 import { looperLayer } from './kindPorts';
 import { freeLayer, layerFiles, playWhenLoaded } from './looperTakes';
 import { asSample } from './playerSongs';
-import { useLibraryStore } from '../store/libraryStore';
 
 /** The most samples a loop holds: half of the room a looper has (`POOL` in `audio.looper`). */
 const MOST_SAMPLES = 1 << 23;
@@ -25,9 +24,9 @@ export async function loadLayer(binding: CoreGraphBinding, node: string, sound: 
         // As a looper reads it, however long: a song would be kept as its file was made.
         const [added] = await addToLibrary(session, [await sound.file()], 'pad');
         if (!added || 'why' in added) return `${sound.name}: ${added?.why ?? 'could not be read'}`;
-        const item = useLibraryStore.getState().items[itemIdOf(added.hash)];
-        if (!item) return `${sound.name} could not be kept`;
-        constant = constantOf({ item, blob: { hash: added.hash, size: item.fileSize, where: 'here', name: item.relativePath, readers: [] } });
+        const named = constantOfAdded(added.hash);
+        if (!named) return `${sound.name} could not be kept`;
+        constant = named;
     } else constant = await asSample(session, await onceKept(sound.constant));
     const ref = parseBlobRef(constant);
     if (!ref) return 'that is no sound';

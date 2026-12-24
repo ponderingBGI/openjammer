@@ -10,6 +10,7 @@ import { CoreFace } from '../../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
+import { useCoreLibraryPanel } from '../coreLibraryPanel';
 import { useCoreRuntime } from '../coreRuntime';
 import { useCoreAudioSettings } from '../coreAudioSettings';
 import { CoreValueHub } from '../coreValues';
@@ -195,20 +196,16 @@ describe('CoreFace', () => {
         // A sampler's zones are drawn by its live panel (the Sampler card), not as wells below it.
         face('sp');
         expect(document.querySelectorAll('[data-core-blob]')).toHaveLength(0);
-        cleanup();
-        render(<CoreLivePanel kind="audio.sampler" node={nodes.get('sp')!} />);
-        expect(document.querySelector('[data-core-blob-input="sp.zone1"]')).not.toBeNull();
     });
 
     it('keeps a control to replace a loaded sample from the keyboard', async () => {
         render(<CoreLivePanel kind="audio.sample" node={nodes.get('smp')!} />);
-        const replace = await screen.findByRole('button', { name: 'Replace kick.wav…' });
-        const input = document.querySelector('[data-core-sample-input="smp"]') as HTMLInputElement;
-        const chosen = vi.spyOn(input, 'click');
+        const replace = await screen.findByRole('button', { name: 'Replace kick.wav' });
         replace.focus();
         expect(document.activeElement).toBe(replace);
         fireEvent.click(replace);
-        expect(chosen).toHaveBeenCalled();
+        expect(useCoreLibraryPanel.getState()).toMatchObject({ open: true, waits: { node: 'smp' } });
+        act(() => useCoreLibraryPanel.getState().close());
     });
 
     it('lets a singer hear themselves, once the microphone has a track', () => {

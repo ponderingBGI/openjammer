@@ -8,6 +8,7 @@ import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { showArrangement, touchPage } from './journeys/coreSupport';
 import { keyboardOn } from './helpers/keyboardOn';
+import { loadSound } from './helpers/loadSound';
 
 /**
  * The engine in the page (`?core=web`, plan step A13): no engine on the
@@ -300,8 +301,7 @@ test('a sample loaded on a node is kept with the project and plays after a reloa
     const slot = node(page, 'smp').locator('[data-sample-state]');
     await expect(slot).toHaveAttribute('data-sample-state', 'empty');
 
-    // The file chosen on the node, as a drop or the picker gives it.
-    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await loadSound(page, 'smp', { name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
     await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
     await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
     // Loaded once the engine holds the bytes; they were kept before it was given them.
@@ -442,7 +442,7 @@ test('in a browser that cannot move a file, a sample is still kept whole', async
     await opened(page);
     expect(await page.evaluate(() => typeof (FileSystemFileHandle.prototype as unknown as { move?: unknown }).move)).toBe('undefined');
     await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']));
-    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await loadSound(page, 'smp', { name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
     await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
     await expect.poll(() => missingNow(page)).toEqual([]);
     const [hash] = await keptBlobs(page);
@@ -966,9 +966,9 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
     await page.goto('/?core=web');
     await opened(page);
     await quieten(page);
-    // A sound the project keeps: loaded on a node, as a drop gives it.
+    // A sound the project keeps: loaded on a node.
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']).then((a) => a.ok))).toBe(true);
-    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await loadSound(page, 'smp', { name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
     await expect.poll(() => keptBlobs(page)).toHaveLength(1);
     const [hash] = await keptBlobs(page);
 

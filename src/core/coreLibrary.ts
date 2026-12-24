@@ -23,6 +23,7 @@ import { useGraphStore } from '../store/graphStore';
 import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, soundCalled, type StoredBlob } from './coreLive';
+import { refreshMissing, useCoreLive } from './coreLiveStore';
 import { asWav, in24Bits, SOUND_FILE } from './coreSamples';
 import { keptName } from './keptName';
 import { songOf } from './playerSongs';
@@ -223,6 +224,12 @@ export function constantOf(row: Pick<CoreLibraryRow, 'blob' | 'item'>): string {
     return `blob:${row.blob.hash}:${blobName(shownName(row.item))}${endingOf(row.blob)}`;
 }
 
+/** What a patch calls a sound that was just added, or null when the library has none of it. */
+export function constantOfAdded(hash: string): string | null {
+    const item = useLibraryStore.getState().items[itemIdOf(hash)];
+    return item ? constantOf({ item, blob: { hash, size: item.fileSize, where: 'here', name: item.relativePath, readers: [] } }) : null;
+}
+
 /** What became of one file added to the library. */
 type AddResult = { file: string; hash: string } | { file: string; why: string };
 
@@ -281,5 +288,7 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
         }
         results.push({ file: file.name, hash });
     }
+    // One of them may be what a card was missing.
+    if (results.some((result) => 'hash' in result && useCoreLive.getState().missing.has(result.hash))) await refreshMissing(session);
     return results;
 }

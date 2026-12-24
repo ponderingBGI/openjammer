@@ -20,6 +20,8 @@ export interface Card {
     panelOutputs?: readonly string[];
     /** Inputs that stay folded until the card is opened: seldom turned, or set by a wire. */
     folded?: readonly string[];
+    /** What it plays: with a sound in none of these the card is a place for one, and nothing else (`emptyCard.ts`). */
+    plays?: readonly string[];
     /** Inputs that the card's picture shows, turned by its beads. */
     pictured?: readonly string[];
     /** Its dials in groups, by the name of each, when it has too many for a card: they stand inside it, as on the front of a synthesizer. */

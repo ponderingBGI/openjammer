@@ -21,6 +21,7 @@ import { playsByItself, transportNow, transportRolling, useCoreTransport, type C
 import { tempoOfBars } from './keptName';
 import { choose, freeNear, placeNodes } from './placeNodes';
 import { addNodeLines, connectLines, restingSize } from './projection';
+import { cutAtHits } from './sampleHits';
 import { beginsSet, haveTransport, pressPlayer } from './playerPress';
 import { PLAYER } from './playsAtOnce';
 import { formatNumber, splitRef, type CoreDoc } from './protocol';
@@ -225,6 +226,15 @@ export async function keepOnPad(binding: CoreGraphBinding, sampler: string, what
     const speaker = speakerFor(binding, sampler);
     const kept = speaker && await keepSound(binding, speaker, what);
     return kept ? placeOnPad(binding, sampler, kept) : false;
+}
+
+/** Keep a stretch of what was heard as the one sound a card plays, cut at its hits when that is what the card does. */
+export async function keepInCard(binding: CoreGraphBinding, card: string, what: HeardWhat): Promise<boolean> {
+    const speaker = speakerFor(binding, card);
+    const kept = speaker && await keepSound(binding, speaker, what);
+    if (!kept || !await binding.setInput(card, 'sample', kept.constant, 'Keep in the card')) return false;
+    await cutAtHits(binding, card);
+    return true;
 }
 
 /** The speaker a card on the canvas is heard on, by the store's name for it. */

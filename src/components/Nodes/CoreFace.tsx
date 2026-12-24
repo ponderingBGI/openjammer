@@ -39,6 +39,7 @@ import { readout } from '../../core/readout';
 import { triggerInputs } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
+import { isEmptyCard } from '../../core/emptyCard';
 import { dialGroups, folded } from '../../core/liveFaces';
 import { faceInputs, onGenericFace } from '../../core/faceInputs';
 import { carriesFiles } from '../../utils/droppedFiles';
@@ -251,6 +252,9 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
     return ports.every((port) => folded(kind.id, port.name) && !(port.name in driven)) ? <NodeFold>{row}</NodeFold> : row;
 }
 
+/** The dials that change a sampler's pads: with its pedal down and its level held, the others do nothing one hears. */
+const FOR_PADS: ReadonlySet<string> = new Set(['level', 'attack']);
+
 /** The generic face for a node of a core kind. */
 export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
     const data = node.data as Record<string, unknown>;
@@ -264,16 +268,16 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     // What a cable of its own goes to does not wait in the fold.
     // Inside a card whose dials stand in groups, each is in its own.
     const { tucked, room } = useNodeRest();
-    const grouped = Boolean(dialGroups(kind.id).groups);
+    const { groups, front } = dialGroups(kind.id);
+    const grouped = Boolean(groups);
     const waits = useCallback((port: string) => folded(kind.id, port) && ((grouped && room) || !(tucked && !tucked(port))), [kind.id, tucked, grouped, room]);
-    // What the generic face turns on a sampler does nothing one hears for its pads.
     const pads = kind.id === 'audio.sampler' && padsOf(zonesOf(data), data.pedal).length > 0;
     const fed = Object.keys(driven).join(',');
     // What is stepped by a cable keeps no time of its own.
     const stepped = kind.id === 'note.steps' && 'step' in driven && !('beats' in driven);
     const { shown, rest } = useMemo(() => {
         const face = kind.plugin ? new Set(faceKey.split(',')) : null;
-        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face) && (!pads || fed.split(',').includes(port.name)) && !(stepped && port.name === 'beats')).map((port) => [port.name, waits(port.name)]));
+        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face) && (!pads || FOR_PADS.has(port.name) || (!PLAYED_ALONG.has(port.name) && fed.split(',').includes(port.name))) && !(stepped && port.name === 'beats')).map((port) => [port.name, waits(port.name)]));
         const only = (inFold: boolean): PluginManifest => ({ ...manifest, params: manifest.params.map((param) => (numbers.get(param.name) === inFold ? param : { ...param, hidden: true })) });
         return { shown: only(false), rest: only(true) };
     }, [manifest, kind, faceKey, waits, pads, stepped, fed]);
@@ -301,12 +305,13 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         event.preventDefault();
         event.stopPropagation();
     };
+    if (isEmptyCard(kind.id, data)) return null;
     return <div className="core-face" onKeyDown={confirmDial}>
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
         {rest.params.some((param) => !param.hidden) && <NodeFold>
             <AutoParamPanel node={node} manifest={rest} />
-            {grouped && !room && <Hint {...HINTS.allDials}><button type="button" className="core-face__more-dials" aria-label={`${node.id}: all dials`} onClick={() => goInside(node)}><i /><i /><i /></button></Hint>}
+            {!room && front && rest.params.some((param) => !param.hidden && !front.has(param.name)) && <Hint {...HINTS.allDials}><button type="button" className="core-face__more-dials" aria-label={`${node.id}: all dials`} onClick={() => goInside(node)}><i /><i /><i /></button></Hint>}
         </NodeFold>}
         {rowsOf(false)}
         {foldedRows && <NodeFold>{foldedRows}</NodeFold>}

@@ -4,27 +4,24 @@
  * keys, the song or a cable plays is seen on the same pads. A sound let go on a
  * pad takes its place.
  *
- * After them lies an empty one, with the wave of the last phrase that was heard:
- * a press takes it. Held, it fills with what sounds until it is let go. Where
- * nothing was heard yet there is nothing to take, and a press asks for a sound
- * from the library.
+ * After them lies an empty one (`EmptyPad.tsx`).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { soundLetGo, type SampleInfo, type SoundLetGo } from '../../../core/coreSamples';
 import { parseBlobRef } from '../../../core/coreLive';
 import type { Zone } from '../../../core/coreSampler';
-import { useHeard } from '../../../core/useHeard';
 import { useStruckBy } from '../../../core/keysOnDrums';
 import { useStruck } from '../../../core/useStruck';
 import { everyLiveInCard } from '../../../motion/live';
 import { prefersReducedMotion } from '../../../motion/spring';
 import type { HeardWhat } from '../../../core/CoreSession';
-import { useCoreRuntime } from '../../../core/coreRuntime';
 import { heldSounds } from '../../../utils/droppedFiles';
+import { EmptyPad } from './EmptyPad';
 import { Letter } from './Letter';
-import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath, type Pad } from './pads';
+import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath } from './pads';
+import { useFill } from './useFill';
 import { placeOn, useHands } from './useHands';
 import './SamplePads.css';
 
@@ -40,7 +37,9 @@ interface SamplePadsProps {
     /** Whether a drag carries a sound. */
     carries: (event: DragEvent) => boolean;
     onSound: (zone: number, sound: SoundLetGo) => void;
-    /** The speaker whose sound an empty pad takes, or none when there is no room for one more. */
+    /** Whether there is room for one more. */
+    room: boolean;
+    /** The speaker whose sound an empty pad takes. */
     speaker: string | null;
     /** Keep what was heard on a new pad; answers when it is there. */
     onKeep: (what: HeardWhat) => Promise<boolean>;
@@ -51,13 +50,8 @@ interface SamplePadsProps {
     waits: boolean;
 }
 
-/** Held longer than this, a pad takes what sounds while it is held, in milliseconds. */
-const HELD = 280;
-/** A peak of 255, rounded up: the tail of a sound that fades is no more, and nobody played it (`QUIET` in `past.rs`). */
-const QUIET = 1;
-
-export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carries, onSound, speaker, onKeep, onNew, onAsk, waits }: SamplePadsProps) {
-    const count = zones.length + (speaker ? 1 : 0);
+export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carries, onSound, room, speaker, onKeep, onNew, onAsk, waits }: SamplePadsProps) {
+    const count = zones.length + (room ? 1 : 0);
     const { pads, height } = useMemo(() => padsLaid(count), [count]);
     const fill = useFill(speaker, onKeep, onAsk, waits);
     const sounds = zones.map(({ constant }) => {
@@ -159,85 +153,8 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
                 {letter !== undefined && <Letter letter={letter} at={i} x={pad.x + 13} y={pad.y + 13} />}
             </g>;
         })}
-        {speaker && <EmptyPad pad={pads[zones.length]!} fill={fill} near={near?.pad === zones.length} over={waits || over === zones.length} />}
+        {room && <EmptyPad pad={pads[zones.length]!} fill={fill} near={near?.pad === zones.length} over={waits || over === zones.length} />}
     </svg>;
-}
-
-/** An empty pad as it is filled: pressed or held by a finger, or its sound on the way. */
-function useFill(speaker: string | null, onKeep: (what: HeardWhat) => Promise<boolean>, onAsk: () => void, waits: boolean) {
-    const heard = useHeard(speaker);
-    const session = useCoreRuntime((state) => state.binding?.session);
-    const finger = useRef<{ pointer: number; at: number; from: Promise<number | null> } | null>(null);
-    const [filling, setFilling] = useState<{ since: number; until: number | null } | null>(null);
-    /** The frame that is made now: asked for, as the last answer is up to half a second old. */
-    const frame = async () => (session && speaker ? (await session.past(speaker, heard.to))?.to ?? null : null);
-    const press = (pointer: number) => {
-        if (filling) return;
-        finger.current = { pointer, at: performance.now(), from: frame() };
-        setFilling({ since: heard.frameAt(performance.now()), until: null });
-    };
-    const release = (pointer: number, meant: boolean) => {
-        const by = finger.current;
-        if (by?.pointer !== pointer) return;
-        finger.current = null;
-        if (!meant) return setFilling(null);
-        const held = performance.now() - by.at > HELD;
-        setFilling((was) => (held && was ? { ...was, until: heard.frameAt(performance.now()) } : { since: 0, until: 0 }));
-        void (async () => {
-            const from = held ? await by.from : null;
-            const since = from !== null && session && speaker ? await session.past(speaker, from) : null;
-            // Held while nothing sounded, it was only a slow press.
-            const live = since && since.to > from! && since.peaks.some((peak) => peak > QUIET);
-            const kept = await onKeep(live ? { from: from!, to: since.to } : 'phrase');
-            // With nothing to take it asks once, however often it is pressed; one that has its sound asks for none.
-            if (kept ? waits : !waits && !live && !heard.phrase) onAsk();
-        })().finally(() => setFilling(null));
-    };
-    return { heard, filling, press, release };
-}
-
-/** How wide a pad is that has been held for `seconds`, 0 to 1: it is never quite full. */
-const filled = (seconds: number) => seconds / (seconds + 1.5);
-
-function EmptyPad({ pad, fill: { heard, filling, press, release }, near, over }: { pad: Pad; fill: ReturnType<typeof useFill>; near: boolean; over: boolean }) {
-    const wave = useRef<SVGPathElement>(null);
-    const held = filling?.until === null ? filling.since : null;
-    // What is heard while it is held is drawn as it comes.
-    useEffect(() => held === null ? undefined : everyLiveInCard(() => {
-        const to = heard.frameAt(performance.now());
-        const seconds = (to - held) / heard.rate;
-        const width = 18 + (pad.width - 18) * filled(Math.max(0, seconds));
-        if (seconds * 1000 > HELD) wave.current?.setAttribute('d', wavePath(heard.peaksOf(held, to, Math.max(2, Math.round(width / 3))), { ...pad, width }));
-        return false;
-    }), [heard, held, pad]);
-    const stretch = filling?.until ? [filling.since, filling.until] as const : heard.phrase;
-    const shape = held === null && stretch ? wavePath(heard.peaksOf(stretch[0], stretch[1], 48), pad) : '';
-    // The finger is this pad's until it is up, wherever it slides: what is played live is not lost to a hand that moves.
-    const keep = (event: SyntheticEvent) => event.stopPropagation();
-    const down = (event: PointerEvent<SVGGElement>) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-        press(event.pointerId);
-    };
-    const up = (event: PointerEvent<SVGGElement>) => release(event.pointerId, event.type === 'pointerup');
-    return <g
-        data-empty-pad={held !== null ? 'held' : filling ? 'filling' : ''}
-        role="button"
-        aria-label={heard.phrase ? 'Keep what was just heard on this pad' : 'Choose a sound for this pad'}
-        className={`pads__pad is-empty${near ? ' is-near' : ''}${over ? ' is-drop-target' : ''}${held !== null ? ' is-held' : filling ? ' is-filling' : ''}`}
-        onPointerDown={down}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onLostPointerCapture={up}
-        onMouseDown={keep}
-        onClick={keep}
-        onDoubleClick={keep}
-    >
-        <rect className="pads__face" x={pad.x + 0.75} y={pad.y + 0.75} width={pad.width - 1.5} height={pad.height - 1.5} rx="9" />
-        <path ref={wave} className="pads__wave" d={shape} />
-    </g>;
 }
 
 /** Put the pads on the screen as they are now. */

@@ -250,7 +250,6 @@ export const HINTS = {
     decksBack: { hint: 'Call it off' },
     decksBars: { hint: 'How long a change takes' },
     decksLevel: { hint: 'What stays under the one in front', explain: 'Without its lows, which the one in front has.' },
-    emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
 
     // ── The Picture card (generator kinds) ──────────────────────────────────
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },

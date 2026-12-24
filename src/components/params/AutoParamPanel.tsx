@@ -2,6 +2,7 @@ import { Hint, Knob, ParamRow, useNodeRest, type HintEntry } from '@openjammer/o
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { ParamDecl, PluginManifest } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
+import { PLAYED_ALONG } from '../../core/corePlugins';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY } from '../../core/nodeKeys';
 import { useGestureBracket } from '../Nodes/nodeControls';
 import { PortDial } from '../Nodes/PortDial';
@@ -41,7 +42,7 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
     const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const { room } = useNodeRest();
     const { front, groups } = dialGroups(String(data[CORE_KIND_KEY]));
-    const params = manifest.params.filter((param) => !param.hidden && (rows || room || !front || front.has(param.name) || param.name in driven));
+    const params = manifest.params.filter((param) => !param.hidden && (rows || room || !front || front.has(param.name) || (param.name in driven && !PLAYED_ALONG.has(param.name))));
 
     const valueOf = (param: ParamDecl) => {
         const stored = data[param.name];
@@ -112,7 +113,10 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
     };
     if (room && groups) {
         return <div className="auto-param-panel auto-param-panel__groups">
-            {groups.map(([name, ports]) => <section key={name} aria-label={name}><h3>{name}</h3>{dials(ports.flatMap((port) => params.filter((param) => param.name === port)), name)}</section>)}
+            {groups.map(([name, ports]) => {
+                const own = ports.flatMap((port) => params.filter((param) => param.name === port));
+                return own.length > 0 && <section key={name} aria-label={name}><h3>{name}</h3>{dials(own, name)}</section>;
+            })}
         </div>;
     }
     return <div className="auto-param-panel">{dials(params)}</div>;

@@ -32,7 +32,7 @@ import { hear, hearAddress, hearFile, hearFrom, isShort, keptBytes, keptInfo, st
 import { listensTo } from '../../artists/countPlays';
 import { addAddon, useAddons } from '../../core/addons';
 import type { CoreGraphBinding } from '../../core/coreGraph';
-import { addToLibrary, constantOf, endingOf, fileOf, inUse, itemIdOf, libraryRows, placesOf, syncCoreLibrary } from '../../core/coreLibrary';
+import { addToLibrary, constantOf, constantOfAdded, endingOf, fileOf, inUse, itemIdOf, libraryRows, placesOf, syncCoreLibrary } from '../../core/coreLibrary';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { parseBlobRef, type StoredBlob } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -373,7 +373,13 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         setAdding('sounds');
         const results = await addToLibrary(session, files).finally(() => setAdding(null));
         const one = results.find((result) => 'hash' in result);
-        if (one) show(itemIdOf(one.hash));
+        const { waits, waitedFor } = useCoreLibraryPanel.getState();
+        const constant = one && waits && files.length === 1 ? constantOfAdded(one.hash) : null;
+        // It was added for the card that waits.
+        if (waits && constant) {
+            waits.take({ constant });
+            waitedFor(waits.node);
+        } else if (one) show(itemIdOf(one.hash));
         const refused = results.flatMap((result) => ('why' in result ? [`${result.file}: ${result.why}`] : []));
         if (refused.length) toast.warning(`${refused.length} file${refused.length === 1 ? '' : 's'} not added`, { description: refused.slice(0, 4).join('\n') });
     };

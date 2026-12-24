@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from './helpers/coreTest';
+import { openCard } from './helpers/openCard';
 import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /**
@@ -72,10 +73,11 @@ test('a missing sample is supplied from the node, and another file replaces it',
     await expect(card.getByRole('button', { name: 'Supply kick.wav…' })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('missing.png') });
 
-    // Supply it: the same bytes, chosen on the node.
+    // Supply it: the same bytes, added in the library that opens for it.
     const kickFile = join(dir, 'kick-from-disk.wav');
     writeFileSync(kickFile, readFileSync(join(CORE, 'examples/kick.oj.blobs', KICK)));
-    await card.locator('input[type="file"]').setInputFiles(kickFile);
+    await card.getByRole('button', { name: 'Supply kick.wav…' }).click();
+    await page.locator('[data-core-library-files]').setInputFiles(kickFile);
     await expect(slot).toHaveAttribute('data-sample-state', 'loaded', { timeout: 30_000 });
     await expect(card.locator('.sampler-clip')).toBeVisible();
     expect(readdirSync(`${patch}.blobs`)).toContain(KICK);
@@ -85,12 +87,14 @@ test('a missing sample is supplied from the node, and another file replaces it',
     await page.screenshot({ path: testInfo.outputPath('supplied.png') });
     await page.waitForTimeout(1200);
 
-    // Another file replaces it.
+    // Another file replaces it, from the opened card.
     const tone = toneWav();
     const toneHash = createHash('sha256').update(tone).digest('hex');
     const toneFile = join(dir, 'My Tone (1).wav');
     writeFileSync(toneFile, tone);
-    await card.locator('input[type="file"]').setInputFiles(toneFile);
+    await openCard(page, 'kick');
+    await card.getByRole('button', { name: 'Replace kick.wav' }).click();
+    await page.locator('[data-core-library-files]').setInputFiles(toneFile);
     await expect.poll(() => readFileSync(patch, 'utf8')).toContain(`blob:${toneHash}:My-Tone-1.wav`);
     await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
     // The card has it from the first moment; the bytes follow.
