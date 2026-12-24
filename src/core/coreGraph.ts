@@ -2312,11 +2312,12 @@ export async function startCoreMode(target: CoreTarget): Promise<CoreGraphBindin
     return binding;
 }
 
-/** Where lines put cards of the top level, if that is all they do; else nothing. */
+/** Where lines put cards of the top level, if places are all they are about; else nothing. One that loses its place gets the page's own, once it did. */
 function placesIn(lines: readonly string[], layout: CoreModel['layout']): Map<string, Position> {
     const places = new Map<string, Position>();
     for (const line of lines) {
         const op = line.startsWith('layout ') ? safeOp(line.slice('layout '.length)) : null;
+        if (op?.op === 'del') continue;
         if (op?.op === 'node' && op.kind === 'place') {
             const { x = 0, y = 0 } = Object.fromEntries(op.sets.map(([axis, value]) => [axis, Number(value)]));
             places.set(op.id, { x, y });

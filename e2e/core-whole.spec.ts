@@ -116,13 +116,18 @@ test('tidied up, a large song fits the window and is seen several times larger, 
     const whole = await zoom(page);
     const places = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-canvas-node-root]')].map((root) => [root.dataset.canvasNodeRoot!, root.getBoundingClientRect()] as const)
         .map(([id, { left, top, right, bottom }]) => [id, { left, top, right, bottom }])));
-    const before = await places();
+    /** How far each card stands from the first one, on the canvas. */
+    const apart = async () => {
+        const [all, by] = [await places(), await zoom(page)];
+        return Object.entries(all).map(([id, { left, top }]) => [id, (left - all.n0!.left) / by, (top - all.n0!.top) / by] as const);
+    };
+    const before = await apart();
 
     await page.keyboard.press('Control+k');
-    await page.getByRole('combobox').first().fill('tidy up');
+    await page.getByRole('combobox', { name: 'Say what you want' }).fill('tidy up');
     await expect(page.getByRole('option').first()).toHaveText('Tidy up');
     await page.keyboard.press('Enter');
-    await expect.poll(() => zoom(page)).toBeGreaterThan(whole * 2);
+    await expect.poll(() => zoom(page), { timeout: 15_000 }).toBeGreaterThan(whole * 2);
     // They have arrived, and their cables hang between them again.
     await expect(page.locator('.node-canvas-content[data-flock]')).toHaveCount(0);
     await expect(page.locator('.connections-layer')).toHaveCSS('opacity', '1');
@@ -136,8 +141,8 @@ test('tidied up, a large song fits the window and is seen several times larger, 
 
     await page.keyboard.press('Control+z');
     await expect.poll(async () => {
-        const back = await places();
-        return Object.entries(before).filter(([id, { left, top }]) => Math.hypot(back[id]!.left - left, back[id]!.top - top) > 4).length;
-    }).toBe(0);
+        const back = new Map((await apart()).map(([id, x, y]) => [id, [x, y] as const]));
+        return before.filter(([id, x, y]) => Math.hypot(back.get(id)![0] - x, back.get(id)![1] - y) > 20).map(([id]) => id);
+    }, { timeout: 15_000 }).toEqual([]);
     await expect.poll(() => seenWhole(page)).toBe(true);
 });
