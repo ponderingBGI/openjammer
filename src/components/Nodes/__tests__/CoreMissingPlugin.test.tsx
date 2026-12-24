@@ -15,7 +15,7 @@ import type { Kind } from '../../../core/protocol';
 import type { GraphNode } from '../../../engine/types';
 
 const DEXED: Offered = { id: 'asb2m10/dexed', name: 'Dexed', by: 'Digital Suburban', words: [] };
-const kind = { id: 'clap.com.digital-suburban.dexed', in: [], out: [], plugin: { format: 'clap', name: 'Dexed', installed: false } } as unknown as Kind;
+const kind = { id: 'clap.com.digital-suburban.dexed', in: [], out: [], plugin: { format: 'clap', name: 'Dexed', vendor: 'Digital Suburban', installed: false } } as unknown as Kind;
 const node = { id: 'fm', position: { x: 10, y: 100 } } as unknown as GraphNode;
 const binding = {} as CoreGraphBinding;
 const card = () => render(<CoreMissingPlugin node={node} kind={kind}><i>Not here</i></CoreMissingPlugin>);

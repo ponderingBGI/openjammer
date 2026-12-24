@@ -27,6 +27,8 @@ export interface AskWords {
     chosen?: readonly string[];
     /** What they had chosen on the timeline. */
     inSong?: ChosenInSong;
+    /** When, by the page's clock: what they had just played is what they had played by then. */
+    asked?: number;
 }
 
 /** An ask before this one, for "louder" and "no, the other one" to mean something. */
@@ -45,6 +47,8 @@ export interface LoopWork {
     patch: string;
     /** What they have chosen on the timeline, in words. */
     inSong?: string;
+    /** What they have just played, in words. */
+    played?: string;
     ask: AskWords;
     before: readonly AskBefore[];
     run: (name: string, args: unknown, place: ToolPlace) => Promise<ToolAnswer>;
@@ -82,7 +86,7 @@ ${kinds}`;
 }
 
 /** What the model hears first: how things are, then what was said. */
-export function askText({ patch, ask, before, inSong }: Pick<LoopWork, 'patch' | 'ask' | 'before' | 'inSong'>): string {
+export function askText({ patch, ask, before, inSong, played }: Pick<LoopWork, 'patch' | 'ask' | 'before' | 'inSong' | 'played'>): string {
     const parts = [`<patch>\n${patch || '(empty)'}\n</patch>`];
     if (before.length) {
         parts.push(`<before>\n${before.map((one) => `"${one.words}" - ${one.answer || 'done'}${one.touched.length ? ` (${one.touched.join(', ')})` : ''}`).join('\n')}\n</before>`);
@@ -92,6 +96,7 @@ export function askText({ patch, ask, before, inSong }: Pick<LoopWork, 'patch' |
     if (ask.pointing) parts.push(`They point at: ${ask.pointing}`);
     if (chosen.length) parts.push(`They have chosen: ${chosen.join(', ')}`);
     if (inSong) parts.push(`They have chosen on the timeline, and \`chosen\` lines work on it:\n${inSong}`);
+    if (played) parts.push(`They have just played this by hand, and it is not in the song yet. If they mean it, the line \`played\` puts it there as they played it, and \`played loop\` loops it too, at that tempo:\n${played}`);
     parts.push(`${ask.spoken ? 'They say (heard by a small recogniser, so a word may be one that sounds alike)' : 'They ask'}: ${ask.words}`);
     return parts.join('\n\n');
 }
@@ -106,7 +111,7 @@ interface Outcome {
 export async function runAsk(work: LoopWork): Promise<Outcome> {
     const talk = await (work.start ?? startConversation)(work.account, systemText(work.kinds), work.tools);
     talk.say(askText(work));
-    const place: ToolPlace = { at: work.ask.at, inside: work.ask.inside, label: work.ask.words.slice(0, 60), inSong: work.ask.inSong };
+    const place: ToolPlace = { at: work.ask.at, inside: work.ask.inside, label: work.ask.words.slice(0, 60), inSong: work.ask.inSong, asked: work.ask.asked };
     const touched = new Set<string>();
     let changed = false;
     for (let turn = 0; turn < MOST_TURNS; turn++) {

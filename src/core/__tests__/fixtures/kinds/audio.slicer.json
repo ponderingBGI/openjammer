@@ -23,6 +23,24 @@
       "step": 1
     },
     {
+      "name": "hits",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "even",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
       "name": "start",
       "flow": "value",
       "type": "number",

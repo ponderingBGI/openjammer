@@ -61,7 +61,8 @@ export function attachPageInput(session: CoreSession): () => void {
         if (now === taken) return;
         taken = now;
         if (!now) {
-            if (useCoreLive.getState().input) void changeAudio(session, 'input', 'off');
+            // Also one the browser still asks the person about: nothing is there to hear it.
+            void changeAudio(session, 'input', 'off');
         } else if (chosen() !== 'off') void allowed().then((yes) => { if (yes && taken) void openInput(session); });
     };
     look();

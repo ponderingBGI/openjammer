@@ -178,3 +178,90 @@ test('a copy of a card is heard beside the first, and one of an effect behind it
     await byName(page, 'duplicate');
     await expect.poll(wires).toEqual(expect.arrayContaining(['reverb.audio > reverb2.audio', 'reverb2.audio > out.audio']));
 });
+
+test('a song is named, left for another and opened by its name, and what was played in it is still there', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    for (const key of ['z', 'c', 'b']) await page.keyboard.press(key, { delay: 80 });
+    await page.keyboard.press('Escape');
+    const ink = page.locator('.arrangement-ink');
+    await expect(ink).toHaveCount(1);
+    const name = page.getByTestId('web-project-name');
+    await byName(page, 'rename project');
+    await page.keyboard.type('Night drive');
+    await page.keyboard.press('Enter');
+    await expect(name).toHaveText('Night drive');
+
+    await byName(page, 'new project');
+    await expect(name).toHaveText('Song 2', { timeout: 30_000 });
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    await expect(ink).toHaveCount(0);
+
+    await byName(page, 'night drive');
+    await expect(name).toHaveText('Night drive', { timeout: 30_000 });
+    await expect(ink).toHaveCount(1, { timeout: 30_000 });
+    // Drawn, so it is heard: Play takes it into the song.
+    await byName(page, 'play');
+    await expect(page.locator('[data-clip-id]')).toHaveCount(1);
+});
+
+test('a card is opened, muted and taken out by its name, and a new track is something to play', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await byName(page, 'piano');
+    const piano = page.locator('[data-canvas-node-root="piano"]');
+    await expect(piano).toBeVisible();
+    await page.keyboard.press('Escape');
+    const small = (await piano.boundingBox())!;
+    await byName(page, 'go to piano', 'Open Piano');
+    await expect.poll(async () => (await piano.boundingBox())!.width).toBeGreaterThan(small.width * 1.2);
+    await byName(page, 'mute speaker');
+    await expect(page.getByRole('button', { name: 'Unmute speaker' })).toBeAttached();
+    await byName(page, 'remove the piano', 'Remove Piano');
+    await expect(piano).toHaveCount(0);
+    await byName(page, 'undo');
+    await expect(piano).toHaveCount(1);
+
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('new track');
+    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: 'Drums' }).click();
+    await expect(page.locator('[data-canvas-node-root="drums"]')).toBeVisible();
+});
+
+test('two cards, or a card and what goes on it, by their names', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    type Core = { __ojCore: { session: { patch: { wires: Map<string, string>; nodes: Map<string, { kind: string }> } } } };
+    const wires = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires].map(([to, from]) => `${from} > ${to}`));
+    const kind = (id: string) => page.evaluate((id) => (window as unknown as Core).__ojCore.session.patch.nodes.get(id)?.kind, id);
+    await byName(page, 'drums');
+    await expect.poll(wires).toContain('drums.audio > mix.b');
+
+    // The drums were added last and are chosen: the words say another.
+    await byName(page, 'put reverb on the synth', 'Reverb on Synth');
+    await expect.poll(wires).toEqual(expect.arrayContaining(['synth.audio > reverb.audio', 'reverb.audio > mix.a', 'drums.audio > mix.b']));
+    await byName(page, 'replace synth with piano');
+    await expect.poll(() => kind('synth')).toBe('instrument.piano');
+    expect(await wires()).toContain('synth.audio > reverb.audio');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toContainText('Piano');
+
+    // A cable that was pulled out is plugged in again.
+    await page.locator('[data-canvas-node-root="drums"]').click({ position: { x: 60, y: 10 } });
+    await byName(page, 'unplug');
+    await expect.poll(async () => (await wires()).some((wire) => wire.includes('drums'))).toBe(false);
+    await byName(page, 'connect drums to speaker');
+    await expect.poll(async () => (await wires()).some((wire) => wire.startsWith('drums.audio > '))).toBe(true);
+});
+
+test('the keyboard plays on when undo takes away what it was on', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    type Core = { __ojCore: { session: { patch: { wires: Map<string, string> } } } };
+    const played = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires].flatMap(([to, from]) => (from === 'keys.notes' ? [to] : [])));
+    await byName(page, 'drums');
+    await expect.poll(played).toEqual(['drums.notes']);
+    await byName(page, 'duplicate synth');
+    await expect.poll(played).toContain('synth2.notes');
+    await byName(page, 'undo');
+    await expect.poll(played).toEqual(['drums.notes']);
+});

@@ -244,15 +244,15 @@ function TempoZone({ tempo, words, onRoom }: { tempo: TransportTempo; words: Hin
                 setDragValue(next);
             }
         };
-        const up = () => {
+        const up = (event: PointerEvent) => {
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
             window.removeEventListener('pointercancel', up);
             setDragValue(null);
             // ONE commit per gesture — one engine write, one undo step.
             if (moved.current && latest !== start) tempo.onCommit(latest);
-            // Pressed and not dragged: the number opens.
-            else if (!moved.current) openEditor();
+            // Pressed and not dragged: the number opens, unless the press was for something else.
+            else if (!moved.current && !event.defaultPrevented) openEditor();
         };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
@@ -324,6 +324,7 @@ function TempoZone({ tempo, words, onRoom }: { tempo: TransportTempo; words: Hin
             <span
                 className={`oj-transport__tempo${tempo.disabled ? ' is-disabled' : ''}${lit ? ' is-in-time' : ''}${tempo.led ? ' is-led' : ''}`}
                 role="button"
+                data-press="tap"
                 tabIndex={tempo.disabled ? -1 : 0}
                 aria-disabled={tempo.disabled || undefined}
                 aria-label={`Tempo ${shown} BPM`}
@@ -438,13 +439,14 @@ function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; wo
             <Hint {...words}>
                 <button
                     type="button"
+                    data-press="click"
                     className={`oj-transport__btn oj-transport__click${metronome.on ? ' is-on' : ''}`}
                     aria-pressed={metronome.on}
                     aria-haspopup="menu"
                     aria-expanded={menuOpen}
                     aria-label={`Metronome${metronome.countInBars ? `, ${metronome.countInBars} bar count-in` : ''}`}
                     onPointerDown={startHold}
-                    onPointerUp={endHold}
+                    onPointerUp={(e) => { endHold(); if (e.defaultPrevented) setMenuOpen(false); }}
                     onPointerLeave={endHold}
                     onContextMenu={(e) => { e.preventDefault(); endHold(); setMenuOpen(true); }}
                     onClick={() => { if (opened.current) { opened.current = false; return; } metronome.onToggle(); }}
@@ -528,6 +530,7 @@ export function TransportPill({
             >
                 <button
                     type="button"
+                    data-press="play"
                     className={`oj-transport__play${playing ? ' is-playing' : ''}`}
                     aria-label={transportName}
                     aria-describedby={faultReason ? faultId : undefined}
@@ -546,6 +549,7 @@ export function TransportPill({
                 <Hint {...(record.disabled ? { hint: record.disabledReason ?? 'Recording is unavailable' } : { ...words.record, hint: record.recording ? 'Stop recording' : words.record.hint })}>
                     <button
                         type="button"
+                        data-press="record"
                         className={[
                             'oj-transport__record',
                             record.recording && 'is-recording',
@@ -566,6 +570,7 @@ export function TransportPill({
                 <Hint {...words.loop}>
                     <button
                         type="button"
+                        data-press="loop"
                         className={`oj-transport__btn${loop.on ? ' is-on' : ''}`}
                         aria-pressed={loop.on}
                         aria-label="Loop"

@@ -27,6 +27,12 @@ export function SampleCrop({ crop, onCrop, label, driven = {} }: {
     // The edge held and where it is: the other edge is always the crop's own,
     // so a change to it from elsewhere during a drag is kept.
     const [dragging, setDragging] = useState<{ edge: Edge; at: number } | null>(null);
+    // The same as of the last move: a quick release comes before that move is drawn.
+    const held = useRef<typeof dragging>(null);
+    const hold = (next: typeof dragging) => {
+        held.current = next;
+        setDragging(next);
+    };
     const shown = dragging ? moveEdge(crop, dragging.edge, dragging.at) : crop;
 
     const partAt = (clientX: number) => {
@@ -40,18 +46,21 @@ export function SampleCrop({ crop, onCrop, label, driven = {} }: {
         event.stopPropagation();
         if (driven[edge]) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        setDragging({ edge, at: crop[edge] });
+        hold({ edge, at: crop[edge] });
     };
     const move = (event: ReactPointerEvent<HTMLDivElement>) => {
-        if (!dragging) return;
+        const edge = held.current?.edge;
+        if (!edge) return;
         event.stopPropagation();
-        setDragging({ edge: dragging.edge, at: moveEdge(crop, dragging.edge, partAt(event.clientX))[dragging.edge] });
+        hold({ edge, at: moveEdge(crop, edge, partAt(event.clientX))[edge] });
     };
     const up = (event: ReactPointerEvent<HTMLDivElement>) => {
-        if (!dragging) return;
+        const last = held.current;
+        if (!last) return;
         event.stopPropagation();
-        setDragging(null);
-        if (shown[dragging.edge] !== crop[dragging.edge]) onCrop(shown);
+        hold(null);
+        const next = moveEdge(crop, last.edge, last.at);
+        if (next[last.edge] !== crop[last.edge]) onCrop(next);
     };
     const key = (edge: Edge) => (event: KeyboardEvent<HTMLDivElement>) => {
         const step = event.shiftKey ? 0.1 : 0.01;

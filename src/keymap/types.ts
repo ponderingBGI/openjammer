@@ -18,7 +18,7 @@ export interface BindingEntry {
      * the view and its grid, and the way out.
      */
     inherit?: boolean;
-    /** About the song and not about what is chosen in the timeline: it answers while the hands are on the canvas too, as long as the timeline is open. */
+    /** About the song and not about what is chosen in the timeline: it answers while the hands are on the canvas too, the timeline open or not. */
     fromCanvas?: boolean;
     guard?: (event: KeyboardEvent) => boolean;
     run: (event: KeyboardEvent) => boolean;

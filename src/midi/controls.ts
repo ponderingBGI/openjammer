@@ -35,16 +35,18 @@ export interface Entry {
     /** The range is gone through by ratio, as pitch and time are heard. */
     ratio: boolean;
     start: number | null;
+    /** Each press changes it from one end to the other, as a switch does: a pad on a mute. */
+    toggle?: true;
 }
 
 /** Read a map as the engine does: an entry it would not understand is left out, the last one for an output counts. */
 export function readMap(text: string): Map<string, Entry> {
     const map = new Map<string, Entry>();
     for (const word of text.split(/[\s,;]+/)) {
-        const found = /^([kfpb]\d+)=([^:~]+)(?::(-?[\d.]+)\.\.(-?[\d.]+)(x?))?(?:~(-?[\d.]+))?$/.exec(word);
+        const found = /^([kfpb]\d+)=([^:~t]+)(t?)(?::(-?[\d.]+)\.\.(-?[\d.]+)(x?))?(?:~(-?[\d.]+))?$/.exec(word);
         if (!found || !MAPPED.has(found[1]!) || !readSource(found[2]!)) continue;
-        const [low, high] = found[3] === undefined ? [0, 1] : [Number(found[3]), Number(found[4])];
-        map.set(found[1]!, { source: found[2]!, low, high, ratio: found[5] === 'x', start: found[6] === undefined ? null : Number(found[6]) });
+        const [low, high] = found[4] === undefined ? [0, 1] : [Number(found[4]), Number(found[5])];
+        map.set(found[1]!, { source: found[2]!, low, high, ratio: found[6] === 'x', start: found[7] === undefined ? null : Number(found[7]), ...(found[3] && { toggle: true }) });
     }
     return map;
 }
@@ -55,7 +57,7 @@ export function writeMap(map: ReadonlyMap<string, Entry>): string {
         const entry = map.get(output);
         if (!entry) return [];
         const range = entry.low === 0 && entry.high === 1 && !entry.ratio ? '' : `:${formatNumber(entry.low)}..${formatNumber(entry.high)}${entry.ratio ? 'x' : ''}`;
-        return [`${output}=${entry.source}${range}${entry.start === null ? '' : `~${formatNumber(entry.start)}`}`];
+        return [`${output}=${entry.source}${entry.toggle ? 't' : ''}${range}${entry.start === null ? '' : `~${formatNumber(entry.start)}`}`];
     }).join(' ');
 }
 
@@ -118,6 +120,8 @@ export function widened(map: ReadonlyMap<string, Entry>, controls: readonly Cont
 
 /** What a control turns: the range of an input and what it holds now. */
 export interface Turned {
+    /** It is on or off, and stays so: what is pressed changes it with each press. */
+    flips?: boolean;
     min?: number;
     max?: number;
     now: number;
@@ -150,8 +154,9 @@ export function joined(options: {
     const at = outputsOf(controls, map, first).findIndex((outputs) => outputs.includes(output));
     const source = map.get(output)?.source ?? ALWAYS[output] ?? controls[at]?.[2];
     if (!source) return null;
-    const entry = entryFor(source, input);
-    const fits = (other: Entry | undefined) => other !== undefined && sameSource(other.source, source) && other.low === entry.low && other.high === entry.high && other.ratio === entry.ratio;
+    const pressed = /^[pb]\d/.test(output) || ['pad', 'button'].includes(controls[at]?.[0] ?? '');
+    const entry: Entry = { ...entryFor(source, input), ...(input.flips && pressed && { toggle: true }) };
+    const fits = (other: Entry | undefined) => other !== undefined && sameSource(other.source, source) && other.low === entry.low && other.high === entry.high && other.ratio === entry.ratio && other.toggle === entry.toggle;
     const next = new Map(map);
     if (MAPPED.has(output) && (!read(output) || fits(map.get(output)))) {
         if (!read(output)) next.set(output, entry);

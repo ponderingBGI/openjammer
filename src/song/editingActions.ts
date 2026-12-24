@@ -176,10 +176,10 @@ export function takeTimeOut(): boolean {
 /**
  * L, pressed at `at`: loop what was just played (`loopInk.ts`), else what is chosen, a
  * stretch of time or clips, and with nothing chosen the whole song. Said again for the
- * same stretch it turns the loop off, and on.
+ * same stretch it turns the loop off, and on. `said`: when it was said, in words, so not in the rhythm.
  */
-export function loopFromSelection(at?: number): boolean {
-    if (closeLoop(at)) return true;
+export function loopFromSelection(at?: number, said?: number): boolean {
+    if (closeLoop(at, said)) return true;
     const store = useArrangementStore.getState();
     const { arrangement } = store;
     if (!arrangement) return false;
