@@ -7,7 +7,8 @@
  * says of itself. No page and no engine here: `decksRun.ts` does it.
  */
 
-import { TRACK_KIND } from './backstage';
+import { DEFAULT_PPQ } from '../song/time';
+import { TRACK_KIND, TRANSPORT_KIND } from './backstage';
 import { jointsOf, wiresInto } from './joins';
 import { parseBlobRef } from './coreLive';
 import { keptBars } from './keptName';
@@ -131,17 +132,27 @@ export function rowOf(patch: CoreDoc, node: string): { decks: string; row: numbe
 /**
  * Whether a sound goes on with no hand on it. `sounding` are the nodes that
  * play now of those whose kind does not say it: players, loopers that hold a
- * loop, tracks of the song with something on them.
+ * loop, tracks of the song with something still to come. The clock of a track,
+ * which has its phase as a sound, is none.
  */
 export function playsAlone(model: CoreModel, from: string, sounding: ReadonlySet<string>): boolean {
     return [...behind(model.patch, from)].some((node) => {
         const id = model.patch.nodes.get(node)!.kind;
         const kind = kindOf(model, node);
         if (id === PLAYER || id === LOOPER || id === TRACK_KIND) return sounding.has(node);
+        if (id === TRANSPORT_KIND) return false;
         if (waitsForSong(kind)) return true;
         const tone = kind?.out.some(isSound) && !kind.in.some(isSound) && !isInstrument(kind);
         return Boolean(tone && id !== MICROPHONE && !PLAYABLE_KINDS.has(id) && !silentAlone(kind));
     });
+}
+
+/** The tracks of the song that have something from this beat on, or anywhere while the song goes round: a phrase that is over sounds no more. */
+export function tracksToCome(song: CoreDoc, beat: number, round: boolean): string[] {
+    const all = [...song.nodes.values()];
+    const ppq = Number(all.find(({ kind }) => kind === 'song')?.sets.get('ppq') ?? DEFAULT_PPQ);
+    const end = (sets: ReadonlyMap<string, string>) => Number(sets.get('at') ?? 0) + Number(sets.get('len') ?? Infinity);
+    return all.flatMap(({ kind, sets }) => (kind === 'clip' && (round || end(sets) > beat * ppq) ? [(sets.get('track') ?? '').replace(/^"|"$/g, '')] : []));
 }
 
 export interface Bringing {
