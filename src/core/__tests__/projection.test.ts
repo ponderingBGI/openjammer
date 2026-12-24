@@ -249,7 +249,7 @@ describe('projecting a patch onto the graph store', () => {
         const out = slice.nodes.get('out')!;
         expect(out.type).toBe('speaker');
         expect(out.pluginId).toBeUndefined();
-        expect(out.ports.filter((p) => p.direction === 'input').map((p) => p.id)).toEqual(['audio', 'volume', 'mute']);
+        expect(out.ports.filter((p) => p.direction === 'input').map((p) => p.id)).toEqual(['audio', 'volume', 'mute', 'keep', 'bars']);
         expect(out.ports[0]).toEqual({ id: 'audio', name: 'Audio', type: 'audio', direction: 'input' });
         // The speaker's volume and mute are the audio.out inputs.
         expect(out.data).toMatchObject({ volume: 1, isMuted: false });

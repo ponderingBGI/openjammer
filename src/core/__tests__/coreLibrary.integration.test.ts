@@ -135,7 +135,7 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         expect(await fetchBlob(session, padHash, true)).toEqual(pad);
         // The page keeps its name and length, since the patch gives none.
         syncCoreLibrary(list);
-        expect(useLibraryStore.getState().items[itemIdOf(padHash)]).toMatchObject({ fileName: 'pad.wav', sampleRate: 48_000, channels: 1 });
+        expect(useLibraryStore.getState().items[itemIdOf(padHash)]).toMatchObject({ fileName: 'pad.wav', duration: 0.025 });
         // A second keep of the same bytes is answered at once.
         expect((await session.keepBlob(padHash, pad)).lines.map((line) => line.head)).toContain('kept');
     });

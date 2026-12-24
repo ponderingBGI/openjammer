@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { Hint, NodeFold, useNodeRest } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
-import { itemIdOf } from '../../../core/coreLibrary';
+import { itemIdOf, shownName } from '../../../core/coreLibrary';
 import { parseBlobRef } from '../../../core/coreLive';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
@@ -109,7 +109,10 @@ export function SongDeck({ node }: { node: GraphNode }) {
 
     const ref = parseBlobRef(String(data.song ?? ''));
     // As the shelf calls it.
-    const called = useLibraryStore((state) => (ref ? state.items[itemIdOf(ref.hash)]?.fileName : undefined) ?? songName(ref?.name ?? ''));
+    const called = useLibraryStore((state) => {
+        const item = ref && state.items[itemIdOf(ref.hash)];
+        return item ? shownName(item) : songName(ref?.name ?? '');
+    });
     const missing = useCoreLive((state) => Boolean(ref && state.missing.has(ref.hash)));
     const read = useSong(session, ref?.hash, !missing);
     const song = read && !('why' in read) ? read : null;

@@ -609,7 +609,8 @@ fn what_a_speaker_played_is_kept_as_whole_bars_after_a_stop_and_an_edit() {
     assert!(one.ask("transport stop").1);
     assert!(one.ask("node lfo ctl.lfo").1);
     let (lines, ok) = one.ask("past out keep bars 2");
-    assert!(ok && lines == ["keeping 1"], "{lines:?}");
+    // What the stop did may be told between.
+    assert!(ok && lines.iter().any(|line| line == "keeping 1"), "{lines:?}");
     let line = other.until("recorded out ");
     let words: Vec<&str> = line.split(' ').collect();
     assert!(words[2].ends_with(":2-bars.wav"), "{line}");

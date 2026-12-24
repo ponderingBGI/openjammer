@@ -101,7 +101,7 @@ export function firstTransport(patch: CoreDoc): string | null {
  * not played by a person. A keyboard into a synth is silent until a key is
  * pressed, a drum kit until it is hit, a sample until it is started and a
  * microphone until someone sings; an oscillator or a clock is not. A slow wave
- * on a dial, like all that only moves values, starts nothing. With a sequencer that waits for the song, and that nothing
+ * on a dial, like all that only moves values, starts nothing, nor does what presses a speaker's `keep`. With a sequencer that waits for the song, and that nothing
  * else steps, it is Play that starts it, whatever else sounds.
  */
 export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
@@ -110,8 +110,9 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
     const feeding = new Set<string>();
     for (const [to, from] of patch.wires) {
         const source = splitRef(from)[0];
-        if (movesValues(source)) continue;
-        fed.add(splitRef(to)[0]);
+        const [into, port] = splitRef(to);
+        if (movesValues(source) || (patch.nodes.get(into)?.kind === 'audio.out' && port !== 'audio')) continue;
+        fed.add(into);
         feeding.add(source);
     }
     const waits = (id: string) => {

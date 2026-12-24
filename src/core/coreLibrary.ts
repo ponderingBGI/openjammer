@@ -117,8 +117,11 @@ export function namedKept(constant: string): string {
     return `blob:${hash}:${blobName((item ? shownName(item) : name.replace(SOUND_FILE, '')).replaceAll(' ', '_'))}.wav`;
 }
 
-/** What a sound is called on the shelf: its name, without the ending of its file. */
-export const shownName = (item: LibraryItem): string => item.fileName.replace(SOUND_FILE, '');
+/** What a sound is called on the shelf and on a card: its name, without the ending of its file. In the patch's name for it a space is a hyphen. */
+export function shownName({ fileName, relativePath }: LibraryItem): string {
+    const name = fileName.replace(SOUND_FILE, '');
+    return fileName === relativePath ? name.replace(/[-_]+/g, ' ').trim() || name : name;
+}
 
 /** The tags a person gave a sound. */
 export const tagsOf = (item: LibraryItem): string[] => item.tags.filter((tag) => tag !== TRASH);

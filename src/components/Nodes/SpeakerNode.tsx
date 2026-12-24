@@ -128,6 +128,7 @@ export const SpeakerNode = memo(function SpeakerNode({
     }, [level, node.id, updateNodeData]);
 
     const keepSocket = useSocket('keep');
+    const wired = data.coreDriven as Record<string, string> | undefined;
 
     const inputPort = node.ports.find((p) => p.direction === 'input' && p.type === 'audio');
 
@@ -187,16 +188,17 @@ export const SpeakerNode = memo(function SpeakerNode({
             </div>
 
             {/* What is in a group is heard, and kept, where the group is. */}
-            {own && <div onMouseDown={(e) => e.stopPropagation()}>
-                <div className="speaker-heard">{keepSocket}<HeardStrip node={node.id} /></div>
-                {(data.coreDriven as Record<string, string> | undefined)?.keep && <NodeFold><PortDial node={node.id} port="bars" from={driven.get('bars')} value={data.bars ?? 4}>{({ value, driven: fed, socket }) => <div className="speaker-heard">{socket}<SegmentedControl
+            {own && <div className="speaker-heard" onMouseDown={(e) => e.stopPropagation()}>{keepSocket}<HeardStrip node={node.id} /></div>}
+            {own && (wired?.keep ?? wired?.bars) && <NodeFold><PortDial node={node.id} port="bars" from={driven.get('bars')} value={data.bars ?? 4}>{({ value, driven: fed, socket }) => <div className="speaker-heard" onMouseDown={(e) => e.stopPropagation()}>
+                {socket}
+                <SegmentedControl
                     aria-label="What a press keeps"
                     value={String(Math.round(value))}
                     disabled={fed}
                     onChange={(bars) => updateNodeData<SpeakerNodeData>(node.id, { bars: Number(bars) })}
                     options={[{ value: '0', label: 'Phrase', hint: HINTS.keepPhrase }, ...BARS.map((bars) => ({ value: String(bars), label: String(bars), hint: { hint: bars === 1 ? 'The last bar' : `The last ${bars} bars` } }))]}
-                /></div>}</PortDial></NodeFold>}
-            </div>}
+                />
+            </div>}</PortDial></NodeFold>}
 
             {routable && <CoreRouteAway node={node.id} />}
             {/* The engine in a page plays where the browser plays: there is no output to choose. */}

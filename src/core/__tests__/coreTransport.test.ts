@@ -60,6 +60,8 @@ describe('reading a transport', () => {
         expect(alone([...played, 'node mic audio.in', 'node room audio.reverb', 'wire mic.audio -> room.audio', 'wire room.audio -> out.audio'])).toBe(false);
         expect(alone(['node osc audio.saw', 'node lfo ctl.lfo', 'node out audio.out', 'wire lfo.out -> osc.freq', 'wire osc.audio -> out.audio'])).toBe(true);
         expect(alone(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio'])).toBe(true);
+        // What presses a speaker's `keep` is not heard.
+        expect(alone([...played, 'node pad ctl.trigger', 'wire pad.press -> out.keep'])).toBe(false);
         // A kit under the hand is as silent as a synth under its keyboard, and so are a sample nothing starts and an effect nothing runs into.
         expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
         expect(alone(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio'])).toBe(false);

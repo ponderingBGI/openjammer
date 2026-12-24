@@ -563,7 +563,7 @@ describe('CoreSession', () => {
     it('keeps a stretch of what a speaker played, and answers with the sound once it lies there', async () => {
         const engine = new FakeEngine();
         const answer = engine.answer.bind(engine);
-        const sound = (n: number) => `blob:${String(n).repeat(64)}:out-2-bars.wav`;
+        const sound = (n: number) => `blob:${String(n).repeat(64)}:2-bars.wav`;
         engine.answer = (line) => {
             if (line === 'past out') return ['past out rate=48000 from=0 to=1024 phrase=- whole=0 lines=- points=0:/w==', 'ok'];
             // A file may be there before its number is said, and another's comes between.
@@ -581,6 +581,12 @@ describe('CoreSession', () => {
         await settle();
         engine.doors[0]!.say(`recorded out ${sound(8)} 0.5 past=8`);
         expect(await later).toEqual({ constant: sound(8), seconds: 0.5 });
+        // One a pad or a pedal asked for says how many bars it is.
+        const news: unknown[] = [];
+        session.on('recorded', (...said) => news.push(said));
+        engine.doors[0]!.say(`recorded out ${sound(9)} 4 past=9 keep=2`);
+        engine.doors[0]!.say(`recorded out ${sound(8)} 4 past=10`);
+        expect(news).toEqual([['out', sound(9), 4, 9, 2], ['out', sound(8), 4, 10, undefined]]);
     });
 
     it('hands on takes, stopped plugins and their notes, and reads the kinds again when the ports of a plugin change', async () => {

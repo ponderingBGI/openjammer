@@ -22,7 +22,7 @@ import { formatNumber, splitRef, type CoreDoc } from './protocol';
 
 export const SPEAKER_KIND = 'audio.out';
 /** How tall a speaker's card is until it is opened. */
-const SPEAKER_TALL = 222;
+const SPEAKER_TALL = 234;
 const SAMPLER_KIND = 'audio.sampler';
 
 /** How a kept loop is played: bars follow the transport and come in on its bar, a phrase goes round by itself. The one place that names the kind. */
