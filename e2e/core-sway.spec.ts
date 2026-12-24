@@ -104,6 +104,8 @@ test('a wave swings a dial around where a fader of a device has it', async ({ pa
         void session.watch(ref);
         return Number(session.values.get(ref));
     }, ref);
+    // Room for the opened card and the wave above the timeline.
+    await page.setViewportSize({ width: 1440, height: 1400 });
     await page.goto('/?core=web');
     await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
     // A click: a browser plays nothing before one.
