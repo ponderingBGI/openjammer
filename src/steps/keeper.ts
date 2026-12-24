@@ -68,11 +68,11 @@ const joined = (lines: readonly string[], more: readonly string[]): string[] => 
 
 /** What the input that a line sets was set to in a state. */
 function heldBy(state: State, line: string): string | undefined {
-    const { level, op } = levelOf(line);
+    const { level, kind, op } = levelOf(line);
     const ref = /^(?:un)?set (\S+)/.exec(op)?.[1];
     if (!ref || level === 'song') return undefined;
     const [id, port] = splitRef(ref);
-    return state[level].nodes.get(id)?.sets.get(port);
+    return (kind === null ? state : state.insides.get(kind))?.[level].nodes.get(id)?.sets.get(port);
 }
 
 /** A port line as this page writes it, whoever wrote it. */

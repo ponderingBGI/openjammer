@@ -41,6 +41,8 @@ const SKIP =
 const PRESET = 'clap.org.openjammer.test.preset';
 /** Its window turns its knob as it opens. */
 const GAIN = 'clap.org.openjammer.test.gain';
+/** Many knobs. */
+const MANY = 'clap.org.openjammer.test.many';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false | null, ms = 60_000): Promise<T> {
@@ -112,7 +114,7 @@ describe.skipIf(SKIP)('the steps of what is done in a plugin', () => {
         writeFileSync(file, 'node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n');
         await serve();
         expect((await page.request('addon add clap')).ok).toBe(true);
-        await until('the plugins', () => [PRESET, GAIN].every((kind) => page.kinds.has(kind)));
+        await until('the plugins', () => [PRESET, GAIN, MANY].every((kind) => page.kinds.has(kind)));
     }, 90_000);
     afterAll(async () => {
         window.history.replaceState(null, '', '/');
@@ -221,6 +223,31 @@ describe.skipIf(SKIP)('the steps of what is done in a plugin', () => {
         await history('undo');
         expect([sets(node).gain, sets('osc').freq]).toEqual(['0.5', '440']);
         await exact();
+    }, 60_000);
+
+    it('leaves the steps before it as they are, also inside a group', async () => {
+        const node = (await binding.addWanted(MANY))!;
+        await until('its node', () => page.patch.nodes.has(node));
+        useGraphStore.getState().selectNodes([node, (await binding.addWanted(GAIN))!]);
+        const group = (await binding.groupSelected())!;
+        const kind = await until('the group', () => page.patch.nodes.get(group)?.kind);
+        const inner = await until('its inside', () => [...page.insides.get(kind)?.patch.nodes ?? []].find(([, { kind: of }]) => of === MANY)?.[0]);
+        const line = (port: string, value: string) => `inside ${kind} set ${inner}.${port} ${value}`;
+        await keeper().idle();
+        const from = shown().length;
+        await binding.applyEdit(() => [line('level_1', '0.3')], 'Edit patch');
+        await binding.applyEdit(() => [line('level_2', '0.6')], 'Edit patch');
+        const hand = new CoreSession({ ...door, socket: (to) => new NodeSocket(to), reconnect: false });
+        await hand.connect();
+        expect((await hand.request(line('level_1', '0.5'))).ok).toBe(true);
+        await wait(700);
+        await binding.recordPluginStep({ lines: [line('level_1', '0.5')], undo: [line('level_1', '0.3')], bare: [], owes: false });
+        await exact();
+        expect(shown().slice(from).map((step) => step.lines)).toEqual([[line('level_1', '0.3')], [line('level_2', '0.6')], [line('level_1', '0.5')]]);
+        await history('undo');
+        expect(page.insides.get(kind)!.patch.nodes.get(inner)!.sets.get('level_1')).toBe('0.3');
+        await exact();
+        hand.close();
     }, 60_000);
 
     it('leaves what another client set a moment before a step of its own', async () => {

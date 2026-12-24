@@ -3060,9 +3060,11 @@ impl Hosts {
                             (None, Param::Index(i)) => n.more_sent.insert(*i, new),
                             _ => None,
                         };
-                        let was = match sent.is_some_and(|sent| !sent.is_nan()) {
-                            true => None,
-                            false => was.first().and_then(|was| was.parse().ok()),
+                        let was = match sent.filter(|sent| !sent.is_nan()) {
+                            // The patch says what it gave an input. A
+                            // parameter with none may have it from a preset.
+                            Some(sent) => port.is_none().then_some(f64::from(sent)),
+                            None => was.first().and_then(|was| was.parse().ok()),
                         };
                         Edited::Value(param, value, was)
                     }

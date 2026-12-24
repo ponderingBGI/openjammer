@@ -3545,6 +3545,70 @@ fn what_is_done_to_a_plugin_inside_a_group_is_a_step_too() {
 }
 
 #[test]
+fn a_sound_taken_back_at_once_inside_a_group_leaves_none_of_its_values() {
+    let s = Scratch::new("group-back");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let patch = wrapped(&s, "wrap", PRESET);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", patience);
+    let mut mine = Listener::join(&patch);
+    let pad = "sound w/p \"\" \"warm\"";
+    let word = "edited w/p inside wrap set p.state blob:";
+    mine.ask(pad);
+    let heard = mine.until(word, patience);
+    let before = heard.last().unwrap().split("w/p ").nth(1).unwrap();
+    mine.until("named w/p", patience);
+    // As it was, with nothing said of the gain.
+    mine.ask(before);
+    mine.during(Duration::from_millis(1500));
+    mine.ask("inside wrap unset p.gain");
+    mine.during(Duration::from_millis(1500));
+    // The last that was said of an input: each op is a line at the end.
+    let last = |port: &str| {
+        let inner = std::fs::read_to_string(s.0.join("kinds/wrap/patch.oj")).unwrap();
+        let lines = inner.lines().rev();
+        lines
+            .map(String::from)
+            .find(|l| l.contains(&format!("set p.{port}")))
+    };
+    assert_eq!(last("gain").as_deref(), Some("unset p.gain"));
+
+    // Its value has come, and is not set before it is still.
+    let state = before.strip_prefix("inside wrap ");
+    for wait in [100, 250, 400] {
+        mine.ask(pad);
+        let mut heard = mine.during(Duration::from_millis(wait));
+        mine.ask(before);
+        heard.extend(mine.during(Duration::from_millis(3000)));
+        assert_eq!(last("state").as_deref(), state, "{wait}: {heard:#?}");
+        let gain = last("gain");
+        assert_eq!(gain.as_deref(), Some("unset p.gain"), "{wait}: {heard:#?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kind_that_is_not_changed_from_here_gives_no_step() {
+    let s = Scratch::new("group-shared");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let patch = wrapped(&s, "shared", GAIN);
+    // Another project's, reached through a link.
+    std::fs::create_dir_all(s.0.join("elsewhere")).unwrap();
+    std::fs::rename(s.0.join("kinds/shared"), s.0.join("elsewhere/shared")).unwrap();
+    std::os::unix::fs::symlink(s.0.join("elsewhere/shared"), s.0.join("kinds/shared")).unwrap();
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", patience);
+    let mut mine = Listener::join(&patch);
+    mine.ask("sound w/p \"\" \"warm\"");
+    let mut heard = mine.until("sounded w/p", patience);
+    heard.extend(mine.during(Duration::from_millis(2500)));
+    let undone = |l: &String| l.starts_with("step ") || l.starts_with("edited ");
+    assert!(!heard.iter().any(undone), "{heard:#?}");
+}
+
+#[test]
 fn a_kept_preset_outlives_an_engine_that_ends_while_its_plugin_opens() {
     let s = Scratch::new("ends-opening");
     s.scan();

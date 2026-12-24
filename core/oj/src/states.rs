@@ -221,11 +221,6 @@ impl Unkept {
         Some((pick, more, n.owes))
     }
 
-    /// Whether what changes in a node's plugin is kept.
-    pub fn keeps(&self, node: &str) -> bool {
-        self.nodes.contains_key(node)
-    }
-
     /// Whether what a node's plugin was asked for is what a person picked.
     pub fn is_pick(&self, node: &str) -> bool {
         (self.nodes.get(node)).is_some_and(|n| n.owes || n.pick.is_some())
