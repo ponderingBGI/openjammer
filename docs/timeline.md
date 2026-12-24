@@ -126,9 +126,12 @@ save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks c
 are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
 fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
 its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
-clip yet it begins at the first bar, at its own tempo and meter, with every change of them; in any other it goes where it was let go,
-the notes on that song's beat and the sounds at their own speed. All of it is one step of undo.
-What stays behind is said on the timeline: a sound that was stretched there plays at its own speed,
+clip yet it begins at the first bar, at its own tempo and meter, with every change of them; in any
+other it goes where it was let go, the notes on that song's beat and the sounds at their own speed. A
+sound that was stretched to the tempo there follows it here too, and the line of a clip's gain comes
+along. All of it is one step of undo.
+What stays behind is said on the timeline: a sound that was stretched more in one place than in
+another is stretched evenly, one that is played at two paces keeps the one most of it has,
 and a sound that is not in the file is missing. Plugins,
 sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
 do not write this format: bring their songs as one sound file per track and a MIDI file.
@@ -1094,12 +1097,22 @@ has them, and Export works while they are on.
 cargo run --release -p oj -- render my.oj --seconds 30 --out song.wav
 ```
 
-**The song and each track** writes a file of every track beside the song's, for a mix somewhere
+**Each track** writes a file of every track beside the song's, for a mix somewhere
 else: as one zip in a page, into a new folder on the desktop. A track's file is what it adds to the
 song, through its effects, its level and its groups, and without the master. All files begin at bar 1
 and are as long as the song's, so they line up wherever they are put, and laid on each other they are
 the song before its master. A track that is not heard, a group (its tracks have files) and a finished
-song to compare with have none (`src/components/Export/trackFiles.ts`).
+song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI file with the notes, the
+tempos, the meters and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
+and any other program take the song from these.
+
+**Other program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as
+a project of their own (`src/song/files/writeDawproject.ts`, `src/components/Export/otherPrograms.ts`).
+Those have none of the instruments and effects here, so each track plays its file, and its notes or clips
+lie on a muted track under it, to go on with. The tempos and meters of the song are in it, and a sound that
+follows them follows them there. The groups are there at 0 dB, for the files went through
+them. A track that is not heard has its clips and no file. The desktop app makes the zip itself, from the
+files beside the patch (`core_save_packed`).
 
 Export does not yet freeze a track. A hosted plugin's latency is made up
 for, so tracks stay in time with each other. What a plugin that stops does to the sound is in

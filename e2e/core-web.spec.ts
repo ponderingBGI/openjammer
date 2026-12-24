@@ -881,7 +881,7 @@ test('the song and each of its tracks are one download, all files as long as the
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
     await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
     const dialog = page.getByRole('region', { name: 'Export song as' });
-    await dialog.getByRole('tab', { name: 'The song and each track' }).click();
+    await dialog.getByRole('tab', { name: 'Each track' }).click();
     const download = page.waitForEvent('download', { timeout: 60_000 });
     await dialog.getByRole('button', { name: 'Export song' }).click();
     const file = await download;
@@ -890,6 +890,10 @@ test('the song and each of its tracks are one download, all files as long as the
     const folder = file.suggestedFilename().slice(0, -'.zip'.length);
     expect(held.length).toBeGreaterThan(1);
     expect(held[0]![0]).toBe(`${folder}/${folder}.wav`);
+    // The notes, for a program that is to play them itself.
+    const [midi, notes] = held.pop()!;
+    expect(midi).toBe(`${folder}/${folder}.mid`);
+    expect(new TextDecoder().decode(notes.subarray(0, 4))).toBe('MThd');
     for (const [name] of held.slice(1)) expect(name).toMatch(/\/\d\d .+\.wav$/);
     for (const [, bytes] of held) {
         expect(new TextDecoder().decode(bytes.subarray(0, 4))).toBe('RIFF');
@@ -924,6 +928,30 @@ test('a step sequencer is in the song that is exported, and is over with it', as
     const song = (64 * 60) / 84;
     expect(wav.durationSeconds).toBeGreaterThan(song);
     expect(wav.durationSeconds).toBeLessThan(song + 1);
+});
+
+test('a song goes to another program as one project, with the sound of each track and its notes', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+    await paperSketch(page);
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
+    const dialog = page.getByRole('region', { name: 'Export song as' });
+    await dialog.getByRole('tab', { name: 'Other program' }).click();
+    const download = page.waitForEvent('download', { timeout: 60_000 });
+    await dialog.getByRole('button', { name: 'Export song' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/\.dawproject$/);
+    const held = unzipSync(readFileSync(await file.path()));
+    const project = new TextDecoder().decode(held['project.xml']);
+    const sounds = Object.keys(held).filter((name) => name.endsWith('.wav'));
+    expect(sounds.length).toBeGreaterThan(0);
+    for (const name of sounds) {
+        expect(project).toContain(`path="${name}"`);
+        expect(new TextDecoder().decode(held[name]!.subarray(0, 4))).toBe('RIFF');
+    }
+    expect(project).toContain('<Note ');
 });
 
 test('a sound the song plays is decoded in a worker of its own, and the audio thread is given it decoded', async ({ page }) => {
