@@ -11,10 +11,11 @@ They are not decoration. They decide what good work looks like here.
 
 1. **Perception is the medium.** A musician feels latency in their fingers and hears a
    glitch before they read a spec. So the audio path blocks for nothing and editing never
-   drops a sample. The aim is under 5 ms from MIDI to sound on the desktop. We are not
-   there: the desktop app runs 10 ms ahead of the card, further when the sound drops out,
-   and 3 ms at the least. On the one laptop measured, 10 ms ahead came to 27 ms from its
-   speaker to its microphone; no interface has been measured yet. Say what was
+   drops a sample. The aim is under 5 ms on the desktop. Measured on one laptop with a
+   MOTU M4 and a cable, sound in to sound out: 4.6 ms where Linux gives the card to the
+   engine directly, but three heavy plugins at once still cost it a gap every minute or
+   two; 17 ms through PipeWire. From a key on a controller to sound, and on macOS and
+   Windows, nothing has been measured yet. Say what was
    measured and never more. When something breaks mid-set, **a held note beats a glitch**:
    preserve the last good sound, report without stealing focus, let the performer choose
    when to recover.
