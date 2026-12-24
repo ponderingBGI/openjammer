@@ -1,7 +1,10 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { writeWav } from '../../../core/coreSamples';
-import { readDawproject } from '../readDawproject';
+import { zipSet } from '../../../utils/fileSet';
+import { readDawproject as read } from '../readDawproject';
+
+const readDawproject = async (zip: Uint8Array) => read(await zipSet(new Blob([zip.slice()])));
 
 /** Two seconds: four beats at 120. */
 const WAV = writeWav([new Float32Array(96_000).fill(0.5)], 48_000);

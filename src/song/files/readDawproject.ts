@@ -10,6 +10,7 @@
  */
 
 import { TRACK_GAIN_MAX_DB, dbFromGain } from '../automation';
+import type { FileSet } from '../../utils/fileSet';
 import { partOfLine } from '../envelope';
 import { buildTempoMap, secondsToTick, tempoAt, tickToSeconds, tidyMeters, tidyTempos } from '../tempoMap';
 import type { ArrangementNote, AutomationPoint, ClipEnvelopePoint, SongMeter, SongTempo } from '../types';
@@ -28,7 +29,7 @@ export interface DawClip {
     fadeOut?: number;
     round?: number;
     into?: number;
-    /** What it plays: notes from `start`, in ticks, or a sound of the file from `start`, in seconds. */
+    /** What it plays: notes from `start`, in ticks, or one of the project's sounds from `start`, in seconds. */
     plays: { notes: DawNotes; start: number } | { sound: string; start: number };
 }
 
@@ -48,6 +49,8 @@ export interface DawTrack {
     solo: boolean;
     /** The track its sound goes through. */
     into?: string;
+    /** What its instrument there is called. */
+    instrument?: string;
     clips: DawClip[];
     level?: DawLine;
     place?: DawLine;
@@ -58,6 +61,14 @@ export interface DawLine {
     points: AutomationPoint[];
     /** Each value holds until the next. */
     steps: boolean;
+}
+
+/** A sound of a project, read when its turn comes. */
+export interface DawSound {
+    name: string;
+    read(): Promise<Uint8Array>;
+    /** By how many semitones it is higher than its file, and as much shorter. */
+    tune?: number;
 }
 
 export interface DawProject {
@@ -72,7 +83,7 @@ export interface DawProject {
     tracks: DawTrack[];
     marks: Array<{ tick: number; name: string }>;
     /** The sounds the clips play, by what the clips call them. */
-    sounds: Map<string, Uint8Array>;
+    sounds: Map<string, DawSound>;
     /** The beats a minute each of them was made at that goes with the song's tempo. The others play at their own speed. */
     paces: Map<string, number>;
     /** What it has that a song has no place for, or that is missing from it, in words for the player. */
@@ -81,8 +92,6 @@ export interface DawProject {
 
 type Unit = 'beats' | 'seconds';
 
-/** More than this unpacked is not read into the page. */
-const MOST = 1024 ** 3;
 /** Rounds of a loop laid out one by one: the most a clip has. */
 const MOST_ROUNDS = 4096;
 /** Beats closer than this are the same. */
@@ -145,6 +154,8 @@ interface Piece {
     bpm?: number;
     /** It was stretched more here and less there. */
     uneven?: boolean;
+    /** By how many semitones it is higher than its file. */
+    tune?: number;
     name?: string;
     fadeIn?: number;
     fadeOut?: number;
@@ -274,11 +285,14 @@ class Layout {
                 return this.warped(el, own, from, to);
             case 'Lanes': {
                 // A line of gain beside the sounds is their level.
-                const lines = childrenOf(el, 'Points').filter((points) => childOf(points, 'Target')?.getAttribute('expression') === 'gain').map((points) => this.gains(points, own)).filter((line) => line.length);
+                const said = (expression: string) => childrenOf(el, 'Points').filter((points) => childOf(points, 'Target')?.getAttribute('expression') === expression);
+                const lines = said('gain').map((points) => this.gains(points, own)).filter((line) => line.length);
                 const gain = lines.reduce((all, line) => (line.length === 1 ? all * line[0]!.gain : all), 1);
                 const swell = lines.find((line) => line.length > 1);
+                // How high it is may change on the way there: here it stays as it begins.
+                const tune = said('transpose').reduce((all, points) => all + (numberOf(childOf(points, 'RealPoint'), 'value') ?? 0), 0);
                 return childrenOf(el).filter(({ localName }) => TIMELINES.has(localName)).flatMap((lane) => this.soundsIn(lane, own, from, to))
-                    .map((piece) => ({ ...piece, gain: piece.gain * gain, ...(swell && !piece.swell ? { swell } : {}) }));
+                    .map((piece) => ({ ...piece, gain: piece.gain * gain, ...(swell && !piece.swell ? { swell } : {}), ...(tune ? { tune: (piece.tune ?? 0) + tune } : {}) }));
             }
             case 'Clips':
                 return childrenOf(el, 'Clip').flatMap((clip) => this.soundsOfClip(clip, own, from, to));
@@ -385,15 +399,6 @@ class Layout {
     }
 }
 
-/** The files of a zip that `wanted` names, or null when it is none. */
-async function unpack(zip: Uint8Array, wanted: (path: string) => boolean): Promise<Record<string, Uint8Array> | null> {
-    const { unzip } = await import('fflate');
-    let size = 0;
-    return new Promise((done) => {
-        unzip(zip, { filter: ({ name, originalSize }) => wanted(name) && (size += originalSize) <= MOST }, (error, found) => done(error || size > MOST ? null : found));
-    });
-}
-
 const listed = (names: readonly string[]): string => (names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and '));
 
 /** The meters a line of them says, from the one the project begins in on. */
@@ -427,15 +432,19 @@ function temposOf(line: Element | undefined, ppq: number): { first?: number; cha
 }
 
 /** Read a DAWproject into tracks of `ppq` ticks a beat. Throws, in words for the player, when it is none. */
-export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawProject> {
-    const texts = await unpack(file, (path) => /^(project|metadata)\.xml$/i.test(path));
-    const xmlOf = (name: string) => {
-        const bytes = Object.entries(texts ?? {}).find(([path]) => path.toLowerCase() === name)?.[1];
-        return bytes && new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'application/xml');
+export async function readDawproject(files: FileSet | null, ppq = 960): Promise<DawProject> {
+    const xmlOf = async (name: string) => {
+        const path = files?.paths.find((one) => one.toLowerCase() === name);
+        return path === undefined ? undefined : new DOMParser().parseFromString(new TextDecoder().decode(await files!.read(path)), 'application/xml');
     };
-    const project = xmlOf('project.xml')?.documentElement;
+    const project = (await xmlOf('project.xml'))?.documentElement;
     if (project?.localName !== 'Project') throw new Error('it is not a DAWproject');
+    const name = (await xmlOf('metadata.xml'))?.querySelector('Title')?.textContent?.trim();
+    return { ...(name ? { name } : {}), ...readProject(project, files!, ppq) };
+}
 
+/** The tracks a project's XML has, with the sounds that lie in `files`. */
+export function readProject(project: Element, files: FileSet, ppq = 960): DawProject {
     const byId = new Map([...project.querySelectorAll('[id]')].map((el) => [el.getAttribute('id')!, el]));
     const arrangement = childOf(project, 'Arrangement');
     const transport = childOf(project, 'Transport');
@@ -471,6 +480,9 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
             solo: channel?.getAttribute('solo') === 'true',
             clips: [],
         };
+        const device = childrenOf(childOf(channel, 'Devices')).find((one) => one.getAttribute('deviceRole') === 'instrument');
+        const instrument = [device?.getAttribute('name'), device?.getAttribute('deviceName')].filter(Boolean).join(' ');
+        if (instrument) track.instrument = instrument;
         known.set(el, track);
         if (strip) known.set(strip, track);
         tracks.push(track);
@@ -494,7 +506,20 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
         one.ticks += ticks(to - from);
         one.clips += 1;
     };
-    const soundClip = (piece: Piece): DawClip => {
+    const has = new Set(files.paths);
+    const sounds = new Map<string, DawSound>();
+    const missing = new Set<string>();
+    /** A piece of a sound that is tuned is one of another sound, that much shorter, stretched back to where it was. */
+    const tuned = (piece: Piece): Piece => {
+        const { sound: path, tune } = piece;
+        const sound = tune ? `${path}\n${tune}` : path;
+        if (has.has(path)) sounds.set(sound, { name: path.split('/').at(-1)!, read: () => files.read(path), ...(tune ? { tune } : {}) });
+        else missing.add(path);
+        const shorter = 2 ** ((tune ?? 0) / 12);
+        return tune ? { ...piece, sound, start: piece.start / shorter, bpm: (piece.bpm ?? tempoBpm ?? 120) * shorter } : piece;
+    };
+    const soundClip = (one: Piece): DawClip => {
+        const piece = tuned(one);
         if (piece.uneven) uneven += 1;
         paced(piece);
         const startTick = Math.max(0, ticks(piece.from));
@@ -594,11 +619,8 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     const markers = childOf(arrangement, 'Markers') ?? childOf(lanes, 'markers') ?? childOf(lanes, 'Markers');
     const marks = markers ? childrenOf(markers, 'Marker').map((mark) => ({ tick: Math.max(0, ticks(layout.beats(numberOf(mark, 'time') ?? 0, unitOf(markers, 'timeUnit', lanes?.contains(markers) ? unitOf(lanes, 'timeUnit', 'beats') : 'beats')))), name: mark.getAttribute('name') ?? '' })) : [];
 
-    // The sounds that are played, and no others.
-    const played = new Set(tracks.flatMap(({ clips }) => clips.flatMap(({ plays }) => ('sound' in plays ? [plays.sound] : []))));
-    const sounds = new Map(Object.entries(played.size ? (await unpack(file, (path) => played.has(path))) ?? {} : {}));
-    const missing = [...layout.outside, ...[...played].filter((path) => !sounds.has(path))].map((path) => path.split(/[\\/]/).at(-1)!);
-    if (missing.length) lost.push(`${listed(missing)} ${missing.length === 1 ? 'is' : 'are'} not in the file.`);
+    const gone = [...new Set([...layout.outside, ...missing])].map((path) => path.split(/[\\/]/).at(-1)!);
+    if (gone.length) lost.push(`${listed(gone)} ${gone.length === 1 ? 'is' : 'are'} not in the file.`);
     // A sound of the song has one tempo of its own: the one most of it is played at.
     const bpms = new Map<string, number>();
     let others = 0;
@@ -619,7 +641,6 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     for (const track of [...tracks].reverse()) if (track.clips.length || kept.has(track.id)) for (const id of [track.id, track.into]) if (id !== undefined) kept.add(id);
 
     return {
-        ...(xmlOf('metadata.xml')?.querySelector('Title')?.textContent?.trim() ? { name: xmlOf('metadata.xml')!.querySelector('Title')!.textContent!.trim() } : {}),
         ...(tempoBpm ? { tempoBpm } : {}),
         ...(tempos.changes ? { tempos: tempos.changes } : {}),
         ...(meter ? { timeSignature: [meter.beats, meter.unit] as [number, number] } : {}),
