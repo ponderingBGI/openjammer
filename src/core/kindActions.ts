@@ -15,7 +15,7 @@ import { JOINT_KINDS } from './joins';
 import { isInstrument } from './keyboardInHand';
 import { wordsForKind } from './kindWords';
 import { kindTitle } from './projection';
-import type { Kind } from './protocol';
+import type { Kind, KindPlugin } from './protocol';
 import { OLDER_KINDS, recordedOf } from './recorded';
 
 /** The group of each kind prefix, in the order they are offered. A plugin in two formats is two kinds: the group tells them apart. */
@@ -75,13 +75,13 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
  * come with the app: few people look for a gain. `known` has more words for a
  * plugin than it says itself.
  */
-export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true, known: (kind: Kind) => Pick<Action, 'keywords' | 'goodFor'> | undefined = () => undefined): Action[] {
+export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true, known: (plugin: KindPlugin) => Pick<Action, 'keywords' | 'goodFor'> | undefined = () => undefined): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
     const sorted = [...kinds].filter(({ id }) => id !== TRACK && !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !OLDER_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     return sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
         // Every instrument has the same inputs: their names find what is made for them.
-        const more = known(kind);
+        const more = kind.plugin && known(kind.plugin);
         const ports = recordedOf(kind.id) ? [] : [...kind.in, ...kind.out].map((port) => port.name);
         return {
             id: kindActionId(kind.id),

@@ -6,7 +6,9 @@
  * - `?chrome=0` hides the app's controls and the transport, so a view can sit
  *   inside another product.
  * - Otherwise the timeline is up, or as it was left for this patch in this
- *   browser (`localStorage`, one key per patch).
+ *   browser (`localStorage`, one key per patch). Which patch it is, the engine
+ *   says a moment later: until then the page is as it was last left, so the
+ *   timeline does not come up and go down again under the hand.
  */
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
@@ -18,6 +20,8 @@ import { useGraphStore } from '../../store/graphStore';
 import { coversCanvas, useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 
 const KEY_PREFIX = 'openjammer:surface:';
+/** How the page was left last, whatever the patch. */
+const LAST = 'last';
 
 const KEPT: ReadonlySet<SurfaceId> = new Set(['canvas', 'arrangement', 'studio']);
 
@@ -55,6 +59,7 @@ export function recallSurface(key: string): SurfaceId | null {
 export function rememberSurface(key: string, surface: SurfaceId): void {
     try {
         storage()?.setItem(`${KEY_PREFIX}${key}`, surface);
+        storage()?.setItem(`${KEY_PREFIX}${LAST}`, surface);
     } catch {
         // A full or refused storage keeps nothing: the canvas opens next time.
     }
@@ -67,14 +72,24 @@ export function applyChrome(search: string, root: HTMLElement = document.documen
     return hidden;
 }
 
+/** The timeline up or down from the first frame on, before the engine says which patch it serves. */
+export function openAsLeft(search: string): void {
+    if ((viewFromAddress(search) ?? recallSurface(LAST)) === 'canvas') useUiViewStore.getState().setDockOpen(false);
+}
+
 const leftAs = (state: { surface: SurfaceId; dockOpen: boolean }): SurfaceId =>
     (state.surface === 'studio' ? 'studio' : state.dockOpen ? 'arrangement' : 'canvas');
 
-/** Open as the address asks, else as this patch was left, once the patch is known; keep every later choice for it. */
+/**
+ * Open as the address asks, else as this patch was left, once the patch is
+ * known; keep every later choice for it. A choice made before that is one
+ * too: what was kept does not undo it.
+ */
 export function useSurfaceMemory(): void {
     const patch = useCoreRuntime((state) => state.engine?.patch);
     const live = useCoreRuntime((state) => state.binding !== null);
     const opened = useRef<string | null>(null);
+    const chosen = useRef(false);
     const asked = useRef(typeof window !== 'undefined' ? viewFromAddress(window.location.search) : null);
     // Whole in view before the first cards are painted, or they would show in one place and jump to another.
     const shown = useRef(false);
@@ -85,6 +100,12 @@ export function useSurfaceMemory(): void {
         fitLevel();
     }, [hasCards]);
     useEffect(() => {
+        if (live || opened.current !== null) return undefined;
+        return useUiViewStore.subscribe((state, before) => {
+            if (leftAs(state) !== leftAs(before)) chosen.current = true;
+        });
+    }, [live]);
+    useEffect(() => {
         if (!live) return undefined;
         const key = openPatchKey();
         if (opened.current !== key) {
@@ -93,8 +114,10 @@ export function useSurfaceMemory(): void {
             // The address is read for the first patch only: a patch opened later opens as it was kept.
             asked.current = null;
             const view = useUiViewStore.getState();
-            if (wanted === 'studio') view.openStudio();
+            if (chosen.current) rememberSurface(key, leftAs(view));
+            else if (wanted === 'studio') view.openStudio();
             else if (wanted) view.setDockOpen(wanted === 'arrangement');
+            chosen.current = false;
             // And once more when all of it is drawn: a card can turn out larger, and the timeline be up or down.
             void liveBinding().then(() => requestAnimationFrame(() => requestAnimationFrame(fitLevel)));
         }

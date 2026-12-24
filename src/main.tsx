@@ -14,7 +14,7 @@ import './components/AppErrorBoundary.css'
 import { isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
 import { provideCoreParts } from './core/coreParts'
 import { useCoreRuntime } from './core/coreRuntime'
-import { applyChrome } from './components/Shell/surfaceMemory'
+import { applyChrome, openAsLeft } from './components/Shell/surfaceMemory'
 
 // Route every console.* line into the DevLog ring (and thereby the AI agent's
 // get_logs tool) before anything else logs. Idempotent + StrictMode-safe.
@@ -36,6 +36,9 @@ followComputerTheme()
 
 // `?chrome=0`: no top bar and no transport pill (a view inside another product); the surfaces start at the top.
 applyChrome(window.location.search)
+
+// The timeline is up or down as it was left, from the first frame on.
+openAsLeft(window.location.search)
 
 // Files dragged in from outside reach what takes them, in the desktop app's window too.
 installOutsideDrops()
