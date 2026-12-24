@@ -4,8 +4,9 @@
 //!
 //! - [`tracks`]: which `timeline.track` nodes a program runs, and the
 //!   transport each follows.
-//! - [`Aims`]: the value inputs the song's lanes move, those inside a kind
-//!   made of a patch too, set before each node runs.
+//! - [`part_hands`] and [`Aims`]: the value inputs the song's lanes move,
+//!   those inside a kind made of a patch too, set before each node runs, and
+//!   those a hand on a device turns too.
 //! - [`run_track`] and [`give_mix`]: one block of a `timeline.track` node.
 //! - [`decode`] and [`kept`]: a sound's bytes, as the conductor plays them
 //!   and as the song says them.
@@ -20,7 +21,8 @@ use crate::song::{check, check_part, Lane, Target};
 use crate::take::{peaks, Kept};
 use oj_core::order::{gathered, sort_by};
 use oj_core::{
-    Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS, SILENCE,
+    Engine, Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
+    SILENCE,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -70,13 +72,46 @@ pub fn tracks(
 
 /// A number value input a lane can move: the node, where it is read and the
 /// constant it holds.
-type Movable = (u32, Slot, f32);
+pub type Movable = (u32, Slot, f32);
 
-/// Every number value input of `program` that nothing is wired to, by
-/// `node.port`, and by the same name every input of a kind made of a patch
-/// that leads to some of them, with all it leads to. `spec` gives the
-/// manifest of a kind by its id.
-fn movable<'k>(
+/// Give the inputs that a hand on a device turns a value of their own, so
+/// that a lane of the song can move them too ([`Aims::set`]). `by_hand` says
+/// of a kind and an output of it whether a hand moves it: a knob, a fader.
+/// For a program that was just compiled, before anything reads it.
+pub fn part_hands<'k>(
+    program: &mut Program,
+    spec: impl Fn(&str) -> Option<&'k KindSpec>,
+    by_hand: impl Fn(&str, &str) -> bool,
+) {
+    let mut turned = Vec::new();
+    for step in program.all_steps() {
+        let id = &program.kinds[step.kind as usize];
+        for (slot, port) in step.outs.iter().zip(spec(id).iter().flat_map(|k| &k.outs)) {
+            if let (Slot::Value(v), true) = (slot, by_hand(id, &port.name)) {
+                turned.push(*v);
+            }
+        }
+    }
+    if !turned.is_empty() {
+        program.part(&turned);
+    }
+}
+
+/// Give the tracks the keys held down through them since before they were
+/// there: a track put between a keyboard and its instrument, as the first
+/// Play does, cuts no note. After an edit, once `engine` carried the last.
+pub fn take_held(conductor: &mut Conductor, engine: &mut Engine) {
+    // Its `input` and its `notes`.
+    for (node, channel, key) in engine.hand_over(|kind| kind == crate::TRACK_KIND, 1, 0) {
+        conductor.take(&engine.program().nodes[node as usize], channel, key);
+    }
+}
+
+/// Every number value input of `program` that nothing is wired to, or only
+/// a hand on a device ([`part_hands`]), by `node.port`, and by the same name
+/// every input of a kind made of a patch that leads to some of them, with all
+/// it leads to. `spec` gives the manifest of a kind by its id.
+pub fn movable<'k>(
     program: &Program,
     spec: impl Fn(&str) -> Option<&'k KindSpec>,
 ) -> HashMap<String, Vec<Movable>> {
@@ -120,7 +155,42 @@ fn movable<'k>(
     found
 }
 
-/// A value input that a lane of the song moves.
+/// How long a hand still has an input after it last moved, in seconds: a
+/// hand that turns a knob slowly rests between two of its steps.
+const HOLDS: f64 = 0.6;
+/// How long the input then takes back to its lane.
+const BACK: f64 = 0.2;
+
+/// What a hand on a device does to an input a lane may move.
+#[derive(Clone, Copy, Debug)]
+struct Hand {
+    /// What the knob gives.
+    wire: Slot,
+    /// Where it is, and where it was before that; nothing until it was read
+    /// once.
+    at: Option<(f32, f32)>,
+    /// The frame it has the input until, the way back counted in.
+    until: u64,
+}
+
+impl Hand {
+    /// Where the knob is now, and how much of the input it has: all of it
+    /// while it moves, and nothing once it rests. A worn one that trembles
+    /// between two places of its own does not move.
+    fn turns(&mut self, conductor: &Conductor, io: &Io<'_>) -> (f32, f32) {
+        let (now, rate) = (conductor.now(), io.sample_rate as f64);
+        let value = io.held(self.wire);
+        let (at, before) = self.at.unwrap_or((value, value));
+        if value != at && value != before {
+            self.until = now + ((HOLDS + BACK) * rate) as u64;
+        }
+        self.at = Some((value, if value == at { before } else { at }));
+        let left = self.until.saturating_sub(now) as f64;
+        (value, (left / (BACK * rate)).min(1.0) as f32)
+    }
+}
+
+/// A value input that a lane of the song moves, or a hand on a device.
 #[derive(Clone, Copy, Debug)]
 struct Aim {
     node: u32,
@@ -128,6 +198,9 @@ struct Aim {
     /// What the patch sets it to: what it is given back while its lane
     /// does not play.
     constant: f32,
+    /// The hand that turns it, whose value it then has in place of the
+    /// constant.
+    hand: Option<Hand>,
     /// The lane, counted in the conductor's lanes; none once the lane is
     /// gone, until the program is compiled again.
     lane: Option<usize>,
@@ -154,9 +227,33 @@ impl Aims {
         spec: impl Fn(&str) -> Option<&'k KindSpec>,
         lanes: &[Lane],
     ) {
-        self.movable = movable(program, spec);
+        // A hand that is on a knob while the patch changes stays on it.
+        let held = std::mem::take(&mut self.aims);
+        let held = |slot: Slot| held.iter().find(|a| a.slot == slot)?.hand;
+        let before = std::mem::replace(&mut self.movable, movable(program, spec));
         self.nodes = program.nodes.len();
-        self.aims.clear();
+        for (own, wire) in &program.parted {
+            let found = (self.movable.iter()).find_map(|(name, to)| {
+                let at = to.iter().position(|m| m.1 == Slot::Value(*own))?;
+                Some((name, at, to[at]))
+            });
+            let Some((name, at, (node, slot, constant))) = found else {
+                continue;
+            };
+            let was = before.get(name).and_then(|was| held(was.get(at)?.1));
+            let hand = Hand {
+                wire: Slot::Value(*wire),
+                at: was.and_then(|was| was.at),
+                until: was.map_or(0, |was| was.until),
+            };
+            self.aims.push(Aim {
+                node,
+                slot,
+                constant,
+                hand: Some(hand),
+                lane: None,
+            });
+        }
         self.aim(lanes);
     }
 
@@ -180,6 +277,7 @@ impl Aims {
                         node,
                         slot,
                         constant,
+                        hand: None,
                         lane: Some(i),
                     }),
                 }
@@ -201,12 +299,18 @@ impl Aims {
 
     /// Before a node runs: the inputs the song's lanes move hold the lanes'
     /// values for this block, or their own constants where a lane does not
-    /// play.
-    pub fn set(&self, node: u32, conductor: &Conductor, io: &mut Io<'_>) {
+    /// play. One that a hand on a device turns too goes with the hand for as
+    /// long as it moves, and back to its lane when it rests.
+    pub fn set(&mut self, node: u32, conductor: &Conductor, io: &mut Io<'_>) {
         if let Some(&(start, count)) = self.aimed.get(node as usize) {
-            for aim in &self.aims[start as usize..(start + count) as usize] {
+            for aim in &mut self.aims[start as usize..(start + count) as usize] {
                 let lane = aim.lane.and_then(|lane| conductor.lane_value(lane));
-                io.set_value(aim.slot, lane.unwrap_or(aim.constant));
+                let (own, has) = match &mut aim.hand {
+                    Some(hand) => hand.turns(conductor, io),
+                    None => (aim.constant, 0.0),
+                };
+                let value = lane.map_or(own, |lane| lane + (own - lane) * has);
+                io.set_value(aim.slot, value);
             }
         }
     }

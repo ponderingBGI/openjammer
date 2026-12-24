@@ -19,6 +19,7 @@
 
 import { outputStageRefs, trackOutputParams, type AddressableParam } from '../song/automation';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../song/types';
+import { isMappedOutput } from '../midi/controls';
 import { kindParams } from './projection';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { songId, type SongNames } from './coreSongNotes';
@@ -113,6 +114,12 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
     ];
 }
 
+/** Whether what is wired into an input is a control of a device: a hand has it while it moves, and a lane the rest of the time (`part_hands` in `oj-timeline`). */
+function turnedByHand(patch: CoreDoc, ref: string): boolean {
+    const [node, output] = splitRef(patch.wires.get(ref)!);
+    return isMappedOutput(patch.nodes.get(node)?.kind, output);
+}
+
 /** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
 export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, target: string): string | null {
     if (target === 'gain' || target === 'pan') return null;
@@ -127,7 +134,7 @@ export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ta
     const input = kind?.in.find((p) => p.name === port);
     if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
     if (!input || input.flow !== 'value' || input.type !== 'number') return 'Unusable: this lane moves only a number value input';
-    if (patch.wires.has(target)) return 'Wired: the wire wins, so this lane is not heard';
+    if (patch.wires.has(target) && !turnedByHand(patch, target)) return 'Wired: the wire wins, so this lane is not heard';
     return null;
 }
 
@@ -190,10 +197,11 @@ function offered(kind: Kind, kinds: ReadonlyMap<string, Kind>, insides: Readonly
  * The parameters a lane of `track` can move on the core: the track's gain
  * (dB) and pan, then every number value input of the nodes its sound reaches
  * through the patch (its instrument and what follows it), in that order, that
- * nothing is wired to; of a kind made of a patch (a recorded instrument, a
- * group) the dials its card shows. The target of a lane the track has already
- * is listed too, wherever it is, with why it is not heard when it is not.
- * `insides` are what is inside the groups, as far as it was read.
+ * nothing or only a device's control is wired to; of a kind made of a patch (a
+ * recorded instrument, a group) the dials its card shows. The target of a lane
+ * the track has already is listed too, wherever it is, with why it is not
+ * heard when it is not. `insides` are what is inside the groups, as far as it
+ * was read.
  */
 export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, track: ArrangementTrack, names?: SongNames, insides: ReadonlyMap<string, CoreInside> = new Map()): AddressableParam[] {
     const params: AddressableParam[] = trackOutputParams(track);
@@ -208,7 +216,7 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
         for (const port of kind.in) {
             if (port.flow !== 'value' || port.type !== 'number' || port.from || !offer(port)) continue;
             const ref = `${id}.${port.name}`;
-            if (patch.wires.has(ref)) continue;
+            if (patch.wires.has(ref) && !turnedByHand(patch, ref)) continue;
             listed.add(ref);
             params.push(inputParam(id, n.kind, kind, port.name));
         }

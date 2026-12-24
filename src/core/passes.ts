@@ -95,7 +95,8 @@ export function notesInto({ patch, kinds }: Pick<Wired, 'patch'> & Partial<Wired
 
 /**
  * The lines that close the cables which the nodes `gone` were on: what went
- * into one goes to what heard it. Not where that hears it already, or where
+ * into one goes to what heard it. They come before the nodes go, so a sound
+ * that is held goes on. Not where that hears it already, or where
  * the cable was taken as well (`pulled`, the inputs).
  */
 export function closedLines(model: Wired, gone: ReadonlySet<string>, pulled: ReadonlySet<string> = new Set()): string[] {
@@ -116,12 +117,12 @@ export function closedLines(model: Wired, gone: ReadonlySet<string>, pulled: Rea
         if (!gone.has(splitRef(from)[0]) || gone.has(target) || pulled.has(to)) return [];
         const before = source(from);
         if (!before || splitRef(before)[0] === target) return [];
-        return wiresInto(patch, endOf(joints, to), joints).some((wire) => wire.from === before) ? [] : [`wire ${before} -> ${to}`];
+        return wiresInto(patch, endOf(joints, to), joints).some((wire) => wire.from === before) ? [] : [`unwire ${to}`, `wire ${before} -> ${to}`];
     });
 }
 
 /** The input the cable into `to` is seen to end in: behind the joints that add cables up. */
-function endOf(joints: ReadonlyMap<string, string>, to: string): string {
+export function endOf(joints: ReadonlyMap<string, string>, to: string): string {
     const next = joints.get(splitRef(to)[0]);
     return next === undefined ? to : endOf(joints, next);
 }

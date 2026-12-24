@@ -105,7 +105,7 @@ export const keybindingActions: KeybindingAction[] = [
     },
     {
         id: 'view.resetView',
-        label: 'Reset View',
+        label: 'Show Everything',
         category: 'View',
         defaultBinding: { key: '0', alt: true },
         scope: 'surface', surface: 'canvas',
@@ -129,6 +129,8 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'canvas.selectAll', label: 'Select All Nodes', category: 'Canvas', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.duplicate', label: 'Duplicate Nodes', category: 'Canvas', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'canvas' },
     { id: 'view.toggleArrangement', label: 'Timeline', category: 'View', defaultBinding: { key: 'Tab' }, scope: 'global' },
+    { id: 'transport.tap', label: 'Tap the Tempo', category: 'View', defaultBinding: { key: 't' }, scope: 'global' },
+    { id: 'transport.silence', label: 'Stop All Sound', category: 'View', defaultBinding: { key: '.', ctrl: true }, scope: 'global' },
     { id: 'timeline.keepInk', label: 'Keep What You Played', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'global' },
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
     { id: 'commandBar.toggle', label: 'Open Command Bar', category: 'View', defaultBinding: { key: 'k', ctrl: true }, scope: 'global' },
@@ -158,6 +160,8 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'arrangement.delete', label: 'Delete Arrangement Selection', category: 'Arrangement', defaultBinding: { key: 'Delete' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.deleteBackspace', label: 'Delete Arrangement Selection (Backspace)', category: 'Arrangement', defaultBinding: { key: 'Backspace' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.zoomToSelection', label: 'Zoom to Arrangement Selection', category: 'Arrangement', defaultBinding: { key: 'z', shift: true }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.group', label: 'Group Tracks', category: 'Arrangement', defaultBinding: { key: 'g', ctrl: true }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.ungroup', label: 'Ungroup Tracks', category: 'Arrangement', defaultBinding: { key: 'g', ctrl: true, shift: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.duplicate', label: 'Duplicate Clips', category: 'Arrangement', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.nudgeLeft', label: 'Nudge Clips Left', category: 'Arrangement', defaultBinding: { key: 'ArrowLeft' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.nudgeRight', label: 'Nudge Clips Right', category: 'Arrangement', defaultBinding: { key: 'ArrowRight' }, scope: 'surface', surface: 'arrangement' },
@@ -183,7 +187,7 @@ export const keybindingActions: KeybindingAction[] = [
     // trivia. `keybindingsCatalogue.test.ts` fails if a registered id is missing.
 
     // Arrangement - editing and navigation
-    { id: 'arrangement.enter', label: 'Go Inside the Selected Clip, or Out', category: 'Arrangement', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.enter', label: 'Go Inside the Selected Clip or Group, or Out', category: 'Arrangement', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.exit', label: 'Leave the Clip, or the Timeline', category: 'Arrangement', defaultBinding: { key: 'q' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.selectAll', label: 'Select All Clips', category: 'Arrangement', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.muteClips', label: 'Mute Selected Clips', category: 'Arrangement', defaultBinding: { key: '0' }, scope: 'surface', surface: 'arrangement' },
@@ -314,7 +318,10 @@ export function keysOf(actionId: string): string | undefined {
     return combo ? keyComboToString(combo) : undefined;
 }
 
-export function matchesKeyCombo(e: KeyboardEvent, combo: KeyCombo): boolean {
+/** What of a key press says which shortcut it is. */
+export type Pressed = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>;
+
+export function matchesKeyCombo(e: Pressed, combo: KeyCombo): boolean {
     // Check modifiers (convert to boolean to handle undefined)
     const ctrlOrMeta = e.ctrlKey || e.metaKey;
     const wantsCtrlOrMeta = Boolean(combo.ctrl || combo.meta);

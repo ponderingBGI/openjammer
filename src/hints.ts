@@ -29,9 +29,9 @@ export const HINTS = {
     // ── Transport pill ──────────────────────────────────────────────────────
     transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
-    transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
+    transportLoop: { hint: 'Loop', keys: 'L', explain: 'Plays the chosen clips over and over, or the whole song.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
-    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
+    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it, double-click to type, or tap T in time.' },
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
@@ -64,6 +64,9 @@ export const HINTS = {
     clipUnmute: { hint: 'Let it be heard' },
     splitHere: { hint: 'Split here' },
     laneLevel: { hint: 'Level', explain: 'Drag the head of the track sideways; Shift for fine steps, double-click here for 0 dB. All chosen tracks go along.' },
+    laneGroup: { hint: 'Group', explain: 'One level and one set of effects for all of them. Or hold one track on the middle of another.' },
+    groupFold: { hint: 'Fold', keys: 'E' },
+    groupOpen: { hint: 'Open', keys: 'E' },
     laneArm: { hint: 'Record into it', explain: 'Then press Record beside Play.' },
     laneDisarm: { hint: 'No longer record into it' },
     keepMove: { hint: 'Keep it in the song', explain: 'The song turns the dial like this from now on.' },

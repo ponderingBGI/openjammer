@@ -496,7 +496,10 @@ impl Stage {
 
     /// Put `program` in the place of the one that runs. Nodes that are in
     /// both keep their state, what they last gave and the beat of their clocks.
-    fn swap(&mut self, program: Program, kinds: &Kinds) {
+    fn swap(&mut self, mut program: Program, kinds: &Kinds) {
+        // The song's lanes can move what a knob of a device turns.
+        let spec = |kind: &str| kinds.get(kind);
+        oj_timeline::host::part_hands(&mut program, spec, oj_notes::by_hand);
         let mut plan = vec![
             Plan {
                 target: Target::Silent,
@@ -695,7 +698,10 @@ impl Stage {
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
         let lanes = self.timeline.lanes();
-        self.aims.prepare(&program, |kind| kinds.get(kind), lanes);
+        // What a hand or a lane gives the pictures comes with their numbers.
+        if self.half != Half::Pictures {
+            self.aims.prepare(&program, |kind| kinds.get(kind), lanes);
+        }
         let sources = program.all_steps().filter_map(|step| {
             let id = &program.kinds[step.kind as usize];
             (id == "keys.in" || id == "midi.in").then(|| program.nodes[step.node as usize].as_str())
@@ -716,6 +722,7 @@ impl Stage {
                 self.seam.changed();
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
+                oj_timeline::host::take_held(&mut self.timeline, &mut engine);
                 // A clock that is new has not run yet: like at the start, it
                 // runs once for no frames so that its rate is known.
                 self.unprimed.extend(fresh);
@@ -917,7 +924,7 @@ impl Stage {
                 // A transport tells the frame its status holds from, as on the `oj` host.
                 self.transports.begin(going.beat.done(), frames);
                 // What each transport says of where it stands is this block's.
-                self.timeline.begin_block();
+                self.timeline.begin_block(frames);
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
                 self.length = frames;

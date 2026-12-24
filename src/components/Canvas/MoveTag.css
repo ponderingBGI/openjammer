@@ -78,8 +78,6 @@
     animation: move-tag-pull 900ms 160ms ease-in-out 2;
 }
 
-.move-tag.is-held button { pointer-events: none; }
-
 .move-tag.is-leaving {
     opacity: 0;
     translate: -50% -4px;
