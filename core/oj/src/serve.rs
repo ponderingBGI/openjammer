@@ -4185,7 +4185,8 @@ impl Service {
             library,
             path: self.path.clone(),
         };
-        let song = song_now(&self.song_text).map_err(|why| vec![why])?;
+        let song = song_now(&self.song_text);
+        let song_text = self.song_text.clone();
         self.renders += 1;
         let id = self.renders;
         let fate = Arc::new(Fate::default());
@@ -4196,6 +4197,10 @@ impl Service {
             .name(format!("oj-render-{id}"))
             .spawn(move || {
                 crate::background::give_way();
+                let song = song.unwrap_or_else(|| {
+                    let known = song_text.lock().unwrap_or_else(|e| e.into_inner());
+                    known.clone()
+                });
                 let news = render_off_the_engine(&loaded, settings, &song, name, &stop, &said, id);
                 let _ = said.send(Said::Render(id, Box::new(news)));
             })
@@ -10043,17 +10048,14 @@ pub fn output_slot(
 }
 
 /// The song's text as the engine knows it, for a render to take, without
-/// waiting: the thread that looks at files holds it while it reads a save
-/// that may still be being written, sleeping between reads, and the engine
-/// never waits on that. A render asked for meanwhile is refused.
-fn song_now(known: &Mutex<String>) -> Result<String, String> {
+/// waiting: the thread that looks at files holds it at each look, for longer
+/// while a save may still be being written, and the engine never waits on
+/// that. `None` while it is held: the render's own thread waits for it.
+fn song_now(known: &Mutex<String>) -> Option<String> {
     match known.try_lock() {
-        Ok(text) => Ok(text.clone()),
-        Err(std::sync::TryLockError::Poisoned(e)) => Ok(e.into_inner().clone()),
-        Err(std::sync::TryLockError::WouldBlock) => Err(
-            "the song file is being saved and read again: ask for the render again in a moment"
-                .to_string(),
-        ),
+        Ok(text) => Some(text.clone()),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner().clone()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
     }
 }
 
@@ -10414,12 +10416,11 @@ mod tests {
             let _ = released.recv();
         });
         wait.recv().unwrap();
-        // Not waited for: refused at once, while it is still held.
-        let refused = song_now(&known).unwrap_err();
-        assert!(refused.contains("being saved"), "{refused}");
+        // Not waited for: said at once, while it is still held.
+        assert_eq!(song_now(&known), None);
         release.send(()).unwrap();
         looker.join().unwrap();
-        assert!(song_now(&known).is_ok());
+        assert_eq!(song_now(&known).unwrap(), "node song song\n");
     }
 
     #[test]
