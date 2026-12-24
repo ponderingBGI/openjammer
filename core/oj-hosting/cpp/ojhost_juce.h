@@ -157,15 +157,46 @@ int32_t ojhost_take_state_changed(OjPlugin* plugin);
 /* [main] Give the plugin a state `ojhost_get_state` made. */
 void ojhost_set_state(OjPlugin* plugin, const uint8_t* data, size_t len);
 
+/* Where a window is, and the size of what is in it, in JUCE's own points. */
+typedef struct OjPlace {
+    int32_t x, y, width, height;
+} OjPlace;
+
 /* [main] Open the plugin's own editor, for this very instance, in a window of
- * its own titled `title`, and show it; an editor that is open is brought
+ * its own titled `title`, and show it at `at`, or where the desktop puts it
+ * when that is NULL or off every screen; an editor that is open is brought
  * forward. Returns 1, or 0 with `err`. */
-int32_t ojhost_editor_open(OjPlugin* plugin, const char* title, const char** err);
+int32_t ojhost_editor_open(OjPlugin* plugin, const char* title, const OjPlace* at, const char** err);
+/* [main] Where the editor's window is. Returns 0 when it is not to be seen. */
+int32_t ojhost_editor_place(OjPlugin* plugin, OjPlace* out);
 /* [main] Close the editor, if it is open. */
 void ojhost_editor_close(OjPlugin* plugin);
 /* [main] 1 once when the person closed the editor's window; the window is
  * gone when this returns. */
 int32_t ojhost_editor_was_closed(OjPlugin* plugin);
+
+/* The same window for an editor that another host makes: a CLAP's, which
+ * draws in a window it is given. Sizes are in the pixels such an editor
+ * counts in (points on macOS). All of it is [main]. */
+typedef struct OjWindow OjWindow;
+/* Make one, not shown yet. NULL with `err` when there is no display. */
+OjWindow* ojhost_window_make(const char* title, const char** err);
+/* The native window an editor draws in (an X11 window, an HWND, an NSView);
+ * there once `ojhost_window_fit` was called. */
+void* ojhost_window_parent(OjWindow* window);
+/* Pixels to a point, which the editor is told to draw at. */
+double ojhost_window_scale(OjWindow* window);
+/* Give it the editor's size. Whether a person may change that is settled by
+ * the first call. */
+void ojhost_window_fit(OjWindow* window, uint32_t width, uint32_t height, int32_t resizable);
+/* Show it and bring it forward; `at` as for `ojhost_editor_open`. */
+void ojhost_window_show(OjWindow* window, const OjPlace* at);
+void ojhost_window_size(OjWindow* window, uint32_t* width, uint32_t* height);
+/* As `ojhost_editor_place`. */
+int32_t ojhost_window_place(OjWindow* window, OjPlace* out);
+/* 1 once the person closed it; it is hidden, and still there. */
+int32_t ojhost_window_closed(OjWindow* window);
+void ojhost_window_free(OjWindow* window);
 
 /* [main] Run what JUCE has waiting: window events, timers, the plugins' own
  * main-thread work. Returns at once when there is nothing (on macOS within

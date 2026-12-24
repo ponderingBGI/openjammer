@@ -21,6 +21,12 @@ const SETTLES: Duration = Duration::from_secs(1);
 /// A plugin that is never still, or a person who is not, is kept this often.
 const AT_MOST: Duration = Duration::from_secs(10);
 
+/// How many changes in a row are kept that may only be what a plugin says of
+/// a state it was given: enough for a person who undoes a preset and picks
+/// the next, again and again, and an end to two engines that answer each
+/// other.
+const DOUBTS: u32 = 8;
+
 /// What a plugin had been given when its state was asked for: the state the
 /// patch named, and how many it was given. A state that was asked for before
 /// another was named or given is an older one, and is not kept.
@@ -46,6 +52,8 @@ struct Changing {
     open: bool,
     /// When it first and last changed since its state was last asked for.
     changed: Option<(Instant, Instant)>,
+    /// How many of its last changes were in doubt ([`Unkept::perhaps`]).
+    doubts: u32,
     /// It is asked at once, whether it said that it changed or not: some
     /// plugins do not say.
     now: bool,
@@ -71,6 +79,7 @@ impl Unkept {
                     instance,
                     open: true,
                     changed: None,
+                    doubts: 0,
                     now: false,
                     asked: None,
                 };
@@ -88,7 +97,23 @@ impl Unkept {
         };
         let first = n.changed.map_or(at, |(first, _)| first);
         n.changed = Some((first, at));
+        n.doubts = 0;
         true
+    }
+
+    /// A plugin changed, or speaks late of the state it was given: it is
+    /// kept, up to [`DOUBTS`] times until it changes without a doubt. What
+    /// it was given comes to nothing new.
+    pub fn perhaps(&mut self, node: &str, at: Instant) {
+        let Some(n) = self.nodes.get_mut(node) else {
+            return;
+        };
+        if let Some((_, last)) = &mut n.changed {
+            *last = at;
+        } else if n.doubts < DOUBTS {
+            n.changed = Some((at, at));
+            n.doubts += 1;
+        }
     }
 
     /// The patch took a value back that the state it names has: the state is
@@ -99,6 +124,7 @@ impl Unkept {
                 instance,
                 open: false,
                 changed: Some((at, at)),
+                doubts: 0,
                 now: false,
                 asked: None,
             };
@@ -286,6 +312,34 @@ mod tests {
         }
         unkept.changed("synth", at(20_000));
         assert_eq!(unkept.due(at(20_000)), ["synth"]);
+    }
+
+    #[test]
+    fn a_change_in_doubt_is_kept_and_two_engines_do_not_answer_each_other_for_ever() {
+        let mut unkept = Unkept::default();
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        unkept.perhaps("synth", at(0));
+        assert!(unkept.due(at(60)).is_empty(), "nobody opened it");
+        unkept.opened("synth", 3);
+        let mut kept = 0;
+        for round in 0..50 {
+            // One change may be said twice.
+            unkept.perhaps("synth", at(round * 4));
+            unkept.perhaps("synth", at(round * 4));
+            if unkept.due(at(round * 4 + 1)) == ["synth"] {
+                unkept.asked("synth", 3, Given::default());
+                unkept.answered("synth");
+                kept += 1;
+            }
+        }
+        assert_eq!(kept, DOUBTS);
+        // A change that is one starts the count again.
+        unkept.changed("synth", at(300));
+        unkept.asked("synth", 3, Given::default());
+        unkept.answered("synth");
+        unkept.perhaps("synth", at(310));
+        assert_eq!(unkept.due(at(311)), ["synth"]);
     }
 
     #[test]
