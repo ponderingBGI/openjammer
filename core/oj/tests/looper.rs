@@ -499,6 +499,76 @@ fn with_transport(cues: &[(&str, &str)], moves: &[(&str, &str)]) -> String {
     text
 }
 
+/// A looper pressed at `press` seconds and again at the times of `again`,
+/// beside a transport at `bpm` that is played at `play` seconds.
+fn pressed(looper: &str, bpm: f64, press: &str, play: f64) -> String {
+    let mut text = patch(looper, &[("press", press)]);
+    text.push_str(&format!("node t ctl.transport bpm={bpm} autoplay=0\n"));
+    text.push_str(&format!(
+        "node go test.cues t1={play}\nwire go.cue -> t.play\n"
+    ));
+    text
+}
+
+#[test]
+fn a_take_begun_before_the_first_beat_is_whole_beats_long() {
+    let scratch = Scratch::new("before-the-beat");
+    // Begun 256 frames before the song, and one frame less than a beat.
+    for (bpm, before, length, beats) in [
+        (120.0, 256.0, 4.0, 8.0),
+        (100.0, 28_768.0, 4.0, 7.0),
+        (117.0, 12_345.0, 4.0, 8.0),
+        (100.0, 100_000.0, 4.0, 7.0),
+    ] {
+        let play = 0.1 + before / RATE as f64;
+        let text = pressed(&format!("length={length}"), bpm, "t1=0.1", play);
+        let mut p = Playing::new(&scratch, &text, noise(at(9.0)));
+        p.until(8.0);
+        let (got, want) = (p.value("loop") as f64, beats * 60.0 / bpm);
+        let off = (got - want).abs() * RATE as f64;
+        assert!(
+            off <= 1.5,
+            "{bpm} BPM, {before} before: {got} s, not {want}"
+        );
+        assert!(p.value("layers") >= 1.0);
+    }
+    // Ended by hand, it goes on to a whole beat of its own as well.
+    let text = pressed("length=0", 120.0, "t1=0.1 t2=1.3", 0.2);
+    let mut p = Playing::new(&scratch, &text, noise(at(4.0)));
+    p.until(3.0);
+    assert_eq!(p.value("loop"), 1.5);
+}
+
+#[test]
+fn a_loop_stays_with_the_song_round_after_round() {
+    let scratch = Scratch::new("stays");
+    // A beat of 24,615.38 frames: no loop is as long as four of them.
+    for (play, press) in [(0.05, "t1=0.2 t2=1.9"), (0.3, "t1=0.2 t2=1.9")] {
+        let bpm = 117.0;
+        // A held note, which would click where the loop makes up for it.
+        let note = |n| 0.5 * (n as f32 * 100.0 * std::f32::consts::TAU / RATE as f32).sin();
+        let text = pressed("length=0 wet=1 dry=0", bpm, press, play);
+        let mut p = Playing::new(&scratch, &text, (0..at(4.0)).map(note).collect());
+        p.until(6.0);
+        let round = p.value("loop") as f64;
+        let beat = 60.0 / bpm;
+        let beats = (round / beat).round();
+        // Where the loop is, less where the song is, in frames.
+        let off = |p: &Playing| {
+            let song = p.player.done() as f64 / RATE as f64 % (beats * beat);
+            let apart = p.value("resume") as f64 - song;
+            (apart - (apart / (beats * beat)).round() * beats * beat) * RATE as f64
+        };
+        let first = off(&p);
+        for minutes in 1..=10 {
+            p.until(6.0 + minutes as f64 * 60.0);
+            let now = off(&p) - first;
+            assert!(now.abs() <= 4.0, "{now} frames after {minutes} minutes");
+        }
+        assert!(largest_jump(p.heard(6.0, 606.0)) < 0.02, "a click");
+    }
+}
+
 #[test]
 fn a_loop_stops_with_the_transport_and_begins_with_it_on_its_bar_line() {
     let scratch = Scratch::new("transport-stop");
