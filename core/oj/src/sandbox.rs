@@ -15,7 +15,7 @@ use crate::hash;
 use crate::kinds::Library;
 use crate::looked::{Looked, Looker};
 use oj_core::{Blob, Io, KindSpec, Program, Runner, Slot, Step};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -1419,10 +1419,14 @@ impl Sandbox {
             source.then(|| program.nodes[step.node as usize].as_str())
         });
         self.notes.prepare(sources);
-        let transports: Vec<String> = program
+        // In the order of the patch.
+        let transports: BTreeSet<u32> = program
             .all_steps()
             .filter(|step| matches!(targets[step.kind as usize], Target::Transport))
-            .map(|step| program.nodes[step.node as usize].clone())
+            .map(|step| step.node)
+            .collect();
+        let transports: Vec<String> = (transports.into_iter())
+            .map(|node| program.nodes[node as usize].clone())
             .collect();
         self.transports
             .prepare(transports.iter().map(String::as_str));
@@ -3514,11 +3518,11 @@ fn stored_before(program: &Program, plan: &[Plan]) -> Vec<Vec<Slot>> {
             let Some(step) = steps.get(node as usize).copied().flatten() else {
                 continue;
             };
-            for input in &step.ins {
-                match input.slot {
+            for slot in step.ins.iter().flat_map(|input| input.slots()) {
+                match slot {
                     Slot::Blob(b) if stored.contains(&b) => {
-                        if !slots.contains(&input.slot) {
-                            slots.push(input.slot);
+                        if !slots.contains(&slot) {
+                            slots.push(slot);
                         }
                     }
                     slot => {
@@ -3686,6 +3690,7 @@ impl Sandbox {
                     slot: *slot,
                     min: 0.0,
                     max: 0.0,
+                    offset: None,
                     channels: 1,
                 };
                 io.blob(&input).is_empty()

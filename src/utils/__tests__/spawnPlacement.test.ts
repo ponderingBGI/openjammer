@@ -61,6 +61,27 @@ describe('the placement rule', () => {
         expect(freePlace({ x: 300, y: 300 }, CARD, [looper, speaker], VIEW, { before: 1100 }, [], () => 1)).toEqual(near);
     });
 
+    it('goes out of sight over the others or under them rather than have its cable pass behind a card', () => {
+        // A bass for the speaker, as a real session had it: in sight there is room only at the top left.
+        const [keys, synth, lowpass, speaker] = [40, 410, 742, 1012].map((x, i) => ({ x, y: 40, width: [302, 262, 190, 232][i]!, height: 205 })) as [CardBox, CardBox, CardBox, CardBox];
+        const others = [keys, synth, lowpass, ...[[356, 285], [356, 522], [684, 285]].map(([x, y]) => ({ x: x!, y: y!, width: 258, height: 205 }))];
+        const bass = { width: 258, height: 205 };
+        const behind = (at: { x: number; y: number }) => others.filter((card) => isBehind(cableBetween({ ...at, ...bass }, speaker), card)).length;
+        const placed = { ...freePlace({ x: 684, y: 40 }, bass, [...others, speaker], { left: -175, top: -70, right: 1264, bottom: 360 }, { before: 1012 }, [], behind), ...bass };
+        expect([behind(placed), others.some((card) => covers(placed, card))]).toEqual([0, false]);
+        expect(placed.x + placed.width, 'left of the speaker').toBeLessThanOrEqual(speaker.x);
+    });
+
+    it('takes a cable behind a card before it goes further out than the canvas can step back for', () => {
+        const at = { x: 300, y: 300 };
+        const [looper, speaker] = [{ x: 600, y: 300, ...CARD }, { x: 1100, y: 300, ...CARD }];
+        // Only far above is it clear.
+        const clearAt = (y: number) => freePlace(at, CARD, [looper, speaker], VIEW, { before: 1100 }, [], (place) => Number(place.y > y));
+        const near = VIEW.top - (VIEW.bottom - VIEW.top) / 4;
+        expect(clearAt(near).y).toBeLessThanOrEqual(near);
+        expect(clearAt(VIEW.top - (VIEW.bottom - VIEW.top) * 0.6)).toEqual(at);
+    });
+
     it('stands right of what it hears, though that goes out of sight and there is room on the left', () => {
         const source = { x: 1200, y: 200, ...CARD };
         const heard = { ...freePlace({ x: 1424, y: 200 }, CARD, [source], VIEW, { after: 1400 }), ...CARD };

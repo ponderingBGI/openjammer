@@ -74,6 +74,7 @@ use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
 use crate::kinds::{self, Library};
+use crate::link::Link;
 use crate::midi::{self, Midi};
 use crate::notes::{Play, To, When};
 use crate::play::Player;
@@ -1097,6 +1098,12 @@ struct Service {
     kinds_read: Option<Instant>,
     /// The folders of kinds named when the service started.
     extra: Vec<PathBuf>,
+    /// What clients were last told of the Ableton Link session.
+    link_said: String,
+    /// What was last said of each machine that has a clock, by its name.
+    clock_said: BTreeMap<String, String>,
+    /// Whether a client ever asked for them.
+    clock_asked: bool,
     /// The merge log and this computer's clock, once a client said `sync`.
     sync: Option<(Doc, Clock)>,
     /// The same for the layout beside the patch.
@@ -1701,6 +1708,8 @@ pub fn serve(
             input,
             sides: crate::side::Sides::new(sample_rate),
             midi: None,
+            link: None,
+            clock: Default::default(),
             rate: sample_rate,
             started: Instant::now(),
             dropped: 0,
@@ -1726,6 +1735,9 @@ pub fn serve(
         scanning: false,
         kinds_read: None,
         extra: options.kinds.clone(),
+        link_said: "off".to_string(),
+        clock_said: BTreeMap::new(),
+        clock_asked: false,
         sync: None,
         layout_sync: None,
         layout_waiting: Vec::new(),
@@ -3889,6 +3901,8 @@ impl Service {
             if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
                 reported = Instant::now();
                 self.report();
+                self.tell_link();
+                self.tell_clock();
                 // Letting a client go ends its conversation on both halves.
                 self.clients
                     .retain(|_, c| c.greeted || c.since.elapsed() < GREETING);
@@ -4221,6 +4235,23 @@ impl Service {
                 }
             },
         };
+        // The tempo the patch has already: a session it plays along with may
+        // have another, and is asked for this one.
+        let again = match rest {
+            ["tempo", bpm, ..] => {
+                let has = match self.constant(&node, "bpm") {
+                    Some(Const::Number(has)) => has,
+                    _ => 120.0,
+                };
+                bpm.parse() == Ok(has)
+            }
+            _ => false,
+        };
+        if again && nodes.contains(&node) {
+            let transports = &mut self.stage.player.sandbox.transports;
+            let _ = transports.ask(&node, crate::transport::Command::Retune);
+        }
+        let transports = &self.stage.player.sandbox.transports;
         const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|along <beats>|along into <from> <to>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
         if !nodes.contains(&node) {
             return Err(vec![format!(
@@ -4268,6 +4299,113 @@ impl Service {
             }
         };
         self.ops(&ops)
+    }
+
+    /// The `link` request: whether this computer is in an Ableton Link
+    /// session, `link on` joins it and `link off` leaves. Not an edit:
+    /// everyone hears the `link` line that says how it is.
+    fn link(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        match words {
+            [] => {
+                let mut line = format!("link {}", self.link_status());
+                if let (None, Some(why)) = (&self.stage.link, crate::link::missing()) {
+                    line += &format!(" why={}", Const::Text(why));
+                }
+                return Ok(vec![line]);
+            }
+            ["off"] => drop(self.stage.link.take()),
+            ["on"] if self.stage.link.is_none() => {
+                self.led_by(None);
+                let transports = &mut self.stage.player.sandbox.transports;
+                let bpm = transports.first().map_or(120.0, |t| t.head().bpm);
+                self.stage.link = Some(Link::join(bpm).map_err(|why| vec![why])?);
+            }
+            ["on"] => {}
+            _ => return Err(vec!["expected link [on|off]".to_string()]),
+        }
+        self.tell_link();
+        Ok(Vec::new())
+    }
+
+    /// The `clock` request: every MIDI device that has a clock or can be sent
+    /// one.
+    fn clocks(&mut self) -> Vec<String> {
+        self.open_midi();
+        self.clock_asked = true;
+        self.tell_clock();
+        let lines = self.clock_said.iter();
+        lines
+            .map(|(name, said)| crate::clock::line(name, said))
+            .collect()
+    }
+
+    /// `clock from "<name>"` has the machine of that name lead the patch's
+    /// transport, `clock to "<name>"` has it follow, and `clock off "<name>"`
+    /// neither. Not an edit: everyone hears the `clock` line that says how it
+    /// is. One leads: following a machine leaves the Link session.
+    fn clock(&mut self, how: &str, name: &str) -> Result<Vec<String>, Vec<String>> {
+        self.open_midi();
+        self.clock_asked = true;
+        match how {
+            "from" => {
+                drop(self.stage.link.take());
+                self.tell_link();
+                self.led_by(Some(name));
+            }
+            "to" | "off" => {
+                let stage = &mut *self.stage;
+                if let Some(midi) = &stage.midi {
+                    stage.clock.follow(name, how == "to", midi);
+                    if how == "off" && stage.clock.led_by() == Some(name) {
+                        stage.clock.lead_by(None, midi);
+                    }
+                }
+            }
+            _ => return Err(vec![CLOCK_FORM.to_string()]),
+        }
+        self.tell_clock();
+        Ok(Vec::new())
+    }
+
+    fn led_by(&mut self, name: Option<&str>) {
+        let stage = &mut *self.stage;
+        if let Some(midi) = &stage.midi {
+            stage.clock.lead_by(name, midi);
+        }
+    }
+
+    /// Tell everyone of the machines that are another way than was said.
+    fn tell_clock(&mut self) {
+        let Some(midi) = self.stage.midi.as_ref().filter(|_| self.clock_asked) else {
+            return;
+        };
+        let now = self.stage.clock.status(midi);
+        if now == self.clock_said {
+            return;
+        }
+        let was = std::mem::replace(&mut self.clock_said, now.clone());
+        for (name, said) in &now {
+            if was.get(name) != Some(said) {
+                self.tell_all(&crate::clock::line(name, said));
+            }
+        }
+        for name in was.keys().filter(|name| !now.contains_key(*name)) {
+            self.tell_all(&crate::clock::line(name, "gone"));
+        }
+    }
+
+    fn link_status(&self) -> String {
+        let link = self.stage.link.as_ref();
+        link.map_or("off".to_string(), Link::status)
+    }
+
+    /// Tell everyone when the session is another.
+    fn tell_link(&mut self) {
+        let status = self.link_status();
+        if status != self.link_said {
+            self.tell_all(&format!("link {status}"));
+            self.link_said = status;
+        }
     }
 
     /// The `record` request: `record` says whether the timeline records,
@@ -6455,12 +6593,7 @@ impl Service {
                 self.stage.rate
             )]);
         }
-        let rolling = sandbox.transports.nodes().find(|(_, t)| {
-            matches!(
-                t.motion(),
-                crate::transport::Motion::Playing | crate::transport::Motion::Counting { .. }
-            )
-        });
+        let rolling = sandbox.transports.nodes().find(|(_, t)| t.motion().rolls());
         if let Some((node, _)) = rolling {
             return Err(vec![format!(
                 "the transport {node} is playing: stop it to change the rate to {to} Hz"
@@ -6540,6 +6673,9 @@ impl Service {
             ["note", rest @ ..] => self.note(client, rest, at),
             ["transport", rest @ ..] => self.transport(rest),
             ["record", rest @ ..] => self.record(rest),
+            ["link", rest @ ..] => self.link(rest),
+            ["clock"] => Ok(self.clocks()),
+            ["clock", how, _, ..] => self.clock(how, &crate::sound::unquote(rest_of(line, 2))),
             ["fire", port] => self.fire(port, "1"),
             ["fire", port, value] => self.fire(port, value),
             ["time"] => Ok(vec![format!(
@@ -6936,7 +7072,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, clock, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
@@ -8705,6 +8841,17 @@ impl Service {
     }
 }
 
+const CLOCK_FORM: &str = "expected clock [from|to|off \"<name>\"]";
+
+/// A line without its first `words` words, as it was written: a name may
+/// hold two spaces.
+fn rest_of(line: &str, words: usize) -> &str {
+    (0..words).fold(line.trim_start(), |rest, _| {
+        let rest = rest.split_once(char::is_whitespace);
+        rest.map_or("", |(_, rest)| rest.trim_start())
+    })
+}
+
 /// Where an output lies in a compiled program, its type, and which output
 /// of which node there it is.
 pub struct Output {
@@ -9276,13 +9423,16 @@ mod tests {
             said.iter().any(|e| e.contains("does not start")),
             "{said:?}"
         );
-        // Both addresses are free again at once, for the next service in
-        // this process.
+        // Both addresses are free again, for the next service in this
+        // process. Not always at once: a program that is started right then
+        // (`busctl`, to ask for real time where this user may not take it)
+        // has a copy of all that is open until it runs.
+        let until = Instant::now() + Duration::from_secs(2);
         for address in [&tcp, &ws] {
-            assert!(
-                std::net::TcpListener::bind(address.as_str()).is_ok(),
-                "{address} is still held"
-            );
+            while std::net::TcpListener::bind(address.as_str()).is_err() {
+                assert!(Instant::now() < until, "{address} is still held");
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         let _ = std::fs::remove_dir_all(&root);
     }

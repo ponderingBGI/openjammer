@@ -79,6 +79,12 @@ to the other. Sliding the fader ends the listening, so that on stage a turned di
 dial; the plus at an end goes there and listens again. A dial that joined is still the hand's: it goes
 where it is put, and the end the fader is nearer to gives way. Its cable is pulled out like any other.
 
+**A dial can move by itself and still be turned** (`ctl.sway`, `src/core/joins.ts`, `Swing.tsx`). A slow
+wave (LFO, Cycle), an envelope or any sound pulled onto a dial moves it around where the hand has it, and a
+hand or a line of the song goes on turning it. A band around the dial shows how far it swings, with a mark
+where it is now: pulled up it swings further, down less, and through nothing the other way. The picture of a
+sound moves along, and its bead stays with the hand. What does it stands on the cable and has no card.
+
 **A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
 any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
 song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who
@@ -176,17 +182,18 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   will be.
 - **A hand that goes on past the ring moves the canvas**, as it does from the paper.
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
-- **On the paper, the right button asks there**: the field opens under the hand with
+- **On the paper, the right button or a double click asks there**: the field opens under the hand with
   [the shelf](#the-shelf) in it.
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
-  chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
-  card to "rename". It is done at once, and no AI is asked.
+  "play", "metronome", "90 bpm", "half time", "3/4", "mute drums", "solo bass", "marker", "import",
+  "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "mute", "fade in" and "fade out", a chosen card to "rename". It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
 - **The chosen cards become one** (`Ctrl+G`, or "group"), and a group its cards again (`Ctrl+Shift+G`).
+- **What undo or redo brings to the canvas is chosen**, as what was just made is: the next key is about it.
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.

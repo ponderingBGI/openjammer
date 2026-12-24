@@ -53,6 +53,8 @@ import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
+import { attachCoreClock } from './coreClock';
+import { attachCoreLink } from './coreLink';
 import { followedNames } from './coreSongNotes';
 import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
@@ -666,6 +668,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
+        attachCoreLink(session),
+        attachCoreClock(session),
         attachCoreSong(session, (line, undo) => passOver(line, undo, true)),
         attachCoreInk(session),
         attachSoundInk(session),
@@ -1129,11 +1133,23 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     useHistoryStore.setState({ undo: () => moveHistory('undo'), redo: () => moveHistory('redo') });
 
+    /** The cards that were not `there` before are in the hand: the next key is about them. */
+    const chooseNew = (there: ReadonlySet<string>) => {
+        const come = [...session.patch.nodes.keys()].filter((id) => !there.has(id));
+        // What has no card leaves the choice as the cards are drawn (`reproject`).
+        if (come.length && !detached) store.setState({ selectedNodeIds: new Set(come), selectedConnectionIds: new Set() });
+    };
+
     const unregisterDriver = registerHistoryDriver((verbs) => {
         const step = moving;
         // One step may hold several edits: what each leaves is noted into one map, the step back's.
         const noted = new Map<string, string>();
         const asked = coreVerbs(verbs);
+        let there: ReadonlySet<string> | undefined;
+        const answered = (result: CoreEditResult) => {
+            if (result.ok && there) chooseNew(there);
+            moved(step, result, noted);
+        };
         // The other way is what the engine says takes this back, not what was asked for once: what came to a
         // node since (its track's cables) went with it, and comes back with it. The last of them is the first back.
         const back = step ? coreVerbs(step.move === 'undo' ? step.entry.verbs : step.entry.inverse).reverse() : [];
@@ -1143,10 +1159,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const arr = step?.under.has(verb) ? useArrangementStore.getState().arrangement : null;
             if (!arr) {
                 enqueue({
-                    ...edit, build: () => leftToDo(session.patch, lines),
+                    ...edit,
+                    build: () => {
+                        there ??= new Set(session.patch.nodes.keys());
+                        return leftToDo(session.patch, lines);
+                    },
                     answered: (result) => {
                         if (result.ok && back.length === asked.length) back[n]!.lines = result.undo;
-                        moved(step, result, noted);
+                        answered(result);
                     },
                 });
                 return;
@@ -1155,6 +1175,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             enqueue({
                 ...edit, together: true,
                 build: () => {
+                    there ??= new Set(session.patch.nodes.keys());
                     const under = stepUnderSong(session, lines, arr, followedNames());
                     left = under.left;
                     return under.lines;
@@ -1163,7 +1184,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     // The step back is about the patch without the song too.
                     noted.clear();
                     for (const [thing, holds] of noteHolds({ ...guardModel(), patch: left }, touchedBy(lines))) noted.set(thing, holds);
-                    moved(step, result, noted);
+                    answered(result);
                 },
             });
         });
@@ -1825,8 +1846,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return false;
             }
             let done = false;
+            const there = new Set(session.patch.nodes.keys());
             enqueue({ build: () => [`ungroup ${id}`], record: true, label: 'Ungroup', after: (ok) => (done = ok) });
             await this.idle();
+            if (done) chooseNew(there);
             return !detached && done;
         },
         claimed: () => reserved,

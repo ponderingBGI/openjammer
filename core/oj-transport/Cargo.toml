@@ -6,6 +6,13 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["lead"]
+# Following another clock (a session of Ableton Link, a drum machine) and the
+# pulses for machines that follow. A page has neither, and leaves them out of
+# what it is sent.
+lead = []
+
 [dependencies]
 oj-core = { path = "../oj-core" }
 # Tempo glides worked out the same on every computer and in a page (std's

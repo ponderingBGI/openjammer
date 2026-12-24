@@ -35,8 +35,8 @@ import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc
 import { isKey, leastWord, portWords } from './portWords';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
-import { jointsOf, tidyLines, wireLines } from './joins';
-import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
+import { jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
@@ -50,6 +50,17 @@ export function drivenByNode(model: CoreModel): Map<string, Record<string, strin
         driven[port] = from;
     }
     return all;
+}
+
+/** What moves the dials of a node around where they are, by input, out of what is wired into it. */
+function swaysOf(model: CoreModel, overlay: CoreOverlay, kind: string, driven: Record<string, string>): Record<string, Sway> | null {
+    const sways = Object.entries(driven).flatMap(([port, from]) => {
+        const [node] = splitRef(from);
+        if (model.patch.nodes.get(node)?.kind !== SWAY_KIND) return [];
+        const { min = -Infinity, max = Infinity } = model.kinds.get(kind)?.in.find(({ name }) => name === port) ?? {};
+        return [[port, { node, depth: numberOf(model, overlay, node, 'depth'), rest: numberOf(model, overlay, node, 'rest'), min, max }] as const];
+    });
+    return sways.length ? Object.fromEntries(sways) : null;
 }
 
 /** Whether a face edits an input as text or as a colour (the generic face's rows). */
@@ -495,7 +506,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 /** The cards that are taller than the others until they are opened. */
 const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.slicer': 335, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
-const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
+const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277, 'text.lyrics': 330 };
 
 /** The card of a track of sound: its wave, and one socket. */
 export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
@@ -532,13 +543,13 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
 
 /**
  * A card at rest with no face of its own, as drawn: a row of sockets, the
- * picture it may have, its dials in one row, under each other what chooses and
+ * picture it may have, its dials in one row or, when they are many, in a table, under each other what chooses and
  * the numbers with no ends, and what it reads.
  */
 function plainAtRest(kind: Kind, dials: number): { width: number; height: number } {
     const others = kind.in.filter((port) => onGenericFace(kind, port) && !isDial(port) && port.flow !== 'event' && !folded(kind.id, port.name)).length;
     const picture = LIVE_FACES[kind.id];
-    return { width: picture?.width ?? 200, height: 93 + (picture ? PICTURE_HEIGHT - 4 : 0) + (dials ? 83 : 0) + 38 * others + outputsHeight(kind) };
+    return { width: picture?.width ?? (dials > KNOBS_IN_A_ROW ? 258 : 200), height: 93 + (picture ? PICTURE_HEIGHT - 4 : 0) + (dials > KNOBS_IN_A_ROW ? paramsHeight(dials) : dials ? 83 : 0) + 38 * others + outputsHeight(kind) };
 }
 
 /** What a keyboard brings along beside its notes. */
@@ -681,6 +692,8 @@ function projectNode(
     const face = faceForKind(node.kind);
     const number = (port: string) => numberOf(model, overlay, id, port);
     const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: driven.get(id) ?? {} };
+    const sways = swaysOf(model, overlay, node.kind, driven.get(id) ?? {});
+    if (sways) data[CORE_SWAYS_KEY] = sways;
     let type: NodeType = 'effect';
     let pluginId: string | undefined;
     let category: NodeCategory = categoryOf(kind);

@@ -52,6 +52,32 @@ oj tell song.oj audio input default          # or off
 - **The null device** is a device like any other here: `audio device null` plays nothing at the rate the patch runs at, and a patch on it can move to a card. What `--capture` took is written when the null device it was named for is let go, and a device chosen later captures nothing.
 - **Not allowed.** A service without `--play` or `--device` has no card to move, and says so. The card's callback is not changed by any of this: it still takes no lock, makes no memory and waits for nothing, and a new ring is made on the engine's thread before the new card starts.
 
+## In time with other programs
+
+`link on` joins the Ableton Link session of this computer and its network: Live and [many other programs](https://www.ableton.com/en/link/products/) share a tempo, a beat, and, where they are told to, play and stop. In the page it is a press on the tempo in the transport's pill.
+
+- **While somebody else is there** the patch's first `ctl.transport` follows the session. Its tempo is the session's, Play waits for the next bar (`waiting`), and so does a seek while it plays, so bars of any length begin together. A count-in ends on a bar of the session. No two clocks run alike, so the playhead is moved by a part of a frame in each block to stay on the beat; it jumps only when it is more than 20 ms off. The tempo of the patch, or its tempo map, is not written over.
+- **What is done here is done there.** Play, stop, and a tempo set on the transport (a glide too) go to everyone. That others played already when it joined starts nothing. In Live, Start Stop Sync has to be on for play and stop.
+- **While nobody is there** the transport runs by itself, and the session is told its tempo and its bar, so whoever comes joins what plays and nothing jumps.
+- **When it is heard counts, not when it is made.** The engine works out for each block when its first frame leaves the sound card (`Sound::next_at`), as the card says, with what plugins make the patch late by. What an amplifier or a Bluetooth speaker adds after the card is not known.
+- **A process of its own.** `oj-link` (the crate of that name) speaks Link, over its standard input and output; the engine asks its clock twice a second and never waits for it. It is found through `OJ_LINK`, else beside `oj`, is started again when it ends, and Safe Mode starts none. It is apart for its licence too: Link is GPL-2.0-or-later, which our exception for plugins under any licence does not reach, so nothing but `oj-link` may depend on it (`core/deny.toml`).
+- **A build option.** Link's sources come with the crate `rusty_link` and need CMake, a C++ compiler and libclang: `cargo build --release -p oj-link --features link`. The installers have it, and `bun native` builds it.
+- **Measured** on a cloud machine with PipeWire, two engines recorded together, one with 10 ms and one with 80 ms of sound made ahead: their clicks are 0.04 ms apart, and after one of them changes the tempo by 20 BPM they are together again within 2 seconds. Not measured yet: against Live itself, and on a real sound card.
+- **Tests.** `oj-link/tests/session.rs` has two of the programs in one session, `oj/tests/link.rs` the engine with a stand-in, and `oj-transport/src/lead.rs` a minute against a clock that runs 100 millionths faster and shakes.
+
+## In time with drum machines
+
+`clock from "<name>"` has a MIDI device lead: the patch's first `ctl.transport` plays to its clock. `clock to "<name>"` has it follow: it is sent the transport's. In the page both are a press on its name beside the tempo, with an arrow that says which way the tempo goes.
+
+- **A machine that leads** sends 24 pulses in every beat. Its tempo is taken from a straight line through the last 192 of them, so a pulse a millisecond late moves nothing; two in a row that are far off say that the tempo is another, and it is followed within a beat. The number shown is rounded to a tenth and holds still; the beat is not taken from it, so nothing drifts.
+- **Its start** plays from where the song stands, on the machine's first beat. What played already goes to the nearest place of its bar. Its stop pauses, its continue goes on, and a place in its song (song position) is gone to. A machine that stands still gives its tempo alone: Play is at once. One that played already when it was chosen does not say where its bar is, so only its tempo is followed until it is started.
+- **When it is gone** (pulled out, or no pulse for half a second) the song goes on by itself at the tempo it has. It leads again when it is back.
+- **A machine that follows** is sent pulses while the transport stands still too, so that it knows the tempo; start on the first pulse of the song, else song position and continue, on the first sixteenth note; and stop. A loop of whole bars plays on; any other jump is a stop and a start there. One that joins while the song plays starts on the next bar.
+- **When it is heard counts.** Each pulse is sent when the sound made with it leaves the sound card, by a thread of its own that runs ahead of other programs. What the machine itself takes to sound is not known.
+- **One leads.** Following a machine leaves the Ableton Link session, and joining that lets the machine go. Machines may follow either way.
+- **Names, not places.** A machine is known by its port's name without the numbers that change with each plugging in, and is opened whenever it is there. On Linux only the outputs of cards are listed, not those of programs.
+- **Tests.** `oj/tests/clock.rs` has machines that lead, follow, are pulled out and come back; `oj/src/clock.rs` a clock that shakes by a millisecond; `oj-transport/src/pulses.rs` every pulse on its frame. Not tried yet with a real machine.
+
 ## Live video
 
 `video.in` is a camera, or the picture another program sends, and `video.out` a picture other programs can take ([`video.in`](../oj/host/video.in/README.md), [`video.out`](../oj/host/video.out/README.md)). Openjammer speaks the way of the system it runs on, so one node reaches every program that does:
