@@ -13,7 +13,10 @@ import { isInstrument } from '../../core/keyboardInHand';
 import { playInstrument } from '../../core/names';
 import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../../core/nodeKeys';
 import { kindLabel } from '../../core/projection';
-import { isSource, SWITCH } from '../../core/passes';
+import { splitStoreId } from '../../core/coreGroups';
+import { cue, CUE_KIND } from '../../core/cue';
+import { inWebCore } from '../../core/coreSwitch';
+import { isSound, isSource, SWITCH } from '../../core/passes';
 import { recordedOf } from '../../core/recorded';
 import { useCoreLive, type CoreTake } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -92,6 +95,14 @@ const pressed = (press: Press) => (node: GraphNode): void => {
 };
 const can = (press: Press) => (node: GraphNode): boolean => canPress(press, kindOf(node), node.id);
 
+/** Whether the headphones can hear that card: it has a sound, and this engine has headphones. Without a card they can come by themselves. */
+export const canCue = (node?: GraphNode): boolean => !inWebCore() && (!node || splitStoreId(node.id).holder === null && Boolean(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node))?.out.some(isSound)));
+/** Hear a card in the headphones, or no more; without one, the headphones alone. */
+export function cueCard(card?: GraphNode): void {
+    const { binding } = useCoreRuntime.getState();
+    if (binding) void (card ? cue(binding, card) : binding.addWanted(CUE_KIND));
+}
+
 /** The recorder at the top that hears what the speaker does, for no cable goes into it. */
 const mixRecorder = () => graph().getNodesAtLevel(null).find((node) => kindOf(node) === RECORDER_KIND && node.ports.some(({ id, follows }) => id === 'audio' && follows) && !useCoreRuntime.getState().binding?.session.patch.wires.has(`${node.id}.audio`));
 /** With two speakers nobody knows which is meant. */
@@ -129,11 +140,12 @@ export const cardsTaking = (): GraphNode[] => cardsInSight().filter((node) => ta
 /** End those takes, each as its own button does. */
 export const endTakes = (): void => cardsTaking().forEach(pressed('Stop'));
 
-const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute' | 'Solo' | 'Unmute' | 'Play' | 'Record' | 'Stop' | 'Clear', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
+const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Cue' | 'Mute' | 'Solo' | 'Unmute' | 'Play' | 'Record' | 'Stop' | 'Clear', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
     Remove: { said: 'remove|delete|erase|throw away|get rid of', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.remove(); } },
     Duplicate: { said: 'duplicate|copy|double', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.duplicate(); } },
     Rename: { said: 'rename|name', run: ({ id }) => nameCard(id) },
     Open: { said: 'open|show|go to|look at|find|zoom to|zoom in on', run: (node) => { graph().selectNodes([node.id]); goInside(node); } },
+    Cue: { said: 'cue|cue up|pre-listen to|pre listen to|prelisten to|listen to in headphones', run: cueCard, can: canCue },
     // Before Record: "start looper" plays the loop where there is one.
     Play: { said: 'play|start|resume', run: pressed('Play'), can: can('Play') },
     // Chosen, it has the keyboard: what is played now is what is recorded. A microphone is sung into.

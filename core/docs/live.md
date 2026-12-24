@@ -137,7 +137,7 @@ A `midi.out` sends notes, knobs and the number of a sound to a synthesizer, a dr
 
 ## A node on a device of its own
 
-Each `audio.out` node can play on an output of its own: a click or a cue on the headphones while the mix plays on the speakers. A node with no route plays on the main output, the device the patch is served on, exactly as before.
+Each `audio.out` node can play on an output of its own: a click or a cue on the headphones while the mix plays on the speakers. A node with no route plays on the main output, the device the patch is served on, exactly as before. An [`audio.cue`](../oj/host/audio.cue/README.md) is the headphones: it has no main output to go back to, so the room never hears it.
 
 ```bash
 oj tell song.oj devices                          # the names to route to

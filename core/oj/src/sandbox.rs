@@ -31,6 +31,10 @@ pub use oj_core::abi::{picture_size, MAX_BLOB, PICTURE_HEAD, RGBA8};
 /// into the input it was given for. A patch cannot hold a picture itself.
 pub const GIVEN_KIND: &str = "oj.given";
 
+/// What only the headphones hear: an `audio.out` that is heard on an output of
+/// its own, or not at all.
+pub const CUE_KIND: &str = "audio.cue";
+
 /// Its manifest.
 pub const GIVEN_MANIFEST: &str = "kind oj.given\nhost\nout picture value picture\n";
 
@@ -844,6 +848,11 @@ pub struct Sandbox {
     /// The `audio.out` nodes of the prepared program, by node index, in the
     /// order they run.
     out_nodes: Vec<u32>,
+    /// Those of them that are an `audio.cue`: heard on a bus of their own
+    /// or not at all.
+    cues: Vec<u32>,
+    /// What such a node plays while it has no bus, for its levels.
+    unheard: Vec<f32>,
     /// Which `audio.out` nodes play on a device of their own, by node id:
     /// the index of their bus in [`Sandbox::buses`]. Whoever serves the
     /// patch says so ([`Sandbox::route`]); a render routes nothing.
@@ -1029,6 +1038,8 @@ impl Sandbox {
             output: Vec::new(),
             first_out: None,
             out_nodes: Vec::new(),
+            cues: Vec::new(),
+            unheard: Vec::new(),
             routes: HashMap::new(),
             buses: Vec::new(),
             out_bus: HashMap::new(),
@@ -1499,21 +1510,25 @@ impl Sandbox {
             })
             .collect();
         self.plugins.prepare(&plugged);
-        let outs = program
-            .steps
-            .iter()
-            .filter(|step| matches!(targets[step.kind as usize], Target::Out));
+        let is_cue = |step: &Step| program.kinds[step.kind as usize] == CUE_KIND;
+        // A render has no headphones, so a cue does not widen it.
+        let outs = program.steps.iter().filter(|step| {
+            matches!(targets[step.kind as usize], Target::Out) && (self.live || !is_cue(step))
+        });
         let widest = outs.filter_map(|step| Some(step.ins.first()?.channels as usize));
         self.channels = widest.max().unwrap_or(1);
-        let outs: Vec<&str> = program
+        let outs: Vec<(&str, bool)> = program
             .steps
             .iter()
             .filter(|step| matches!(targets[step.kind as usize], Target::Out))
-            .map(|step| program.nodes[step.node as usize].as_str())
+            .map(|step| (program.nodes[step.node as usize].as_str(), is_cue(step)))
             .collect();
-        self.outlets.retain(|node, _| outs.contains(&node.as_str()));
-        self.pasts.prepare(outs.iter().copied());
-        for node in outs {
+        self.outlets
+            .retain(|node, _| outs.iter().any(|(out, _)| out == node));
+        // What only the headphones hear is not kept.
+        self.pasts
+            .prepare(outs.iter().filter(|(_, cue)| !cue).map(|(node, _)| *node));
+        for (node, _) in outs {
             self.outlets.entry(node.to_string()).or_default();
         }
         let ins: Vec<&str> = program
@@ -1538,6 +1553,8 @@ impl Sandbox {
             .filter(|step| matches!(targets[step.kind as usize], Target::Out))
             .map(|step| step.node)
             .collect();
+        let cues = program.steps.iter().filter(|step| is_cue(step));
+        self.cues = cues.map(|step| step.node).collect();
         self.place_outs();
         self.set_beside(program);
         Ok(())
@@ -1687,6 +1704,10 @@ impl Sandbox {
         for bus in &mut self.buses {
             bus.reserve(crate::BLOCK * self.channels);
         }
+        if !self.cues.is_empty() {
+            self.unheard.clear();
+            self.unheard.reserve(crate::BLOCK * self.channels);
+        }
         for &node in &self.out_nodes {
             let id = self.node_ids[node as usize].as_str();
             match self.routes.get(id).filter(|bus| **bus < self.buses.len()) {
@@ -1694,6 +1715,7 @@ impl Sandbox {
                     self.out_bus.insert(node, bus);
                     self.bus_first[bus].get_or_insert(node);
                 }
+                None if self.cues.contains(&node) => {}
                 None => {
                     self.first_out.get_or_insert(node);
                 }
@@ -1760,10 +1782,15 @@ impl Runner for Sandbox {
                 // several outputs hears their sum, and an output with fewer
                 // channels than the patch has fills the rest with its last.
                 // A node routed to a device of its own adds to its bus
-                // instead of to what the main output plays.
+                // instead of to what the main output plays, and a cue without
+                // one is heard nowhere.
                 let wide = self.channels;
                 let (output, first) = match self.out_bus.get(&step.node) {
                     Some(&bus) => (&mut self.buses[bus], self.bus_first[bus]),
+                    None if self.cues.contains(&step.node) => {
+                        self.unheard.clear();
+                        (&mut self.unheard, Some(step.node))
+                    }
                     None => (&mut self.output, self.first_out),
                 };
                 if first == Some(step.node) {

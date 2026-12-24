@@ -177,6 +177,8 @@ export const HINTS = {
     inputLive: { hint: 'Hear what you sing while you sing it', explain: 'For headphones: a microphone that hears its own speakers howls.' },
     inputLatency: { hint: 'Input delay' },
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
+    cueRoute: { hint: 'Your headphones', explain: 'An output the room does not hear. Where the headphone jack plays what outputs 1 and 2 do, as on a MOTU M4, let the room play from 3+4 in the Audio settings and pick the card here.' },
+    cueSilent: { hint: 'Pick an output', explain: 'It never plays on the main output, so the room does not hear it.' },
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
     machine: { hint: 'The synth it plays', explain: 'One that is plugged in over MIDI. Its sound comes back through a microphone card, on the input it is plugged into.' },
     machineAway: { hint: 'It is unplugged', explain: 'It is played again as soon as it is back.' },

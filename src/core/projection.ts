@@ -282,7 +282,7 @@ export function kindParams(kind: Kind): ParamDecl[] {
 /** A category for a kind, by what it does with sound. */
 export function categoryOf(kind: Kind | undefined): NodeCategory {
     if (!kind) return 'utility';
-    if (kind.id === 'audio.out' || kind.id === 'audio.recorder' || kind.id === 'video.out') return 'output';
+    if (kind.id === 'audio.out' || kind.id === 'audio.cue' || kind.id === 'audio.recorder' || kind.id === 'video.out') return 'output';
     if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in' || kind.id === 'video.in') return 'input';
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.

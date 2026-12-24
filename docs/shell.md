@@ -574,7 +574,10 @@ the instrument with a small pattern once Play is pressed, an arpeggiator goes be
 and the instrument, and a recorder hears all that the speaker does, with no cable, also what comes
 later ("record my set" adds one and begins; behind a chosen card it hears that card)
 (`src/core/playsAtOnce.ts`). A press on a take plays it, Space ends it, and the button beside it saves
-it as a WAV (`Nodes/TakeRow.tsx`); "play the recording" and "save the recording" mean the newest. The first sound on a canvas somebody emptied brings a speaker, a keyboard
+it as a WAV (`Nodes/TakeRow.tsx`); "play the recording" and "save the recording" mean the newest.
+"Cue" sends the chosen card to the Headphones card, taken before its fader, and once more takes it off
+(`src/core/cue.ts`). That card plays only on an output of its own and says "Silent" until it has one:
+only an output that is called headphones is taken by itself, for any other may be the room's. The first sound on a canvas somebody emptied brings a speaker, a keyboard
 plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
 order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,

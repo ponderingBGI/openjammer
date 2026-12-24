@@ -7063,7 +7063,7 @@ impl Service {
     ) -> Option<Result<Vec<String>, Vec<String>>> {
         let name = crate::sound::unquote(device);
         let known = device.is_empty() || self.listed_outputs.contains(&name);
-        if known || self.stage.sound.is_none() || self.kind_of(node) != Some("audio.out") {
+        if known || self.stage.sound.is_none() || !self.has_output(node) {
             return Some(self.route(node, device));
         }
         if let Err(e) = self.discover() {
@@ -7132,6 +7132,14 @@ impl Service {
         }
     }
 
+    /// Whether a node plays on a sound device: a speaker, or the headphones.
+    fn has_output(&self, node: &str) -> bool {
+        matches!(
+            self.kind_of(node),
+            Some("audio.out" | crate::sandbox::CUE_KIND)
+        )
+    }
+
     /// Play the `audio.out` node `node` on a sound device of its own, named
     /// as the last listing of the devices named it, or with no device back on
     /// the main output. Only on this computer: it is written down beside
@@ -7143,9 +7151,9 @@ impl Service {
                     .to_string(),
             ]);
         }
-        if self.kind_of(node) != Some("audio.out") {
+        if !self.has_output(node) {
             return Err(vec![format!(
-                "{node} is not an audio.out node of the patch"
+                "{node} is not an audio.out node of the patch, nor an audio.cue"
             )]);
         }
         let device = (!device.is_empty()).then(|| crate::sound::unquote(device));
