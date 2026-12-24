@@ -631,6 +631,10 @@ can never disagree.
 **Tap tempo.** `T` in time, four times, and the song has that tempo; each tap after that makes it truer
 (`src/song/tapTempo.ts`). The number beats with the hand, so one sees that it is heard.
 
+**All of it.** However large a song is, it can be seen whole, over the timeline and beside an open panel. How far
+out the canvas goes comes from its cards, not from a number (`zoomBy.ts`), and every way to zoom goes through there:
+the wheel, a pinch, fingers, the keys and words.
+
 **Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`). A
 control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).
 

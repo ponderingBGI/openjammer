@@ -1,6 +1,6 @@
 import { getNodeDimensions, useGraphStore, type NodeBounds } from '../../store/graphStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { useCanvasStore } from '../../store/canvasStore';
+import { useCanvasStore, wholeView } from '../../store/canvasStore';
 import type { GraphNode } from '../../engine/types';
 
 /** The size a card is drawn at, or would be. */
@@ -29,6 +29,12 @@ export function levelBounds(counts: (y: number, height: number) => boolean = () 
     }
     if (left === Infinity) return null;
     return { x: left, y: top, width: right - left, height: bottom - top, centerX: (left + right) / 2, centerY: (top + bottom) / 2 };
+}
+
+/** The zoom at which the whole level is in view. */
+export function wholeZoom(): number {
+    const bounds = levelBounds();
+    return bounds ? wholeView(bounds, window.innerWidth, window.innerHeight).zoom : 1;
 }
 
 /** Put the whole level in view, between the controls at the top and the dock. */

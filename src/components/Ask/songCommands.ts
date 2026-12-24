@@ -21,13 +21,13 @@ import { barEnd, barStart, barToTick, meterAt, tickToBarBeat, timebase } from '.
 import type { Arrangement } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
-import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
+import { zoomBy } from '../Canvas/zoomBy';
 import { panOf, sayPan, setPan, turnUp } from '../Arrangement/laneLevel';
 import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
@@ -101,11 +101,6 @@ const timelineOpen = () => useUiViewStore.getState().dockOpen;
 const deselect = () => {
     useGraphStore.getState().clearSelection();
     useEditingContextStore.getState().clearSelection('arrangement');
-};
-/** A step nearer or further away, about the middle of the canvas. */
-const zoomBy = (times: number) => {
-    const { zoom, zoomTo, canvasRect } = useCanvasStore.getState();
-    zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
 };
 
 /** The song fades out, and the lines that make it are shown: there it is made longer or shorter. */

@@ -38,6 +38,7 @@ import { nearestCable } from './nearestCable';
 import { farness } from './farness';
 import { drawnSize } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
+import { zoomBy } from './zoomBy';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import { cardsDrawn, waysAround, type CableRun, type CableWay, type WaysFound } from './cableWays';
@@ -159,7 +160,6 @@ export function NodeCanvas() {
     const setPanning = useCanvasStore((s) => s.setPanning);
     const setDragging = useCanvasStore((s) => s.setDragging);
     const panBy = useCanvasStore((s) => s.panBy);
-    const zoomTo = useCanvasStore((s) => s.zoomTo);
     const screenToCanvas = useCanvasStore((s) => s.screenToCanvas);
     const isConnecting = useCanvasStore((s) => s.isConnecting);
     const connectingFrom = useCanvasStore((s) => s.connectingFrom);
@@ -594,7 +594,7 @@ export function NodeCanvas() {
             // As much as the fingers moved; a notch of a wheel is one tenth.
             const factor = Math.exp(-Math.max(-10, Math.min(10, data.deltaY)) / 100);
             if (pinchThrough(factor, data.target)) return;
-            zoomTo(zoom * factor, {
+            zoomBy(factor, {
                 x: data.clientX - liveRect.left,
                 y: data.clientY - liveRect.top,
             });
@@ -604,7 +604,7 @@ export function NodeCanvas() {
         // Two-finger trackpad pan - pans in all directions (horizontal, vertical, diagonal)
         // This allows natural panning with two fingers on laptop trackpads
         panBy({ x: -data.deltaX, y: -data.deltaY });
-    }, [zoom, zoomTo, panBy, refreshCanvasRect]);
+    }, [panBy, refreshCanvasRect]);
 
     // Attach scroll capture to canvas
     const { ref: scrollCaptureRef } = useScrollCapture<HTMLDivElement>({
@@ -796,11 +796,7 @@ export function NodeCanvas() {
 
             if (actionId === 'view.zoomIn' || actionId === 'view.zoomOut') {
                 e.preventDefault();
-                const state = useCanvasStore.getState();
-                state.zoomTo(state.zoom * (actionId === 'view.zoomIn' ? 1.1 : 0.9), {
-                    x: state.canvasRect.width / 2,
-                    y: state.canvasRect.height / 2,
-                });
+                zoomBy(actionId === 'view.zoomIn' ? 1.1 : 0.9);
                 return;
             }
 
