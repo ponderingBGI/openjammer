@@ -15,7 +15,7 @@
 
 import type { Position } from '../../engine/types';
 import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize, type CoreModel } from '../../core/projection';
-import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
+import { afterStrip, backstage, seenCables, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { placeOfCable } from '../../core/morph';
 import { noteLabel } from '../../components/controls/noteNames';
@@ -269,7 +269,9 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
             case 'unwire': {
                 const to = end(op.to);
                 const from = op.from && start(op.from);
-                const wires = from ? wiresInto(after, to).filter((wire) => wire.from === from).map((wire) => wire.to) : [to].filter((ref) => after.wires.has(ref));
+                const straight = from ? wiresInto(after, to).filter((wire) => wire.from === from).map((wire) => wire.to) : [to].filter((ref) => after.wires.has(ref));
+                // Past a group of tracks, which the text does not show, it is known by the wire the canvas would pull.
+                const wires = straight.length || !op.from ? straight : [...seenCables(after)].filter(([, cable]) => cable.from === named(op.from!) && cable.to === named(op.to)).map(([wire]) => wire);
                 for (const wire of wires) pull(`unwire ${wire}`);
                 if (wires.length) touch(to);
                 break;

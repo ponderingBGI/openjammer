@@ -545,6 +545,8 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   group stands between the two. The canvas does not show it: the cables run on as if it were not
   there. The first track's way to the speaker becomes the group's. Taken apart, its tracks stay in
   the effects it had; one that leaves it goes where the group goes, without them.
+  A cable drawn there from an instrument of the group, or from an effect of its own, leads through the
+  group (`keptInGroups`); one drawn to anywhere else goes just there.
 - **An effect on a lane**: with the head of a lane or a clip on it chosen, what is added from the field
   (`Ctrl+K`, or up in the ring) goes on that track, behind what is on it already. On a group it is for
   all in it.
