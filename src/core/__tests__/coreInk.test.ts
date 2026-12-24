@@ -19,7 +19,9 @@ describe('a note request, read for the ink', () => {
         expect(noteOf(['midi', '91', '3c', '00'])).toEqual({ what: 'off', key: 60, channel: 2 });
         expect(noteOf(['midi', '80', '3c', '40'])).toEqual({ what: 'off', key: 60, channel: 1 });
         expect(noteOf(['midi', 'b0', '40', '7f'])).toEqual({ what: 'cc', controller: 64, amount: 1, channel: 1 });
-        expect(noteOf(['midi', 'e0', '00', '40'])).toBeNull();
+        expect(noteOf(['midi', 'e0', '00', '40'])).toEqual({ what: 'bend', amount: 0, channel: 1 });
+        expect(noteOf(['midi', 'e0', '7f', '7f'])).toEqual({ what: 'bend', amount: 1, channel: 1 });
+        expect(noteOf(['midi', 'c0', '05'])).toBeNull();
     });
 });
 

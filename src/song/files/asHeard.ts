@@ -5,8 +5,9 @@
  */
 
 import { swellAt } from '../envelope';
-import { heardOf, partOf } from '../rounds';
-import type { Arrangement, ArrangementClip, ArrangementTrack } from '../types';
+import { heardOf, partOf, roundsOf } from '../rounds';
+import { stripAt, type Strip } from '../strips';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AutomationPoint } from '../types';
 
 const endOf = (clip: ArrangementClip): number => clip.startTick + clip.lengthTick;
 
@@ -57,4 +58,20 @@ export function notesAsHeard(song: Arrangement, track: ArrangementTrack): HeardN
             return within ? [{ tick, endTick: Math.min(endTick, within[1]), pitch: note.pitch, vel: velocityWith(note.vel, (clip.gain ?? 1) * swellAt(clip.envelope, tick - clip.startTick)) }] : [];
         }));
     }).sort((a, b) => a.tick - b.tick || a.pitch - b.pitch);
+}
+
+/** Where a strip is as the notes of a track play, said again every `step` ticks while it moves, and let go where a clip ends. */
+export function stripAsHeard(song: Arrangement, track: ArrangementTrack, strip: Strip, step: number): AutomationPoint[] {
+    const said: AutomationPoint[] = [];
+    const say = (tick: number, value: number) => { if (value !== (said.at(-1)?.value ?? 0)) said.push({ tick, value }); };
+    for (const clip of clipsAsHeard(song, track)) {
+        const source = song.sources?.[clip.sourceId];
+        const line = !clip.mute && clip.gain !== 0 && source?.kind === 'midi' ? source[strip] : undefined;
+        if (!line?.length) continue;
+        for (const { origin, from, to } of roundsOf(clip)) {
+            for (let tick = from; tick < to; tick += step) say(tick, stripAt(line, tick - origin + (clip.sourceStart ?? 0)));
+        }
+        say(endOf(clip), 0);
+    }
+    return said;
 }

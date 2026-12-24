@@ -74,4 +74,16 @@ describe('a MIDI file', () => {
         // 25 frames of 40 make a second, which is two beats: 40 of them are a frame.
         expect(readMidiFile(wrapped).parts[0]!.notes[0]!.durTick).toBe(Math.round(960 * 2 / 25));
     });
+
+    it('keeps bends and the modulation wheel with the notes, as far as the file bends them', () => {
+        const range = [[0, 0xb0, 101, 0], [0, 0xb0, 100, 0], [0, 0xb0, 6, 1]];
+        const played = [[0, 0x90, 60, 100], [96, 0xe0, 127, 127], [0, 0xb0, 1, 127], [96, 0xe0, 0, 64], [0, 0x80, 60, 0]];
+        const { parts } = readMidiFile(midiBytes([track(...played), track(...range, ...played)]));
+        expect(parts[0]!.strips).toEqual({
+            bend: [{ tick: 0, value: 0 }, { tick: 959, value: 0 }, { tick: 960, value: 1 }, { tick: 1919, value: 1 }, { tick: 1920, value: 0 }],
+            wheel: [{ tick: 0, value: 0 }, { tick: 959, value: 0 }, { tick: 960, value: 1 }],
+        });
+        // A file that bends by one semitone goes half as far as the instruments do.
+        expect(parts[1]!.strips!.bend![2]).toEqual({ tick: 960, value: 0.5 });
+    });
 });
