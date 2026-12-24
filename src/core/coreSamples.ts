@@ -38,8 +38,8 @@ interface Wav {
     format: 1 | 3;
     /** How many quarter notes it has, when it says so: a loop. */
     beats?: number;
-    /** The first channel's sample at a frame, -1 to 1. */
-    at(frame: number): number;
+    /** The sample of a channel, the first unless said, at a frame, -1 to 1. */
+    at(frame: number, channel?: number): number;
 }
 
 /** The quarter notes an `acid` chunk gives a sound that lasts so long (`quarters` in `audio.looper`). */
@@ -86,7 +86,7 @@ export function readWav(bytes: Uint8Array): Wav | string {
                 rate,
                 frames,
                 format: format as 1 | 3,
-                at: (frame) => (format === 3 ? view.getFloat32(body + frame * channels * 4, true) : view.getInt16(body + frame * channels * 2, true) / 32768),
+                at: (frame: number, channel = 0) => (format === 3 ? view.getFloat32(body + (frame * channels + channel) * 4, true) : view.getInt16(body + (frame * channels + channel) * 2, true) / 32768),
             };
         }
         at = body + size + (size & 1);

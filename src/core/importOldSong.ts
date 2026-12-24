@@ -40,6 +40,7 @@ import { gainFromDb } from '../song/automation';
 import { readWav } from './coreSamples';
 import { CLIP_GAIN_MAX, songFromArrangement, songOps, TRACK_KIND } from './coreSong';
 import { songId } from './coreSongNotes';
+import { isKeptFree } from './keptFree';
 import { FACE_TABLE } from './faces';
 import { OLD_EFFECTS } from './oldEffects';
 import { emptyDoc, formatNumber, parseConst, quoteText, type CoreDoc, type Kind, type KindPort } from './protocol';
@@ -328,7 +329,7 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
     /** An id whose name in the song is free, as near `want` as can be. */
     const freeSongId = (want: string) => {
         let id = want;
-        for (let n = 2; songTaken.has(encode(id)); n++) id = `${want}~${n}`;
+        for (let n = 2; songTaken.has(encode(id)) || isKeptFree(encode(id)); n++) id = `${want}~${n}`;
         songTaken.add(encode(id));
         return id;
     };

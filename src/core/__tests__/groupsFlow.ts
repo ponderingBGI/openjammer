@@ -6,7 +6,7 @@
  * says what the project holds.
  */
 
-import { beforeAll, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { setKeysMode, useCoreKeys } from '../coreKeys';
@@ -15,6 +15,7 @@ import type { CoreGraphBinding, CoreNotice } from '../coreGraph';
 import type { CoreSession } from '../CoreSession';
 import type { CoreDoc } from '../protocol';
 import { placeSound } from '../dropFiles';
+import { keepFree } from '../keptFree';
 
 /** An engine with `wobble.oj` and the graph store attached, up before the tests of a describe. */
 export interface GroupsHome {
@@ -54,6 +55,8 @@ export function groupsFlow(home: GroupsHome): void {
     beforeAll(() => {
         binding = home.at.binding;
     });
+    // Each test has the plain names, as if no other had used them before it.
+    beforeEach(() => keepFree(new Set()));
 
     it('groups chosen nodes into a kind of the project, shown as a container card', async () => {
         store().selectNodes(['osc', 'lp']);

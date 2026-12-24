@@ -8,7 +8,7 @@
 
 use crate::attacks::{attack, Attack, Filter, Listener, Rises, HOPS, STEP, STEPS};
 use crate::loud::Loud;
-use crate::Grid;
+use crate::{tonic, Grid};
 
 /// Columns of the drawing in a second.
 const COLUMNS: u64 = 150;
@@ -35,6 +35,8 @@ pub struct Found {
     pub grid: Grid,
     /// How sure that is, from 0 to 1.
     pub sure: f64,
+    /// The key it is in, such as `Am` or `Db`, where one can be told.
+    pub key: Option<&'static str>,
     /// How loud it is by ear, in LUFS.
     pub loud: f64,
     /// Its highest sample, 1 at full scale.
@@ -152,6 +154,7 @@ impl Finder {
             frames: self.frames,
             grid,
             sure,
+            key: tonic::key(&self.notes, self.rate as f64 / self.every as f64),
             loud: self.ear.whole(),
             peak: self.ear.peak(),
             onsets,
