@@ -151,6 +151,7 @@ test('the button of a song on a row brings the row in, both cards say so, and a 
         'node beat note.steps s1=36 s2=42 s3=38 s4=42 length=4 beats=0.5', 'node kit audio.drums', 'wire beat.notes -> kit.notes',
         'node song audio.player', 'node decks audio.decks bars=1 start=2',
         'wire kit.audio -> decks.in1', 'wire song.audio -> decks.in2', 'unwire out.audio', 'wire decks.audio -> out.audio',
+        'layout node song place x=180 y=300', 'layout node decks place x=560 y=300',
     ]).then(({ ok }) => ok));
     expect(edited).toBe(true);
     await page.locator('[data-core-song-input="song"]').setInputFiles({ name: 'Late_Light.wav', mimeType: 'audio/wav', buffer: madeSong(176, 40) });

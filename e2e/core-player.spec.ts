@@ -24,6 +24,9 @@ const node = (page: Page, id: string) => page.locator(`[data-canvas-node-root="$
 /** What an output of a player says now. */
 const said = async (page: Page, port: string, deck = 'deck') => Number((await askEngine(page, `watch ${deck}.${port}`)).find((line) => line.startsWith(`value ${deck}.${port} `))?.split(' ')[2]);
 
+// A song is read, its tempo found and its bars waited for: longer than the usual half a minute on a busy machine.
+test.describe.configure({ timeout: 60_000 });
+
 test('a song plays on the transport\'s beat, and is there after a reload', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });

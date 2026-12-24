@@ -160,7 +160,8 @@ test('what was just heard is kept in the folder by dragging it there from the sp
     const strip = page.locator('.speaker-node [data-heard]');
     await expect(strip.locator('.heard__wave')).toHaveAttribute('d', /\d/);
     await page.waitForTimeout(1000);
-    await strip.dragTo(tag(page, 'My Samples'));
+    // By its edge: the shelf lies over the rest of it.
+    await strip.dragTo(tag(page, 'My Samples'), { sourcePosition: { x: 10, y: 19 } });
     await expect.poll(() => inFolder(page)).toContain('Phrase.wav');
     await expect(row(page, 'Phrase')).toHaveCount(1);
 });
