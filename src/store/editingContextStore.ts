@@ -1,3 +1,4 @@
+import { barStart, meterAt, type Timebase } from '../song/time';
 import { create } from 'zustand';
 import type { ArrangementTrack } from '../song/types';
 import type { EditingSurfaceId as SurfaceId } from './uiViewStore';
@@ -128,7 +129,20 @@ export function gridTicks(unit: GridUnit, ticksPerBeat: number, ticksPerBar: num
     return ticks;
 }
 
+/** The cell of the grid at a place in the song, for `snapTimeline`: cells are counted from their bar line, and end at the next. */
+export function gridAt(tb: Timebase, unit: GridUnit, tick: number, pxPerTick?: number, unscaled?: boolean): { gridUnitTicks: number | null; relativeOffsetTick: number; gridEndTick: number } {
+    const { ticksPerBeat, ticksPerBar } = meterAt(tb, tick);
+    const bar = barStart(tb, tick);
+    return { gridUnitTicks: gridTicks(unit, ticksPerBeat, ticksPerBar, pxPerTick, unscaled), relativeOffsetTick: bar, gridEndTick: bar + ticksPerBar };
+}
+
 interface TimelineSnapResult { tick: number; indicatorTick: number | null; target: 'grid' | 'anchor' | null }
+
+function nearestLine(tick: number, cell: number, from: number, end: number): number {
+    const line = Math.round((tick - from) / cell) * cell + from;
+    // The last cell of a bar may be a short one.
+    return line > end || end - tick < Math.abs(line - tick) ? end : line;
+}
 
 /** Magnetic timeline snap. Meaningful anchors win equal-distance ties. */
 export function snapTimeline(options: {
@@ -138,14 +152,17 @@ export function snapTimeline(options: {
     pxPerTick: number;
     mode: SnapMode;
     invert?: boolean;
+    /** Where the cells are counted from. */
     relativeOffsetTick?: number;
+    /** The next line of the grid whatever the cell is, such as a bar line. */
+    gridEndTick?: number;
     target?: SnapTarget;
 }): TimelineSnapResult {
-    const { rawTick, pxPerTick, gridUnitTicks, mode, invert = false, relativeOffsetTick = 0, target = 'both' } = options;
+    const { rawTick, pxPerTick, gridUnitTicks, mode, invert = false, relativeOffsetTick = 0, gridEndTick = Infinity, target = 'both' } = options;
     const enabled = (mode === 'magnetic') !== invert;
     if (!enabled) return { tick: rawTick, indicatorTick: null, target: null };
     const grid = target !== 'other' && gridUnitTicks && gridUnitTicks * pxPerTick >= 3
-        ? Math.round((rawTick - relativeOffsetTick) / gridUnitTicks) * gridUnitTicks + relativeOffsetTick
+        ? nearestLine(rawTick, gridUnitTicks, relativeOffsetTick, gridEndTick)
         : null;
     const anchor = target !== 'grid' ? (options.anchorTicks ?? []).reduce<number | null>((best, value) => best === null || Math.abs(value - rawTick) < Math.abs(best - rawTick) ? value : best, null) : null;
     const gridDistance = grid === null ? Infinity : Math.abs(grid - rawTick) * pxPerTick;

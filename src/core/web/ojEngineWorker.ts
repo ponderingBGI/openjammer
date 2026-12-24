@@ -1,10 +1,11 @@
 /**
- * A second engine in a page, off the audio thread (plan step A13, step 7): it
- * decodes the sounds the song plays, with their peaks, for the engine that
- * plays (`webCore.ts` gives them to it decoded), and it renders the song to a
- * file (`webRenderJob.ts`) as fast as it can, while the page plays on. One
- * reads the songs that players play (`webWaves.ts`). A
- * worker of its own makes the patch's pictures as it plays (`pictureEngine.ts`).
+ * What a page does off the audio thread (plan step A13, step 7), each in a
+ * worker of its own. One decodes the sounds the song plays, with their peaks,
+ * for the engine that plays (`webCore.ts` gives them to it decoded), and one
+ * reads the songs that players play (`webWaves.ts`), both with the module that
+ * reads sound files (`soundFiles.ts`). With a second engine, one renders the
+ * song to a file (`webRenderJob.ts`) as fast as it can while the page plays
+ * on, and one makes the patch's pictures as it plays (`pictureEngine.ts`).
  *
  * Like the audio thread it reaches nothing outside the page: the engine and
  * the kinds are made with no imports, and the few ways a worker has to the
@@ -13,9 +14,9 @@
  * back to the main thread, which hands it to the person as a download.
  *
  * Messages, from the main thread:
- *   { type: 'decode', id, engine, hash, bytes }    `engine` only with the first
- *   { type: 'render', engine, job }                one render per worker; ended by terminate()
- *   WaveJob (`webWaves.ts`)                        read a song; `engine` only with the first
+ *   { type: 'decode', id, files, hash, bytes }     `files`, what reads them, only with the first
+ *   { type: 'render', engine, files, job }         one render per worker, `files` when it reads any; ended by terminate()
+ *   WaveJob (`webWaves.ts`)                        read a song; `files` only with the first
  *   { type: 'kinds', engine, kinds }               what the kinds are, before a project opens (`engineKinds`)
  *   { type: 'pictures', engine, kinds, port }      make the pictures of the patch the audio thread says on `port`;
  *                                                  then PageAsks (`pictureEngine.ts`)
@@ -26,6 +27,7 @@
  *   RenderNews (`webRenderJob.ts`), PageHears (`pictureEngine.ts`)
  */
 
+import { SoundFiles } from './soundFiles';
 import { WebEngine, kindsAnswer, type DecodedSound, type WebKind } from './webEngine';
 import { PictureEngine, cameraPixels, decodePhoto, type PageAsks } from './pictureEngine';
 import type { WaveJob, WaveSaid } from './webWaves';
@@ -48,8 +50,8 @@ for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream', '
 
 type Message =
     | WaveJob
-    | { type: 'decode'; id: number; engine?: ArrayBuffer; hash: string; bytes: Uint8Array }
-    | { type: 'render'; engine: ArrayBuffer; job: RenderJob }
+    | { type: 'decode'; id: number; files?: ArrayBuffer; hash: string; bytes: Uint8Array }
+    | { type: 'render'; engine: ArrayBuffer; files?: ArrayBuffer; job: RenderJob }
     | { type: 'kinds'; engine: ArrayBuffer; kinds: WebKind[] }
     | { type: 'pictures'; engine: ArrayBuffer; kinds: WebKind[]; port: MessagePort };
 
@@ -58,13 +60,13 @@ export type Decoded = { type: 'decoded'; id: number; line: string; sound: Decode
 /** The engine's `kinds` answer, or why there is none. */
 export type KindsSaid = { type: 'kinds'; answer: string } | { type: 'kinds'; why: string };
 
-let engine: WebEngine | null = null;
+let files: SoundFiles | null = null;
 
-/** The engine of this worker, made of the bytes that came with the first message. */
-function engineOf(bytes: ArrayBuffer | undefined): WebEngine {
-    if (bytes) engine = new WebEngine(bytes);
-    if (!engine) throw new Error('no engine was given to decode with');
-    return engine;
+/** What reads files in this worker, made of the module that came with the first message. */
+function filesOf(module: ArrayBuffer | undefined): SoundFiles {
+    if (module) files = new SoundFiles(module);
+    if (!files) throw new Error('nothing was given to read files with');
+    return files;
 }
 
 /** Make pictures from now on. What it throws ends the worker's work, and the page hears it as the worker's error. */
@@ -84,17 +86,17 @@ scope.onmessage = async (event) => {
     if (data.type === 'pictures') return makePictures(data);
     try {
         if (data.type === 'decode') {
-            const decoded = engineOf(data.engine).decode(data.hash, data.bytes);
+            const decoded = filesOf(data.files).decode(data.hash, data.bytes);
             if ('why' in decoded) scope.postMessage({ type: 'decoded', id: data.id, why: decoded.why } satisfies Decoded);
             else scope.postMessage({ type: 'decoded', id: data.id, ...decoded } satisfies Decoded, [decoded.sound.samples.buffer]);
         } else if (data.type === 'wave') {
-            for (const { news, lines } of engineOf(data.engine).readSong(data.hash, data.bytes)) {
+            for (const { news, lines } of filesOf(data.files).readSong(data.hash, data.bytes)) {
                 const part = 'part' in news ? news.part : null;
                 if (part && !data.play) continue;
                 scope.postMessage({ type: 'wave', news, lines } satisfies WaveSaid, part ? [part.buffer] : []);
             }
         } else if (data.type === 'render') {
-            await runRender(new WebEngine(data.engine), data.job, (news, transfer) => scope.postMessage(news, transfer ?? []));
+            await runRender(new WebEngine(data.engine), data.files ? new SoundFiles(data.files) : null, data.job, (news, transfer) => scope.postMessage(news, transfer ?? []));
         } else if (data.type === 'kinds') {
             scope.postMessage({ type: 'kinds', answer: kindsAnswer(data.engine, data.kinds) } satisfies KindsSaid);
         }

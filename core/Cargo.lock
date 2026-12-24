@@ -1380,6 +1380,7 @@ dependencies = [
  "oj-sound",
  "oj-timeline",
  "oj-transport",
+ "oj-web-files",
  "oj-wire",
  "rtrb",
  "rustix",
@@ -1534,6 +1535,16 @@ dependencies = [
  "oj-sound",
  "oj-timeline",
  "oj-transport",
+ "oj-web-files",
+]
+
+[[package]]
+name = "oj-web-files"
+version = "0.0.0"
+dependencies = [
+ "oj-core",
+ "oj-player",
+ "oj-timeline",
 ]
 
 [[package]]

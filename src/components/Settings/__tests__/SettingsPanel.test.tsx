@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tokens from '@openjammer/oj-tokens';
 import { SettingsPanel } from '../SettingsPanel';
+import { useSettingsPanel } from '../settingsOpen';
 
-vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn() }));
 vi.mock('../KeybindingsPanel', () => ({ KeybindingsPanelSafe: () => null }));
 vi.mock('../CoreAudioSettings', () => ({ CoreAudioSettings: () => null }));
 vi.mock('../UpdatesPanel', () => ({ UpdatesPanel: () => null }));
@@ -16,15 +16,10 @@ describe('SettingsPanel theme picker', () => {
     });
 
     it('uses radio semantics, keyboard selection, and follows external theme changes', () => {
-        let frame: FrameRequestCallback | undefined;
-        vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-            frame = callback;
-            return 1;
-        });
         const saveTheme = vi.spyOn(tokens, 'saveThemeId');
-        render(<SettingsPanel onClose={vi.fn()} />);
+        render(<SettingsPanel />);
 
-        const group = screen.getByRole('radiogroup', { name: 'Interface theme' });
+        const group = screen.getByRole('radiogroup', { name: 'Theme' });
         const light = screen.getByRole('radio', { name: 'Light' });
         const dark = screen.getByRole('radio', { name: 'Dark' });
         expect(group).toContainElement(light);
@@ -36,7 +31,6 @@ describe('SettingsPanel theme picker', () => {
         fireEvent.keyDown(light, { key: 'ArrowRight' });
         expect(saveTheme).toHaveBeenLastCalledWith('dark');
         expect(dark).toHaveAttribute('aria-checked', 'true');
-        frame?.(0);
         expect(dark).toHaveFocus();
 
         localStorage.setItem('openjammer-theme', 'light');
@@ -45,7 +39,7 @@ describe('SettingsPanel theme picker', () => {
         });
         expect(light).toHaveAttribute('aria-checked', 'true');
 
-        fireEvent.keyDown(dark, { key: ' ' });
+        fireEvent.click(dark);
         expect(saveTheme).toHaveBeenLastCalledWith('dark');
         expect(dark).toHaveAttribute('aria-checked', 'true');
     });
@@ -80,94 +74,53 @@ describe('the theme nobody chose', () => {
     });
 });
 
-/**
- * The S4 gate flagged the Settings Escape contract as UNVERIFIED. It is pinned
- * here: the panel is an oj-ui Modal, which owns Escape, the Tab focus trap,
- * initial focus and focus restoration — none of it hand-rolled.
- */
-describe('SettingsPanel dialog contract', () => {
+describe('the settings beside the canvas', () => {
+    beforeEach(() => useSettingsPanel.setState({ open: true, asked: null }));
     afterEach(() => {
-        vi.unstubAllGlobals();
+        cleanup();
         vi.restoreAllMocks();
     });
 
-    it('closes on Escape from inside the dialog', () => {
-        const onClose = vi.fn();
-        render(<SettingsPanel onClose={onClose} />);
-
-        const dialog = screen.getByRole('dialog', { name: 'Settings' });
-        fireEvent.keyDown(dialog, { key: 'Escape' });
-
-        expect(onClose).toHaveBeenCalledTimes(1);
+    it('are one column with every part in it: no window over the music, no tabs', () => {
+        render(<SettingsPanel />);
+        const panel = screen.getByRole('region', { name: 'Settings' });
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('tablist')).toBeNull();
+        expect([...panel.querySelectorAll('[data-settings-part]')].map((part) => part.getAttribute('aria-label')))
+            .toEqual(['Appearance', 'Audio', 'Shortcuts', 'Updates', 'About']);
     });
 
-    it('moves focus into the dialog on open and restores it on close', () => {
-        const opener = document.createElement('button');
-        document.body.appendChild(opener);
-        opener.focus();
-        expect(document.activeElement).toBe(opener);
+    it('close on Escape, which goes no further', () => {
+        const beyond = vi.fn();
+        window.addEventListener('keydown', beyond);
+        render(<SettingsPanel />);
+        fireEvent.keyDown(screen.getByRole('region', { name: 'Settings' }), { key: 'Escape' });
+        window.removeEventListener('keydown', beyond);
+        expect(useSettingsPanel.getState().open).toBe(false);
+        expect(beyond).not.toHaveBeenCalled();
+    });
 
-        const { unmount } = render(<SettingsPanel onClose={vi.fn()} />);
-
-        const dialog = screen.getByRole('dialog', { name: 'Settings' });
-        expect(dialog.contains(document.activeElement)).toBe(true);
-
+    it('take the keys when they open and give them back when they close', () => {
+        const before = document.createElement('button');
+        document.body.append(before);
+        before.focus();
+        const { unmount } = render(<SettingsPanel />);
+        expect(screen.getByRole('region', { name: 'Settings' }).contains(document.activeElement)).toBe(true);
         unmount();
-        expect(document.activeElement).toBe(opener);
-        opener.remove();
+        expect(document.activeElement).toBe(before);
+        before.remove();
     });
 
-    it('opens on the tab it is asked for', () => {
-        render(<SettingsPanel tab="audio" onClose={vi.fn()} />);
-        expect(screen.getByRole('tab', { name: 'Audio' })).toHaveAttribute('aria-selected', 'true');
-    });
-
-    it('traps Tab inside the dialog', () => {
-        render(<SettingsPanel onClose={vi.fn()} />);
-
-        const dialog = screen.getByRole('dialog', { name: 'Settings' });
-        const focusable = Array.from(
-            dialog.querySelectorAll<HTMLElement>(
-                'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-            ),
-        );
-        expect(focusable.length).toBeGreaterThan(1);
-
-        const last = focusable[focusable.length - 1]!;
-        last.focus();
-        fireEvent.keyDown(dialog, { key: 'Tab' });
-        expect(document.activeElement).toBe(focusable[0]);
-
-        focusable[0]!.focus();
-        fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
-        expect(document.activeElement).toBe(last);
-    });
-
-    it('keeps every tab reachable from the sidebar', () => {
-        render(<SettingsPanel onClose={vi.fn()} />);
-
-        const sections = screen.getByRole('tablist', { name: 'Settings sections' });
-        ['Appearance', 'Audio', 'Keybindings', 'Updates', 'About'].forEach((label) => {
-            expect(within(sections).getByRole('tab', { name: label })).toBeInTheDocument();
-        });
-
-        // Arrow keys move AND select (the standard tablist pattern), so the
-        // sidebar is fully operable without a pointer.
-        const appearance = within(sections).getByRole('tab', { name: 'Appearance' });
-        appearance.focus();
-        fireEvent.keyDown(sections, { key: 'ArrowDown' });
-        expect(within(sections).getByRole('tab', { name: 'Audio' })).toHaveAttribute(
-            'aria-selected',
-            'true',
-        );
-    });
-
-    it('says each thing once: no sentence under the title', () => {
-        render(<SettingsPanel onClose={vi.fn()} />);
-        const dialog = screen.getByRole('dialog');
-
-        // What a tab holds is its hint, not prose under the dialog title.
-        expect(dialog.querySelector('.oj-panel-header__subtitle')).toBeNull();
-        expect(screen.queryByText(/Theme and how much the instrument/)).toBeNull();
+    it('go to the part that was asked for, again when it is asked for again', () => {
+        const went: (string | undefined)[] = [];
+        const scroll = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function gone(this: HTMLElement) { went.push(this.dataset.settingsPart); };
+        useSettingsPanel.getState().show('keybindings');
+        render(<SettingsPanel />);
+        expect(went).toEqual(['keybindings']);
+        act(() => useSettingsPanel.getState().show('updates'));
+        act(() => useSettingsPanel.getState().show('updates'));
+        Element.prototype.scrollIntoView = scroll;
+        expect(went).toEqual(['keybindings', 'updates', 'updates']);
     });
 });

@@ -19,7 +19,7 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Hint, IconButton, IconFolder, IconKeep, Input, List, PanelHeader, Spinner, Surface } from '@openjammer/oj-ui';
+import { Hint, IconButton, IconFolder, IconKeep, Input, List, PanelHeader, Spinner } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { HINTS } from '../../hints';
 import { useBindingSet } from '../../keymap/useKeymap';
@@ -37,7 +37,6 @@ import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { songName } from '../../core/songGrid';
 import { pickFolder, takeFolder, type Picked } from '../../folders/folderSource';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { setCanvasCovered } from '../../store/canvasStore';
 import { addToFolder, fileOfSound, foldersOn, idOfFolder, loadFolders, lookAgain, lookThrough, putFolder, takeFolderOff, useFolderStore, type Folder } from '../../store/folderStore';
 import { useLibraryStore } from '../../store/libraryStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
@@ -45,9 +44,9 @@ import { DOCK_SIZE, useUiViewStore } from '../../store/uiViewStore';
 import { placeInSight } from '../../utils/canvasInSight';
 import { droppedFolders, holdSounds, looseFiles, type Dropped } from '../../utils/droppedFiles';
 import { unzipped } from '../../utils/unzipped';
+import { Beside } from '../Beside/Beside';
 import { filesToCanvas } from '../Canvas/filesToCanvas';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
-import { useFollowsDock } from '../Dock/dockMotion';
 import { EmptyCue } from '../Nodes/EmptyCue';
 import { SoundRow } from './SoundRow';
 import { EVERYTHING, heardAs, keyOf, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, wordsOfRows, type Search, type ShelfRow } from './shelf';
@@ -128,11 +127,6 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const wordsRef = useRef<HTMLInputElement>(null);
     const scroller = useRef<HTMLDivElement>(null);
     const panel = useRef<HTMLDivElement | null>(null);
-    const follow = useFollowsDock<HTMLDivElement>();
-    const root = useCallback((element: HTMLDivElement | null) => {
-        panel.current = element;
-        follow(element);
-    }, [follow]);
 
     const all = useMemo(() => shelfRows(libraryRows(list ?? [], items, ''), folders, said), [list, items, folders, said]);
     // The field answers at once, and a long list follows it.
@@ -383,26 +377,12 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     if (rows[at] && !drawn.some(({ n }) => n === at)) drawn.push({ row: rows[at], n: at });
     const worth = search.words.trim() !== '' || search.tags.length > 1;
 
-    // A card that is made meanwhile does not go under it; where it is most of the window, there is nowhere else.
-    useEffect(() => {
-        const width = window.innerWidth - (panel.current?.getBoundingClientRect().left ?? window.innerWidth);
-        setCanvasCovered({ right: width * 2 < window.innerWidth ? width : 0 });
-        return () => setCanvasCovered({ right: 0 });
-    }, []);
-
-    return <Surface
-        ref={root}
-        elevation="overlay"
+    return <Beside
+        ref={panel}
+        label="Library"
+        onClose={close}
         className={`sound-shelf${over ? ' is-drop-target' : ''}`}
-        role="region"
-        aria-label="Library"
-        tabIndex={-1}
         data-core-library=""
-        onKeyDown={(event) => {
-            if (event.key !== 'Escape') return;
-            event.stopPropagation();
-            close();
-        }}
         {...drops}
     >
         <PanelHeader
@@ -472,7 +452,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             void add([...(event.target.files ?? [])].map((file) => ({ path: file.name, file })));
             event.target.value = '';
         }} />
-    </Surface>;
+    </Beside>;
 }
 
 /** What is said of the chosen sounds: the name and tags of one, or the tags of several. */

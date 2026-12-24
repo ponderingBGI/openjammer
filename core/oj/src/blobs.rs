@@ -282,17 +282,32 @@ pub fn put_render_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
     write_in(dir, bytes)
 }
 
+/// Keep `bytes` in `dir` as [`put_in`] does if they are the ones `hash`
+/// names: whether they are.
+pub fn put_named(dir: &Path, hash: &[u8; 32], bytes: &[u8]) -> Result<bool, String> {
+    let same = hash::of(bytes) == *hash;
+    if same {
+        write_hashed(dir, bytes, hash)?;
+    }
+    Ok(same)
+}
+
 fn write_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
     let hash = hash::of(bytes);
-    let file = dir.join(hash::hex(&hash));
-    let there = std::fs::read(&file).is_ok_and(|was| hash::of(&was) == hash);
+    write_hashed(dir, bytes, &hash)?;
+    Ok(hash)
+}
+
+fn write_hashed(dir: &Path, bytes: &[u8], hash: &[u8; 32]) -> Result<(), String> {
+    let file = dir.join(hash::hex(hash));
+    let there = std::fs::read(&file).is_ok_and(|was| hash::of(&was) == *hash);
     if !there {
         let written = std::fs::create_dir_all(dir).and_then(|()| write_beside(dir, &file, bytes));
         if let Err(e) = written {
             return Err(format!("{}: {e}", file.display()));
         }
     }
-    Ok(hash)
+    Ok(())
 }
 
 /// Write `bytes` to `file` in `dir`: into a new file of a name no one else

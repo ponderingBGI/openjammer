@@ -133,3 +133,28 @@ test('record leaves a microphone shut that would come straight out of the speake
     await string.click();
     await expect(page.locator('[data-looper-state]').getByRole('alert')).toHaveCount(0);
 });
+
+test('a guitar is added by name, and hearing yourself leads it to the speaker behind its effect', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await page.mouse.click(1000, 120);
+    const say = async (words: string) => {
+        await page.keyboard.press('Control+k');
+        await page.keyboard.type(words);
+        await expect(page.getByRole('option').first()).toBeVisible();
+        await page.keyboard.press('Enter');
+    };
+    await say('guitar input');
+    const guitar = page.locator('[data-canvas-node-root="guitar"]');
+    await expect(guitar.getByRole('img', { name: /hears$/ })).toBeVisible();
+    await say('distortion');
+    await expect(page.locator('[data-canvas-node-root="distortion"]')).toBeVisible();
+    // The test microphone is one the computer calls its default: that may take in the room.
+    expect(await loudness(page)).toBeLessThan(0.001);
+    await say('hear myself');
+    await expect.poll(() => loudness(page), { timeout: 12_000 }).toBeGreaterThan(0.005);
+    // Heard, there is nothing to ask for.
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('hear yourself');
+    await expect(page.getByRole('option', { name: 'Hear yourself' })).toHaveCount(0);
+});

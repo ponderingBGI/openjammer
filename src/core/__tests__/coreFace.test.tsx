@@ -211,4 +211,13 @@ describe('CoreFace', () => {
         fireEvent.click(live);
         expect(setInput).toHaveBeenCalledWith('sung', 'monitor', '1', 'Hear yourself');
     });
+
+    it('offers a microphone nobody hears to be heard, and says nothing on one that is', () => {
+        const mic = nodes.get('mic')!;
+        useCoreAudioSettings.setState({ listed: true });
+        const { rerender } = render(<CoreLivePanel kind="audio.in" node={{ ...mic, data: { ...mic.data, coreMicUnheard: true } }} />);
+        expect(screen.getByRole('button', { name: 'Hear yourself' })).toBeEnabled();
+        rerender(<CoreLivePanel kind="audio.in" node={{ ...mic, data: { ...mic.data, coreMicUnheard: undefined } }} />);
+        expect(screen.queryByRole('button', { name: 'Hear yourself' })).toBeNull();
+    });
 });

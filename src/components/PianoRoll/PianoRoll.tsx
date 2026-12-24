@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { Hint, IconClose } from '@openjammer/oj-ui';
 import { announce } from '../../a11y/announce';
 import { HINTS } from '../../hints';
+import { barOf, barStart, barToTick, meterAt, timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, MidiSource } from '../../song/types';
 import { copyNotes, drawNotes, eraseNotes, moveNotes, noteDragFloor, resizeNotes, roomOf, setVelocity, splitNotes, struckTogether, transposeNotes, trimClip, withRoom } from '../../song/ops';
 import { clipName } from '../../song/clipName';
@@ -20,7 +21,7 @@ import type { Verb } from '../../song/verbs';
 import { useInk } from '../../song/ink';
 import { heardOf, roundAt, roundsOf, tickInSource } from '../../song/rounds';
 import { copySelection, cutSelection, paste } from '../../song/editingActions';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
@@ -109,7 +110,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const [walkedTo, setWalkedTo] = useState<string | null>(null);
 
     const ppq = arrangement.ppq ?? 960;
-    const ticksPerBar = ppq * (arrangement.timeSignature?.[0] ?? 4);
+    const tb = useMemo(() => timebase(arrangement), [arrangement]);
     const rounds = useMemo(() => roundsOf(clip), [clip]);
     const clipEnd = clip.startTick + clip.lengthTick;
     /** The clip grows to hold what is put behind its end, up to here. */
@@ -135,7 +136,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const shown = drawn.filter((item) => item.tick < visibleEndTick && item.endTick > visibleStartTick && item.note.pitch > pitches.lo - 1 && item.note.pitch < pitches.hi + 1);
 
     // ── Where a hand is ─────────────────────────────────────────────────────
-    const grid = gridTicks(gridUnit, ppq, ticksPerBar, pxPerTick);
+    const { gridUnitTicks: grid } = gridAt(tb, gridUnit, clip.startTick, pxPerTick);
     const cell = grid ?? ppq / 4;
     const placeOf = (event: Pick<PointerEvent, 'clientX' | 'clientY'>) => {
         const box = fieldRef.current!.getBoundingClientRect();
@@ -145,21 +146,22 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const pitchOf = (y: number) => Math.max(0, Math.min(127, Math.ceil(pitches.hi - y / row)));
     const snap = (tick: number, without: ReadonlySet<string> | null = null, invert = false) => {
         const anchors = [clip.startTick, clipEnd, ...drawn.filter((item) => !without?.has(item.note.id)).flatMap((item) => [item.tick, item.endTick])];
-        const result = snapTimeline({ rawTick: tick, gridUnitTicks: grid, anchorTicks: anchors, pxPerTick, mode: snapMode, invert });
+        const result = snapTimeline({ rawTick: tick, ...gridAt(tb, gridUnit, tick, pxPerTick), anchorTicks: anchors, pxPerTick, mode: snapMode, invert });
         useEditingContextStore.getState().setSnapIndicatorTick(result.indicatorTick);
         return Math.round(result.tick);
     };
     /** Where a note may begin. By itself the grid is as fine as one sees it, and a long note begins on a broader one: a chord for a bar on a beat. */
     const beginsOn = (long: number) => {
         if (!grid || drums || gridUnit !== 'adaptive') return grid;
-        return Math.max(grid, long >= ticksPerBar ? ppq : long >= 2 * ppq ? ppq / 2 : long >= ppq ? ppq / 4 : 0);
+        return Math.max(grid, long >= meterAt(tb, clip.startTick).ticksPerBar ? ppq : long >= 2 * ppq ? ppq / 2 : long >= ppq ? ppq / 4 : 0);
     };
     /** What a press puts where the hand is: on the grid, as long as the note that was touched last, up to the next one on its key. */
     const cellOf = ({ x, y }: { x: number; y: number }, long = drums ? cell : drawLength ?? cell): Cell => {
         const tick = tickOf(x);
         const round = tick < clipEnd ? roundAt(clip, tick) : roundHere(tick);
         const step = beginsOn(long);
-        const from = snapMode === 'magnetic' && step ? Math.max(round.from, Math.round(Math.floor(tick / step) * step)) : Math.round(tick);
+        const bar = barStart(tb, tick);
+        const from = snapMode === 'magnetic' && step ? Math.max(round.from, Math.round(bar + Math.floor((tick - bar) / step) * step)) : Math.round(tick);
         const pitch = held ? toKey(pitchOf(y), held) : pitchOf(y);
         const next = drawn.reduce((least, item) => (item.note.pitch === pitch && item.tick > from ? Math.min(least, item.tick) : least), round.to);
         return { tick: from, endTick: Math.min(next, Math.round(from + long)), pitch, pitches: chord ? chordFrom(chord, pitch, key) : [pitch] };
@@ -180,9 +182,9 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
             edit: (now) => {
                 const raw = clipEnd + (placeOf(now).x - from) / pxPerTick;
                 const free = now.ctrlKey || now.metaKey;
-                return to(Math.round(snapTimeline({ rawTick: raw, gridUnitTicks: grid, pxPerTick, mode: snapMode, invert: free }).tick));
+                return to(Math.round(snapTimeline({ rawTick: raw, ...gridAt(tb, gridUnit, raw, pxPerTick), pxPerTick, mode: snapMode, invert: free }).tick));
             },
-            end: ({ dragged, kept }) => { if (kept && !dragged) store().apply(to(Math.floor(clipEnd / ticksPerBar + 1) * ticksPerBar)); },
+            end: ({ dragged, kept }) => { if (kept && !dragged) store().apply(to(barToTick(tb, barOf(tb, clipEnd) + 1))); },
         });
     };
     /** The next note is as this one is now: as long, and played as hard. */

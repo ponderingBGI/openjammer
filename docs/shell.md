@@ -29,8 +29,9 @@ and the "+" of an empty canvas waits until the project has been read.
 by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
 the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
 its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
-`Esc` or `1` switches it off (`src/core/coreKeys.ts`). With none on, a letter that is a note and no
-shortcut nudges that number on the cards. A browser starts sound on a person's first
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). With none on, a letter that does nothing
+shows how: the number on the cards goes down by itself, and for a moment the letters stand on the
+keys they would play. A browser starts sound on a person's first
 touch, and that number is one.
 
 **Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
@@ -203,14 +204,16 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
-  "solo bass", "marker", "bar 9", "next bar", "zoom in", "import", "full screen", "dark". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
-  "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
+  "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "mute", "fade in" and "fade out", a chosen card to "rename". With nothing chosen "repeat" puts the whole song once more
+  behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
 - A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic". Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
-  the shelf: a track is what something plays, and comes with it.
+  the shelf with what can play on one, and the track comes with what is taken
+  ([timeline.md](timeline.md#track-headers-lanes-and-time)).
 - A dial is turned by what is wanted (`dialCommands.ts`): "more reverb", "a bit less delay", "brighter", "make the drums
   darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it. Each time is
   one step, and one step of undo.
@@ -284,6 +287,22 @@ off the shelf; what was said of its sounds is there again when it comes back.
   kept. A file over 256 MiB, the most a project keeps of one, has none.
 - **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
+
+## Beside the canvas
+
+The library and the settings stand beside the canvas (`src/components/Beside/`), one at a time, under the top bar and
+above the dock. Nothing behind them is dimmed or blocked: the music goes on, and what is changed is seen and heard at
+once. New cards and messages keep clear of them. `Escape` closes them, and the keys go back to where they were.
+
+**The settings** (`src/components/Settings/`) are one column without tabs: two lit rooms, the latency, a keyboard, the
+version. `settingsOpen.ts` opens them, at a part when one is asked for by its name ("audio settings").
+
+- **Going dark or light spreads from the place it was pressed** (`changeTheme.ts`), at once with reduced motion.
+- **The shortcuts are the computer's keyboard, drawn** (`KeyboardPicture.tsx`). Keys that do something stand up from it.
+  Hold `Ctrl`, `Alt` or `Shift`, on it or for real, and others do. Point at one and the field under it says what it does;
+  press it and its shortcuts stand below, each with a keycap that takes other keys. The field finds the rest by name.
+- **A warning is said while it matters**: that another output pauses the sound shows on screen while the song plays, and
+  in the hint of the row always.
 
 ## The top corners
 
@@ -397,6 +416,12 @@ what it recorded (`dry=0`): the voice as it is sung stays out. An input
 that was given another name, a guitar, is heard as it is played. Record on a looper or a recorder opens
 the microphone it takes in, unless that would come out of the speaker (`src/core/coreInput.ts`).
 
+**Hearing yourself** is asked for: by "hear myself" in the field, or by the button on the opened card of
+a microphone nobody hears. It leads the end of its chain to the speaker, and opens what held it back, a
+mute or a looper that gives only its loop (`src/core/hearYourself.ts`). "Guitar input" adds the same
+input as a card called Guitar. It is heard at once, except where the input may take in the room: a
+built-in microphone, or one the computer only calls its default.
+
 **A cable goes around the cards before it.** It runs through the gap between two of them, or past the
 outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
 socket, however many cards there are. A card that is let go on a cable makes it swing aside, and one
@@ -406,7 +431,7 @@ leaves to the right and comes in from the left all the same, in a loop with roun
 **A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
 a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
 push the canvas further away than one more column does, it begins a column, and what it feeds moves on
-to the right (`placeNew`). So eight instruments are not one long column that is seen from far away.
+to the right (`nextColumn`). So eight instruments are not one long column that is seen from far away.
 
 **From far away a card says its name louder.** As on a map, the names grow while the cards get smaller,
 in three steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing

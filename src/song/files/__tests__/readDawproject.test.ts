@@ -31,15 +31,29 @@ describe('a DAWproject', () => {
             .toEqual([{ startTick: 9 * 960, lengthTick: 1920, name: 'Beat', plays: { sound: 'audio/hit.wav', start: 0 } }]);
     });
 
-    it('says when a sound was stretched, a file is missing or the tempo changes', async () => {
+    it('says when a sound was stretched or a file is missing', async () => {
         const warped = `<Warps contentTimeUnit="seconds" timeUnit="beats">${HIT}<Warp time="0" contentTime="0"/><Warp time="8" contentTime="2"/></Warps>`;
         const outside = '<Audio duration="2" sampleRate="48000" channels="1"><File path="/home/me/voice.wav" external="true"/></Audio>';
-        const read = await readDawproject(project(`<Clips><Clip time="0" duration="8">${warped}</Clip><Clip time="8" duration="2" contentTimeUnit="seconds">${outside}</Clip></Clips>`, {
-            arrangement: '<TempoAutomation unit="bpm"><Target parameter="x"/><RealPoint time="0" value="100"/><RealPoint time="8" value="140"/></TempoAutomation>',
-        }));
-        expect(read.tempoBpm).toBe(100);
-        expect(read.lost).toEqual(['Its tempo changes on the way, and the song keeps the first.', 'voice.wav is not in the file.', 'A sound was stretched there and plays at its own speed here.']);
+        const read = await readDawproject(project(`<Clips><Clip time="0" duration="8">${warped}</Clip><Clip time="8" duration="2" contentTimeUnit="seconds">${outside}</Clip></Clips>`));
+        expect(read.lost).toEqual(['voice.wav is not in the file.', 'A sound was stretched there and plays at its own speed here.']);
         expect(read.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 8 * 960]]);
+    });
+
+    it('has the tempos of the song, and its sounds as long as they are there', async () => {
+        const line = (points: string, unit = 'beats') => `<TempoAutomation unit="bpm" timeUnit="${unit}"><Target parameter="x"/>${points}</TempoAutomation>`;
+        const point = (time: number, value: number, how = 'hold') => `<RealPoint time="${time}" value="${value}" interpolation="${how}"/>`;
+        // Half a beat into bar 1, at 60: the sound goes on for three and a half seconds at 120.
+        const long = '<Audio duration="4" sampleRate="48000" channels="1"><File path="audio/hit.wav"/></Audio>';
+        const lanes = `<Clips><Clip time="3.5" duration="20" contentTimeUnit="seconds">${long}</Clip><Clip time="5" duration="2" contentTimeUnit="seconds" playStart="1">${long}</Clip></Clips>`;
+        const jumps = await readDawproject(project(lanes, { arrangement: line(point(0, 60) + point(4, 120)) }));
+        expect([jumps.tempoBpm, jumps.tempos, jumps.lost]).toEqual([60, [{ tick: 0, bpm: 60 }, { tick: 3840, bpm: 120 }], []]);
+        expect(jumps.tracks[0]!.clips.map(({ startTick, lengthTick, plays }) => [startTick / 960, lengthTick / 960, Number(plays.start.toFixed(6))])).toEqual([[3.5, 7.5, 0], [5, 2, 1]]);
+        // The same said in seconds, and a glide that arrives before a jump.
+        expect((await readDawproject(project(lanes, { arrangement: line(point(0, 60) + point(4, 120), 'seconds') }))).tempos).toEqual(jumps.tempos);
+        expect((await readDawproject(project(lanes, { arrangement: line(point(0, 60, 'linear') + point(4, 80) + point(4, 120)) }))).tempos)
+            .toEqual([{ tick: 0, bpm: 60, glide: true }, { tick: 3839, bpm: 80 }, { tick: 3840, bpm: 120 }]);
+        // One tempo said twice is one tempo.
+        expect((await readDawproject(project(lanes, { arrangement: line(point(0, 90) + point(4, 90)) }))).tempos).toBeUndefined();
     });
 
     it('takes a level in decibels, a folder that is no group, and leaves empty tracks behind', async () => {

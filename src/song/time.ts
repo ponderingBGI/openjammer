@@ -9,31 +9,65 @@ import { PPQ } from '../core/wire';
 import { framesPerTick } from './loopTempo';
 import { buildTempoMap, tickToSample, tickToSeconds as mapTickToSeconds } from './tempoMap';
 
-/** Resolved timing constants for an arrangement (defaults applied). */
-export interface Timebase {
-    ppq: number;
+/** A stretch of the song in one meter. */
+export interface MeterSpan {
+    /** The bar line it begins on. */
+    tick: number;
+    /** The number of its first bar. */
+    bar: number;
     beatsPerBar: number;
+    /** The note a beat is: 8 for an eighth. */
+    unit: number;
     /** Ticks in one beat (a quarter = ppq in x/4; an eighth = ppq/2 in x/8). */
     ticksPerBeat: number;
     /** Ticks in one bar. */
     ticksPerBar: number;
+}
+
+/** Resolved timing constants for an arrangement (defaults applied). Its beat and bar are those it begins in: `meterAt` has those of a place. */
+export interface Timebase extends Pick<MeterSpan, 'beatsPerBar' | 'ticksPerBeat' | 'ticksPerBar'> {
+    ppq: number;
     tempoBpm: number;
+    /** Its meters, in order. */
+    meters: readonly MeterSpan[];
+    /** Its tempos, where they change. */
+    tempos?: Arrangement['tempos'];
 }
 
 export { PPQ as DEFAULT_PPQ };
 const DEFAULT_TIME_SIGNATURE: [number, number] = [4, 4];
 
 /** Resolve an arrangement's timebase (PPQ + time signature → ticks per beat/bar). */
-export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempoBpm'>): Timebase {
+export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'meters' | 'tempoBpm' | 'tempos'>): Timebase {
     const ppq = arr.ppq ?? PPQ;
-    const [beatsPerBar, beatUnit] = arr.timeSignature ?? DEFAULT_TIME_SIGNATURE;
-    // PPQ counts quarter notes; a beat of 1/beatUnit is (4/beatUnit) quarter notes.
-    const ticksPerBeat = Math.round((ppq * 4) / beatUnit);
-    return { ppq, beatsPerBar, ticksPerBeat, ticksPerBar: ticksPerBeat * beatsPerBar, tempoBpm: arr.tempoBpm };
+    const [beats, unit] = arr.timeSignature ?? DEFAULT_TIME_SIGNATURE;
+    const meters: MeterSpan[] = [];
+    for (const meter of arr.meters ?? [{ tick: 0, beats, unit }]) {
+        const before = meters.at(-1);
+        const ticksPerBeat = beatTicks(ppq, meter.unit);
+        meters.push({
+            tick: meter.tick, unit: meter.unit, beatsPerBar: meter.beats, ticksPerBeat, ticksPerBar: ticksPerBeat * meter.beats,
+            bar: before ? before.bar + Math.round((meter.tick - before.tick) / before.ticksPerBar) : 1,
+        });
+    }
+    const { beatsPerBar, ticksPerBeat, ticksPerBar } = meters[0]!;
+    return { ppq, beatsPerBar, ticksPerBeat, ticksPerBar, tempoBpm: arr.tempoBpm, meters, ...(arr.tempos && { tempos: arr.tempos }) };
+}
+
+/** PPQ counts quarter notes; a beat of 1/unit is (4/unit) quarter notes. */
+export const beatTicks = (ppq: number, unit: number): number => Math.round((ppq * 4) / unit);
+
+/** The meter at a place in the song. */
+export const meterAt = ({ meters }: Pick<Timebase, 'meters'>, tick: number): MeterSpan => meters.filter((meter) => meter.tick <= tick).at(-1) ?? meters[0]!;
+
+/** The song as if all of it were in the meter of one place: for how long something is there. */
+export function inMeterAt(tb: Timebase, tick: number): Timebase {
+    const { beatsPerBar, ticksPerBeat, ticksPerBar, unit } = meterAt(tb, tick);
+    return { ...tb, beatsPerBar, ticksPerBeat, ticksPerBar, meters: [{ tick: 0, bar: 1, unit, beatsPerBar, ticksPerBeat, ticksPerBar }] };
 }
 
 /** Convert a tick to seconds at the arrangement's tempo. */
-export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, tick: number): number {
+export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm' | 'tempos'>, tick: number): number {
     return mapTickToSeconds(buildTempoMap(arr), tick);
 }
 
@@ -47,20 +81,44 @@ interface BarBeat {
 /** Decompose an absolute tick into 1-based bar/beat + remainder. */
 export function tickToBarBeat(tb: Timebase, tick: number): BarBeat {
     const t = Math.max(0, Math.floor(tick));
-    const bar = Math.floor(t / tb.ticksPerBar) + 1;
-    const inBar = t % tb.ticksPerBar;
-    const beat = Math.floor(inBar / tb.ticksPerBeat) + 1;
-    const tickInBeat = inBar % tb.ticksPerBeat;
-    return { bar, beat, tickInBeat };
+    const { ticksPerBeat } = meterAt(tb, t);
+    const inBar = t - barStart(tb, t);
+    return { bar: barOf(tb, t), beat: Math.floor(inBar / ticksPerBeat) + 1, tickInBeat: inBar % ticksPerBeat };
+}
+
+/** The number of the bar a tick is in, 1 for the first. */
+export function barOf(tb: Timebase, tick: number): number {
+    const meter = meterAt(tb, tick);
+    return meter.bar + Math.floor((tick - meter.tick) / meter.ticksPerBar);
 }
 
 /** The absolute tick at the start of a 1-based bar. */
 export function barToTick(tb: Timebase, bar: number): number {
-    return (Math.max(1, Math.floor(bar)) - 1) * tb.ticksPerBar;
+    const whole = Math.max(1, Math.floor(bar));
+    const meter = tb.meters.filter((it) => it.bar <= whole).at(-1) ?? tb.meters[0]!;
+    return meter.tick + (whole - meter.bar) * meter.ticksPerBar;
 }
 
 /** The start of the bar a tick is in. */
-export const barStart = (tb: Timebase, tick: number): number => Math.floor(tick / tb.ticksPerBar) * tb.ticksPerBar;
+export function barStart(tb: Timebase, tick: number): number {
+    const meter = meterAt(tb, tick);
+    return meter.tick + Math.floor((tick - meter.tick) / meter.ticksPerBar) * meter.ticksPerBar;
+}
+
+/** The first bar line from a tick on: the tick itself where it is one. */
+export function barEnd(tb: Timebase, tick: number): number {
+    const start = barStart(tb, tick);
+    return start === tick ? tick : start + meterAt(tb, tick).ticksPerBar;
+}
+
+/** The tick `bars` bars behind another, or ahead of it: as far into its bar, where that is long enough. */
+export function barsOn(tb: Timebase, tick: number, bars: number): number {
+    const bar = barOf(tb, tick) + bars;
+    // Ahead of the song its first bars go on.
+    if (bar < 1) return tick + bars * tb.ticksPerBar;
+    const to = barToTick(tb, bar);
+    return to + Math.min(tick - barStart(tb, tick), meterAt(tb, to).ticksPerBar);
+}
 
 /**
  * Human/agent-facing label for a tick: `"bar.beat"` (e.g. `"3.2"`), extended to
@@ -86,7 +144,7 @@ export function arrangementLengthTicks(arr: Arrangement): number {
     }
     const tb = timebase(arr);
     // Round up to a whole bar so the ruler always ends on a bar line, min one bar.
-    return Math.max(tb.ticksPerBar, Math.ceil(last / tb.ticksPerBar) * tb.ticksPerBar);
+    return Math.max(tb.ticksPerBar, barEnd(tb, last));
 }
 
 /**

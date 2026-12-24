@@ -12,11 +12,13 @@ import { useBindingSet } from '../../keymap/useKeymap';
 import { editPoint } from '../../song/editingActions';
 import { timebase } from '../../song/time';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { keysOf } from '../../store/keybindingsStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { openAsk } from '../Ask/openAsk';
 import { noteTools } from '../PianoRoll/noteTools';
+import { askOnOpenGround } from './openGround';
+import { POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { ToolRing, type OpenRing, type RingTool } from '../Ring/ToolRing';
 import { clipTools } from './clipTools';
 import { stretchTools } from './stretchTools';
@@ -52,9 +54,8 @@ function ticksAt(thing: HTMLElement, clientX: number): number[] {
     const { gridUnit, snapMode, viewports: { arrangement: { pxPerTick } } } = useEditingContextStore.getState();
     const lane = thing.closest('.arrangement-lane');
     if (!arrangement || !lane) return [];
-    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
     const rawTick = (clientX - lane.getBoundingClientRect().left) / pxPerTick;
-    const { tick } = snapTimeline({ rawTick, gridUnitTicks: gridTicks(gridUnit, ticksPerBeat, ticksPerBar, pxPerTick), anchorTicks: [], pxPerTick, mode: snapMode });
+    const { tick } = snapTimeline({ rawTick, ...gridAt(timebase(arrangement), gridUnit, rawTick, pxPerTick), anchorTicks: [], pxPerTick, mode: snapMode });
     return [Math.round(tick), Math.round(rawTick)];
 }
 
@@ -67,15 +68,18 @@ function chosenOf(kind: ReturnType<typeof named>['kind']): (string | null)[] {
     return kind === 'marked' ? (timeRange ? [`${timeRange.fromTick}-${timeRange.toTick}`] : []) : ids[kind];
 }
 
-/** The view goes with the hand until the button comes up. */
-function holdView(view: HTMLElement, from: Position): void {
+/** The view goes with the hand until the button comes up. One that went nowhere was a press on the ground: `pressed`. */
+function holdView(view: HTMLElement, from: Position, pressed?: () => void): void {
     let last = from;
+    let went = 0;
     const move = (event: globalThis.MouseEvent) => {
+        went += Math.hypot(event.clientX - last.x, event.clientY - last.y);
         view.scrollLeft -= event.clientX - last.x;
         view.scrollTop -= event.clientY - last.y;
         last = { x: event.clientX, y: event.clientY };
     };
-    const stop = () => {
+    const stop = (event: Event) => {
+        if (event.type === 'mouseup' && went < POINTER_DRAG_THRESHOLD_PX) pressed?.();
         delete view.dataset.held;
         window.removeEventListener('mousemove', move);
         window.removeEventListener('mouseup', stop);
@@ -93,7 +97,7 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
     const rings = useRef(0);
     const gone = useCallback((id: number) => setRing((now) => (now?.id === id ? null : now)), []);
 
-    const pan = useCallback((from: Position) => { if (scrollRef.current) holdView(scrollRef.current, from); }, [scrollRef]);
+    const pan = useCallback((from: Position, pressed?: () => void) => { if (scrollRef.current) holdView(scrollRef.current, from, pressed); }, [scrollRef]);
 
     /** What the hand points at is chosen, unless it is among what is. */
     const open = useCallback((thing: HTMLElement, at: Position, by: By) => {
@@ -157,14 +161,14 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
     }), [open]));
 
     return {
-        ring: ring && <ToolRing key={ring.id} ring={ring} onPast={pan} onGone={gone} />,
+        ring: ring && <ToolRing key={ring.id} ring={ring} onPast={(from) => pan(from)} onGone={gone} />,
         onMouseDown: (event) => {
             if (event.button !== 2 || (event.target as Element).closest('input, select')) return;
             event.preventDefault();
             const at = { x: event.clientX, y: event.clientY };
             const thing = thingUnder(event);
             if (thing) open(thing, at, 'hold');
-            else if (scrollRef.current?.contains(event.target as Node)) pan(at);
+            else if (scrollRef.current?.contains(event.target as Node)) pan(at, () => askOnOpenGround({ clientX: at.x, clientY: at.y }));
         },
         // The mouse has opened the ring already; a finger held down opens it here.
         onContextMenu: (event) => {

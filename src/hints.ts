@@ -19,7 +19,7 @@ export const HINTS = {
     // ── Top bar ─────────────────────────────────────────────────────────────
     undo: { hint: 'Undo', keys: 'Ctrl+Z', explain: 'Takes back the last change, on the canvas and in the song alike.' },
     redo: { hint: 'Redo', keys: 'Ctrl+Shift+Z', explain: 'Puts back what Undo took back.' },
-    settings: { hint: 'Settings', explain: 'Audio devices, MIDI, keys, plugins and updates.' },
+    settings: { hint: 'Settings', explain: 'Light or dark, sound, shortcuts and updates.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
     set: { hint: 'Set', explain: 'The songs you play one after another. Drag them into order.' },
     setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts where this part of the song or its next eight bars end, or at once while nothing plays. What you hold rings on. Press again to call it off.' },
@@ -54,6 +54,7 @@ export const HINTS = {
     markGrid: { hint: 'Grid', keys: '[ ]' },
     keepPhrase: { hint: 'The last phrase, on a pad' },
     keepInk: { hint: 'Keep', keys: 'Enter' },
+    arrangementNextLane: { hint: 'Add a track', explain: 'Pick what plays on it. It comes with its card on the canvas.' },
     arrangementSections: { hint: 'Pull to move it with its music', explain: 'With Ctrl it leaves a copy. Double-click to rename. Alt+double-click to add a marker.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
     clipRoll: { hint: 'Pull to repeat', explain: 'Pull the roll out and the clip comes again and again. A press lets one more off.' },
@@ -144,7 +145,6 @@ export const HINTS = {
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
     speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
-    aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
     loopRecord: { hint: 'Record', explain: 'Round after round, each a layer of its own, until you press again. A round in which you play nothing is not kept. Two quick presses stop the loop.' },
     loopWaiting: { hint: 'Waiting for the beat', explain: 'It begins on the next beat of the song. Press again to call it off.' },
     loopClose: { hint: 'Stop recording', explain: 'What was played goes round from here.' },
@@ -165,18 +165,11 @@ export const HINTS = {
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
-    setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
-    setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
+    setOutput: { hint: 'Output', explain: 'Where the engine sends sound. Switching pauses it for a moment.' },
+    setInput: { hint: 'Input', explain: 'What microphone cards hear. Use headphones to avoid feedback.' },
     setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
     setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },
     setReport: { hint: 'Local log only', explain: 'Copy or save a local log. Nothing is uploaded.' },
-
-    // ── Settings tabs: what each holds (the dialog header no longer says it) ─
-    tabAppearance: { hint: 'Theme and density', explain: 'Theme and how much the instrument shows you by default.' },
-    tabAudio: { hint: 'Devices and latency', explain: 'Devices, latency and the engine restart you choose the moment for.' },
-    tabKeybindings: { hint: 'Every shortcut', explain: 'Every shortcut in OpenJammer, grouped by the surface it plays on.' },
-    tabUpdates: { hint: 'Channel and installers', explain: 'Release channel, automatic updates and manual installers.' },
-    tabAbout: { hint: 'Version and diagnostics', explain: 'Version, diagnostics and the source.' },
 
     // ── Empty node cards: a glyph and two words, the sentence here ──────────
     emptySong: { hint: 'Drop a song', explain: 'Drop a file or a library sound here, or press to choose one.' },

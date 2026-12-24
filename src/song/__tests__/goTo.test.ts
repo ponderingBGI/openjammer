@@ -3,6 +3,7 @@ import { useSetList } from '../../core/setList';
 import { nextLine } from '../../core/songGrid';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import { goTo, goToSection, goWhilePlaying, sectionNamed, stayHere, staying } from '../goTo';
+import { timebase } from '../time';
 import type { Arrangement } from '../types';
 
 const BAR = 3840;
@@ -24,14 +25,17 @@ beforeEach(() => {
 });
 afterEach(() => setSongTransportDriver(null));
 
+/** A song counted in beats, that many in a bar. */
+const inBeats = (beats: number) => timebase({ ppq: 1, tempoBpm: 120, timeSignature: [beats, 4] });
+
 const plays = (tick: number) => useArrangementStore.setState({ isPlaying: true, playheadTick: tick, transportFrameAtMs: null });
 
 it('waits for the end of the part, or for a phrase counted from where the part begins', () => {
     const parts = [{ from: 0, to: 48 }, { from: 48, to: 80 }, { from: 80, to: 200 }];
-    expect([1, 31.9, 33, 49, 80.5, 113].map((at) => nextLine(at, 4, parts))).toEqual([32, 32, 48, 80, 112, 144]);
-    expect(nextLine(33, 4, parts, true)).toBe(36);
+    expect([1, 31.9, 33, 49, 80.5, 113].map((at) => nextLine(at, inBeats(4), parts))).toEqual([32, 32, 48, 80, 112, 144]);
+    expect(nextLine(33, inBeats(4), parts, true)).toBe(36);
     // On a line it is the next one that is waited for, and a song without parts has its phrases from the start.
-    expect([nextLine(32, 4, []), nextLine(5, 3, [])]).toEqual([64, 24]);
+    expect([nextLine(32, inBeats(4), []), nextLine(5, inBeats(3), [])]).toEqual([64, 24]);
 });
 
 it('goes to a part in time while the song plays, and at once while it stands', () => {

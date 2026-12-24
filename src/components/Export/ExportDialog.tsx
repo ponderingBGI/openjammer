@@ -16,7 +16,7 @@ import type { CoreSession } from '../../core/CoreSession';
 import { midiOf, projectOf, type Handed, type Kept } from './otherPrograms';
 import { renderTracks, tracksToExport, zipOf, type ExportedFile, type Made } from './trackFiles';
 import type { BounceSpec, ExportBitDepth, ExportFormat, ExportSampleRate, ExportStats } from './types';
-import { arrangementLengthTicks, tickToSeconds, timebase } from '../../song/time';
+import { arrangementLengthTicks, barOf, tickToSeconds, timebase } from '../../song/time';
 import { HINTS } from '../../hints';
 import './ExportDialog.css';
 
@@ -154,7 +154,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         const renders = files === 'project' ? trackCount : 1 + trackCount;
         const megabytes = Math.max(1, Math.round((seconds * sampleRate * 2 * bytesPerSample * renders + sounds) / 1_000_000));
         const midi = files === 'tracks' && sources.some(({ kind }) => kind === 'midi') ? 1 : 0;
-        const bars = Math.ceil(lengthTicks / timebase(arrangement).ticksPerBar);
+        const bars = barOf(timebase(arrangement), lengthTicks - 1);
         return [`${bars} ${bars === 1 ? 'bar' : 'bars'}`, formatPreflightDuration(seconds), ...(files === 'tracks' ? [`${renders + midi} files`] : []), `≈${megabytes} MB`].join(' · ');
     }, [arrangement, files, sampleRate, spec.bitDepth, tailMode, tailSeconds, trackCount]);
 

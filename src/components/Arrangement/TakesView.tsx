@@ -10,7 +10,7 @@ import { heardOfTakes, pickTake, takeRows, type Choice } from '../../song/takes'
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { dragEdit } from '../PianoRoll/dragEdit';
 import { ClipPicture } from './ClipPicture';
 import { clipGeometry, partInSight, type Part } from './geometry';
@@ -44,10 +44,9 @@ export function TakesView({ arrangement, track, pxPerTick, sight }: {
         event.stopPropagation();
         const field = event.currentTarget.closest('.arrangement-takes__field')!;
         const context = useEditingContextStore.getState();
-        const step = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick);
         const anchors = heard.flatMap(({ from, to }) => [from, to]);
         const tickAt = (hand: { clientX: number }) => (hand.clientX - field.getBoundingClientRect().left) / pxPerTick;
-        const snapped = (rawTick: number, free: boolean) => Math.round(Math.max(0, snapTimeline({ rawTick, gridUnitTicks: step, anchorTicks: anchors, pxPerTick, mode: context.snapMode, invert: free }).tick));
+        const snapped = (rawTick: number, free: boolean) => Math.round(Math.max(0, snapTimeline({ rawTick, ...gridAt(tb, context.gridUnit, rawTick, pxPerTick), anchorTicks: anchors, pxPerTick, mode: context.snapMode, invert: free }).tick));
         const pressed = tickAt(event);
         // The same clips all the way of one swipe.
         const ids: string[] = [];

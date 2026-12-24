@@ -134,6 +134,8 @@ export interface KeptPast {
     ended?: number;
 }
 
+/** Bytes past this are written beside the engine (`READ_IN_PLACE` in `core/oj/src/serve.rs`), and take a while to be answered. */
+const LARGE_BLOB = 1 << 20;
 /** The longest a kept stretch is waited for, in milliseconds. */
 const KEPT_WITHIN = 20_000;
 
@@ -260,6 +262,8 @@ export interface CoreSessionEvents {
      * holds of that kind's inside is kept current before this is said.
      */
     inside: (kind: string, rest: string) => void;
+    /** The inside of a kind made of a patch was read, whole, by {@link CoreSession.readInside}. */
+    insideRead: (kind: string) => void;
     /** The kinds were read again after `kinds changed <kind>` (a group was made, a port changed). */
     kinds: (kinds: Map<string, Kind>) => void;
     /**
@@ -458,7 +462,7 @@ export class CoreSession {
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         waved: new Set(), taken: new Set(),
-        scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
+        scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), insideRead: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
     };
@@ -1047,11 +1051,16 @@ export class CoreSession {
      * the engine long to answer. It answers a client in order, so on this one
      * every edit, every note and Stop asked for meanwhile would wait with it.
      */
-    async askApart(line: string): Promise<CoreAnswer> {
+    askApart(line: string): Promise<CoreAnswer> {
+        return this.apart((session) => session.request(line));
+    }
+
+    /** `work` on a conversation of its own with the same engine. */
+    private async apart(work: (session: CoreSession) => Promise<CoreAnswer>): Promise<CoreAnswer> {
         const apart = new CoreSession({ url: this.url, word: this.word, socket: this.makeSocket, reconnect: false, autoLoad: false });
         try {
             await apart.connect();
-            return await apart.request(line);
+            return await work(apart);
         } catch (error) {
             return { ok: false, lines: [], reasons: [error instanceof Error ? error.message : String(error)], gone: true };
         } finally {
@@ -1474,7 +1483,9 @@ export class CoreSession {
             }),
         ]);
         if (!a.ok || !b.ok) return null;
-        return this.insides.get(kind) ?? null;
+        const inside = this.insides.get(kind) ?? null;
+        if (inside) this.emit('insideRead', kind);
+        return inside;
     }
 
     /** Watch an output (`node.port`): `value` events follow whenever it changes, at most 30 Hz. */
@@ -1665,9 +1676,16 @@ export class CoreSession {
     /**
      * Hand the engine the bytes of a blob the patch lacks, in order. Only bytes
      * the patch names and lacks are taken, so set the input first. Resolves
-     * with the first refusal, or ok once the last piece is taken.
+     * with the first refusal, or ok once the last piece is taken. A large one
+     * goes on a conversation of its own ({@link askApart}): its last piece is
+     * answered once the file is written.
      */
-    async sendBlob(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
+    sendBlob(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
+        if (bytes.length <= LARGE_BLOB) return this.sendPieces(hash, bytes, progress);
+        return this.apart((session) => session.sendPieces(hash, bytes, progress));
+    }
+
+    private async sendPieces(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
         let last: CoreAnswer = { ok: true, lines: [], reasons: [] };
         let sent = 0;
         for (const line of blobLines(hash, bytes)) {
@@ -1698,11 +1716,16 @@ export class CoreSession {
      * `blob` pieces): a sample added to the library. Bytes that are there
      * already are not sent. Resolves with the first refusal, or ok once kept.
      */
-    async keepBlob(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
+    keepBlob(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
+        if (bytes.length <= LARGE_BLOB) return this.keepPieces(hash, bytes, progress);
+        return this.apart((session) => session.keepPieces(hash, bytes, progress));
+    }
+
+    private async keepPieces(hash: string, bytes: Uint8Array, progress?: (sent: number) => void): Promise<CoreAnswer> {
         const asked = await this.request(`keep ${hash} ${bytes.length}`);
         // Only a `kept` of this hash says its bytes are there: another's is someone else's upload.
         if (!asked.ok || asked.lines.some((l) => l.head === 'kept' && l.rest.trim() === hash)) return asked;
-        return this.sendBlob(hash, bytes, progress);
+        return this.sendPieces(hash, bytes, progress);
     }
 
     /**

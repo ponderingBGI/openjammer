@@ -10,7 +10,8 @@
  */
 
 import { TRACK_GAIN_MAX_DB, dbFromGain } from '../automation';
-import type { ArrangementNote, AutomationPoint } from '../types';
+import { buildTempoMap, secondsToTick, tempoAt, tickToSeconds, tidyMeters, tidyTempos } from '../tempoMap';
+import type { ArrangementNote, AutomationPoint, SongMeter, SongTempo } from '../types';
 import { levelsOf } from './level';
 
 /** A clip as it goes on a track, in ticks of the song. */
@@ -59,7 +60,11 @@ export interface DawLine {
 export interface DawProject {
     name?: string;
     tempoBpm?: number;
+    /** Its tempos, where they change. */
+    tempos?: SongTempo[];
     timeSignature?: [number, number];
+    /** Its meters, where they change. */
+    meters?: SongMeter[];
     /** A group comes before what goes into it. */
     tracks: DawTrack[];
     marks: Array<{ tick: number; name: string }>;
@@ -140,44 +145,86 @@ interface Struck {
     vel: number;
 }
 
-/** Everything in a project that counts time, laid out in beats at one tempo. */
+/** A song whose tempo changes: its beats, its seconds, and how fast it is at a beat. */
+interface Clock {
+    beats(seconds: number): number;
+    seconds(beat: number): number;
+    bpm(beat: number): number;
+}
+
+function clockOf(tempos: SongTempo[], ppq: number): Clock {
+    const song = { ppq, tempoBpm: tempos[0]!.bpm, tempos };
+    const map = buildTempoMap(song);
+    // Before the song it is as fast as it begins.
+    const rate = song.tempoBpm / 60;
+    return {
+        beats: (seconds) => (seconds < 0 ? seconds * rate : secondsToTick(map, seconds) / ppq),
+        seconds: (beat) => (beat < 0 ? beat / rate : tickToSeconds(map, beat * ppq)),
+        bpm: (beat) => tempoAt(song, Math.max(0, beat * ppq)),
+    };
+}
+
+/** Everything in a project that counts time, laid out in beats: at one tempo, or by a clock from the second `zero` of the song on. */
 class Layout {
     /** Sounds that lie outside of the file. */
-    readonly outside = new Set<string>();
+    readonly outside: Set<string>;
     private readonly byId: ReadonlyMap<string, Element>;
     private readonly bpm: number;
-    constructor(byId: ReadonlyMap<string, Element>, bpm: number) {
+    private readonly clock: Clock | undefined;
+    private readonly zero: number;
+    constructor(byId: ReadonlyMap<string, Element>, bpm: number, clock?: Clock, zero = 0, outside = new Set<string>()) {
         this.byId = byId;
         this.bpm = bpm;
+        this.clock = clock;
+        this.zero = zero;
+        this.outside = outside;
     }
 
     beats(value: number, unit: Unit): number {
-        return unit === 'seconds' ? (value * this.bpm) / 60 : value;
+        if (unit === 'beats') return value;
+        return this.clock ? this.clock.beats(this.zero + value) - this.clock.beats(this.zero) : (value * this.bpm) / 60;
     }
 
-    windowOf(clip: Element, unit: Unit): Window {
+    private seconds(beats: number): number {
+        return this.clock ? this.clock.seconds(this.clock.beats(this.zero) + beats) - this.zero : (beats * 60) / this.bpm;
+    }
+
+    /** The layout of what a clip plays, whose seconds pass as the song's do from where the clip begins. */
+    inside(clip: Element, unit: Unit): Layout {
+        const { clock } = this;
+        if (!clock) return this;
+        const [time, play] = [numberOf(clip, 'time') ?? 0, numberOf(clip, 'playStart') ?? 0];
+        const begins = this.zero + (unit === 'seconds' ? time : this.seconds(time));
+        const beat = clock.beats(begins);
+        const zero = unitOf(clip, 'contentTimeUnit', unit) === 'seconds' ? begins - play : clock.seconds(beat - play);
+        return new Layout(this.byId, clock.bpm(beat), clock, zero, this.outside);
+    }
+
+    windowOf(clip: Element, unit: Unit, inside = this.inside(clip, unit)): Window {
         const inner = unitOf(clip, 'contentTimeUnit', unit);
         const at = (name: string) => {
             const value = numberOf(clip, name);
-            return value === undefined ? undefined : this.beats(value, inner);
+            return value === undefined ? undefined : inside.beats(value, inner);
         };
         const fades = unitOf(clip, 'fadeTimeUnit', unit);
-        const fadeIn = this.beats(numberOf(clip, 'fadeInTime') ?? 0, fades);
+        const long = (value: number) => (fades === 'seconds' ? (value * inside.bpm) / 60 : value);
+        const fadeIn = long(numberOf(clip, 'fadeInTime') ?? 0);
         // One that crosses into the clip before it begins that much earlier.
         const early = Math.max(0, -fadeIn);
         const play = at('playStart') ?? 0;
-        const said = numberOf(clip, 'duration');
-        const length = said === undefined ? Math.max(0, (at('playStop') ?? play) - play) : this.beats(said, unit);
+        const [time, said] = [numberOf(clip, 'time') ?? 0, numberOf(clip, 'duration')];
+        const start = this.beats(time, unit);
+        const length = said === undefined ? Math.max(0, (at('playStop') ?? play) - play) : this.beats(time + said, unit) - start;
         const [loopStart, loopEnd] = [at('loopStart') ?? 0, at('loopEnd')];
         // Many programs say a loop of every clip: it is one only when it comes round.
         const loops = loopEnd !== undefined && loopEnd > loopStart + NEAR && play < loopEnd && play + length > loopEnd + NEAR;
         return {
-            start: this.beats(numberOf(clip, 'time') ?? 0, unit) - early,
+            start: start - early,
             length: length + early,
             play: play - early,
             ...(loops ? { loop: { start: loopStart, end: loopEnd } } : {}),
             fadeIn: Math.abs(fadeIn),
-            fadeOut: Math.abs(this.beats(numberOf(clip, 'fadeOutTime') ?? 0, fades)),
+            fadeOut: Math.abs(long(numberOf(clip, 'fadeOutTime') ?? 0)),
         };
     }
 
@@ -207,7 +254,7 @@ class Layout {
                     return [];
                 }
                 const [first, last] = [Math.max(0, from), Math.min(to, this.beats(numberOf(el, 'duration') ?? Infinity, 'seconds'))];
-                return last > first + NEAR ? [{ from: first, to: last, sound: path, start: (first * 60) / this.bpm, gain: 1, mute: false, stretched: false }] : [];
+                return last > first + NEAR ? [{ from: first, to: last, sound: path, start: this.seconds(first), gain: 1, mute: false, stretched: false }] : [];
             }
             case 'Warps':
                 return this.warped(el, own, from, to);
@@ -228,7 +275,8 @@ class Layout {
     soundsOfClip(clip: Element, unit: Unit, from = -Infinity, to = Infinity): Piece[] {
         const content = contentOf(clip, this.byId);
         if (!content) return [];
-        const window = this.windowOf(clip, unit);
+        const inside = this.inside(clip, unit);
+        const window = this.windowOf(clip, unit, inside);
         const inner = unitOf(clip, 'contentTimeUnit', unit);
         const [name, mute] = [clip.getAttribute('name') || undefined, clip.getAttribute('enable') === 'false'];
         const end = window.start + window.length;
@@ -236,7 +284,7 @@ class Layout {
             const [first, last] = [Math.max(from, stretch.from), Math.min(to, stretch.to)];
             if (last <= first + NEAR) return [];
             const by = stretch.from - stretch.content;
-            return this.soundsIn(content, inner, first - by, last - by).map((piece): Piece => {
+            return inside.soundsIn(content, inner, first - by, last - by).map((piece): Piece => {
                 const at = { ...piece, from: piece.from + by, to: piece.to + by };
                 return {
                     ...at,
@@ -253,10 +301,12 @@ class Layout {
     private warped(el: Element, unit: Unit, from: number, to: number): Piece[] {
         const inner = unitOf(el, 'contentTimeUnit', unit);
         const content = contentOf(el, this.byId);
-        const points = childrenOf(el, 'Warp').map((warp) => ({ out: this.beats(numberOf(warp, 'time') ?? 0, unit), in: this.beats(numberOf(warp, 'contentTime') ?? 0, inner) }))
+        // The points say themselves how its seconds pass.
+        const even = new Layout(this.byId, this.bpm, undefined, 0, this.outside);
+        const points = childrenOf(el, 'Warp').map((warp) => ({ out: this.beats(numberOf(warp, 'time') ?? 0, unit), in: even.beats(numberOf(warp, 'contentTime') ?? 0, inner) }))
             .sort((a, b) => a.out - b.out).filter((point, at, all) => !at || (point.out > all[at - 1]!.out && point.in > all[at - 1]!.in));
         if (!content) return [];
-        if (points.length < 2) return this.soundsIn(content, inner, from, to);
+        if (points.length < 2) return even.soundsIn(content, inner, from, to);
         /** Past the points it goes on as between the last two. */
         const across = (value: number, a: 'in' | 'out', b: 'in' | 'out') => {
             if (!Number.isFinite(value)) return value;
@@ -264,7 +314,7 @@ class Layout {
             const [one, two] = [points[at - 1]!, points[at]!];
             return one[b] + ((value - one[a]) * (two[b] - one[b])) / (two[a] - one[a]);
         };
-        return this.soundsIn(content, inner, across(from, 'out', 'in'), across(to, 'out', 'in')).map((piece) => {
+        return even.soundsIn(content, inner, across(from, 'out', 'in'), across(to, 'out', 'in')).map((piece) => {
             const at = { ...piece, from: across(piece.from, 'in', 'out'), to: across(piece.to, 'in', 'out') };
             return { ...at, stretched: piece.stretched || Math.abs((piece.to - piece.from) / (at.to - at.from) - 1) > STRETCHED };
         });
@@ -288,10 +338,11 @@ class Layout {
                 return childrenOf(el, 'Clip').flatMap((clip) => {
                     const content = contentOf(clip, this.byId);
                     if (!content || clip.getAttribute('enable') === 'false') return [];
-                    return this.stretchesOf(this.windowOf(clip, own)).flatMap((stretch) => {
+                    const inside = this.inside(clip, own);
+                    return this.stretchesOf(this.windowOf(clip, own, inside)).flatMap((stretch) => {
                         const by = stretch.from - stretch.content;
                         const [first, last] = [Math.max(from, stretch.from), Math.min(to, stretch.to)];
-                        return last <= first ? [] : this.notesIn(content, unitOf(clip, 'contentTimeUnit', own), first - by, last - by).map((note) => ({ ...note, from: note.from + by, to: note.to + by }));
+                        return last <= first ? [] : inside.notesIn(content, unitOf(clip, 'contentTimeUnit', own), first - by, last - by).map((note) => ({ ...note, from: note.from + by, to: note.to + by }));
                     });
                 });
             default:
@@ -311,6 +362,36 @@ async function unpack(zip: Uint8Array, wanted: (path: string) => boolean): Promi
 
 const listed = (names: readonly string[]): string => (names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and '));
 
+/** The meters a line of them says, from the one the project begins in on. */
+function metersOf(line: Element | undefined, begins: Element | undefined, ppq: number): SongMeter[] {
+    const said = (point: Element | undefined, beat: number): SongMeter[] => {
+        const [beats, unit] = [numberOf(point, 'numerator'), numberOf(point, 'denominator')];
+        return beats && unit && beats <= 64 && unit <= 64 && Number.isInteger((4 * ppq) / unit) ? [{ tick: Math.round(beat * ppq), beats, unit }] : [];
+    };
+    // A line may be in seconds: which beat that is, only a project of one tempo would say.
+    const points = line && line.getAttribute('timeUnit') !== 'seconds' ? childrenOf(line, 'TimeSignaturePoint') : [];
+    const later = points.flatMap((point) => said(point, numberOf(point, 'time') ?? 0));
+    return later.some(({ tick }) => tick === 0) ? later : [...said(begins, 0), ...later];
+}
+
+/** The tempos a line of them says, each held up to the next or on its way to it. */
+function temposOf(line: Element | undefined, ppq: number): { first?: number; changes?: SongTempo[] } {
+    const points = childrenOf(line, 'RealPoint').map((point) => ({ time: numberOf(point, 'time') ?? 0, bpm: numberOf(point, 'value') ?? 0, glide: point.getAttribute('interpolation') === 'linear' }))
+        .filter(({ bpm }) => bpm > 0).sort((a, b) => a.time - b.time);
+    if (!line || !points.length) return {};
+    const inSeconds = unitOf(line, 'timeUnit', 'beats') === 'seconds';
+    let beat = points[0]!.time * (inSeconds ? points[0]!.bpm / 60 : 1);
+    const said = points.map(({ time, bpm, glide }, index): SongTempo => {
+        const before = points[index - 1];
+        if (before) beat += (time - before.time) * (inSeconds ? (before.glide ? (before.bpm + bpm) / 2 : before.bpm) / 60 : 1);
+        // The first of two at one place is where a glide arrives, right before the jump.
+        const jumps = points[index + 1]?.time === time;
+        return { tick: Math.max(0, Math.round(beat * ppq) - (jumps ? 1 : 0)), bpm, ...(glide && !jumps ? { glide } : {}) };
+    });
+    const changes = tidyTempos(said);
+    return { first: said[0]!.bpm, ...(changes ? { changes } : {}) };
+}
+
 /** Read a DAWproject into tracks of `ppq` ticks a beat. Throws, in words for the player, when it is none. */
 export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawProject> {
     const texts = await unpack(file, (path) => /^(project|metadata)\.xml$/i.test(path));
@@ -326,13 +407,13 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     const transport = childOf(project, 'Transport');
     const lost: string[] = [];
 
-    const tempos = childrenOf(childOf(arrangement, 'TempoAutomation'), 'RealPoint').map((point) => numberOf(point, 'value')).filter((value) => value !== undefined && value > 0) as number[];
-    const tempoBpm = tempos[0] ?? numberOf(childOf(transport, 'Tempo'), 'value');
-    if (new Set(tempos).size > 1) lost.push('Its tempo changes on the way, and the song keeps the first.');
-    const meter = childOf(transport, 'TimeSignature');
-    const [upper, lower] = [numberOf(meter, 'numerator'), numberOf(meter, 'denominator')];
+    const tempos = temposOf(childOf(arrangement, 'TempoAutomation'), ppq);
+    const tempoBpm = tempos.changes?.[0]!.bpm ?? tempos.first ?? numberOf(childOf(transport, 'Tempo'), 'value');
+    const meters = metersOf(childOf(arrangement, 'TimeSignatureAutomation'), childOf(transport, 'TimeSignature'), ppq);
+    const [meter] = meters;
+    const changes = tidyMeters(meters, ppq);
 
-    const layout = new Layout(byId, tempoBpm ?? 120);
+    const layout = new Layout(byId, tempoBpm ?? 120, tempos.changes && clockOf(tempos.changes, ppq));
     const ticks = (beats: number) => Math.round(beats * ppq);
 
     const tracks: DawTrack[] = [];
@@ -382,10 +463,11 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     /** A clip's sounds: where one sound fills a whole loop it stays one clip that comes round. */
     const soundsOf = (clip: Element, unit: Unit): DawClip[] => {
         const pieces = layout.soundsOfClip(clip, unit);
-        const { start, length, play, loop } = layout.windowOf(clip, unit);
+        const inside = layout.inside(clip, unit);
+        const { start, length, play, loop } = layout.windowOf(clip, unit, inside);
         const content = contentOf(clip, byId);
         if (loop && content && play >= loop.start - NEAR) {
-            const [round, ...more] = layout.soundsIn(content, unitOf(clip, 'contentTimeUnit', unit), loop.start, loop.end);
+            const [round, ...more] = inside.soundsIn(content, unitOf(clip, 'contentTimeUnit', unit), loop.start, loop.end);
             if (round && !more.length && !round.stretched && round.from < loop.start + NEAR && round.to > loop.end - NEAR) {
                 const last = pieces.at(-1)!;
                 const whole = soundClip({ ...pieces[0]!, to: start + length, start: round.start, ...(last.fadeOut ? { fadeOut: last.fadeOut } : {}) });
@@ -399,10 +481,10 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     /** A clip's notes. They are there whole, also what its window hides, to be pulled out. */
     const notesOf = (clip: Element, unit: Unit): DawClip[] => {
         const content = contentOf(clip, byId);
-        const window = layout.windowOf(clip, unit);
-        const { start, length, play, loop } = window;
+        const inside = layout.inside(clip, unit);
+        const { start, length, play, loop } = layout.windowOf(clip, unit, inside);
         const base = Math.min(0, play, loop?.start ?? 0);
-        const struck = content ? layout.notesIn(content, unitOf(clip, 'contentTimeUnit', unit), base, Infinity) : [];
+        const struck = content ? inside.notesIn(content, unitOf(clip, 'contentTimeUnit', unit), base, Infinity) : [];
         if (!struck.length) return [];
         const notes = struck.map((note) => ({ tick: ticks(note.from - base), durTick: Math.max(1, ticks(note.to - base) - ticks(note.from - base)), pitch: note.pitch, vel: note.vel })).sort((a, b) => a.tick - b.tick || a.pitch - b.pitch);
         const source: DawNotes = { notes, lengthTick: notes.reduce((end, { tick, durTick }) => Math.max(end, tick + durTick), ticks((loop?.end ?? play + length) - base)) };
@@ -475,7 +557,9 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     return {
         ...(xmlOf('metadata.xml')?.querySelector('Title')?.textContent?.trim() ? { name: xmlOf('metadata.xml')!.querySelector('Title')!.textContent!.trim() } : {}),
         ...(tempoBpm ? { tempoBpm } : {}),
-        ...(upper && lower ? { timeSignature: [upper, lower] as [number, number] } : {}),
+        ...(tempos.changes ? { tempos: tempos.changes } : {}),
+        ...(meter ? { timeSignature: [meter.beats, meter.unit] as [number, number] } : {}),
+        ...(changes ? { meters: changes } : {}),
         tracks: tracks.filter(({ id }) => kept.has(id)).map((track) => ({ ...track, gainDb: Math.min(TRACK_GAIN_MAX_DB, track.gainDb) })),
         marks,
         sounds,

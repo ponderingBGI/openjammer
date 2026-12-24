@@ -413,12 +413,83 @@ describe('the takes of a looper in the history', () => {
         expect(steps()).toBe(0);
     });
 
+    it('keeps a loop in the project when the engine crashes: a fresh one has nothing until it has read the files', () => {
+        start(modelOf(['node loop audio.looper', 'node t ctl.transport']));
+        tell({ 'loop.state': '0', 'loop.kept': '0' });
+        tell({ 'loop.state': '3', 'loop.kept': '1' });
+        taken(1);
+        tell({ 'loop.kept': '3' });
+        taken(2);
+        expect(edits.splice(0)).toEqual(['set loop.waits 1', `set loop.layer1 ${file(1)}`, `set loop.layer2 ${file(2)}`]);
+        const made = steps();
+        for (const _ of [1, 2]) {
+            act(() => emit('status', 'retrying'));
+            act(() => emit('status', 'live'));
+            // Layers first, while the state is still what the last engine said; then an empty one, and one at a time.
+            tell({ 'loop.kept': '0' });
+            tell({ 'loop.state': '0' });
+            tell({ 'loop.state': '5', 'loop.kept': '1', 'loop.loop': '2' });
+            tell({ 'loop.kept': '3' });
+            tell({ 'loop.state': '3' });
+            expect([edits, steps()]).toEqual([[], made]);
+        }
+        // From then on what goes, goes: a step, and its file with it.
+        tell({ 'loop.kept': '1' });
+        expect([edits.splice(0), steps()]).toEqual([['unset loop.layer2'], made + 1]);
+        tell({ 'loop.state': '0', 'loop.kept': '0' });
+        expect(edits.splice(0)).toEqual(['unset loop.layer1', 'unset loop.waits']);
+    });
+
+    it('lets go of the files a take is recorded over, also when a fresh engine had not read them yet', () => {
+        start(modelOf([`node loop audio.looper layer1=${file(1)} layer2=${file(2)}`]));
+        tell({ 'loop.state': '0', 'loop.kept': '0' });
+        expect(edits).toEqual([]);
+        tell({ 'loop.state': '2' });
+        expect(edits.splice(0)).toEqual(['unset loop.layer1', 'unset loop.layer2']);
+    });
+
     it('names no files in a group that is used twice: both would get them', async () => {
         const session = attach(modelOf(['node a group.2', 'node b group.2', 'node loop audio.looper']));
         await session.readInside('group.2');
         takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
-        tell({ 'a/deepest.kept': '1', 'loop.kept': '1' });
+        tell({ 'a/deepest.state': '3', 'a/deepest.kept': '1', 'loop.state': '3', 'loop.kept': '1' });
         expect(request.mock.calls).toEqual([['take loop 1']]);
+    });
+
+    it('keeps the layers of a looper in a group, though the group is read after the patch', async () => {
+        const session = attach(modelOf(['node box group.2']));
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async (build, _label, options) => {
+            for (const line of build(modelOf([]), new Set()) ?? []) edits.push(`${options?.holder}: ${line}`);
+            return { ok: true, lines: [], undo: [], reasons: [] };
+        });
+        await session.readInside('group.2');
+        await act(async () => emit('insideRead', 'group.2'));
+        tell({ 'box/deepest.state': '3', 'box/deepest.kept': '1' });
+        expect(request.mock.calls).toEqual([['take box/deepest 1']]);
+        const made = steps();
+        // The engine crashes: the next one has the patch read at once, and the group a moment later.
+        emit('status', 'connecting');
+        session.insides.clear();
+        await act(async () => emit('loaded', {}));
+        session.insides.set('group.2', { patch: docFromLines([`node deepest audio.looper layer1=${file(1)}`]), layout: docFromLines([]) });
+        await act(async () => emit('insideRead', 'group.2'));
+        tell({ 'box/deepest.state': '0', 'box/deepest.kept': '0' });
+        tell({ 'box/deepest.state': '3', 'box/deepest.kept': '1' });
+        expect([edits, steps()]).toEqual([[], made]);
+        // What is taken away then goes from the group.
+        tell({ 'box/deepest.kept': '0' });
+        expect([edits, steps()]).toEqual([['box: unset deepest.layer1'], made + 1]);
+    });
+
+    it('waits until every group is read before it names a file in one: another may use it too', async () => {
+        const session = attach(modelOf(['node a group.2', 'node b group.1']));
+        await session.readInside('group.2');
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
+        tell({ 'a/deepest.state': '3', 'a/deepest.kept': '1' });
+        expect(request).not.toHaveBeenCalled();
+        await session.readInside('group.1');
+        await act(async () => emit('insideRead', 'group.1'));
+        expect(request).not.toHaveBeenCalled();
     });
 });
 

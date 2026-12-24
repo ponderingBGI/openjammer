@@ -4,6 +4,7 @@ import { normalizeArrangement } from '../normalize';
 import { addSection, moveTime } from '../ops';
 import { beginsAt, placesFor, sectionSpans } from '../sections';
 import { goneTo } from '../shiftTime';
+import { timebase } from '../time';
 import type { Arrangement, AutomationLane, AutomationPoint, Location } from '../types';
 import { applyVerb, applyVerbs } from '../verbs';
 
@@ -122,15 +123,22 @@ describe('the places a section can go to', () => {
     const end = 4 * BAR;
     const spans = sectionSpans(parts, end);
     const verse = spans[1]!;
+    const tb = timebase(song());
 
     it('are between the others and at both ends', () => {
-        expect(placesFor(spans, verse, end, BAR).map((tick) => tick / BAR)).toEqual([0, 1, 4]);
-        expect(placesFor(spans, verse, end, BAR, true).map((tick) => tick / BAR)).toEqual([0, 1, 3, 4]);
+        expect(placesFor(spans, verse, end, tb).map((tick) => tick / BAR)).toEqual([0, 1, 4]);
+        expect(placesFor(spans, verse, end, tb, true).map((tick) => tick / BAR)).toEqual([0, 1, 3, 4]);
     });
 
     it('are the bars where nothing has a name', () => {
         const some = sectionSpans(parts.slice(1), 6 * BAR).map((span) => (span.location.id === 'chorus' ? { ...span, toTick: 4 * BAR } : span));
-        expect(placesFor(some, some[0]!, 6 * BAR, BAR).map((tick) => tick / BAR)).toEqual([0, 1, 4, 5, 6]);
+        expect(placesFor(some, some[0]!, 6 * BAR, tb).map((tick) => tick / BAR)).toEqual([0, 1, 4, 5, 6]);
+    });
+
+    it('are the bar lines of a song that changes its meter', () => {
+        const some = spans.slice(0, 1).map((span) => ({ ...span, toTick: BAR }));
+        const odd = timebase({ ...song(), meters: [{ tick: 0, beats: 4, unit: 4 }, { tick: BAR, beats: 3, unit: 4 }] });
+        expect(placesFor(some, some[0]!, BAR + 6 * BEAT, odd).map((tick) => tick / BEAT)).toEqual([0, 7, 10]);
     });
 
     it('begin where the song has closed up behind it', () => {
@@ -171,5 +179,51 @@ describe('asked for as an operation', () => {
     it('goes nowhere inside itself', () => {
         expect(moveTime(song(), BAR, 3 * BAR, 2 * BAR).rejected).toBeTruthy();
         expect(moveTime(song(), BAR, 3 * BAR, BAR).verbs).toEqual([]);
+    });
+});
+
+describe('the meters of a part carried elsewhere', () => {
+    /** The verse, bars 2 and 3, is one long bar of 5/4 and one of 3/4. */
+    const odd = (): Arrangement => ({ ...song(), timeSignature: [4, 4], meters: [{ tick: 0, beats: 4, unit: 4 }, { tick: BAR, beats: 5, unit: 4 }, { tick: BAR + 5 * BEAT, beats: 3, unit: 4 }, { tick: 3 * BAR, beats: 4, unit: 4 }] });
+    const meters = (arr: Arrangement) => arr.meters?.map(({ tick, beats, unit }) => `${tick / BEAT} ${beats}/${unit}`);
+
+    it('go along, and come back', () => {
+        const { next, inverse } = carry(odd(), 1, 3, 4);
+        expect(meters(next)).toEqual(['0 4/4', '8 5/4', '13 3/4', '16 4/4']);
+        expect(applyVerb(next, inverse).next).toEqual(odd());
+    });
+
+    it('begin the song where the part does', () => {
+        const { next, inverse } = carry(odd(), 1, 3, 0);
+        expect(meters(next)).toEqual(['0 5/4', '5 3/4', '8 4/4']);
+        expect(next.timeSignature).toEqual([5, 4]);
+        expect(applyVerb(next, inverse).next).toEqual(odd());
+    });
+
+    it('are there twice with a copy', () => {
+        expect(meters(carry(odd(), 1, 3, 4, true).next)).toEqual(['0 4/4', '4 5/4', '9 3/4', '12 4/4', '16 5/4', '21 3/4', '24 4/4']);
+    });
+});
+
+describe('a part carried elsewhere in a song that changes its tempo', () => {
+    // Slows down over the chorus, and the verse is faster.
+    const slows = (): Arrangement => ({ ...song(), tempoBpm: 120, tempos: [{ tick: 0, bpm: 120 }, { tick: BAR, bpm: 140 }, { tick: 3 * BAR, bpm: 120, glide: true }, { tick: 4 * BAR, bpm: 60 }] });
+    const tempos = (arr: Arrangement) => arr.tempos?.map(({ tick, bpm, glide }) => [Math.round((tick / BAR) * 100) / 100, Math.round(bpm), ...(glide ? ['glides'] : [])]);
+
+    it('takes its tempo along, and an undo brings each back', () => {
+        const { next, inverse } = carry(slows(), 1, 3, 4);
+        expect(tempos(next)).toEqual([[0, 120], [1, 120, 'glides'], [2, 60], [2, 140], [4, 60]]);
+        expect(applyVerb(next, inverse).next).toEqual(slows());
+        expect(tempos(carry(slows(), 1, 3, 0).next)).toEqual([[0, 140], [2, 120], [3, 120, 'glides'], [4, 60]]);
+    });
+
+    it('cuts a glide it ends in where that had come to', () => {
+        const long: Arrangement = { ...song(), tempoBpm: 120, tempos: [{ tick: 0, bpm: 120, glide: true }, { tick: 4 * BAR, bpm: 60 }] };
+        const { next } = carry(long, 1, 2, 0);
+        expect(tempos(next)).toEqual([[0, 105, 'glides'], [1, 90], [1, 120, 'glides'], [2, 105], [2, 90, 'glides'], [4, 60]]);
+    });
+
+    it('is there twice at its own tempo', () => {
+        expect(tempos(carry(slows(), 3, 4, 1, true).next)).toEqual([[0, 120], [1, 120, 'glides'], [2, 60], [2, 140], [4, 120, 'glides'], [5, 60]]);
     });
 });

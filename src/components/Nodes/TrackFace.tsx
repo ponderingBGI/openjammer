@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { WaveformCanvas } from '@openjammer/oj-ui';
-import { timebase } from '../../song/time';
+import { meterAt, timebase } from '../../song/time';
 import { reach, trackPeaks } from '../../song/trackPeaks';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -33,8 +33,8 @@ function Wave({ arrangement, track }: { arrangement: Arrangement; track: Arrange
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const playheadTick = useArrangementStore((state) => state.playheadTick);
     const head = useRef<HTMLSpanElement>(null);
-    const { sources, tempoBpm, ppq } = arrangement;
-    const peaks = useMemo(() => trackPeaks({ sources, tempoBpm, ppq }, track, WIDTH), [sources, tempoBpm, ppq, track]);
+    const { sources, tempoBpm, tempos, ppq } = arrangement;
+    const peaks = useMemo(() => trackPeaks({ sources, tempoBpm, tempos, ppq }, track, WIDTH), [sources, tempoBpm, tempos, ppq, track]);
     const { start, end } = reach(track);
     const heard = !track.mute && (track.solo || !arrangement.tracks.some((other) => other.solo));
 
@@ -66,7 +66,8 @@ function Wave({ arrangement, track }: { arrangement: Arrangement; track: Arrange
         if (!way) return;
         event.preventDefault();
         event.stopPropagation();
-        seek(useArrangementStore.getState().currentTick() + way * timebase(arrangement).ticksPerBeat);
+        const at = useArrangementStore.getState().currentTick();
+        seek(at + way * meterAt(timebase(arrangement), at).ticksPerBeat);
     };
 
     return (

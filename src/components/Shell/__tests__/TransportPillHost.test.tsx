@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getHintState, resetHints } from '@openjammer/oj-ui';
+import { timebase } from '../../../song/time';
 import type { GraphNode } from '../../../engine/types';
 
 const { setSongTransportDriver, useArrangementStore } = await import('../../../store/arrangementStore');
@@ -19,17 +20,19 @@ const { CORE_PARTS } = await import('../../../core/coreMode');
 const { useGraphStore } = await import('../../../store/graphStore');
 const { useInk } = await import('../../../song/ink');
 
+const IN_FOUR = timebase({ ppq: 960, tempoBpm: 120 });
+
 describe('parseBarBeat', () => {
     it('reads the positions a musician actually types', () => {
-        expect(parseBarBeat('1', 3840, 960)).toBe(0);
-        expect(parseBarBeat('3.2', 3840, 960)).toBe(2 * 3840 + 960);
-        expect(parseBarBeat('3.2.480', 3840, 960)).toBe(2 * 3840 + 960 + 480);
+        expect(parseBarBeat('1', IN_FOUR)).toBe(0);
+        expect(parseBarBeat('3.2', IN_FOUR)).toBe(2 * 3840 + 960);
+        expect(parseBarBeat('3.2.480', IN_FOUR)).toBe(2 * 3840 + 960 + 480);
     });
 
     it('refuses to guess rather than seeking somewhere unasked', () => {
-        expect(parseBarBeat('', 3840, 960)).toBeNull();
-        expect(parseBarBeat('bar three', 3840, 960)).toBeNull();
-        expect(parseBarBeat('1.2.3.4', 3840, 960)).toBeNull();
+        expect(parseBarBeat('', IN_FOUR)).toBeNull();
+        expect(parseBarBeat('bar three', IN_FOUR)).toBeNull();
+        expect(parseBarBeat('1.2.3.4', IN_FOUR)).toBeNull();
     });
 });
 

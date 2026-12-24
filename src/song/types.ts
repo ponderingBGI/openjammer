@@ -161,16 +161,37 @@ export interface HistoryLog {
     baseHash: string;
 }
 
+/** A place in the song from which it goes at another tempo. */
+export interface SongTempo {
+    tick: number;
+    bpm: number;
+    /** It goes little by little to the tempo of the next one, and does not hold. */
+    glide?: boolean;
+}
+
+/** A meter of a song, from the bar line at `tick` on: 7/8 is seven beats, each an eighth. */
+export interface SongMeter {
+    tick: number;
+    beats: number;
+    unit: number;
+}
+
 export interface Arrangement {
     name: string;
     schemaVersion?: number;
     /** Next in-band minted-id counter. */
     idCounter?: number;
+    /** The tempo it begins at. */
     tempoBpm: number;
+    /** Where its tempo changes, from the beginning on. Absent, it keeps the one it begins at. */
+    tempos?: SongTempo[];
     ppq?: number;
     /** The key it is set to, such as `C minor` (`music/key.ts`). Absent, it is found from the notes. */
     key?: string;
+    /** The meter it begins in. */
     timeSignature?: [number, number];
+    /** Where its meter changes, from the beginning on. Absent, it keeps the one it begins in. */
+    meters?: SongMeter[];
     sampleRate?: number;
     blockSize?: number;
     sources?: Record<SourceId, Source>;
