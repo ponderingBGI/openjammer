@@ -325,7 +325,7 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
         stage.first = first::have_come();
         if let Some(sound) = &mut stage.sound {
             sound.wakes_me();
-            sound.waited(rung.elapsed());
+            sound.woken(rung.elapsed());
             if let Some(now) = sound.take_bell() {
                 bell = now;
             }
@@ -333,13 +333,15 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
         // The service has its turn between two blocks.
         while !stop.load(Ordering::Relaxed) && stage.play_block() {
             stage.leave();
+            if slept.elapsed() >= AWAKE_MOST {
+                // Without the stage: a thread that comes first takes it again
+                // ahead of the service, which would have it only here.
+                std::thread::sleep(NAP);
+                slept = Instant::now();
+            }
             let left = Instant::now();
             if let Some(sound) = &mut stage.sound {
                 sound.waited(left.elapsed());
-            }
-            if slept.elapsed() >= AWAKE_MOST {
-                std::thread::sleep(NAP);
-                slept = Instant::now();
             }
         }
         // Another patch came: the card is waited for there.

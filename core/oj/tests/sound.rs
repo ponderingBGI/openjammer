@@ -71,6 +71,17 @@ impl Serving {
     /// Serve as [`Serving::start_testing`] does, with more in the
     /// environment.
     fn start_with(patch: &str, more: &[&str], testing: &str, env: &[(&str, &str)]) -> Serving {
+        Serving::start_logged(patch, more, testing, env, std::process::Stdio::inherit())
+    }
+
+    /// The same, with what it writes to its log in `log`.
+    fn start_logged(
+        patch: &str,
+        more: &[&str],
+        testing: &str,
+        env: &[(&str, &str)],
+        log: std::process::Stdio,
+    ) -> Serving {
         let child = Command::new(env!("CARGO_BIN_EXE_oj"))
             .args(["serve", patch])
             .args(more)
@@ -79,6 +90,7 @@ impl Serving {
             // Devices that do not start or are lost, for the fallback tests.
             .env(oj::sound::TEST_DEVICES, testing)
             .stdout(std::process::Stdio::null())
+            .stderr(log)
             .spawn()
             .expect("oj serve starts");
         let serving = Serving(child);
@@ -370,7 +382,10 @@ fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
     // of the time.
     let (ok, said) = oj(&["build", &patch]);
     assert!(ok, "{said}");
-    let serving = Serving::start(&patch, &["--device", "null", "--latency", "20"]);
+    let log = scratch.write("slow.log", "");
+    let writes = std::fs::File::create(&log).unwrap();
+    let args = ["--device", "null", "--latency", "20"];
+    let serving = Serving::start_logged(&patch, &args, "1", &[], writes.into());
     let (ok, said) = oj(&["tell", &patch, "check", "--listen", "3.5"]);
     assert!(ok, "{said}");
     let lines: Vec<&str> = said
@@ -384,9 +399,18 @@ fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
     );
     let underruns = count(&patch, "underruns");
     assert!(underruns > 10, "{:?}", audio(&patch));
+    // Its log says once what was slow: the patch, not a request or the card.
+    let log = std::fs::read_to_string(&log).unwrap();
+    let gaps: Vec<&str> = log.lines().filter(|l| l.contains(" gap at=")).collect();
+    assert_eq!(gaps.len(), 1, "{log}");
+    assert!(gaps[0].contains(" by=made "), "{log}");
+    assert!(gaps[0].contains("; audio device=\"null\" "), "{log}");
     // The engine still answers while it is late.
+    let asked = Instant::now();
     let (ok, said) = oj(&["tell", &patch, "set osc.freq 220"]);
     assert!(ok, "{said}");
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(2), "answered after {took:?}");
     serving.stop(&patch);
 }
 

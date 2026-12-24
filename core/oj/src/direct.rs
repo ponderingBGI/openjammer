@@ -15,6 +15,7 @@
 //! buffer of what covers the gap ([`Feed`]), so the delay never grows.
 
 use crate::input::Block;
+use crate::late::Wants;
 use crate::sound::{name_of_pair, Bell, ByHand, Feed, Format, Sink};
 use crate::BLOCK;
 use std::time::{Duration, Instant};
@@ -248,58 +249,6 @@ impl Sane {
     }
 }
 
-/// What kept the engine from giving the card its turn in time.
-#[derive(Default)]
-struct Slow {
-    /// The longest it was woken late, waited for a request to the engine to
-    /// end, and took to make a turn.
-    woke: Duration,
-    waited: Duration,
-    made: Duration,
-    /// How often the card stopped for each.
-    stops: [u32; 3],
-    /// How long it waited before this turn, and since when it makes it.
-    waits: Duration,
-    since: Option<Instant>,
-    /// The turn that is made now, and the one that came closest to running
-    /// the card dry, or ran it dry by the most.
-    now: Turn,
-    closest: Option<Turn>,
-}
-
-/// What one turn took, in seconds.
-#[derive(Clone, Copy, Default)]
-struct Turn {
-    /// What was left of it when the card had it; before that, what was left
-    /// when it began.
-    spare: f64,
-    woke: f64,
-    /// How long it waited for plugins, and worked itself.
-    plugins: f64,
-    own: f64,
-    /// How often it waited for its memory, and was put aside for something
-    /// else to run ([`oj_wire::held_up`]).
-    held_up: [i64; 2],
-}
-
-impl Slow {
-    fn stopped(&mut self, waited: bool, making: bool) {
-        self.stops[if making { 2 } else { usize::from(waited) }] += 1;
-    }
-
-    /// The turn is made, or the card stopped before it was, after so long.
-    fn took(&mut self, all: f64) {
-        let mut turn = self.now;
-        turn.spare -= all;
-        turn.own = all - turn.plugins;
-        let now = oj_wire::held_up();
-        turn.held_up = [0, 1].map(|n| now[n] - turn.held_up[n]);
-        if self.closest.is_none_or(|was| turn.spare < was.spare) {
-            self.closest = Some(turn);
-        }
-    }
-}
-
 /// Until when a turn waits for plugins, and what it needs after that: a plugin
 /// that is late is covered, the rest of the patch is made and the card is
 /// given the turn. That takes as long however little time is left, so it is
@@ -415,7 +364,6 @@ pub(crate) struct Direct {
     gone: bool,
     problem: Option<String>,
     sane: Sane,
-    slow: Slow,
     rest: Rest,
     pace: Pace,
     /// When the card runs dry of what it has.
@@ -450,7 +398,6 @@ impl Direct {
             gone: false,
             problem: None,
             sane: Sane::new(heard),
-            slow: Slow::default(),
             rest: Rest::new(),
             dry: Instant::now(),
         }
@@ -475,17 +422,6 @@ impl Direct {
 
     fn fault(&mut self, fault: Fault) {
         let mut fault = fault;
-        if fault == Fault::Late {
-            let making = self.slow.since.take();
-            if let Some(since) = making {
-                self.slow.took(since.elapsed().as_secs_f64());
-            }
-            let making = making.is_some();
-            // Half of what the buffer holds is what a wait may take.
-            let half = self.plan.ahead as f64 / f64::from(self.plan.rate) / 2.0;
-            let waited = self.slow.waits.as_secs_f64() > half;
-            self.slow.stopped(waited, making);
-        }
         while fault == Fault::Late && self.tries < TRIES {
             self.tries += 1;
             // It was silent from when its buffer had run out.
@@ -659,23 +595,6 @@ impl Sink for Direct {
         self.first
     }
 
-    fn says(&self) -> String {
-        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-        let slow = &self.slow;
-        let [woke, waited, made] = slow.stops;
-        let closest = slow.closest.unwrap_or_default();
-        let [spare, late, plugins, own] =
-            [closest.spare, closest.woke, closest.plugins, closest.own].map(|s| s * 1000.0);
-        let [memory, aside] = closest.held_up;
-        format!(
-            " woke_ms={:.2} waited_ms={:.2} made_ms={:.2} late_by=woke:{woke},waited:{waited},made:{made} \
-             closest=spare:{spare:.2},woke:{late:.2},plugins:{plugins:.2},own:{own:.2},memory:{memory},aside:{aside}",
-            ms(slow.woke),
-            ms(slow.waited),
-            ms(slow.made),
-        )
-    }
-
     fn by_hand(&mut self) -> Option<&mut dyn ByHand> {
         Some(self)
     }
@@ -690,7 +609,7 @@ impl ByHand for Direct {
         self.lines.as_ref().map(|lines| lines.bell())
     }
 
-    fn ready(&mut self) -> Option<Instant> {
+    fn ready(&mut self) -> Option<(Instant, Wants)> {
         if self.gone {
             return None;
         }
@@ -715,21 +634,10 @@ impl ByHand for Direct {
             (Ok(room), Ok(heard)) if room >= self.plan.turn && heard >= self.plan.turn => {
                 let rate = f64::from(self.plan.rate);
                 let most = (self.plan.ahead - self.plan.turn) as f64 / rate;
-                let late = Duration::from_secs_f64((most - lasts).max(0.0));
-                let slow = &mut self.slow;
-                slow.waited = slow.waited.max(slow.waits);
-                let woke = late.saturating_sub(slow.waits);
-                slow.woke = slow.woke.max(woke);
-                slow.now = Turn {
-                    spare: lasts,
-                    woke: woke.as_secs_f64(),
-                    held_up: oj_wire::held_up(),
-                    ..Turn::default()
-                };
-                slow.since = Some(now);
+                let since = (most - lasts).max(0.0);
                 self.rest.until = now + Duration::from_secs_f64(self.rest.waits(lasts));
                 self.dry = now + Duration::from_secs_f64(lasts);
-                Some(self.rest.until)
+                Some((self.rest.until, Wants { lasts, since }))
             }
             _ => None,
         }
@@ -758,7 +666,7 @@ impl ByHand for Direct {
         }
     }
 
-    fn give(&mut self, waited: Duration) {
+    fn give(&mut self) {
         let (Some(lines), Some(feed)) = (&mut self.lines, &mut self.feed) else {
             return;
         };
@@ -770,28 +678,13 @@ impl ByHand for Direct {
         let over = self.rest.until.elapsed().as_secs_f64();
         let ahead = self.plan.ahead as f64 / f64::from(self.plan.rate);
         self.rest.took(over, ahead);
-        if let Some(since) = self.slow.since {
-            let all = since.elapsed().as_secs_f64();
-            self.slow.now.plugins = waited.as_secs_f64();
-            self.slow.took(all);
-        }
         match given {
             Ok(()) => {
                 self.pace.given += self.plan.turn;
                 (self.given, self.tries) = (Instant::now(), 0);
-                let made = self
-                    .slow
-                    .since
-                    .take()
-                    .map_or(Duration::ZERO, |s| s.elapsed());
-                self.slow.made = self.slow.made.max(made);
             }
             Err(fault) => self.fault(fault),
         }
-    }
-
-    fn waited(&mut self, waited: Duration) {
-        self.slow.waits = waited;
     }
 
     fn hold(&mut self, latency_ms: f32) -> bool {
@@ -1806,8 +1699,17 @@ mod tests {
         // Its buffer runs out: it is started again, once, and is as near as
         // before.
         clock.lock().unwrap().pass(&[0.0; 200]);
+        // Long enough that it was silent before it is started again.
+        std::thread::sleep(Duration::from_millis(5));
+        let before = Instant::now();
+        sound.woken(Duration::ZERO);
         assert_eq!(through(&mut sound), 0);
         assert_eq!(sound.counts()[1], 1);
+        let gap = sound.take_gap().unwrap();
+        assert!(
+            gap.at >= before && gap.by == crate::late::By::Woke,
+            "{gap:?}"
+        );
         assert_eq!(clock.lock().unwrap().starts, 2);
         clock.lock().unwrap().played.clear();
         for turn in click(40, 320).chunks(32) {

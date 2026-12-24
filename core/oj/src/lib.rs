@@ -33,6 +33,7 @@ pub mod install;
 mod keeper;
 mod kept_takes;
 pub mod kinds;
+mod late;
 pub mod layout;
 mod left_off;
 pub mod light;
