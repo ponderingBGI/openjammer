@@ -156,6 +156,47 @@ fn a_stop_of_the_transport_calls_off_a_start_that_waits() {
 }
 
 #[test]
+fn a_start_waits_for_the_first_beat_of_a_transport_that_counts_in() {
+    let begins = |press: usize| {
+        let mut rig = Rig::new(120.0, "");
+        rig.song(SONG, RATE, 2, &noise(RATE as usize * 9), grid(120.0, 0.0));
+        rig.count_in(1.0);
+        rig.ask(Command::Play);
+        rig.run(press);
+        rig.fire("press", 1.0);
+        rig.run(BLOCKS);
+        assert_eq!(rig.playing(), press > 96_000, "pressed at {press}");
+        rig.seconds(4.0);
+        rig.lines[0]
+    };
+    // Right after Play, in the count, and a little after the first beat: its
+    // first bar is the transport's, or it comes in on the one it is in.
+    assert_eq!([begins(BLOCKS), begins(60_000)], [96_000, 96_000]);
+    assert_eq!(begins(100_000), 192_000);
+
+    // Stopped in the count, the song is not for later.
+    let mut rig = Rig::new(120.0, "");
+    rig.song(SONG, RATE, 2, &noise(RATE as usize * 9), grid(120.0, 0.0));
+    rig.count_in(1.0);
+    rig.ask(Command::Play);
+    rig.run(500);
+    rig.fire("press", 1.0);
+    rig.run(BLOCKS);
+    assert!(rig.waiting() && !rig.playing());
+    rig.ask(Command::Stop);
+    rig.seconds(3.0);
+    assert!(!rig.waiting() && !rig.playing());
+
+    // One that keeps its own time does not wait.
+    rig.set("follow", 0.0);
+    rig.ask(Command::Play);
+    rig.run(BLOCKS);
+    rig.fire("press", 1.0);
+    rig.run(BLOCKS);
+    assert!(rig.playing());
+}
+
+#[test]
 fn the_first_downbeat_falls_on_the_bar() {
     // The song's first downbeat is 0.3 s in, and it is at 100 BPM.
     let mut song = vec![0.0; RATE as usize * 60];

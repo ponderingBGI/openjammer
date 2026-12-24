@@ -57,6 +57,7 @@ const IN_TEMPO: usize = 16;
 const IN_BEATS: usize = 17;
 const IN_BAR: usize = 18;
 const IN_RESUME: usize = 19;
+const IN_COUNTING: usize = 20;
 
 /// Outputs, in the order of the manifest.
 const OUT_AUDIO: usize = 0;
@@ -93,6 +94,9 @@ pub(crate) struct Settings {
     pub first: Option<f64>,
     pub level: f32,
     pub playing: bool,
+    /// The transport is about to play: it counts in, or waits for the bar of
+    /// a clock it follows.
+    pub counting: bool,
     pub tempo: f64,
     pub beats: f32,
 }
@@ -243,6 +247,7 @@ impl Players {
             first: given(IN_FIRST, -1.0).map(|s| s.max(0.0)),
             level: value(IN_LEVEL),
             playing: value(IN_CLOCK) >= 0.5,
+            counting: value(IN_COUNTING) >= 0.5,
             tempo: value(IN_TEMPO) as f64,
             beats: value(IN_BEATS),
         };
