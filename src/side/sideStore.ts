@@ -6,12 +6,15 @@
  */
 
 import { create } from 'zustand';
-import { keptBytes } from '../core/audition';
+import { keptBytes, stopHearing, useHearing } from '../core/audition';
 import type { CoreSession } from '../core/CoreSession';
 import { BLOB_MAX, parseBlobRef } from '../core/coreLive';
 import { cutByPauses, cutBySleeve, pausesOf, songsOf, type Cuts, type Pause } from './pauses';
 import type { SleeveSide } from './sleeves';
 import { SideSound, type Levels } from './sound';
+
+/** What a side is heard as (`core/audition.ts`). */
+export const HEARD = 'side';
 
 export interface SideSong {
     /** Where it begins, in seconds. */
@@ -36,40 +39,65 @@ interface SideState {
     sides: readonly SleeveSide[];
     /** Which of them this is. */
     is: number;
+    /** Which song of that side is the first here: one side of a CD's songs, say. */
+    first: number;
+    /** How many songs are kept, while they are being kept. */
+    keeping: number | null;
     close: () => void;
 }
 
-const NOTHING = { why: null, side: null, songs: [], to: 0, album: '', sides: [], is: 0 } as const;
+const NOTHING = { why: null, side: null, songs: [], to: 0, album: '', sides: [], is: 0, first: 0, keeping: null } as const;
 export const useSide = create<SideState>((set) => ({
     open: false,
     ...NOTHING,
     close: () => {
         const { side, ...last } = useSide.getState();
         if (side) left.set(keyOf(side), workOf(last));
+        // The next one is heard as the same.
+        if (useHearing.getState().id === HEARD) stopHearing();
         steps = [];
+        undone = [];
+        typing = null;
         set({ open: false, ...NOTHING });
     },
 }));
 
-type Work = Pick<SideState, 'songs' | 'to' | 'album' | 'sides' | 'is'>;
-const workOf = ({ songs, to, album, sides, is }: Work): Work => ({ songs, to, album, sides, is });
+type Work = Pick<SideState, 'songs' | 'to' | 'album' | 'sides' | 'is' | 'first'>;
+const workOf = ({ songs, to, album, sides, is, first }: Work): Work => ({ songs, to, album, sides, is, first });
 /** What was made of the sides closed since the app began, by their sound. */
 const left = new Map<string, Work>();
-const keyOf = ({ sound, levels }: Listened): string => `${sound.frames} ${sound.rate} ${levels.peaks.reduce((sum, peak) => sum + peak, 0)}`;
+export const keyOf = ({ sound, levels }: Pick<Listened, 'sound' | 'levels'>): string => `${sound.frames} ${sound.rate} ${levels.peaks.reduce((sum, peak) => sum + peak, 0)}`;
 
 /** What Ctrl+Z goes back to, the last one last. */
 let steps: Work[] = [];
-/** From here on something else is done: one drag, or the typing in one field, is one step. */
+/** And what Ctrl+Shift+Z goes on to. */
+let undone: Work[] = [];
+/** The field being typed in, and the songs it is typed for: all of that is one step. */
+let typing: { field: string; along: ReadonlySet<number> } | null = null;
+/** From here on something else is done: one drag, say, is one step. */
 export function beginStep(): void {
     const now = workOf(useSide.getState());
+    typing = null;
+    undone = [];
     if (steps.at(-1)?.songs !== now.songs) steps.push(now);
 }
 export function undoStep(): void {
-    const { songs } = useSide.getState();
+    const now = workOf(useSide.getState());
+    const { songs } = now;
+    typing = null;
     let before = steps.pop();
     // A press that changed nothing is no step.
     while (before?.songs === songs) before = steps.pop();
-    if (before) useSide.setState(before);
+    if (!before) return;
+    undone.push(now);
+    useSide.setState(before);
+}
+export function redoStep(): void {
+    const next = undone.pop();
+    if (!next) return;
+    typing = null;
+    steps.push(workOf(useSide.getState()));
+    useSide.setState(next);
 }
 
 const songsAt = ({ from, at }: Cuts, called: SleeveSide['songs'] = []): SideSong[] =>
@@ -116,15 +144,31 @@ export function openTakes(session: CoreSession, takes: ReadonlyArray<{ constant:
 }
 
 /** Cut a side as a sleeve says, and call its songs so. */
-function cutAs(side: Listened, { songs }: SleeveSide): { songs: SideSong[]; to: number; off: number } {
+function cutAs({ found }: Listened, { songs }: SleeveSide): { songs: SideSong[]; to: number; first: number; off: number } {
     const lengths = songs.map(({ seconds }) => seconds);
     if (lengths.every((length) => length > 0)) {
-        const { cuts, off } = cutBySleeve(side.found, lengths);
-        return { songs: songsAt(cuts, songs), to: cuts.to, off };
+        const long = found.to - found.from;
+        const fits = [{ first: 0, some: songs }];
+        const lasting = (some: SleeveSide['songs']) => some.reduce((sum, { seconds }) => sum + seconds, 0);
+        // A disc with both sides on it: the songs of this one follow each other somewhere in it.
+        if (lasting(songs) > long * 1.2) {
+            for (let first = 0; first < songs.length; first++) {
+                for (let end = first + 1; end <= songs.length; end++) {
+                    const some = songs.slice(first, end);
+                    if (Math.abs(lasting(some) - long) < long * 0.2) fits.push({ first, some });
+                }
+            }
+        }
+        return fits.map(({ first, some }) => {
+            const { cuts, off } = cutBySleeve(found, some.map(({ seconds }) => seconds));
+            // One long song fits as well as three that are as long together, but for the pauses in it.
+            const passed = found.pauses.filter(({ sure, from, to }) => sure > 0.8 && !cuts.at.some((at) => at >= from - 1 && at <= to + 1)).length;
+            return { songs: songsAt(cuts, some), to: cuts.to, first, off: off + passed / some.length };
+        }).reduce((best, one) => (one.off < best.off ? one : best));
     }
     // Nobody wrote down how long they are: the surest pauses, as many as there are songs.
-    const cuts = cutByPauses(side.found);
-    return { songs: songsAt(cuts, songs), to: cuts.to, off: 10 + Math.abs(cuts.at.length + 1 - songs.length) };
+    const cuts = cutByPauses(found);
+    return { songs: songsAt(cuts, songs), to: cuts.to, first: 0, off: 10 + Math.abs(cuts.at.length + 1 - songs.length) };
 }
 
 /** Lay the sides of a record beside this one, and take the one that fits. */
@@ -134,15 +178,16 @@ export function laySleeve(album: string, sides: readonly SleeveSide[]): void {
     beginStep();
     const fits = sides.map((one) => cutAs(side, one));
     const is = fits.reduce((best, { off }, n) => (off < fits[best]!.off ? n : best), 0);
-    useSide.setState({ album, sides, is, songs: fits[is]!.songs, to: fits[is]!.to });
+    const { songs, to, first } = fits[is]!;
+    useSide.setState({ album, sides, is, songs, to, first });
 }
 /** Take another side of that record. */
 export function chooseSide(is: number): void {
     const { side, sides } = useSide.getState();
     if (!side || !sides[is]) return;
     beginStep();
-    const { songs, to } = cutAs(side, sides[is]);
-    useSide.setState({ is, songs, to });
+    const { songs, to, first } = cutAs(side, sides[is]);
+    useSide.setState({ is, songs, to, first });
 }
 
 // ---- by hand ---------------------------------------------------------------------------
@@ -173,11 +218,18 @@ export function joinSong(n: number): void {
     beginStep();
     useSide.setState({ songs: songs.filter((_, m) => m !== n) });
 }
-/** Call a song something else. An artist is mostly the artist of all of them. */
+/** Call a song something else. An artist is mostly the artist of all: said of the first song it goes for all that had the same, and for those that have none. */
 export function callSong(n: number, said: Partial<Pick<SideSong, 'title' | 'artist'>>): void {
-    const { songs } = useSide.getState();
-    const was = songs[n]?.artist;
-    useSide.setState({ songs: songs.map((song, m) => (m === n ? { ...song, ...said } : said.artist !== undefined && song.artist === was ? { ...song, artist: said.artist } : song)) });
+    const field = `${n} ${Object.keys(said).join()}`;
+    if (typing?.field !== field) {
+        beginStep();
+        const { songs } = useSide.getState();
+        const was = songs[n]?.artist;
+        const along = said.artist === undefined ? [] : songs.flatMap(({ artist }, m) => (!artist || (n === 0 && artist === was) ? [m] : []));
+        typing = { field, along: new Set(along) };
+    }
+    const { along } = typing!;
+    useSide.setState(({ songs }) => ({ songs: songs.map((song, m) => (m === n ? { ...song, ...said } : along.has(m) ? { ...song, artist: said.artist! } : song)) }));
 }
 
 /** Each song as it is written: without the groove after it. */

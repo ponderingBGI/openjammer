@@ -36,6 +36,8 @@ const SURELY = 26;
 const GROOVE = 9;
 /** Without a sleeve no song is shorter than this. */
 const SHORTEST = 45;
+/** Two songs begin so far from each other at least, whatever the sleeve says. */
+const APART = 2;
 /** A song begins so long before its first sound, and ends so long after its last. */
 const BEFORE = 0.4;
 const AFTER = 1;
@@ -140,6 +142,8 @@ export function cutBySleeve({ pauses, from, to }: ReturnType<typeof pausesOf>, l
         best = places.map(({ at, costs }, n) => {
             let [off, way]: [number, number[]] = [Infinity, []];
             for (let m = 0; m < n; m++) {
+                // Two places may lie in one pause.
+                if (at - places[m]!.at < APART) continue;
                 const now = best[m]!.off + wrong(at - places[m]!.at, length);
                 if (now < off) [off, way] = [now, best[m]!.way];
             }

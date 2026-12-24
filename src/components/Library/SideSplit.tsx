@@ -9,12 +9,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Button, Chip, Hint, IconBin, IconButton, IconSpeaker, Input, List, ListRow, PanelHeader, Spinner } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
-import { heardOf, hearFile, hearFrom, stopHearing, useHearing } from '../../core/audition';
+import { heardOf, hearFile, hearFrom, useHearing } from '../../core/audition';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { HINTS } from '../../hints';
 import { everyFrame } from '../../motion/spring';
 import { keepSide } from '../../side/keepSide';
-import { addSong, beginStep, callSong, chooseSide, joinSong, moveSong, partsOf, laySleeve, undoStep, useSide } from '../../side/sideStore';
+import { addSong, beginStep, callSong, chooseSide, HEARD, joinSong, laySleeve, moveSong, partsOf, redoStep, undoStep, useSide } from '../../side/sideStore';
 import { findSleeves, sidesOf, type Sleeve } from '../../side/sleeves';
 import { formatClock } from '../../utils/audioMetadata';
 import { Beside } from '../Beside/Beside';
@@ -22,17 +22,13 @@ import { wavePath } from '../Nodes/drawn/pads';
 import './SideSplit.css';
 
 const WAVE = { x: 0, y: 0, width: 360, height: 72 };
-/** What the side is heard as. */
-const HEARD = 'side';
 /** Words are looked up once nobody types for so long, in milliseconds. */
 const TYPED = 700;
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function SideSplit() {
-    const { side, songs, to, why, sides, is, album, close } = useSide();
-    const [keeping, setKeeping] = useState<number | null>(null);
+    const { side, songs, to, why, sides, is, album, keeping, close } = useSide();
     const parts = useMemo(() => partsOf({ side, songs, to }), [side, songs, to]);
-    useEffect(() => stopHearing, []);
     // What had the keys may have gone with its song: they stay here, or the next Ctrl+Z is the canvas's.
     const panel = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => { if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true }); }, [songs.length]);
@@ -44,24 +40,24 @@ export function SideSplit() {
         else void hearFile(HEARD, false, async () => side.sound.whole(), part).catch((error: unknown) => toast.error('Cannot be played', { description: wordsOf(error) }));
     };
     const keep = async () => {
-        setKeeping(0);
-        stopHearing();
         try {
-            await keepSide(setKeeping);
+            // Another may be open by now, and stays.
+            if (!await keepSide()) return;
             close();
             useCoreLibraryPanel.getState().showList(null);
         } catch (error) {
             toast.error('Not all songs were kept', { description: wordsOf(error) });
-            setKeeping(null);
         }
     };
 
     return <Beside ref={panel} label="Split into songs" size="form" onClose={close} className="side-split" onKeyDownCapture={(event) => {
-        // The step before of the side, not of the canvas behind it. A field being looked up in has its own.
-        if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || (event.target as HTMLElement).matches('[type="search"]')) return;
+        // The step before of the side, not of the canvas behind it. A field that looks something up has its own.
+        const key = event.key.toLowerCase();
+        if (!(event.ctrlKey || event.metaKey) || (key !== 'z' && key !== 'y') || (event.target as HTMLElement).matches('[type="search"]')) return;
         event.preventDefault();
         event.stopPropagation();
-        undoStep();
+        if (key === 'y' || event.shiftKey) redoStep();
+        else undoStep();
     }}>
         <PanelHeader title="Split into songs" onClose={close} />
         {!side && <div className="side-split__wait" role="status">{why ?? <Spinner size={20} />}</div>}
@@ -69,7 +65,7 @@ export function SideSplit() {
             <SleeveSearch />
             <SideWave onHear={hear} />
             {sides.length > 1 && <div className="side-split__sides" role="group" aria-label={album}>
-                {sides.map(({ name }, n) => <button key={name} type="button" className="sound-shelf__tag" aria-pressed={n === is} onClick={() => chooseSide(n)}><Chip pressed={n === is}>{name}</Chip></button>)}
+                {sides.map(({ name }, n) => <button key={n} type="button" className="sound-shelf__tag" aria-pressed={n === is} onClick={() => chooseSide(n)}><Chip pressed={n === is}>{name}</Chip></button>)}
             </div>}
             <List className="side-split__songs" aria-label="Songs">
                 {parts.map(({ from, to: end, title, artist }, n) => <ListRow
@@ -77,19 +73,19 @@ export function SideSplit() {
                     className="side-split__song"
                     actions={<>
                         <IconButton label={`Hear song ${n + 1}`} icon={<IconSpeaker size={15} />} onClick={() => hear(from)} />
-                        <IconButton label={`Take song ${n + 1} off`} hint={HINTS.sideJoin} disabled={songs.length < 2} icon={<IconBin size={15} />} onClick={() => joinSong(n)} />
+                        {songs.length > 1 && <IconButton label={`Take song ${n + 1} off`} hint={HINTS.sideJoin} icon={<IconBin size={15} />} onClick={() => joinSong(n)} />}
                     </>}
                 >
                     <span className="side-split__number">{n + 1}</span>
                     <span className="side-split__names">
-                        <Input aria-label={`Title of song ${n + 1}`} placeholder={`Song ${n + 1}`} value={title} onFocus={beginStep} onChange={(event) => callSong(n, { title: event.target.value })} />
-                        <Input aria-label={`Artist of song ${n + 1}`} placeholder="Artist" value={artist} onFocus={beginStep} onChange={(event) => callSong(n, { artist: event.target.value })} />
+                        <Input aria-label={`Title of song ${n + 1}`} placeholder={`Song ${n + 1}`} value={title} onChange={(event) => callSong(n, { title: event.target.value })} />
+                        <Input aria-label={`Artist of song ${n + 1}`} placeholder="Artist" value={artist} onChange={(event) => callSong(n, { artist: event.target.value })} />
                     </span>
                     <span className="side-split__length">{formatClock(end - from)}</span>
                 </ListRow>)}
             </List>
             <footer className="side-split__foot">
-                <Button variant="primary" hint={HINTS.sideKeep} disabled={keeping !== null} onClick={() => void keep()}>
+                <Button variant="primary" hint={HINTS.sideKeep} aria-disabled={keeping !== null} onClick={() => void keep()}>
                     {keeping === null ? `Keep ${songs.length} song${songs.length === 1 ? '' : 's'}` : `${keeping} of ${songs.length}`}
                 </Button>
             </footer>
@@ -101,33 +97,40 @@ export function SideSplit() {
 function SleeveSearch() {
     const [words, setWords] = useState('');
     const [found, setFound] = useState<readonly Sleeve[] | 'looking' | string | null>(null);
+    const field = useRef<HTMLInputElement>(null);
     const looking = useRef<AbortController | null>(null);
     useEffect(() => () => looking.current?.abort(), []);
-    useEffect(() => {
-        const asked = words.trim();
-        if (asked.length < 3) return;
-        const timer = setTimeout(() => {
-            looking.current?.abort();
-            const mine = looking.current = new AbortController();
-            setFound('looking');
-            findSleeves(asked, mine.signal).then(setFound, (error: unknown) => { if (!mine.signal.aborted) setFound(navigator.onLine ? wordsOf(error) : 'Offline'); });
-        }, TYPED);
-        return () => clearTimeout(timer);
-    }, [words]);
-    const take = ({ id, title, artist }: Sleeve) => {
+    /** Look something up after so many milliseconds, and nothing that was asked before. */
+    const look = (after: number, ask: (signal: AbortSignal) => Promise<void>) => {
         looking.current?.abort();
-        const mine = looking.current = new AbortController();
-        setFound('looking');
-        sidesOf(id, mine.signal).then((sides) => {
+        const { signal } = looking.current = new AbortController();
+        setTimeout(() => {
+            if (signal.aborted) return;
+            setFound('looking');
+            ask(signal).catch((error: unknown) => { if (!signal.aborted) setFound(navigator.onLine ? wordsOf(error) : 'Offline'); });
+        }, after);
+    };
+    const type = (said: string) => {
+        setWords(said);
+        setFound(null);
+        looking.current?.abort();
+        if (said.trim().length >= 3) look(TYPED, async (signal) => {
+            const sleeves = await findSleeves(said.trim(), signal);
+            if (!signal.aborted) setFound(sleeves);
+        });
+    };
+    const take = ({ id, title }: Sleeve) => {
+        // The row that was pressed goes, and the keys with it.
+        field.current?.focus();
+        look(0, async (signal) => {
+            const sides = await sidesOf(id, signal);
+            if (signal.aborted) return;
             setFound(null);
             laySleeve(title, sides);
-        }, (error: unknown) => { if (!mine.signal.aborted) setFound(navigator.onLine ? wordsOf(error) : 'Offline'); });
-        // It stands in the field from now on, and is not looked up again.
-        looked.current = `${artist} ${title}`;
+        });
     };
-    const looked = useRef('');
     return <div className="side-split__search">
-        <Hint {...HINTS.sideSleeve} describe={false}><Input type="search" data-autofocus="" aria-label="Artist and album" placeholder="Artist and album" value={words} onChange={(event) => { setWords(event.target.value); setFound(null); }} /></Hint>
+        <Hint {...HINTS.sideSleeve} describe={false}><Input ref={field} type="search" data-autofocus="" aria-label="Artist and album" placeholder="Artist and album" value={words} onChange={(event) => type(event.target.value)} /></Hint>
         {found === 'looking' && <div className="side-split__wait" role="status" aria-label="Looking for the record"><Spinner size={16} /></div>}
         {typeof found === 'string' && found !== 'looking' && <p className="side-split__said" role="status">{found}</p>}
         {Array.isArray(found) && (found.length

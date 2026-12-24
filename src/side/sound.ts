@@ -14,6 +14,8 @@ const EDGE = 0.005;
 export const LEVELS = 20;
 /** Of each level so many short parts are looked at: a click of the record is in one or two of them. */
 const PARTS = 10;
+/** A part is written so many frames at a time. */
+const PIECE = 32_768;
 
 interface Take extends WavData {
     bytes: Uint8Array;
@@ -34,6 +36,7 @@ export class SideSound {
     readonly channels: number;
     readonly frames: number;
     private readonly takes: readonly Take[];
+    private file: File | null = null;
 
     /** Throws when a file is no WAV, or is not like the one before. */
     constructor(files: readonly Uint8Array[]) {
@@ -77,13 +80,14 @@ export class SideSound {
         return all;
     }
 
-    /** All of it as one file, to be heard. Its sound is not copied. */
+    /** All of it as one file, to be heard. */
     whole(): File {
+        if (this.file) return this.file;
         const width = this.takes[0]!.bits;
         const sizes = this.takes.map(({ frames, bits, channels }) => frames * channels * (bits / 8));
         const same = this.takes.every(({ bits, format }) => bits === width && format === this.takes[0]!.format);
         if (!same) throw new Error('The takes do not fit together');
-        return new File([
+        return this.file = new File([
             wavHead(sizes.reduce((sum, size) => sum + size, 0), this.channels, this.rate, width) as Bytes,
             ...this.takes.map(({ bytes, body }, n) => bytes.subarray(body, body + sizes[n]!) as Bytes),
         ], 'side.wav', { type: 'audio/wav' });
@@ -92,21 +96,23 @@ export class SideSound {
     /** Listen to all of it. The page is drawn in between. */
     async levels(): Promise<Levels> {
         const { rate, channels, frames } = this;
-        const part = Math.max(1, Math.round(rate / LEVELS / PARTS));
-        const long = part * PARTS;
-        const count = Math.floor(frames / long);
+        // 44100 is no multiple of what is asked: each level begins on its own frame, or they run ahead of the record.
+        const frameOf = (level: number) => Math.round((level * rate) / LEVELS);
+        const count = Math.floor((frames * LEVELS) / rate);
         const quiet = new Float32Array(count);
         const peaks = new Float32Array(count);
         // The rumble of a turntable lies under the music, the hiss of its groove above most of it.
         const [low, high] = [150, 5000].map((hz) => 1 - Math.exp((-2 * Math.PI * hz) / rate));
         let [under, over] = [0, 0];
         const powers = new Float64Array(PARTS);
-        let since = performance.now();
+        const rest = breaks();
         for (let n = 0; n < count; n++) {
-            const samples = this.read(n * long, long);
+            const long = frameOf(n + 1) - frameOf(n);
+            const samples = this.read(frameOf(n), long);
             let most = 0;
             for (let p = 0, at = 0; p < PARTS; p++) {
                 let power = 0;
+                const part = Math.floor(((p + 1) * long) / PARTS) - Math.floor((p * long) / PARTS);
                 for (let i = 0; i < part; i++) {
                     let sum = 0;
                     for (let c = 0; c < channels; c++) {
@@ -118,46 +124,65 @@ export class SideSound {
                     over += high! * (sum / channels - under - over);
                     power += over * over;
                 }
-                powers[p] = power / part;
+                powers[p] = power / Math.max(1, part);
             }
             powers.sort();
             quiet[n] = 10 * Math.log10(powers[PARTS / 2]! + 1e-12);
             peaks[n] = most;
-            if (performance.now() - since > 12) {
-                await new Promise((done) => setTimeout(done));
-                since = performance.now();
-            }
+            await rest();
         }
         return { quiet, peaks };
     }
 
     /** A part of it as a file, from one second to another: whole numbers of 24 bits, which hold all that a sound card hears, or floats where it is louder than those can say. */
-    part(from: number, to: number): Bytes {
+    async part(from: number, to: number): Promise<Bytes> {
         const { rate, channels } = this;
         const start = Math.max(0, Math.round(from * rate));
-        const count = Math.min(this.frames, Math.round(to * rate)) - start;
-        const samples = this.read(start, count);
+        const count = Math.max(0, Math.min(this.frames, Math.round(to * rate)) - start);
         const edge = Math.min(Math.round(EDGE * rate), count >> 1);
-        for (let frame = 0; frame < edge; frame++) {
-            for (let c = 0; c < channels; c++) {
-                samples[frame * channels + c]! *= frame / edge;
-                samples[(count - 1 - frame) * channels + c]! *= frame / edge;
+        const rest = breaks();
+        /** Go through it a piece at a time, with its edges coming and going. */
+        const pieces = async (take: (samples: Float32Array, frame: number) => void) => {
+            for (let frame = 0; frame < count; frame += PIECE) {
+                const samples = this.read(start + frame, Math.min(PIECE, count - frame));
+                for (let n = 0; n < samples.length; n++) {
+                    const at = frame + Math.floor(n / channels);
+                    const inside = Math.min(at, count - 1 - at);
+                    if (inside < edge) samples[n]! *= inside / edge;
+                }
+                take(samples, frame);
+                await rest();
             }
-        }
-        const loud = samples.some((sample) => sample > 0x7f_ffff / 0x80_0000 || sample < -1);
+        };
+        let loud = false;
+        await pieces((samples) => { loud ||= samples.some((sample) => sample > 0x7f_ffff / 0x80_0000 || sample < -1); });
         const width = loud ? 4 : 3;
-        const bytes = new Uint8Array(44 + samples.length * width);
-        bytes.set(wavHead(samples.length * width, channels, rate, loud ? 32 : 24));
+        const bytes = new Uint8Array(44 + count * channels * width);
+        bytes.set(wavHead(bytes.length - 44, channels, rate, loud ? 32 : 24));
         const view = new DataView(bytes.buffer);
-        for (let n = 0, at = 44; n < samples.length; n++, at += width) {
-            if (loud) {
-                view.setFloat32(at, samples[n]!, true);
-                continue;
+        await pieces((samples, frame) => {
+            for (let n = 0, at = 44 + frame * channels * width; n < samples.length; n++, at += width) {
+                if (loud) {
+                    view.setFloat32(at, samples[n]!, true);
+                    continue;
+                }
+                const whole = Math.round(samples[n]! * 0x80_0000);
+                view.setUint16(at, whole & 0xffff, true);
+                view.setInt8(at + 2, whole >> 16);
             }
-            const whole = Math.round(samples[n]! * 0x80_0000);
-            view.setUint16(at, whole & 0xffff, true);
-            view.setInt8(at + 2, whole >> 16);
-        }
+        });
         return bytes;
     }
+}
+
+/** The page is drawn, and what is played by hand is heard, in between: wait for it after so many milliseconds of work. */
+function breaks(): () => Promise<void> | void {
+    let since = performance.now();
+    return () => {
+        if (performance.now() - since < 12) return;
+        return new Promise((done) => setTimeout(() => {
+            since = performance.now();
+            done();
+        }));
+    };
 }
