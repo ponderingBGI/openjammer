@@ -21,6 +21,8 @@ export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     'ctl.morph': ['now', ...MORPH_OUTPUTS],
     // The tape shows them.
     'audio.looper': ['state', 'layers', 'kept', 'position', 'loop', 'level'],
+    // The wave shows them.
+    'audio.player': ['playing', 'waiting', 'position', 'length', 'rate', 'beat', 'line'],
 };
 
 /** Whether an output of a kind shows on the card with no wire on it and none being dragged. How far a job is (`job`) does not. */

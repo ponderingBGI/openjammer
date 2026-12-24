@@ -1,0 +1,155 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+import { openCard } from './helpers/openCard';
+import { askEngine, editsSaved, loudness, touchPage } from './journeys/coreSupport';
+
+/**
+ * A song in the page's own engine (`audio.player`): its file is read in a
+ * worker and never given to the engine that sounds, which plays it on the
+ * transport's beat. It is there again after a reload.
+ */
+
+const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
+test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun run build:core-web`');
+
+/** The loop of `core/examples/deck.oj`: 8 beats at 124 BPM, a FLAC file. */
+const SONGS = join(import.meta.dirname, '..', 'core', 'examples', 'deck.oj.blobs');
+const [HASH] = readdirSync(SONGS) as [string];
+
+type Core = { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean }>; sendBlob(hash: string, bytes: Uint8Array): Promise<{ ok: boolean }> } } };
+const node = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
+
+/** What an output of a player says now. */
+const said = async (page: Page, port: string, deck = 'deck') => Number((await askEngine(page, `watch ${deck}.${port}`)).find((line) => line.startsWith(`value ${deck}.${port} `))?.split(' ')[2]);
+
+test('a song plays on the transport\'s beat, and is there after a reload', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const kept = await page.evaluate(
+        async ([hash, file]) => {
+            const { session } = (window as unknown as Core).__ojCore;
+            const lines = ['node clock ctl.transport bpm=128 autoplay=1', `node deck audio.player song=blob:${hash}:loop.flac repeat=1 start=1`, 'unwire out.audio', 'wire deck.audio -> out.audio'];
+            const bytes = Uint8Array.from(atob(file), (c) => c.charCodeAt(0));
+            return (await session.edit(lines)).ok && (await session.sendBlob(hash, bytes)).ok;
+        },
+        [HASH, readFileSync(join(SONGS, HASH)).toString('base64')] as const,
+    );
+    expect(kept).toBe(true);
+
+    const plays = async () => {
+        await touchPage(page);
+        await expect.poll(() => said(page, 'length'), { timeout: 15_000 }).toBeCloseTo((8 * 60) / 124, 3);
+        await askEngine(page, 'fire deck.press');
+        await expect.poll(() => said(page, 'playing')).toBe(1);
+        expect(await said(page, 'rate')).toBeCloseTo(128, 3);
+        await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+        await askEngine(page, 'fire deck.press');
+        await expect.poll(() => loudness(page)).toBeLessThan(0.0001);
+    };
+    await plays();
+    const [found, bands] = await askEngine(page, `wave ${HASH}`);
+    expect(found).toMatch(new RegExp(`^wave ${HASH} frames=170710 rate=44100 channels=1 bpm=(124|123\\.999\\d*) first=0 sure=`));
+    expect(bands).toMatch(/^bands 0 /);
+
+    await editsSaved(page);
+    await page.reload();
+    await expect(node(page, 'deck')).toBeVisible({ timeout: 30_000 });
+    await plays();
+});
+
+/** Clicks at 124 BPM, the first a fifth of a second in: a WAV file of 16 bits, `seconds` long. */
+function clicks(seconds: number): Buffer {
+    const [rate, beat] = [22_050, 60 / 124];
+    const frames = Math.round(seconds * rate);
+    const wav = Buffer.alloc(44 + frames * 2);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(36 + frames * 2, 4);
+    wav.write('WAVEfmt ', 8);
+    [16, 1 | (1 << 16), rate, rate * 2, 2 | (16 << 16)].forEach((value, i) => wav.writeUInt32LE(value, 16 + i * 4));
+    wav.write('data', 36);
+    wav.writeUInt32LE(frames * 2, 40);
+    for (let n = 0; 0.2 + n * beat < seconds - 0.1; n++) {
+        const [at, loud, tone] = [Math.round((0.2 + n * beat) * rate), n % 4 ? 0.5 : 0.95, n % 4 ? 180 : 90];
+        for (let i = 0; i < 0.06 * rate; i++) wav.writeInt16LE(Math.round(32_000 * loud * Math.exp((-i / rate) * 40) * Math.cos((2 * Math.PI * tone * i) / rate)), 44 + 2 * (at + i));
+    }
+    return wav;
+}
+
+test('a dropped song begins the set in its own tempo, has its bars pulled right and goes round', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node clock ctl.transport bpm=100 autoplay=0', 'layout node clock place x=-900 y=-900']).then(({ ok }) => ok))).toBe(true);
+    await page.evaluate(async (file) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([Uint8Array.from(atob(file), (c) => c.charCodeAt(0))], 'Long_Way_Home.wav'));
+        for (const type of ['dragover', 'drop']) document.querySelector('.node-canvas')!.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 520, clientY: 330 }));
+    }, clicks(30).toString('base64'));
+
+    // Its bytes as they are, wired to the speaker, in with a phrase.
+    const card = node(page, 'player');
+    const deck = card.locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await expect(deck.locator('.song-deck__name')).toHaveText('Long Way Home');
+    const patch = async () => (await askEngine(page, 'patch')).join('\n');
+    expect(await patch()).toMatch(/node player audio\.player song=blob:[0-9a-f]{64}:Long_Way_Home\.wav start=3/);
+    // The wave is drawn.
+    const inked = () => deck.locator('.song-deck__ahead canvas').evaluate((canvas) => {
+        const { width, height } = canvas as HTMLCanvasElement;
+        return (canvas as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, width, height).data.filter((value, i) => i % 4 === 3 && value > 200).length;
+    });
+    await expect.poll(inked).toBeGreaterThan(1000);
+
+    const press = card.locator('[data-player-press]');
+    await press.click();
+    await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+    expect((await askEngine(page, 'transport')).join()).toMatch(/clock playing .*bpm=(124|123\.99\d*|124\.00\d*) /);
+    // The song and the beat began together: its beats lie on the transport's.
+    const hash = /blob:([0-9a-f]{64})/.exec(await patch())![1];
+    const began = Number(/ first=([\d.]+)/.exec((await askEngine(page, `wave ${hash}`))[0]!)![1]);
+    const off = await page.evaluate(async (began) => {
+        const { session } = (window as unknown as { __ojCore: { session: { request(line: string): Promise<unknown>; values: Map<string, string> } } }).__ojCore;
+        await session.request('watch clock.position');
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return ((Number(session.values.get('player.position')) - began) * 124) / 60 - Number(session.values.get('clock.position'));
+    }, began);
+    expect(Math.abs(off)).toBeLessThan(0.1);
+    await press.click();
+    await expect(deck).toHaveAttribute('data-player-state', 'ready');
+    await expect.poll(() => loudness(page)).toBeLessThan(0.0001);
+
+    // The next bar line, pulled 15 pixels to the right where nothing sounds, takes the grid along; one undo puts it back.
+    const pull = async (from: number, by: number) => {
+        const box = (await deck.locator('.song-deck__ahead').boundingBox())!;
+        const zoom = box.width / 276;
+        await page.mouse.move(box.x + from * zoom, box.y + 20 * zoom);
+        await page.mouse.down();
+        await page.mouse.move(box.x + (from + by / 2) * zoom, box.y + 20 * zoom);
+        await page.mouse.move(box.x + (from + by) * zoom, box.y + 20 * zoom);
+        await page.mouse.up();
+    };
+    const first = async () => Number(/ first=([\d.]+)/.exec(await patch())?.[1] ?? NaN);
+    const barAt = 75 * ((4 * 60) / 124);
+    await pull(barAt, 15);
+    await expect.poll(first).toBeCloseTo(began + 0.2, 1);
+    await page.keyboard.press('Control+z');
+    await expect.poll(first).toBeNaN();
+
+    // A loop of four beats goes round.
+    await openCard(page, 'player');
+    await card.getByRole('button', { name: 'player: loop 4' }).click();
+    await press.click();
+    await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 20_000 });
+    await page.waitForTimeout(3000);
+    expect(await said(page, 'position', 'player')).toBeLessThan(began + (4 * 60) / 124 + 0.05);
+    await press.click();
+
+    await editsSaved(page);
+    await page.reload();
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await expect(deck.locator('.song-deck__name')).toHaveText('Long Way Home');
+    await expect.poll(inked).toBeGreaterThan(1000);
+    expect(await patch()).toMatch(/loop=4/);
+});

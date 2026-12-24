@@ -70,13 +70,18 @@ export async function runRender(engine: WebEngine, job: RenderJob, post: (news: 
         const sung = engine.say(`song load\n${job.song}`);
         if (!sung.endsWith('ok')) return fail(`the song did not load: ${reasons(sung).join('; ')}`);
     }
-    // The bytes the patch names, and the sounds the song plays, decoded here.
+    // The bytes the patch names, and the sounds its players and the song play, decoded here.
     const missing = engine.say('missing');
-    for (const [, what, hash] of missing.matchAll(/^missing (blob|sound):([0-9a-f]{64})/gm)) {
+    for (const [, what, hash] of missing.matchAll(/^missing (blob|sound|wave):([0-9a-f]{64})/gm)) {
         const bytes = job.blobs[hash!];
         if (what === 'blob') {
             const given = bytes ? engine.give(hash!, bytes) : 'refused';
             if (given !== 'ok') notes.push(`this page does not hold the bytes of blob:${hash}, so what reads them is silent`);
+            continue;
+        }
+        if (what === 'wave') {
+            if (bytes) for (const { news } of engine.readSong(hash!, bytes)) engine.giveSong(hash!, news);
+            else engine.giveSong(hash!, { why: 'this page does not hold its bytes' });
             continue;
         }
         if (!bytes) {

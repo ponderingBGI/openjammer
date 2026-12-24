@@ -27,6 +27,7 @@ There is also a plucked string, modelled note by note.
 ## Bring your own
 
 - **Samples.** Drop a sound file on a Sampler. It takes up to eight, spread over the keys.
+- **Songs.** Drop a song on the canvas and press its button. Where nothing plays yet, the beat starts with it, in its tempo; else it comes in on the next phrase. Pull a bar line onto the hit where the beat was heard wrong.
 - **SoundFonts.** Drop an `.sf2` on a SoundFont node and pick a program.
 - **Plugins**, in the desktop app: CLAP and VST3, and AU on macOS.
 - **Your own node.** Write one, or ask the assistant to: [Create a node](/openjammer/build/create-a-node/).

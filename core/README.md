@@ -62,11 +62,13 @@ An instrument asks first whether it has anything to do: with no events in the bl
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
 | `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, notes played live and MIDI devices, the merge log, the layout file, stored bytes, pins and the trust mode, WAV, FLAC and PNG output, and renders a served patch asks for |
-| `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`), and the README of `ctl.transport` |
+| `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`), and the READMEs of `ctl.transport` and `audio.player` |
 | `kinds/` | the shipped kinds |
 | `addons/` | the add-ons they belong to (see [Add-ons](docs/addons.md)) |
 | `examples/` | patches that the tests render |
 | `oj-comfy/` | ComfyUI workflows: read as they are saved, their sockets found, and the prompt for a run made |
+| `oj-sound/` | reads sound files, MP3 to FLAC, for the song's tracks and the player, on the desktop and in a page |
+| `oj-player/` | `audio.player`: a song or a loop in time with the transport, its beat, its drawing and its time-stretch, run by `oj` and by `oj-web`. Its manifest is `oj-player/kind.oj` |
 | `oj-transport/` | the transport, `ctl.transport`: tempo maps and the playhead, run by `oj` and by `oj-web`. Its manifest is `oj-transport/kind.oj` |
 | `oj-group/` | groups: nodes made a kind made of a patch, taken apart, and changed inside, used by `oj` and by `oj-web` |
 | `oj-notes/` | notes played live, `keys.in` and `midi.in`: notes and controllers due on their frames and a `midi.in`'s map, run by `oj` and by `oj-web` |

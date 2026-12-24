@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { blobLines, sha256Hex } from '../../coreLive';
-import { BlobDesk, namedBlobs, type BlobContext } from '../webBlobs';
+import { BlobDesk, givenBlobs, namedBlobs, type BlobContext } from '../webBlobs';
 import { memory } from './memoryStorage';
 
 const bytes = (n: number, fill = 7) => new Uint8Array(n).fill(fill);
@@ -57,6 +57,19 @@ describe('BlobDesk', () => {
         expect(answer.give?.bytes).toEqual(b);
         expect(world.blobsOf(id).get(hash)).toEqual(b);
         expect(d.has(hash)).toBe(true);
+    });
+
+    it('keeps the file of a song a player lacks, and gives the engine its bytes only when something else reads them', async () => {
+        const { world, id, desk: d } = await desk();
+        const { bytes: b, hash } = await blob(1000);
+        expect(await send(d, hash, b, { patch: '', lacking: [], songs: [hash] })).toEqual({ text: 'ok', song: hash });
+        expect(world.blobsOf(id).get(hash)).toEqual(b);
+        const both = await send(d, hash, b, { patch: '', lacking: [hash], songs: [hash] });
+        expect(both.give?.hash).toBe(hash);
+        expect(both.song).toBe(hash);
+        const patch = `node deck audio.player song=blob:${hash}:a.flac\nnode s audio.sample\n`;
+        expect(givenBlobs(patch)).toEqual([]);
+        expect(givenBlobs(`${patch}set s.sample blob:${hash}\n`)).toEqual([hash]);
     });
 
     it('knows a sound that ships with Openjammer, gives it once the page keeps it, and never writes it into the project', async () => {

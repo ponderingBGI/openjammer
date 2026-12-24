@@ -25,6 +25,9 @@ allow = [
     # plugins with, and the off-by-default `cpal` and `midir` features use.
     "ISC",
     "MIT",
+    # MPL-2.0: symphonia, which reads the sound files a person plays (oj-sound).
+    # Its files stay under it; nothing of ours does.
+    "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]

@@ -829,16 +829,9 @@ fn wav(bytes: Vec<u8>) -> Fallible<Vec<u8>> {
     if !bytes.starts_with(b"fLaC") {
         return Ok(bytes);
     }
-    let bad = |e: claxon::Error| format!("the sound ComfyUI made could not be read ({e})");
-    let mut flac = claxon::FlacReader::new(bytes.as_slice()).map_err(bad)?;
-    let info = flac.streaminfo();
-    let loudest = (1i64 << (info.bits_per_sample.clamp(1, 32) - 1)) as f32;
-    let samples: Result<Vec<f32>, _> = flac
-        .samples()
-        .map(|s| s.map(|s| s as f32 / loudest))
-        .collect();
-    let channels = u16::try_from(info.channels).map_err(|_| "a sound of too many channels")?;
-    crate::wav::bytes(&samples.map_err(bad)?, channels, info.sample_rate).map_err(|e| e.to_string())
+    let sound = oj_sound::decode(&bytes, 8)
+        .map_err(|why| format!("the sound ComfyUI made could not be read: {why}"))?;
+    crate::wav::bytes(&sound.samples, sound.channels as u16, sound.rate).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
