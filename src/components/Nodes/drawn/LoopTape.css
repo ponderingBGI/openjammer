@@ -90,6 +90,8 @@
 }
 .is-recording .loop-tape__rows { background: color-mix(in oklab, var(--accent-danger) 12%, var(--bg-tertiary)); }
 
+.is-drop-target .loop-tape__rows { outline: 2px solid var(--audio-connection); }
+
 .loop-tape__row {
     position: relative;
     min-height: 0;

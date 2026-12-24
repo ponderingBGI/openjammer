@@ -32,7 +32,7 @@ export function setPageSound(next: PageSound | null): void {
 }
 
 /** The bytes of a kept sound, used by the patch or not. */
-const keptBytes = (session: CoreSession, hash: string) => (page ? page.bytes(hash) : fetchBlob(session, hash, true));
+export const keptBytes = (session: CoreSession, hash: string) => (page ? page.bytes(hash) : fetchBlob(session, hash, true));
 
 /** The shape of a kept sound, read once; null when it is no sound a page can read. */
 export const keptInfo = (session: CoreSession, hash: string): Promise<SampleInfo | null> => sampleInfoOf(session, hash, keptBytes);

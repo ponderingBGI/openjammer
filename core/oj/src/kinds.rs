@@ -70,6 +70,8 @@ const HOST_KINDS: &[&str] = &[
     include_str!("../host/midi.in/kind.oj"),
     // The transport: a patch's clock of beats, played from requests.
     crate::transport::KIND,
+    // A whole song or a loop, played in time with the transport.
+    oj_player::KIND,
     // A track of the timeline: the notes of a song, played on the transport.
     crate::timeline::KIND,
 ];
@@ -359,7 +361,11 @@ pub(crate) fn key_now(found: &Found) -> Result<Option<[u8; 32]>, String> {
         return Ok(None);
     }
     let source = found.source(dir)?;
-    Ok(Some(build_key(&found.manifest, &source, &found.wrapper())))
+    Ok(Some(build_key(
+        &found.manifest,
+        &source,
+        &found.wrapper(&source),
+    )))
 }
 
 /// Whether a kind is built here by a confined compiler: there is a helper
@@ -576,10 +582,10 @@ impl Found {
 
     /// What is built around its source: the crate root for a `kind.rs`, the
     /// compiler's own version for a `kind.sig`.
-    fn wrapper(&self) -> String {
+    fn wrapper(&self, source: &str) -> String {
         match self.sig {
             true => crate::sig::WRAPPER.to_string(),
-            false => wrapper(&self.spec),
+            false => wrapper(&self.spec, source),
         }
     }
 
@@ -1367,7 +1373,7 @@ impl Library {
         if let (Some(module), false) = (&found.module, found.written()) {
             return Ok((module.clone(), Duration::ZERO));
         }
-        let wrapper = found.wrapper();
+        let wrapper = found.wrapper(&source);
         let ahead = match self.ahead(id, found, &build_key(&found.manifest, &source, &wrapper)) {
             Ahead::Module(bytes) => return Ok((bytes, Duration::ZERO)),
             Ahead::Not(why) => why,
@@ -1867,9 +1873,35 @@ fn build_time_reach(source: &str) -> Option<&str> {
         })
 }
 
+/// What a kind that holds sound (`pub fn sound`) exports besides: where one
+/// of its sounds lies, as the six numbers of a [`crate::wasm::Held`], or 0.
+const SOUND: &str = r#"
+static mut SOUND: [u32; 6] = [0; 6];
+
+#[no_mangle]
+pub unsafe extern "C" fn oj_sound(state: i32, number: i32) -> i32 {
+    let state = &*(state as *const kind::State);
+    let Some(sound) = kind::sound(state, number as usize) else {
+        return 0;
+    };
+    let channels = sound.channels.max(1);
+    let samples = sound.samples.as_ptr() as usize as u32;
+    let frames = (sound.samples.len() / channels) as u32;
+    let (from, held) = (sound.from as u32, sound.held as u32);
+    let said = [samples, frames, channels as u32, from, held, sound.mark];
+    core::ptr::addr_of_mut!(SOUND).write(said);
+    core::ptr::addr_of!(SOUND) as usize as i32
+}
+"#;
+
 /// The crate root a kind is built from: the prelude, the port constants from
-/// the manifest, the kind's own source, and the two exported functions.
-fn wrapper(spec: &KindSpec) -> String {
+/// the manifest, the kind's own source, and its exported functions.
+fn wrapper(spec: &KindSpec, source: &str) -> String {
+    // A kind that holds sound says where it lies.
+    let sound = match source.contains("\npub fn sound(") {
+        true => SOUND,
+        false => "",
+    };
     let mut consts = String::new();
     let names = spec
         .ins
@@ -1929,7 +1961,7 @@ pub unsafe extern "C" fn oj_process(state: i32, table: i32, frames: i32, sample_
     let ports = prelude::Ports::new(table as *const u32, frames as usize, sample_rate);
     kind::process(state, &ports);
 }}
-"#,
+{sound}"#,
         id = spec.id,
         ports = spec.ins.len() + spec.outs.len(),
         events = oj_core::EVENTS_PER_BLOCK,
@@ -2332,7 +2364,7 @@ mod tests {
             "test.slow",
             &place,
             &build,
-            &wrapper(&spec),
+            &wrapper(&spec, source),
             source,
             Duration::from_secs(1),
         );

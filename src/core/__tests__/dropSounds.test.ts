@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { intoPads, nodesOfSounds, noteIn, soundInput, type KeptSound } from '../dropSounds';
+import { areNotes, intoPads, isSong, nodesOfSounds, noteIn, soundInput, type KeptSound } from '../dropSounds';
 import { playedByHand } from '../playedByHand';
 import { docFromLines } from '../protocol';
 import { freePad, padsOf, zonesOf } from '../coreSampler';
@@ -81,5 +81,23 @@ describe('sounds let go on a card of pads', () => {
         const many = Array.from({ length: 8 }, (_, i) => sound(`hit ${i}.wav`));
         expect(intoPads(sets, free, many)).toMatchObject({ set: { length: 12 }, rest: [{ name: 'hit 6.wav' }, { name: 'hit 7.wav' }] });
         expect(intoPads(new Map([['zone1', 'blob:a']]), free, many)).toMatchObject({ set: [], rest: many });
+    });
+});
+
+describe('a song among sounds', () => {
+    const song = (name: string, start: 'bar' | 'phrase', repeat: boolean) => ({ name, constant: `blob:${'a'.repeat(64)}:${name}`, seconds: 200, root: null, song: { start, repeat } });
+    it('is played by a player: a song comes in with a phrase, a loop with a bar and round and round', () => {
+        expect(nodesOfSounds([song('one.flac', 'phrase', false)])).toEqual([{ kind: 'audio.player', set: `song=blob:${'a'.repeat(64)}:one.flac start=3` }]);
+        expect(nodesOfSounds([song('two.flac', 'bar', true)])[0]!.set).toMatch(/two\.flac repeat=1$/);
+    });
+    it('stays beside the pads that short sounds become', () => {
+        const hit = (name: string) => ({ name, constant: `blob:${'b'.repeat(64)}:${name}`, seconds: 0.3, root: null });
+        expect(nodesOfSounds([song('one.flac', 'phrase', false), hit('kick.wav'), hit('snare.wav')]).map(({ kind }) => kind)).toEqual(['audio.sampler', 'audio.player']);
+    });
+    it('begins past ten seconds, and the notes of one instrument are none', () => {
+        expect([9.9, 10.1].map(isSong)).toEqual([false, true]);
+        expect(areNotes(['Piano C3.wav', 'Piano D3.wav'])).toBe(true);
+        expect(areNotes(['Piano C3.wav'])).toBe(false);
+        expect(areNotes(['one.wav', 'two.wav'])).toBe(false);
     });
 });

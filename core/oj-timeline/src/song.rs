@@ -28,8 +28,8 @@
 //! a picture of it (`peaks`) for a page to draw. A clip of an audio source
 //! plays the sound as it was recorded, whatever the tempo: from `start`
 //! (in frames of the sound, not ticks) at `at` on, until `len` ticks end it.
-//! The sound may be one recorded or a file brought into the song: a WAV
-//! file kept beside the patch, as any blob is. Its `gain` (1 when it does
+//! The sound may be one recorded or a file brought into the song: a sound
+//! file (`oj-sound`) kept beside the patch, as any blob is. Its `gain` (1 when it does
 //! not say) scales it, and its `fade_in` and `fade_out` (ticks, from its
 //! start and up to its end) rise from and fall to silence, each on a
 //! [`Curve`] (`fade_in_curve`, `fade_out_curve`: `linear` when they do not

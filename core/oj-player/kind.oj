@@ -1,0 +1,28 @@
+kind audio.player
+in  song     value bytes
+in  press    event trigger
+in  play     event trigger
+in  stop     event trigger
+in  seek     event trigger
+in  speed    value default=1 min=0.5 max=2 unit=x
+in  follow   value default=1 min=0 max=1 choices=off,on
+in  keylock  value default=1 min=0 max=1 choices=off,on
+in  start    value default=2 min=0 max=3 choices=now,beat,bar,phrase
+in  repeat   value default=0 min=0 max=1 choices=off,on
+in  loop     value default=0 min=0 max=128 unit=beats
+in  cue      value default=-1 min=-1 max=36000 unit=s
+in  bpm      value default=0 min=0 max=400 unit=BPM
+in  first    value default=-1 min=-1 max=36000 unit=s
+in  level    value default=1 min=0 max=4 unit=x
+in  clock    value from=ctl.transport.playing
+in  tempo    value from=ctl.transport.bpm
+in  beats    value from=ctl.transport.position
+in  bar      event trigger from=ctl.transport.bar
+out audio    stream formats=2,1
+out playing  value choices=off,on
+out waiting  value choices=off,on
+out position value unit=s
+out length   value unit=s
+out rate     value unit=BPM
+out beat     event trigger
+out line     event trigger

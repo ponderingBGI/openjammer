@@ -654,6 +654,9 @@ enum Said {
     /// and the hash of the bytes the output held when it was asked, or why
     /// not.
     Hashed(u64, u64, Result<[u8; 32], Vec<String>>),
+    /// What came of a sound a client asked to keep: its node, its number,
+    /// and its hash and how many seconds it lasts.
+    Taken(String, usize, Result<([u8; 32], f64), String>),
     /// What a render on a thread of its own did: which render, and what.
     Render(u64, Box<RenderNews>),
 }
@@ -688,6 +691,20 @@ struct RenderDone {
     /// node that failed, an `audio.in` that heard silence.
     notes: Vec<String>,
 }
+
+/// A sound a node holds that a client asked to keep (`take`), while it is
+/// read out of the node's state, a piece at a time.
+struct Taking {
+    node: String,
+    /// Which of the node's sounds, counted from 1.
+    number: usize,
+    held: crate::wasm::Held,
+    samples: Vec<f32>,
+}
+
+/// How many samples of one are read at once: the sound's thread waits for
+/// no more than this.
+const TAKES: usize = 1 << 16;
 
 /// The render under way.
 struct Rendering {
@@ -1236,6 +1253,8 @@ struct Service {
     reached: Instant,
     /// Reads the sounds the song plays, off the engine's thread.
     decoder: Option<crate::sounds::Decoder>,
+    /// Looks at songs for `wave`: started with the first one asked about.
+    song_listener: Option<crate::songs::Listener>,
     /// The song changed since its sounds were last looked at.
     sounds_due: bool,
     /// Passes recorded as sound, and the recorders' takes for them.
@@ -1251,6 +1270,8 @@ struct Service {
     song_unreadable: Option<Instant>,
     /// The render under way, if any: one at a time.
     rendering: Option<Rendering>,
+    /// The sounds being kept, in the order they were asked for.
+    taking: std::collections::VecDeque<Taking>,
     /// Renders asked for so far, which numbers them.
     renders: u64,
     /// The renders this engine kept beside the patch, which `fetch` gives
@@ -1795,12 +1816,14 @@ pub fn serve(
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
+        song_listener: None,
         sounds_due: true,
         sound_takes: crate::sounds::Recording::default(),
         commits: std::collections::VecDeque::new(),
         song_seen: None,
         song_unreadable: None,
         rendering: None,
+        taking: Default::default(),
         renders: 0,
         rendered: Default::default(),
         _serving: serving,
@@ -3631,6 +3654,89 @@ impl Service {
         Ok(vec![format!("rendering {id} {asked}")])
     }
 
+    /// `take <node> <number>`: keep a sound the node holds, such as a layer
+    /// of a looper, as stored bytes beside the patch. It is read a piece at
+    /// a time between blocks and written on a thread of its own; then every
+    /// client hears `taken <node> <number> blob:... <seconds>`.
+    fn take(&mut self, node: &str, number: &str) -> Result<Vec<String>, Vec<String>> {
+        let number = number.parse::<usize>().ok().filter(|n| *n > 0);
+        let number = number
+            .ok_or_else(|| vec!["expected: take <node> <number>, counted from 1".to_string()])?;
+        let same = |t: &Taking| t.node == node && t.number == number;
+        let held = (self.stage.player.sandbox).sound(node, number - 1);
+        let held = held.ok_or_else(|| vec![format!("node '{node}' holds no sound {number}")])?;
+        if self.taking.iter().any(|t| same(t) && t.held == held) {
+            return Ok(Vec::new());
+        }
+        self.taking.retain(|t| !same(t));
+        self.stage.leave();
+        self.taking.push_back(Taking {
+            node: node.to_string(),
+            number,
+            held,
+            samples: Vec::with_capacity(held.frames * held.channels),
+        });
+        Ok(Vec::new())
+    }
+
+    /// Read on in the sound being kept, and have it written once it is all
+    /// here.
+    fn take_on(&mut self) {
+        let Some(taking) = self.taking.front_mut() else {
+            return;
+        };
+        let of = (taking.node.as_str(), taking.number - 1);
+        let same =
+            (self.stage.player.sandbox).read_sound(of, &taking.held, TAKES, &mut taking.samples);
+        self.stage.leave();
+        if same && taking.samples.len() < taking.held.frames * taking.held.channels {
+            return;
+        }
+        let Some(taking) = self.taking.pop_front() else {
+            return;
+        };
+        let Taking {
+            node,
+            number,
+            held,
+            samples,
+        } = taking;
+        if !same {
+            // Recorded over or taken away meanwhile.
+            return self.taken(&node, number, Err("it is not there any more".to_string()));
+        }
+        let (dir, rate) = (crate::blobs::own_dir(&self.path), self.stage.rate);
+        let said = self.said.clone();
+        let of = node.clone();
+        let started = std::thread::Builder::new()
+            .name("oj take".into())
+            .spawn(move || {
+                crate::background::give_way();
+                let kept = crate::wav::bytes(&samples, held.channels as u16, rate)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| crate::blobs::put_in(&dir, &bytes))
+                    .map(|hash| (hash, held.frames as f64 / rate as f64));
+                let _ = said.send(Said::Taken(of, number, kept));
+            });
+        if let Err(why) = started {
+            self.taken(&node, number, Err(why.to_string()));
+        }
+    }
+
+    /// Tell every client what came of a `take`.
+    fn taken(&mut self, node: &str, number: usize, kept: Result<([u8; 32], f64), String>) {
+        let line = match kept {
+            Ok((hash, seconds)) => {
+                self.rendered.insert(hash);
+                let own = node.rsplit('/').next().unwrap_or_default();
+                let hash = crate::hash::hex(&hash);
+                format!("taken {node} {number} blob:{hash}:{own}-{number}.wav {seconds:.6}")
+            }
+            Err(why) => format!("taken {node} {number} failed {}", Const::Text(why)),
+        };
+        self.tell_all(&line);
+    }
+
     /// `render cancel`: the render under way stops between two blocks, and
     /// every client hears `render <n> cancelled`. One whose file is being
     /// kept already is not cancelled: its `rendered` line comes.
@@ -3824,7 +3930,11 @@ impl Service {
             }
             self.keep_takes(false);
             self.collect_takes();
+            self.take_on();
             self.feed_sounds();
+            for hash in self.stage.player.sandbox.songs.waves.news() {
+                self.tell_all(&format!("waved {}", crate::hash::hex(&hash)));
+            }
             let due = self.stage.player.sandbox.plugins.due();
             if !due.is_empty() {
                 self.stage.leave();
@@ -5253,6 +5363,7 @@ impl Service {
                 }
             }
             Said::Render(id, news) => self.render_news(id, *news),
+            Said::Taken(node, number, kept) => self.taken(&node, number, kept),
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before;
             // but what it found allowed is newer than what is known.
@@ -6673,6 +6784,7 @@ impl Service {
             ["note", rest @ ..] => self.note(client, rest, at),
             ["transport", rest @ ..] => self.transport(rest),
             ["record", rest @ ..] => self.record(rest),
+            ["take", node, number] => self.take(node, number),
             ["link", rest @ ..] => self.link(rest),
             ["clock"] => Ok(self.clocks()),
             ["clock", how, _, ..] => self.clock(how, &crate::sound::unquote(rest_of(line, 2))),
@@ -6963,6 +7075,7 @@ impl Service {
                 self.scan(Some(file.to_string()))
             }
             // Answered from the fetching thread, in its turn.
+            ["wave", hash] => self.wave(hash),
             ["fetch", hash] => match self.fetch(client, hash, false) {
                 Ok(()) => return,
                 Err(why) => Err(why),
@@ -7190,6 +7303,25 @@ impl Service {
             }
         };
         self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Sound)
+    }
+
+    /// `wave <hash>`: where the beats of a song kept beside the patch are,
+    /// and its drawing. A song not looked at yet `waits` and is looked at
+    /// beside the engine: everyone hears `waved <hash>` once it is.
+    fn wave(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        if self.store.held(&hash).is_none() && self.store.locate(&hash).is_none() {
+            return Err(vec![format!("no blob {hex} is kept beside the patch")]);
+        }
+        if self.song_listener.is_none() {
+            let waves = self.stage.player.sandbox.songs.waves.clone();
+            let listener = crate::songs::Listener::start(&self.path, waves);
+            self.song_listener = Some(listener.map_err(|why| vec![why])?);
+        }
+        let answer =
+            (self.song_listener.as_ref()).map_or(Ok(Vec::new()), |listener| listener.wave(&hash));
+        answer.map_err(|why| vec![format!("blob {hex} cannot be drawn: {why}")])
     }
 
     /// Apply one op from a client to the song file, play the song as it
@@ -9033,8 +9165,7 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
         "sound {hex} frames={} rate={} channels={} peaks={}",
         kept.frames,
         kept.rate,
-        // More than two channels: the first two are played.
-        kept.channels.min(2),
+        kept.channels,
         Const::Text(kept.peaks)
     )])
 }

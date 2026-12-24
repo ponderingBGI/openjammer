@@ -40,6 +40,14 @@ const USELESS: ReadonlySet<string> = new Set([
     // Made against libraries that few computers have and that are not in it: Intel's IPP, yaml-cpp.
     '70bcc4a7c4d66c156ce4521d0b43976088711461ebe14c88f8184e74db1740d0', // Key Detect 0.0.1
     '5725b1818b1e935fb814475bc2f2e57561e0db235f3da9924c416954445853ae', // osccontrol-light
+    // Crashes while it is loaded.
+    '4f304e5ac4275ecfbcc625acfd8dc7a0f6a5ae3553389ecd5af00d27da34b540', // TetraOP 1.0.3
+    // End by an error of their own as soon as sound goes through them.
+    'c3e8a233f9d74f523741fe28cd6a592df69517ce0845ad56a6077678322f13b1', // Live Sampler 0.0.6
+    '01fe42b0a3bdc979ee5fd1ca50c8f8162679e6da0613d0809c38fdd4783137f0', // Beatrec 0.2.1
+    // The same versions in another build, not tried by themselves.
+    '9d17a3791a009daea7a5e753c0394f0587c9c03a2ba1216a1c9e18acf47bfda8', // Live Sampler 0.0.6 with another window
+    'ad7383651a2f1b867aebf44553400e40532ddb1705ba853e42158da364d98303', // Beatrec 0.2.1 as VST3
 ]);
 /** How many files are asked about at once. */
 const AT_ONCE = 24;

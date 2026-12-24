@@ -11,7 +11,7 @@
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card (`playedByHand.ts`)
  *   leaves the keyboard to what it plays; a drum kit is played by the pads of a controller.
- * - A sound that waits to be started (a sample) goes to the speaker the same way.
+ * - A sound that waits to be started (a sample, a song) goes to the speaker the same way.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
  *   right before the instrument, behind its track: what is kept is what the hand did.
  * - A sequencer plays the instrument, beside the keyboard, with a pattern to
@@ -41,6 +41,8 @@ import { parseOp, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
 const RECORDER = 'audio.recorder';
+/** It says where its song is beside the sound it makes. */
+export const PLAYER = 'audio.player';
 const STEPS = 'note.steps';
 const TUNER = 'audio.tuner';
 const MICROPHONE = 'audio.in';
@@ -138,7 +140,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
 }
 
 /** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */
-const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
+const waits = (kind: Kind) => (kind.id === PLAYER || (kind.out.length > 0 && kind.out.every(isSound))) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
 /** Plays notes of its own once the song plays: a sequencer. */
 export const waitsForSong = (kind: Kind | undefined): boolean => Boolean(kind?.out.some(isNotes) && !kind.in.some(isNotes) && kind.in.some((port) => port.from === 'ctl.transport.playing'));

@@ -100,7 +100,39 @@ impl Page {
     /// Say `blob <hash>` with these bytes as its body, as a page gives the
     /// bytes a `blob:` constant names.
     fn give(&mut self, hex: &str, bytes: &[u8]) -> String {
-        let mut request = format!("blob {hex}\n").into_bytes();
+        self.send(&format!("blob {hex}"), bytes)
+    }
+
+    /// Give it a song as a page does: another engine reads the file, and
+    /// this one takes it part by part.
+    fn give_song(&mut self, hex: &str, bytes: &[u8]) {
+        let mut reader = Page::new();
+        let head = reader.send(&format!("wave {hex}"), bytes);
+        let head = head.strip_suffix("\nok").expect(&head);
+        assert_eq!(self.send(head, &[]), "ok");
+        loop {
+            let said = reader.say("wave next");
+            let at = reader.call::<(), u32>("oj_bytes", ()) as usize;
+            let length = reader.call::<(), u32>("oj_bytes_len", ()) as usize;
+            let bytes = reader.memory.data(&reader.store)[at..at + length].to_vec();
+            if said == "part\nok" {
+                assert_eq!(self.send(&format!("wave {hex} part"), &bytes), "ok");
+                continue;
+            }
+            let found = |name: &str| {
+                let words = said.lines().next().unwrap().split(' ');
+                let mut values = words.filter_map(|word| word.strip_prefix(name));
+                values.next().expect(&said).to_string()
+            };
+            let end = format!("wave {hex} end {} {}", found("bpm="), found("first="));
+            assert_eq!(self.send(&end, &bytes), "ok");
+            return;
+        }
+    }
+
+    /// Say a request that has bytes as its body.
+    fn send(&mut self, request: &str, bytes: &[u8]) -> String {
+        let mut request = format!("{request}\n").into_bytes();
         request.extend_from_slice(bytes);
         let at = self.call::<u32, u32>("oj_request", request.len() as u32) as usize;
         self.memory.data_mut(&mut self.store)[at..at + request.len()].copy_from_slice(&request);
@@ -249,8 +281,15 @@ fn compare(path: &Path) -> bool {
     let mut store = oj::blobs::Store::beside(path);
     for hash in oj::blobs::named_within(&loaded.patch, &loaded.library.specs()).keys() {
         let hex = oj::hash::hex(hash);
-        assert!(page.say("missing").contains(&hex), "{name}");
+        let missing = page.say("missing");
+        assert!(missing.contains(&hex), "{name}");
         let bytes = store.get(hash).unwrap();
+        // The file of a song is never given to the engine that sounds.
+        if missing.contains(&format!("missing wave:{hex}")) {
+            page.give_song(&hex, &bytes);
+            assert_eq!(page.say("missing"), "ok", "{name}");
+            continue;
+        }
         let mut wrong = bytes.to_vec();
         wrong[0] ^= 1;
         assert!(page.give(&hex, &wrong).ends_with("refused"), "{name}");
@@ -571,12 +610,13 @@ fn the_core_runs_as_one_module_with_no_imports() {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let bytes = module();
     // Small enough to send to a page without a second thought: what is
-    // sent is gzipped, and what the page compiles is all of it.
-    assert!(bytes.len() < 1_500_000, "{} bytes", bytes.len());
+    // sent is gzipped, and what the page compiles is all of it. Half of it
+    // reads sound files: every format `oj-sound` knows.
+    assert!(bytes.len() < 2_900_000, "{} bytes", bytes.len());
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     std::io::Write::write_all(&mut gzip, bytes).unwrap();
     let sent = gzip.finish().unwrap().len();
-    assert!(sent < 525_000, "{sent} bytes gzipped");
+    assert!(sent < 1_020_000, "{sent} bytes gzipped");
 
     let engine = Engine::default();
     let module = Module::new(&engine, bytes).unwrap();

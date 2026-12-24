@@ -1,0 +1,14 @@
+[package]
+name = "oj-sound"
+description = "Reads a sound file as a person has it (MP3, FLAC, WAV, AIFF, M4A, Ogg Vorbis): the one decoder, shared by the song's tracks and by audio.player, on the oj host and in a page."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The demuxers and decoders, pure Rust. MPL-2.0. Only the formats named, and
+# without `opt-simd`, whose sums differ from one computer to another: a song
+# is analysed alike on every host. `id3v2` steps over the tag, and the cover
+# picture in it, that most MP3 files begin with.
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "aiff", "alac", "flac", "id3v2", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
