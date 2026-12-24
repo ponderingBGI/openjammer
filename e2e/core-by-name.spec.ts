@@ -16,7 +16,7 @@ const clock = (page: Page, input: string) => page.evaluate((input) => [...(windo
 async function byName(page: Page, words: string, title = words): Promise<void> {
     await page.keyboard.press('ControlOrMeta+k');
     await page.keyboard.type(words);
-    await expect(page.getByRole('option').first()).toContainText(title, { ignoreCase: true });
+    await expect(page.getByRole('dialog', { name: 'Ask' }).getByRole('option').first()).toContainText(title, { ignoreCase: true });
     await page.keyboard.press('Enter');
     // Its own list: a card that was just added may have one too.
     await expect(page.getByRole('dialog', { name: 'Ask' })).toHaveCount(0);
@@ -385,4 +385,20 @@ test('a track is doubled with an instrument of its own by name and by key, and g
     await names.nth(1).click();
     await byName(page, 'automation');
     await expect(page.locator('.arrangement-automation__header').first()).toBeVisible();
+});
+
+test('a track goes to a side and the song fades out, as it is said', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await page.evaluate(() => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<unknown> } }).__openjammerE2E.agentTool('edit', { lines: 'track riff -> synth\nnotes riff 1 x2 C3 E3 G3 E3\ntempo 240' }));
+    await expect(page.locator('.arrangement-track__name').first()).toHaveText('Riff');
+    await byName(page, 'pan riff left', 'Pan Riff 30% left');
+    await expect(page.getByRole('slider', { name: 'Riff pan' })).toHaveAttribute('aria-valuetext', '30% left');
+    await byName(page, 'fade out', 'Fade the song out');
+    const line = page.locator('.arrangement-automation__header');
+    await expect(line).toHaveCount(1);
+    await expect(line).toContainText('0.0 dB');
+    await byName(page, 'go to the end');
+    await expect(line).toContainText('−∞ dB');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(line).toHaveCount(0);
 });
