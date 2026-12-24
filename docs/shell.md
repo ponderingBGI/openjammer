@@ -188,6 +188,7 @@ There are no menus. One step further out than the top of a song lie all the song
   "Bring back" and its name in the field do. In the page a thrown song is kept for 30 days
   ([browser-core.md](browser-core.md)). On the desktop only its sheet goes (`src/core/putAway.ts`): the folder is
   yours and stays, and opening it puts the song on the table again.
+  Songs on a drive that is not plugged in are not on the table, and are there again with it.
 - **A new song that was only looked at is gone once you leave it** (the page): it was never changed, named, played
   in or put in the set.
 - What the menus held besides is a word in the field: "Save a copy", "Empty the canvas", "Bring in an old project",

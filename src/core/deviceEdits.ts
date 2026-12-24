@@ -6,7 +6,7 @@
 
 import { PEDAL, readDoes, writeDoes } from '../midi/does';
 import { entryFor, isMappedOutput, joined, mapBack, outputsOf, outputWithoutMap, readMap, writeMap, type Entry } from '../midi/controls';
-import { controlName, hasDrumPads, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
+import { controlName, hasDrumPads, nameMatches, portNamed, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
 import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage';
 import { inputNameFor } from './cables';
@@ -228,9 +228,10 @@ function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id)
 /** An input of the computer: its number, as the engine lists it, and its name. */
 export interface MidiInput { n: number; name: string }
 
-/** The input of the computer a name chooses, as the engine does (`named`): the whole name first, then a part of it. */
+/** The input of the computer a name chooses, as the engine does. */
 export function inputNamed(inputs: readonly MidiInput[], name: string): MidiInput | undefined {
-    return inputs.find((input) => input.name.toLowerCase() === name.trim().toLowerCase()) ?? inputs.find((input) => nameMatches(name, input.name));
+    const port = portNamed(name, inputs.map((input) => input.name));
+    return inputs.find((input) => input.name === port);
 }
 
 /** The `midi.in` nodes at the top of the patch that hear the computer's input `n`, on `channel` (1 to 16). */
