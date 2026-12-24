@@ -35,6 +35,7 @@ import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
 import { WebPictures } from './webPictures';
 import { WebInputs } from './webInputs';
+import { soundDelay, watchDelay } from './webDelay';
 import { INPUT } from './webDoor';
 import { unquoteDevice } from '../coreLive';
 import type { Kind } from '../protocol';
@@ -142,7 +143,9 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
 
     let endEngine: (why: string) => void = () => {};
     const ended = new Promise<string>((resolve) => (endEngine = resolve));
-    const latencyMs = () => ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000;
+    // The delay the engine was told last.
+    let told = 0;
+    const latencyMs = () => (told = soundDelay(context));
     const word = makeWord();
     let acted = false;
 
@@ -312,6 +315,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     // A browser starts a page's audio only after a person touched the page.
     const unlisten = startOnTouch(context, tell);
     tell();
+    const unwatch = watchDelay(context, () => told, tell);
 
     const problems = await booted;
     // A render is made of what the page plays, in a worker of its own.
@@ -350,6 +354,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             window.removeEventListener('storage', addonsElsewhere);
             keeper?.stop();
             unlisten();
+            unwatch();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
             setPageSound(null);

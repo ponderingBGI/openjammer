@@ -45,6 +45,19 @@ test.describe('PWA shell on the core', () => {
         expect(pageErrors, 'no uncaught startup exceptions').toEqual([]);
     });
 
+    test('a page reloaded on its first visit speaks of no new version', async ({ page }) => {
+        // The reload comes while the first version is still being stored: in Firefox that was taken for a new one.
+        await page.goto(CORE_PAGE);
+        await pageCoreReady(page);
+        await page.reload();
+        await pageCoreReady(page);
+        await touchPage(page);
+        await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+        await page.waitForTimeout(1500);
+        await expect(page.getByTestId('web-update')).toHaveCount(0);
+        await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+    });
+
     test('a touch brings the engine in the AudioWorklet to life, and it is heard', async ({ page }) => {
         const consoleErrors: string[] = [];
         const consoleWarnings: string[] = [];

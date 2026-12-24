@@ -830,7 +830,7 @@ export class WebHub {
         if (sounds.length) this.options.sounds?.(sounds);
     }
 
-    /** The page's sound started or stopped: every client reads `audio` again. */
+    /** The page's sound started, stopped or has another delay: every client reads `audio` again. */
     soundChanged(): void {
         this.tellAll('audio changed');
     }
