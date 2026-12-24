@@ -16,7 +16,7 @@ type TellFormat = extern "C" fn(*mut c_void, usize, i32, i32, f64);
 type GiveFrame = extern "C" fn(*mut c_void, *const u8, usize, u32, u32);
 type FillFrame = extern "C" fn(*mut c_void, *mut u8, usize);
 
-extern "C" {
+unsafe extern "C" {
     fn oj_mac_turn(seconds: f64);
     fn oj_syphon_sources(tell: TellSource, to: *mut c_void);
     fn oj_syphon_take(uuid: *const c_char) -> *mut c_void;

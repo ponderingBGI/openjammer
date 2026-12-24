@@ -27,6 +27,7 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { turned } from '../../core/coreInstruments';
 import { DRUM_KITS, recordedOf } from '../../core/recorded';
 import { playInstrument } from '../../core/names';
+import { songId } from '../../core/coreSongNotes';
 import { tryOut } from '../../core/tryOut';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
@@ -307,6 +308,7 @@ function VoicePicture({ node, kind }: { node: GraphNode; kind: string }) {
         return <Hint hint={next.name}>
             <button
                 type="button"
+                data-press={`${by > 0 ? 'sound' : 'before'}.${songId(node.id)}`}
                 className={`core-voice__turn core-voice__turn--${by > 0 ? 'on' : 'back'}`}
                 aria-label={`${nodeName(node)}: play ${next.name} instead`}
                 onMouseDown={(event) => event.stopPropagation()}

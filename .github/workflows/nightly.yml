@@ -83,7 +83,7 @@ jobs:
   juce-vst3-parity:
     name: P4 — JUCE VST3 lifecycle smoke and VST3 as a core node
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 25
     env:
       OJHOST_JUCE_JOBS: '4'
       OJ_PLUGIN_CACHE: ${{ github.workspace }}/.cache/oj-plugins

@@ -217,6 +217,12 @@ export const HINTS = {
     sideStop: { hint: 'Hear no more of it' },
     sideJoin: { hint: 'No song begins here', explain: 'It goes on with the song before it. The first one is left out.' },
     sideKeep: { hint: 'Into your folder Songs', explain: 'Each song becomes a file of its own, as it was recorded. The take stays as it is.' },
+    artists: { hint: 'Artists you play most', explain: 'And where to pay them yourself. What you play is counted on this computer only; names and titles are looked up at MusicBrainz.' },
+    artistPage: { hint: 'Open their own page', explain: 'All of what you pay there is between you and them.' },
+    artistLink: { hint: 'Their own page', explain: 'Paste where they take money themselves. The pages here come from MusicBrainz, and only when it is sure who it is.' },
+    artistPaid: { hint: 'Paid' },
+    artistShare: { hint: 'Share an amount', explain: 'Type what you want to give: each gets a part by how much you played them.' },
+    artistsElsewhere: { hint: 'What you heard there' },
     soundMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 

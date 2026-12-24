@@ -42,6 +42,15 @@ describe('a start that waits', () => {
         // Counted in, before the first beat.
         expect(closed(-1, 4)).toBe(0.75);
     });
+    it('has a ring that is closed as the loop goes round, where that comes first', () => {
+        // Bars 5 to 8: the line at beat 32 is the loop's end. Bars 3 to 5: it never comes to one.
+        expect(closed(24, 32, { from: 16, to: 32 })).toBe(0.75);
+        expect(closed(12, 32, { from: 8, to: 20 })).toBe(0.75);
+        expect(closed(19.99, 32, { from: 8, to: 20 })).toBeCloseTo(1, 2);
+        // The line lies in the loop, or the transport beside it.
+        expect(closed(24, 32, { from: 16, to: 64 })).toBe(0.75);
+        expect(closed(4, 32, { from: 8, to: 20 })).toBe(0.125);
+    });
     it('waits for the line its input names, in the meter of the transport', () => {
         expect([0, 1, 2, 3].map((start) => lineBeats(start, 3))).toEqual([0, 1, 3, 24]);
     });

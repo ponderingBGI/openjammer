@@ -43,12 +43,19 @@ export function nodesOf(session: Walked, wanted: (kind: string) => boolean): { p
     return found;
 }
 
+/** The patch or the inside a path lies in, the node's name there, and what comes before that name. */
+export function placeOf(session: Walked, path: string): { patch: CoreDoc; node: string; before: string } | null {
+    const steps = path.split('/');
+    const node = steps.pop()!;
+    let patch: CoreDoc | undefined = session.patch;
+    for (const step of steps) patch = session.insides.get(patch?.nodes.get(step)?.kind ?? '')?.patch;
+    return patch ? { patch, node, before: path.slice(0, path.length - node.length) } : null;
+}
+
 /** The constants set on a looper, by its path, in the patch or the inside it lies in. Two paths that go through one group give the same map. */
 export function looperSets(session: Walked, path: string): ReadonlyMap<string, string> | null {
-    const steps = path.split('/');
-    let patch: CoreDoc | undefined = session.patch;
-    for (const step of steps.slice(0, -1)) patch = session.insides.get(patch?.nodes.get(step)?.kind ?? '')?.patch;
-    return patch?.nodes.get(steps.at(-1)!)?.sets ?? null;
+    const place = placeOf(session, path);
+    return place?.patch.nodes.get(place.node)?.sets ?? null;
 }
 
 /** The loopers of the served patch ({@link nodesOf}). */

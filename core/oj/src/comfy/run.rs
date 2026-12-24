@@ -392,15 +392,15 @@ fn filled(recipe: &Value, inputs: &[Item], upload: Upload) -> Fallible<(Value, O
         }
     }
     for (at, place) in list(recipe, "dynamic").iter().enumerate() {
-        if let Some(slot) = slot(&mut graph, place) {
-            if let Some(text) = slot.as_str() {
-                // The same take takes the same ones.
-                let mut turn = 0;
-                *slot = json!(chosen(text, &mut |n| {
-                    turn += 1;
-                    (mixed(&format!("{at} {turn}"), take) % n as u64) as usize
-                }));
-            }
+        if let Some(slot) = slot(&mut graph, place)
+            && let Some(text) = slot.as_str()
+        {
+            // The same take takes the same ones.
+            let mut turn = 0;
+            *slot = json!(chosen(text, &mut |n| {
+                turn += 1;
+                (mixed(&format!("{at} {turn}"), take) % n as u64) as usize
+            }));
         }
     }
     drop_empty(&mut graph, &empty);
@@ -621,10 +621,10 @@ impl Way {
     }
 
     fn start(&mut self, id: &str) {
-        if self.now.as_deref() != Some(id) {
-            if let Some(before) = self.now.replace(id.to_string()) {
-                self.finish(&before);
-            }
+        if self.now.as_deref() != Some(id)
+            && let Some(before) = self.now.replace(id.to_string())
+        {
+            self.finish(&before);
         }
         self.tell(0.0);
     }

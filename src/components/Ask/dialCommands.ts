@@ -65,9 +65,10 @@ function handOn(node: GraphNode, port: Dial): { now: number; set: (value: number
     const write = (value: number) => useGraphStore.getState().updateNodeData<NodeData>(node.id, { [port.name]: value });
     if (!from || isMoving(swayOf(data, port.name), from)) return { now: own, set: write };
     const by = binding && turnedBy(binding, node.id, from);
-    const now = Number(binding?.session.values.get(by?.from ?? (binding && heldBy(binding, node.id, from)) ?? '') ?? NaN);
-    if (!Number.isFinite(now)) return undefined;
-    return { now, set: by ? by.turn : write };
+    const given = Number(binding?.session.values.get(by?.from ?? (binding && heldBy(binding, node.id, from)) ?? '') ?? NaN);
+    // A knob of a device that nobody turned yet leaves the dial where it is.
+    const now = Number.isFinite(given) ? given : by ? own : undefined;
+    return now === undefined ? undefined : { now, set: by ? by.turn : write };
 }
 
 /** The card and its dial that `what` means: of the card that is named or chosen, of the one that is called so, or of the only one that has it. */
@@ -97,7 +98,9 @@ const THE = '(?:(?:the|my|this|that) )?';
 const FAR = 'a bit|a little|a touch|slightly|a lot|much|way';
 const HOW_FAR = `(?:(${FAR}) )?`;
 const MORE = new RegExp(`^${HOW_FAR}(more|less) ${THE}(.+?)(?: (?:on|in|for|to|from) ${THE}(.+))?$`);
-const TURN = new RegExp(`^(?:turn (up|down)|(increase|raise)|(?:decrease|reduce|lower)) ${THE}(.+?)(?: (?:on|in|for|of) ${THE}(.+))?$`);
+const TURN = new RegExp(`^(?:(?:turn|bring) (up|down)|(increase|raise)|(?:decrease|reduce|lower)) ${THE}(.+?)(?: (?:on|in|for|of) ${THE}(.+))?$`);
+/** "bass up", "turn the bass down a bit": not the octave or the key, which have a command. */
+const UP = new RegExp(`^(?:(?:turn|bring|take) )?${THE}(?!(?:octave|semitone|half step|key|transpose|tempo|bpm|speed)\\b)(.+?) (up|down)(?: (${FAR}))?$`);
 const WISH = new RegExp(`^(?:make )?(?:it |${THE}(?!(?:${FAR}) )(.+?) )?${HOW_FAR}(${Object.keys(WISHES).join('|')})(?: ${THE}(.+))?$`);
 
 /** All that is heard, louder or quieter: "louder", "turn it down a bit", "master volume up". */
@@ -128,6 +131,7 @@ export function dialSaid(words: string): Action | undefined {
     const wish = WISH.exec(said);
     const loud = LOUD.exec(said);
     const volume = VOLUME.exec(said);
+    const up = volume ? null : UP.exec(said);
     const its = loud ? null : ITS_LOUDNESS.exec(said);
     const of = loud?.[1] ?? volume?.[2] ?? volume?.[3];
     if (loud) [far, way] = [loud[2] ?? '', loud[3] === 'louder' ? 1 : -1];
@@ -136,6 +140,7 @@ export function dialSaid(words: string): Action | undefined {
     else if (wish) [far, [what, way], where] = [wish[2] ?? '', WISHES[wish[3]!]! as [string, number], wish[1] ?? wish[4]];
     else if (more) [far, what, where, way] = [more[1] ?? '', more[3]!, more[4], more[2] === 'more' ? 1 : -1];
     else if (turn) [what, where, way] = [turn[3]!, turn[4], turn[1] === 'up' || turn[2] ? 1 : -1];
+    else if (up) [what, way, far] = [up[1]!, up[2] === 'up' ? 1 : -1, up[3] ?? ''];
     else return undefined;
     const found = loud || volume ? loudness(/everything|song|master/.test(of ?? '')) : meant(what, where);
     const hand = found && handOn(found.node, found.port);
