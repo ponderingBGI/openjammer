@@ -1,0 +1,258 @@
+/* A loop as a tape: a row for each layer, and the buttons that play it. */
+
+.loop-tape {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    width: 272px;
+}
+
+/* ---- How long: between the sockets ---------------------------------------- */
+.loop-tape__top {
+    align-self: center;
+    position: relative;
+    margin-top: -41px;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+.loop-tape__length,
+.loop-tape__clock {
+    font-size: var(--text-2xl);
+    font-weight: 600;
+    line-height: 34px;
+}
+.loop-tape__length {
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    cursor: ew-resize;
+    touch-action: none;
+    user-select: none;
+    transition: background var(--motion-fast);
+}
+.loop-tape__length small {
+    margin-left: 2px;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    font-weight: 500;
+}
+.loop-tape__length:not(.is-set):hover { background: var(--bg-tertiary); }
+.loop-tape__length:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+.loop-tape__length.is-set { cursor: default; }
+.is-recording .loop-tape__length {
+    padding: 0;
+    color: var(--text-muted);
+}
+.loop-tape__clock { color: var(--danger-ink); }
+.loop-tape__of {
+    margin-left: 6px;
+    color: var(--text-muted);
+    font-weight: 400;
+}
+.loop-tape__type {
+    width: 88px;
+    height: 32px;
+    font-size: var(--text-xl);
+    text-align: center;
+}
+.loop-tape__clear.oj-icon-btn {
+    position: absolute;
+    top: 6px;
+    left: 100%;
+    width: 24px;
+    height: 24px;
+    opacity: 0;
+    transition: opacity var(--motion-fast);
+}
+.loop-tape:hover .loop-tape__clear,
+.loop-tape__clear:focus-visible { opacity: 1; }
+
+/* ---- The tape ------------------------------------------------------------ */
+.loop-tape__rows {
+    position: relative;
+    display: grid;
+    grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+    gap: 3px;
+    height: 132px;
+    padding: 4px;
+    border-radius: var(--radius-md);
+    background: var(--bg-tertiary);
+    box-shadow: var(--shadow-inset);
+    transition: background var(--motion-fast);
+}
+.is-recording .loop-tape__rows { background: color-mix(in oklab, var(--accent-danger) 12%, var(--bg-tertiary)); }
+
+.loop-tape__row {
+    position: relative;
+    min-height: 0;
+    border-radius: var(--radius-sm);
+}
+.loop-tape__row svg:not(.loop-tape__muted) {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.loop-tape__row path {
+    fill: none;
+    stroke: var(--audio-connection);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+}
+.loop-tape__row.is-take { background: color-mix(in oklab, var(--accent-danger) 14%, transparent); }
+.loop-tape__row.is-take path { stroke: var(--accent-danger); }
+.loop-tape__row.is-waiting { animation: loop-tape-waits 0.5s ease-in-out infinite alternate; }
+@keyframes loop-tape-waits {
+    from { opacity: 0.25; }
+    to { opacity: 1; }
+}
+
+.loop-tape__layer {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    border-radius: inherit;
+    background: none;
+    cursor: pointer;
+}
+.loop-tape__layer:hover { background: color-mix(in oklab, var(--text-primary) 6%, transparent); }
+.loop-tape__layer:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+.is-muted .loop-tape__layer path { stroke: var(--border-strong); }
+.loop-tape__muted {
+    position: absolute;
+    top: 50%;
+    left: 6px;
+    color: var(--text-secondary);
+    transform: translateY(-50%);
+}
+/* Stopped or held, nothing of it is heard. */
+.loop-tape[data-looper-state='5'] .loop-tape__row path,
+.loop-tape[data-looper-state='6'] .loop-tape__row path { opacity: 0.45; }
+
+.loop-tape__drop.oj-icon-btn {
+    position: absolute;
+    top: 50%;
+    right: 3px;
+    width: 20px;
+    height: min(20px, 100%);
+    min-height: 0;
+    padding: 0;
+    opacity: 0;
+    transform: translateY(-50%);
+}
+.loop-tape__row:hover .loop-tape__drop,
+.loop-tape__drop:focus-visible { opacity: 1; }
+@media (hover: none) {
+    .loop-tape__drop.oj-icon-btn,
+    .loop-tape__clear.oj-icon-btn { opacity: 1; }
+}
+
+.loop-tape__line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(4px + (100% - 8px) * var(--at, 0));
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: var(--text-primary);
+    pointer-events: none;
+}
+
+/* ---- The keys ------------------------------------------------------------ */
+.loop-tape__keys {
+    display: flex;
+    gap: 3px;
+    height: 44px;
+}
+.loop-tape__record,
+.loop-tape__play {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: none;
+    cursor: pointer;
+    touch-action: none;
+    transition: background var(--motion-fast), transform var(--motion-fast);
+}
+.loop-tape__record {
+    flex: 1;
+    border-radius: var(--radius-md) var(--radius-sm) var(--radius-sm) var(--radius-md);
+    background: var(--accent-danger);
+}
+.loop-tape__play {
+    width: 64px;
+    border-radius: var(--radius-sm) var(--radius-md) var(--radius-md) var(--radius-sm);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+.loop-tape__record:hover { background: color-mix(in oklab, var(--accent-danger) 88%, var(--text-primary)); }
+.loop-tape__play:hover { background: var(--border-subtle); }
+.loop-tape__record:active,
+.loop-tape__play:active { transform: scale(0.98); }
+.loop-tape__record:disabled,
+.loop-tape__play:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+.loop-tape__record:focus-visible,
+.loop-tape__play:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+/* What the button does: round to record, square to end it. */
+.loop-tape__mark {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: white;
+    transition: border-radius var(--motion-fast);
+}
+.is-recording .loop-tape__mark { border-radius: 3px; }
+.is-recording .loop-tape__record { animation: loop-tape-records 1s ease-in-out infinite; }
+@keyframes loop-tape-records {
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent-danger) 45%, transparent); }
+    50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent-danger) 0%, transparent); }
+}
+
+/* The whole card says it records: seen from the other end of a stage. */
+.oj-node:has(.loop-tape.is-recording) {
+    border-color: var(--accent-danger);
+    box-shadow: var(--shadow-overlay), 0 0 0 2px var(--accent-danger);
+}
+
+/* The time stands between the two sound sockets, and needs the room of their
+   names: their colour says that they are sound. */
+.oj-node:has(.loop-tape) .oj-port-row:first-child .oj-port-row__label { display: none; }
+
+/* Said to a screen reader; the tape shows it. */
+.loop-tape__says {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+.loop-tape__problem {
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .loop-tape__row.is-waiting,
+    .is-recording .loop-tape__record { animation: none; }
+}

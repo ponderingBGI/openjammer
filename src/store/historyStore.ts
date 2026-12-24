@@ -49,8 +49,20 @@ export interface CoreVerb {
     lines: string[];
 }
 
+/**
+ * Layers of a looper that come back or are taken away. Their sound is the
+ * engine's and stays there; `take` tells one recording from the next in the
+ * same place (see `core/looperTakes.ts`, which plays these).
+ */
+export interface LooperVerb {
+    node: string;
+    back: { layer: number; take: number }[];
+    drop: { layer: number; take: number }[];
+}
+
 export type EditVerb =
     | { domain: 'core'; verb: CoreVerb }
+    | { domain: 'looper'; verb: LooperVerb }
     | { domain: 'arrangement'; verb: Verb }
     | { domain: 'document'; verb: DocumentVerb }
     /**
