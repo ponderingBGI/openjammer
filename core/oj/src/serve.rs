@@ -3318,11 +3318,11 @@ impl Service {
         let plugins = self.stage.player.sandbox.plugins.names();
         let mut here: Vec<(String, String)> = Vec::new();
         for node in plugins {
-            if let Some((Some(of), _, local)) = self.written(&node) {
-                if of == kind {
-                    let local = local.to_string();
-                    here.push((node, local));
-                }
+            if let Some((Some(of), _, local)) = self.written(&node)
+                && of == kind
+            {
+                let local = local.to_string();
+                here.push((node, local));
             }
         }
         let sets = |local: &str, name: Option<&str>| {
@@ -3343,10 +3343,10 @@ impl Service {
         };
         // Another state takes the place of what a sound was still moving.
         for (node, local) in &here {
-            if let Some(inner) = self.inner_values.get_mut(node) {
-                if sets(local, Some("state")) {
-                    inner.given.retain(|_, turned| !turned.sounds);
-                }
+            if let Some(inner) = self.inner_values.get_mut(node)
+                && sets(local, Some("state"))
+            {
+                inner.given.retain(|_, turned| !turned.sounds);
             }
         }
         self.inner_values.retain(|_, inner| !inner.given.is_empty());
