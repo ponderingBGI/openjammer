@@ -30,6 +30,19 @@ describe('a device that is plugged in', () => {
         expect(map('node synth instrument.synth level=2')).toContain('f1=82:0..4~2');
     });
 
+    it('pulls the drawbars of an organ with its faders, and goes on with its knobs', () => {
+        const minilab = { ...FACE, controls: [...Array.from({ length: 8 }, (_, i): Control => ['knob', `${i + 1}`, `${70 + i}`]), ...Array.from({ length: 4 }, (_, i): Control => ['fader', `${i + 1}`, `${82 + i}`])] };
+        for (const kind of ['audio.organ', 'instrument.organ']) {
+            const { lines } = arrive(model(START.map((line) => line.replace('audio.poly', kind)), PLACES), [], minilab)!;
+            expect(lines.filter((line) => / -> synth\.(d\d+|rotor|level)$/.test(line))).toEqual([
+                'wire keys.f1 -> synth.d16', 'wire keys.f2 -> synth.d513', 'wire keys.f3 -> synth.d8', 'wire keys.f4 -> synth.d4',
+                'wire keys.k1 -> synth.d223', 'wire keys.k2 -> synth.d2', 'wire keys.k3 -> synth.d135', 'wire keys.k4 -> synth.d113', 'wire keys.k5 -> synth.d1',
+                'wire keys.k6 -> synth.rotor',
+            ]);
+            expect(lines.find((line) => line.startsWith('set keys.map'))).toMatch(/f1=82:0\.\.8~8 .*f4=85:0\.\.8~3/);
+        }
+    });
+
     it('is there already when a node hears it, and gives a midi.in that hears anything its name', () => {
         expect(arrive(model(['node m midi.in name="Box"']))).toBeNull();
         expect(arrive(model(['node m midi.in']))).toMatchObject({ node: 'm', lines: ['set m.name "Box MIDI"'] });
@@ -72,6 +85,22 @@ describe('a device that is plugged in', () => {
         const made = (at: CoreModel, face = FACE) => arrive(at, [], face)!.lines.filter((line) => line.startsWith('node '));
         expect(made(model([]), { ...FACE, controls: controls.slice(0, 3) })).toHaveLength(1);
         expect(made(model(['node f audio.filter']))).toHaveLength(1);
+    });
+
+    it('plays the drum kit nothing plays with its pads, and the instrument with its keys', () => {
+        const pads = { ...FACE, controls: [...controls, ['pad', '1', 'n36@10'] as Control] };
+        const kit = ['node kit audio.drums', 'node b audio.out', 'wire kit.audio -> b.audio'];
+        const split = arrive(model([...START, ...kit], PLACES), [], pads)!;
+        expect(split.lines).toContain(`wire ${split.node}.pads -> kit.notes`);
+        expect(split.lines.some((line) => line.includes('.notes -> kit'))).toBe(false);
+        // With no keyboard there either, its keys go to the synth, not to the drums that come first.
+        const loose = arrive(model([...kit, 'node synth audio.poly', 'node out audio.out', 'wire synth.audio -> out.audio']), [], pads)!;
+        expect(loose.lines).toEqual(expect.arrayContaining([`wire ${loose.node}.notes -> synth.notes`, `wire ${loose.node}.pads -> kit.notes`]));
+        // One of two kits is played by steps: the other is for the pads.
+        expect(arrive(model([...START, ...kit, 'node two audio.drums', 'node steps note.steps', 'wire steps.notes -> two.notes'], PLACES), [], pads)!.lines).toContain('wire keys.pads -> kit.notes');
+        // Drums that something plays stay with it, and a device with no pads leaves them alone.
+        expect(arrive(model([...START, ...kit, 'node steps note.steps', 'wire steps.notes -> kit.notes'], PLACES), [], pads)!.lines.join()).not.toContain('.pads');
+        expect(arrive(model([...START, ...kit], PLACES))!.lines.join()).not.toContain('.pads');
     });
 
     it('comes with its pitch wheel and pedal alone when nobody knows it yet', () => {

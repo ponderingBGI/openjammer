@@ -15,6 +15,7 @@ kind  audio.compressor
 kind  audio.duck
 kind  audio.convolution
 kind  audio.crossfade
+kind  audio.isolator
 kind  audio.pitch
 kind  audio.vocoder
 kind  audio.pan

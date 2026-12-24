@@ -4,6 +4,15 @@ in  pedal      value default=0 min=0 max=1                     -> organ.pedal
 in  bend       value default=0 min=-1 max=1                    -> organ.bend
 in  transpose  value default=0 min=-48 max=48 unit=semitones   -> organ.transpose
 in  tone       value default=0 min=-1 max=1                    -> organ.tone
+in  d16        value default=8 min=0 max=8                     -> organ.d16
+in  d513       value default=8 min=0 max=8                     -> organ.d513
+in  d8         value default=8 min=0 max=8                     -> organ.d8
+in  d4         value default=3 min=0 max=8                     -> organ.d4
+in  d223       value default=0 min=0 max=8                     -> organ.d223
+in  d2         value default=0 min=0 max=8                     -> organ.d2
+in  d135       value default=0 min=0 max=8                     -> organ.d135
+in  d113       value default=0 min=0 max=8                     -> organ.d113
+in  d1         value default=2 min=0 max=8                     -> organ.d1
 in  rotor      value default=0 min=0 max=1                     -> organ.rotor
 in  percussion value default=0 min=0 max=2                     -> organ.percussion
 in  vibrato    value default=0 min=0 max=1                     -> organ.vibrato

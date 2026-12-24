@@ -1,0 +1,12 @@
+kind audio.slicer
+in  notes  event note
+in  sample value bytes
+in  slices value default=8 min=1 max=64 step=1
+in  start  value default=0 min=0 max=1
+in  end    value default=1 min=0 max=1
+in  first  value default=36 min=0 max=127 step=1
+in  speed  value default=1 min=0.0625 max=16 unit=x
+in  held   value default=0 min=0 max=1 choices=off,on
+in  cut    value default=1 min=0 max=1 choices=off,on
+in  level  value default=1 min=0 max=4 unit=x
+out audio  stream formats=2,1

@@ -1235,6 +1235,10 @@ struct Service {
     journal: oj_timeline::journal::Journal,
     /// The takes recorded by hand, kept on the disk as they record.
     kept_takes: crate::kept_takes::Kept,
+    /// Where the transports are, on the disk for an engine after this one.
+    left_off: crate::left_off::LeftOff,
+    /// The app that keeps this engine, if one does.
+    kept_by: crate::keeper::Keeper,
     /// A pass could not be put in the song: the journal stays, for the
     /// next open to try again.
     journal_kept: bool,
@@ -1722,6 +1726,7 @@ pub fn serve(
             started: Instant::now(),
             dropped: 0,
             taken: Vec::new(),
+            played: None,
             hears: false,
             said: Vec::new(),
             heard_midi: Vec::new(),
@@ -1794,6 +1799,8 @@ pub fn serve(
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
         kept_takes: Default::default(),
+        left_off: Default::default(),
+        kept_by: Default::default(),
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
@@ -1825,6 +1832,10 @@ pub fn serve(
         service.follow_main();
     }
     sound::start_as_tests_ask();
+    // After an engine that ended without a word the song goes on where it
+    // would be now, from the first block on.
+    let transports = &mut service.stage.player.sandbox.transports;
+    service.left_off = crate::left_off::go_on(path, transports);
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
     service.stage.fill();
@@ -1884,6 +1895,7 @@ pub fn serve(
         playing.stop();
     }
     service.save_last();
+    service.left_off.ended(path, &mut service.journal);
     // What a person was doing in a plugin's window ends here, and what the
     // plugins hold is asked for while the rest ends.
     let states_by = Instant::now() + STATES_PATIENCE;
@@ -3936,9 +3948,16 @@ impl Service {
             let transports = &mut self.stage.player.sandbox.transports;
             let mut lines = transports.news(due);
             let problems = std::mem::take(&mut transports.problems);
+            let moved = !lines.is_empty();
+            self.left_off
+                .keep(&self.path, transports, &mut self.journal, moved);
             lines.extend(problems.iter().map(|p| format!("problem {p}")));
             for line in lines {
                 self.tell_all(&line);
+            }
+            let stage = &self.stage;
+            if self.kept_by.done(|| stage.now()) {
+                self.stop = true;
             }
             let mut news = self
                 .stage
@@ -4743,6 +4762,9 @@ impl Service {
 
     /// Let a client go, and the keys it holds down.
     fn drop_client(&mut self, client: u64) {
+        if self.kept_by.left(client) {
+            eprintln!("note: the app is gone: the patch plays on until one comes back for it");
+        }
         self.arriving.retain(|(from, _), _| *from != client);
         self.keeping.retain(|(from, _)| *from != client);
         if self.holding.remove(&client) && self.holding.is_empty() {
@@ -5923,28 +5945,15 @@ impl Service {
     /// that makes the sound is run ahead of other programs
     /// ([`oj_wire::first`]).
     fn audio_line(&self) -> String {
-        let sandbox = &self.stage.player.sandbox;
-        let rolling = sandbox
-            .transports
-            .nodes()
-            .filter(|(_, t)| {
-                matches!(
-                    t.motion(),
-                    crate::transport::Motion::Playing | crate::transport::Motion::Counting { .. }
-                )
-            })
-            .count();
-        let (said, sounding) = match &self.stage.sound {
-            Some(sound) => (
-                format!("{} {}", sound.describe(), self.losses.describe()),
-                sound.sounding() || self.stage.sides.sounding(),
-            ),
-            None => ("audio off".to_string(), false),
+        let said = match &self.stage.sound {
+            Some(sound) => format!("{} {}", sound.describe(), self.losses.describe()),
+            None => "audio off".to_string(),
         };
         format!(
-            "{said} sounding={} recording={} rolling={rolling} first={}",
-            if sounding { "yes" } else { "no" },
-            sandbox.recorders.recording(),
+            "{said} sounding={} recording={} rolling={} first={}",
+            if self.stage.sounding() { "yes" } else { "no" },
+            self.stage.player.sandbox.recorders.recording(),
+            self.stage.rolling(),
             if self.stage.first { "yes" } else { "no" },
         )
     }
@@ -6678,6 +6687,26 @@ impl Service {
             ["stop"] => {
                 self.stop = true;
                 Ok(Vec::new())
+            }
+            ["keeper", rest @ ..] => {
+                let (again, rest) = match rest {
+                    ["again", rest @ ..] => (true, rest),
+                    rest => (false, rest),
+                };
+                let numbers: Result<Vec<u32>, _> = rest.iter().map(|word| word.parse()).collect();
+                match numbers.as_deref() {
+                    Ok(&[seconds, app]) => {
+                        let stays = Duration::from_secs(seconds.into());
+                        // A page may be closed at any time, and is no app.
+                        match self.clients.get(&client).is_some_and(|c| c.page) {
+                            true => Err("a page does not keep the engine".to_string()),
+                            false => self.kept_by.take(client, again, stays, app),
+                        }
+                        .map(|line| vec![line])
+                        .map_err(|why| vec![why])
+                    }
+                    _ => Err(vec!["expected: keeper [again] <seconds> <process>, how long the engine stays, alone and quiet, once this client is gone, and which process that is".to_string()]),
+                }
             }
             ["watch", port] => self.read(port).map(|now| {
                 let line = format!("value {port} {now}");

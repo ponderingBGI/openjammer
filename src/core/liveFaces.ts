@@ -32,10 +32,13 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: PICTURE_HEIGHT, width: 258 },
     ...forRecorded({ extraHeight: PICTURE_HEIGHT, width: 258 }, { extraHeight: 188, width: 298 }),
+    'audio.organ': { extraHeight: 130, width: 258 },
+    'instrument.organ': { extraHeight: 130, width: 258 },
     'audio.drums': { extraHeight: 188, width: 298 },
     'note.steps': { extraHeight: 190, width: 302 },
     'ctl.morph': { extraHeight: 130, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
+    'audio.slicer': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
     'audio.tuner': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
@@ -46,6 +49,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'video.out': { extraHeight: 150, width: 256 },
     'text.lyrics': { extraHeight: 190, width: 300 },
     'audio.gain': { extraHeight: 116, width: 258 },
+    'audio.isolator': { extraHeight: 116, width: 258 },
     'audio.filter': { extraHeight: 160, width: 258 },
     'audio.eq': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.pitch': { extraHeight: PICTURE_HEIGHT, width: 258 },
@@ -124,9 +128,15 @@ export const MORPH_OUTPUTS = Array.from({ length: MORPH_PLACES }, (_, i) => `v${
 /** The inputs of a sampler's eight zones: each a sample and its root. */
 const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
+/** What the face of an organ has: its nine drawbars, from the longest pipe to the shortest, and the speed of its speaker (`Nodes/drawn/Drawbars.tsx`). */
+export const DRAWBARS = ['d16', 'd513', 'd8', 'd4', 'd223', 'd2', 'd135', 'd113', 'd1'] as const;
+const ORGAN = [...DRAWBARS, 'rotor'];
+
 /** The inputs a live panel draws a control for, each with its socket. */
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
+    'audio.organ': ORGAN,
+    'instrument.organ': ORGAN,
     'note.steps': STEP_INPUTS,
     'ctl.morph': ['at'],
     'audio.looper': ['length'],
@@ -142,19 +152,23 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a microphone's mute by its button, a looper's pedals, mutes, layers and length by its tape, a
  * player's song, places, beats and loop by its wave, a sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls, a sequencer's steps by their columns. What a hand on a
+ * from its controls, a sequencer's steps by their columns, an organ's drawbars
+ * and the speed of its speaker by its picture. What a hand on a
  * keyboard does to a recorded instrument, and its transposing, are for a cable.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
     'audio.voice': new Set(['family']),
     ...forRecorded(new Set(['pedal', 'bend', 'transpose'])),
+    'audio.organ': new Set(['pedal', 'bend', 'transpose', ...ORGAN]),
+    'instrument.organ': new Set(['pedal', 'bend', 'transpose', ...ORGAN]),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', 'playing', 'position', 'bpm', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), looperLayer(i + 1)]).flat()]),
     'audio.player': new Set(['song', 'press', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first']),
     'audio.in': new Set(['mute']),
     'audio.sample': new Set(['sample', 'start', 'end']),
+    'audio.slicer': new Set(['sample', 'start', 'end']),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
     'ctl.morph': new Set(['at', ...MORPH_INPUTS]),
     'text.lyrics': new Set(['lyrics']),
@@ -219,6 +233,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.chorus': new Set(['delay', 'feedback']),
     'audio.gain': new Set(['glide']),
     'audio.filter': new Set(['mode']),
+    'audio.slicer': new Set(['first', 'speed', 'held', 'cut']),
     'audio.eq': new Set(['mid_q']),
     'audio.pitch': new Set(['fine']),
     'audio.looper': new Set(['wet', 'dry']),
@@ -232,7 +247,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'release', 'pedal']),
-    // The organ keeps the speed of its speaker out: it is played with.
+    'audio.organ': new Set(['tone', 'click', 'percussion', 'vibrato', 'drive', 'rotary', 'level']),
     ...forRecorded(new Set(['touch', 'tone', 'attack', 'release', 'percussion', 'vibrato', 'drive', 'room', 'level']), new Set(['touch', 'tone', 'attack', 'release', 'kit', 'tune', 'decay', 'snap', 'drive', 'room', 'level'])),
     // The kit is what is played: how it sounds is set when its card is open.
     'audio.drums': new Set(['tune', 'decay', 'drive', 'level']),
@@ -250,7 +265,10 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
     'audio.string': new Set(['damping', 'attack', 'level']),
     ...forRecorded(new Set(['attack', 'release', 'level']), new Set()),
+    'audio.organ': new Set(ORGAN),
+    'instrument.organ': new Set(ORGAN),
     'audio.gain': new Set(['gain']),
+    'audio.isolator': new Set(['low', 'mid', 'high']),
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.eq': new Set(['low', 'low_freq', 'mid', 'mid_freq', 'high', 'high_freq']),
     'audio.pitch': new Set(['shift', 'mix']),
