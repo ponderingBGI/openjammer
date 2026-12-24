@@ -51,7 +51,8 @@ impl Keep {
 
 #[derive(Default)]
 pub(super) struct Pasts {
-    nodes: BTreeMap<Rc<str>, Past>,
+    /// Nothing for a speaker the browser gave no memory for.
+    nodes: BTreeMap<Rc<str>, Option<Past>>,
     keeps: VecDeque<Keep>,
     /// A piece on its way out, in memory used again.
     piece: Vec<f32>,
@@ -104,7 +105,7 @@ impl Stage {
             stays
         });
         for node in nodes {
-            if !pasts.nodes.contains_key(node) {
+            if !matches!(pasts.nodes.get(node), Some(Some(_))) {
                 let past = Past::new(self.sample_rate);
                 pasts.nodes.insert(node.into(), past);
                 pasts.piece.reserve(PIECE * SIDES);
@@ -116,7 +117,7 @@ impl Stage {
     /// A speaker plays a block.
     pub(super) fn remember(&mut self, step: &Step, io: &Io<'_>) {
         let node = self.names[step.node as usize].as_str();
-        if let Some(past) = self.pasts.nodes.get_mut(node) {
+        if let Some(Some(past)) = self.pasts.nodes.get_mut(node) {
             past.step(step, io);
         }
     }
@@ -127,6 +128,7 @@ impl Stage {
         let (bars, long) = self.transports.bars();
         let pasts = &mut self.pasts;
         for (node, past) in &mut pasts.nodes {
+            let Some(past) = past else { continue };
             for bar in bars {
                 past.bar(frames, *bar as usize + late as usize, long);
             }
@@ -145,7 +147,7 @@ impl Stage {
             return;
         };
         pasts.piece.clear();
-        let past = pasts.nodes.get(&keep.node);
+        let past = pasts.nodes.get(&keep.node).and_then(Option::as_ref);
         let n = past.and_then(|past| past.piece(&keep.cut, keep.at, &mut pasts.piece));
         keep.at += n.unwrap_or(0);
         let then = match n {
@@ -165,8 +167,11 @@ impl Stage {
     }
 
     fn past_of(&self, node: &str) -> Result<&Past, String> {
-        let none = || format!("{node} is not an audio.out node that plays");
-        self.pasts.nodes.get(node).ok_or_else(none)
+        match self.pasts.nodes.get(node) {
+            Some(Some(past)) => Ok(past),
+            Some(None) => Err(format!("there was no memory to hold what {node} plays")),
+            None => Err(format!("{node} is not an audio.out node that plays")),
+        }
     }
 
     /// What a speaker played last, for one who was told all up to `since`.
@@ -178,7 +183,8 @@ impl Stage {
     /// handed over under.
     pub fn keep_past(&mut self, node: &str, which: Which) -> Result<u32, String> {
         let past = self.past_of(node)?;
-        let (cut, rate) = (past.cut(which)?, past.rate());
+        let cut = past.cut(which).map_err(|why| why.to_string())?;
+        let rate = past.rate();
         if self.pasts.keeps.len() >= MOST {
             return Err(format!("{MOST} are being kept already"));
         }
@@ -263,5 +269,37 @@ mod tests {
         run(&mut s, 1, &mut kept, &mut heads);
         assert_eq!(heads.last().unwrap(), "out 3 2 48000 gone");
         assert!(s.say("past out", 0).ends_with("refused"));
+    }
+
+    /// A speaker the browser gives no memory for plays, and says why
+    /// nothing of it can be kept; the next edit asks for it again.
+    #[test]
+    fn a_speaker_without_memory_plays_and_has_no_past() {
+        let mut s = Session::new();
+        for kind in [
+            "kind audio.out\nin audio stream formats=1,2\nin volume value default=1\nin mute value default=0\nin keep event trigger\nin bars value default=0",
+            "kind audio.in\nin channel value default=1\nin mute value default=0\nout audio stream\nout stereo stream formats=2",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        }
+        let patch = "load\nnode mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio";
+        assert!(s.say(patch, 0).ends_with("ok"));
+        assert!(s.say("run 48000", 0).ends_with("ok"));
+        s.stage().pasts.nodes.insert("out".into(), None);
+        assert!(s.say("fire out.keep", 0).ends_with("ok"));
+        let run = |s: &mut Session| {
+            for _ in 0..4 {
+                s.run(128);
+                while s.stage().todo().is_some() {}
+            }
+        };
+        run(&mut s);
+        let why = "why there was no memory to hold what out plays\nrefused";
+        assert_eq!(s.say("past out", 0), why);
+        assert_eq!(s.say("past out keep phrase", 0), why);
+        assert!(s.stage().made().is_empty());
+        assert!(s.say("node other audio.in", 0).ends_with("ok"));
+        run(&mut s);
+        assert!(s.say("past out", 0).starts_with("past out rate=48000 "));
     }
 }

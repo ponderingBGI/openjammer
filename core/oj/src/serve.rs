@@ -4140,7 +4140,7 @@ impl Service {
     fn keep_past(&mut self, node: &str, which: oj_core::past::Which) -> Result<u64, String> {
         let past = (self.stage.player.sandbox.pasts.get(node))
             .ok_or_else(|| format!("{node} is not an audio.out node that plays"))?;
-        let cut = past.cut(which)?;
+        let cut = past.cut(which).map_err(|why| why.to_string())?;
         let (what, rate) = ((node, which.to_string()), past.rate());
         let folder = crate::blobs::own_dir(&self.path);
         let stage = &mut self.stage;

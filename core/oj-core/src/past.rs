@@ -95,6 +95,40 @@ impl Which {
     }
 }
 
+/// Why a stretch cannot be kept. It is worded where a request is answered:
+/// a block that is asked for one makes no text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused {
+    /// From this frame to that is no stretch of what was played, which is
+    /// from the third to the fourth.
+    NoStretch(u64, u64, u64, u64),
+    /// This frame is no longer there: the first that is.
+    Over(u64, u64),
+    /// Nothing was heard yet.
+    Silent,
+    /// So many whole bars were not played yet, only this many.
+    Bars(usize, usize),
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refused::NoStretch(from, to, first, next) => write!(
+                f,
+                "from {from} to {to} is no stretch of what was played, which is from {first} to {next}"
+            ),
+            Refused::Over(from, first) => write!(
+                f,
+                "what was played at {from} is no longer there: it begins at {first}"
+            ),
+            Refused::Silent => f.write_str("nothing was heard yet"),
+            Refused::Bars(n, whole) => {
+                write!(f, "{n} whole bars were not played yet, only {whole}")
+            }
+        }
+    }
+}
+
 /// What its file is called.
 impl fmt::Display for Which {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -136,9 +170,11 @@ impl Past {
         Past::room(rate) * SIDES
     }
 
-    /// Nothing played yet, at `rate`.
-    pub fn new(rate: u32) -> Past {
-        Past::with(rate, Vec::with_capacity(Past::samples(rate)))
+    /// Nothing played yet, at `rate`; none where there is no memory for it.
+    pub fn new(rate: u32) -> Option<Past> {
+        let mut ring = Vec::new();
+        ring.try_reserve_exact(Past::samples(rate)).ok()?;
+        Some(Past::with(rate, ring))
     }
 
     /// The same in memory made before, empty and with room for
@@ -308,43 +344,33 @@ impl Past {
     }
 
     /// The stretch that is asked for, or why there is none.
-    pub fn cut(&self, which: Which) -> Result<Cut, String> {
-        match which {
+    pub fn cut(&self, which: Which) -> Result<Cut, Refused> {
+        let (from, to, round) = match which {
             Which::Between(from, to) => {
+                let first = self.from();
                 if from >= to || to > self.to {
-                    return Err(format!(
-                        "from {from} to {to} is no stretch of what was played, which is from {} to {}",
-                        self.from(),
-                        self.to
-                    ));
+                    return Err(Refused::NoStretch(from, to, first, self.to));
                 }
-                if from < self.from() {
-                    return Err(format!(
-                        "what was played at {from} is no longer there: it begins at {}",
-                        self.from()
-                    ));
+                if from < first {
+                    return Err(Refused::Over(from, first));
                 }
-                let round = false;
-                Ok(Cut { from, to, round })
+                (from, to, false)
             }
             Which::Phrase => {
-                let none = || String::from("nothing was heard yet");
-                let (from, to) = self.phrase().ok_or_else(none)?;
-                let round = false;
-                Ok(Cut { from, to, round })
+                let (from, to) = self.phrase().ok_or(Refused::Silent)?;
+                (from, to, false)
             }
             Which::Bars(n) => {
                 let whole = self.whole();
                 if n > whole {
-                    return Err(format!("{n} whole bars were not played yet, only {whole}"));
+                    return Err(Refused::Bars(n, whole));
                 }
                 let mut lines = self.lines().rev().map(|line| line.frame);
                 let to = lines.next().unwrap_or(0);
-                let from = lines.nth(n - 1).unwrap_or(to);
-                let round = true;
-                Ok(Cut { from, to, round })
+                (lines.nth(n - 1).unwrap_or(to), to, true)
             }
-        }
+        };
+        Ok(Cut { from, to, round })
     }
 
     /// Put the next samples of a stretch behind those `into` holds, from its
@@ -473,7 +499,7 @@ mod tests {
 
     #[test]
     fn the_samples_kept_are_the_ones_played_also_once_it_went_round() {
-        let mut past = Past::new(RATE);
+        let mut past = Past::new(RATE).unwrap();
         let memory = (past.ring.capacity(), past.lines.capacity());
         for minute in 1..4u64 {
             play(&mut past, 61 * RATE as u64 + 77, None, noise);
@@ -498,7 +524,7 @@ mod tests {
 
     #[test]
     fn what_is_copied_while_the_sound_goes_on_is_whole_or_refused() {
-        let mut past = Past::new(RATE);
+        let mut past = Past::new(RATE).unwrap();
         play(&mut past, 70 * RATE as u64, None, noise);
         let cut = past
             .cut(Which::Between(past.from(), past.from() + 200_000))
@@ -518,7 +544,7 @@ mod tests {
 
     #[test]
     fn bars_are_kept_to_the_frame_at_a_tempo_of_no_whole_frames() {
-        let mut past = Past::new(RATE);
+        let mut past = Past::new(RATE).unwrap();
         // 173.3 beats a minute: a bar is 66474.32 frames.
         let long = 4.0 * 60.0 / 173.3 * RATE as f64;
         play(&mut past, 30 * RATE as u64, Some(long), noise);
@@ -541,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_loop_of_a_steady_tone_goes_round_without_a_step() {
-        let mut past = Past::new(RATE);
+        let mut past = Past::new(RATE).unwrap();
         let tone = |frame: u64, _: usize| {
             // A triangle of 997 frames, which no bar is a whole number of.
             let at = (frame % 997) as f32 / 997.0;
@@ -562,7 +588,7 @@ mod tests {
 
     #[test]
     fn a_bar_with_a_stop_in_it_is_not_whole() {
-        let mut past = Past::new(RATE);
+        let mut past = Past::new(RATE).unwrap();
         let long = 96_000.0;
         play(&mut past, 3 * 96_000 + 5_000, Some(long), noise);
         assert_eq!(past.whole(), 3);
@@ -582,7 +608,7 @@ mod tests {
 
     #[test]
     fn the_last_phrase_is_what_came_after_the_last_silence() {
-        let mut past = Past::new(RATE);
+        let mut past = Past::new(RATE).unwrap();
         assert_eq!(past.phrase(), None);
         assert!(past.cut(Which::Phrase).is_err());
         let sounds = [(10_000, 60_000), (150_001, 170_000), (190_000, 230_003)];
@@ -605,7 +631,7 @@ mod tests {
 
     #[test]
     fn only_what_is_new_is_said() {
-        let mut past = Past::new(RATE);
+        let mut past = Past::new(RATE).unwrap();
         play(&mut past, 100_000, Some(48_000.0), noise);
         let said = past.say(0);
         assert!(
