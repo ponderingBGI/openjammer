@@ -17,7 +17,7 @@ import { wordsFor } from './dropPlugin';
 import { patchAfter } from './joins';
 import { goesOnAWire } from './kindActions';
 import { joinLines } from './playsAtOnce';
-import { addNodeLines, nodeSize } from './projection';
+import { addNodeLines, restingSize } from './projection';
 import type { CoreDoc, Kind } from './protocol';
 
 /** How far apart nodes made by one drop stand, top to top. */
@@ -33,7 +33,7 @@ export function choose(ids: readonly string[], holder: string | null) {
 }
 
 /** The place itself while nothing stands there, else the nearest that is free: a card may have come in since the hand let go. */
-function freeNear(at: Position, size: CardSize, holder: string | null): Position {
+export function freeNear(at: Position, size: CardSize, holder: string | null): Position {
     const under = freePlace(at, size, [...cardsAt(holder).values()]);
     return under.y === at.y ? at : placeInSight(size, holder, at);
 }
@@ -41,6 +41,8 @@ function freeNear(at: Position, size: CardSize, holder: string | null): Position
 export interface Wanted {
     kind: string;
     set?: string;
+    /** The input its sound goes into, where that is known; else it is joined to what plays there. */
+    into?: string;
 }
 
 /** What to make at a level, once it is read: nodes, and what is set on one that is there. */
@@ -54,15 +56,15 @@ export async function placeNodes(binding: CoreGraphBinding, making: Making, labe
         const { wanted, set: there } = making(model.patch);
         ids = there ? [holder ? `${holder}/${there.id}` : there.id] : [];
         let patch = model.patch;
-        const sizes = wanted.map(({ kind }) => nodeSize(model, kind));
+        const sizes = wanted.map(({ kind }) => restingSize(model, kind));
         const from = sizes.length ? freeNear(at, { width: Math.max(...sizes.map(({ width }) => width)), height: (sizes.length - 1) * STEP + sizes.at(-1)!.height }, holder) : at;
-        return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set }, n) => {
+        return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set, into }, n) => {
             const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: from.x, y: from.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);
             patch = patchAfter(patch, lines);
-            const joined = joinLines({ ...model, patch }, reserved, id);
+            const joined = into ? [`wire ${id}.audio -> ${into}`] : joinLines({ ...model, patch }, reserved, id);
             patch = patchAfter(patch, joined);
             return [...lines, ...joined];
         })];

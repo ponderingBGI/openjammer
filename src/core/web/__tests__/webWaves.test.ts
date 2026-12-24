@@ -79,6 +79,23 @@ describe('SongReader', () => {
         expect((await songs.answer('wave ../x')).text).toMatch(/refused$/);
     });
 
+    it('looks at a song the project does not keep, once, and has the lines for a player then', async () => {
+        const { workers, told, songs } = reader([]);
+        const bytes = new Uint8Array([1, 2, 3]);
+        const looks = [songs.look(bytes), songs.look(bytes)];
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const [{ hash }] = workers[0]!.jobs as [WaveJob];
+        expect(workers[0]!.jobs).toMatchObject([{ play: false, bytes }]);
+        workers[0]!.say(END, 'found');
+        expect(await Promise.all([...looks, songs.look(bytes)])).toEqual(['found', 'found', 'found']);
+        expect(told).toEqual([]);
+        expect(await songs.answer(`wave ${hash}`)).toEqual({ text: 'found\nok' });
+        const bad = songs.look(new Uint8Array(1));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        workers[0]!.say({ why: 'it is a picture' });
+        expect(await bad).toBeNull();
+    });
+
     it('puts a drawing off for a song to play, and takes it up again', async () => {
         const { workers, told, songs } = reader();
         await songs.answer(`wave ${A}`);

@@ -107,7 +107,7 @@ describe('Speaker faceplate', () => {
     it('offers the output route as a listbox', async () => {
         showPatch(['node out audio.out']);
         // The route is the engine's: it is offered while an engine plays.
-        useCoreRuntime.setState({ binding: { session: { devices: async () => ({ outputs: [], inputs: [] }) } } as never });
+        useCoreRuntime.setState({ binding: { session: { devices: async () => ({ outputs: [], inputs: [] }), past: async () => null } } as never });
         useCoreLive.setState({ audio: {} as never });
         render(<SpeakerNode node={shown('out')} />);
 

@@ -77,5 +77,6 @@ it('tells a loop, a whole number of beats long, from a song', () => {
 
 it('reads a tempo and a name as a person writes them', () => {
     expect([123.999, 124.04, 87.46].map(tempoText)).toEqual([{ whole: '124', tenths: '' }, { whole: '124', tenths: '' }, { whole: '87', tenths: '.5' }]);
-    expect(songName('Night_Drive_-_Low_Tide.flac')).toBe('Night Drive - Low Tide');
+    // As the shelf says it: the title, not who made it.
+    expect(['Night_Drive_-_Low_Tide.flac', '1000-Handz---Cascada.mp3', '4_bars_120-2.wav', '03_-_Low_Tide.mp3', 'Long-Way.mp3'].map(songName)).toEqual(['Low Tide', 'Cascada', '4 bars 120-2', '03 - Low Tide', 'Long Way']);
 });

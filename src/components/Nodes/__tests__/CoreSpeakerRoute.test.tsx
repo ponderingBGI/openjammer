@@ -31,6 +31,7 @@ function engine(asked: string[], refuse?: string) {
     };
     return {
         devices: async () => ({ outputs: OUTPUTS, inputs: [] }),
+        past: async () => null,
         route: async (node: string, name: string | null) => route(node, name),
     } as unknown as CoreSession;
 }

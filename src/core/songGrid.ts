@@ -139,5 +139,10 @@ export function tempoText(bpm: number): { whole: string; tenths: string } {
     return { whole: String(Math.floor(tenths / 10)), tenths: tenths % 10 ? `.${tenths % 10}` : '' };
 }
 
-/** A song's name: the file's, without its ending, with spaces where the blob store put other marks. */
-export const songName = (file: string) => file.replace(/\.[A-Za-z0-9]{2,5}$/, '').replace(/[_]+/g, ' ').trim() || 'Song';
+/** What a song is called: its title, as on the shelf, without who made it and without the ending of its file. The patch's name for it has other marks where a space was. */
+export function songName(file: string): string {
+    const stem = file.replace(/\.[A-Za-z0-9]{2,5}$/, '');
+    const words = (/[\s_]/.test(stem) ? stem.replace(/_+/g, ' ') : stem.replace(/---/g, ' - ').replace(/(?<! )-(?! )/g, ' ')).trim();
+    const [artist = '', title, more] = words.split(/\s+[-–]\s+/);
+    return (title && more === undefined && /\p{L}/u.test(artist) ? title : words) || 'Song';
+}

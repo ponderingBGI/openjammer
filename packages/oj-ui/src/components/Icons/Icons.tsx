@@ -183,6 +183,31 @@ export function IconEraser(props: IconProps) {
 }
 
 /** Scissors — cutting. */
+/** Round and round. */
+export function IconLoop(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="m17 2 4 4-4 4" />
+            <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+            <path d="m7 22-4-4 4-4" />
+            <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+        </Icon>
+    );
+}
+
+/** Both sides come together where something was. */
+export function IconFold(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M12 3v18" />
+            <path d="M2 12h6" />
+            <path d="m5 9 3 3-3 3" />
+            <path d="M22 12h-6" />
+            <path d="m19 9-3 3 3 3" />
+        </Icon>
+    );
+}
+
 export function IconScissors(props: IconProps) {
     return (
         <Icon {...props}>
@@ -320,6 +345,24 @@ export function IconGroup(props: IconProps) {
             <rect x="3" y="3" width="18" height="18" rx="4" />
             <rect x="7" y="7.5" width="5" height="4" rx="1" />
             <rect x="12" y="13" width="5" height="4" rx="1" />
+        </Icon>
+    );
+}
+
+/** A folder. */
+export function IconFolder(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M3 18V7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.5.7L12 7.2h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        </Icon>
+    );
+}
+
+/** Keep: a mark in a book. */
+export function IconKeep(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M6.5 4h11a1 1 0 0 1 1 1v15.5L12 16l-6.5 4.5V5a1 1 0 0 1 1-1z" />
         </Icon>
     );
 }

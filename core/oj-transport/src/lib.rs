@@ -395,6 +395,9 @@ pub struct Transport {
     pub news: u8,
     /// A map that could not be read, said once.
     pub problem: Option<String>,
+    /// The frames of the block that ran last on which a bar began, and how
+    /// many there are.
+    bars: ([u32; BUNCH], usize),
 }
 
 impl Transport {
@@ -436,6 +439,7 @@ impl Transport {
             },
             news: 0,
             problem: None,
+            bars: Default::default(),
         }
     }
 
@@ -1212,6 +1216,20 @@ impl Transports {
             .collect()
     }
 
+    /// The frames of the block that ran last on which a bar began, and how
+    /// many frames a bar is at the tempo there. Of several transports the
+    /// first that plays says it.
+    pub fn bars(&self) -> (&[u32], f32) {
+        let leads = |t: &&Transport| t.motion == Motion::Playing || t.bars.1 > 0;
+        let Some(transport) = self.nodes.values().find(leads) else {
+            return (&[], 0.0);
+        };
+        let (frames, many) = &transport.bars;
+        let beats = transport.map.meter_at(transport.head.position).bar_len();
+        let long = beats * 60.0 / transport.bpm().max(1e-3) * transport.map.rate();
+        (&frames[..*many], long as f32)
+    }
+
     /// Run one `ctl.transport` node for a block.
     pub fn run(&mut self, node: &str, step: &Step, io: &mut Io<'_>) {
         self.run_with(node, step, io, None);
@@ -1274,6 +1292,7 @@ impl Transports {
             bar: out(OUT_BAR),
             click: out(OUT_CLICK).filter(|_| transport.once.is_none()),
             phase: out(OUT_PHASE),
+            bars: Default::default(),
             node,
             follower,
             pulses: self.pulses.as_mut().filter(|_| leads),
@@ -1285,8 +1304,10 @@ impl Transports {
             io,
             follower,
             pulses,
+            bars,
             ..
         } = sink;
+        transport.bars = bars;
         if let Some(pulses) = pulses {
             let playing = transport.motion() == Motion::Playing;
             pulses.ended(frames, playing, transport.bpm(), rate);
@@ -1381,6 +1402,7 @@ struct IoSink<'a, 'b, 'c, 'd, 'e> {
     bar: Option<Slot>,
     click: Option<Slot>,
     phase: Option<Slot>,
+    bars: ([u32; BUNCH], usize),
     node: &'c str,
     follower: Option<&'d mut dyn Follower>,
     pulses: Option<&'e mut Pulses>,
@@ -1389,6 +1411,11 @@ struct IoSink<'a, 'b, 'c, 'd, 'e> {
 
 impl Sink for IoSink<'_, '_, '_, '_, '_> {
     fn trigger(&mut self, out: usize, frame: usize, value: f32) {
+        if let (OUT_BAR, (bars, many)) = (out, &mut self.bars) {
+            if let Some(bar) = bars.get_mut(*many) {
+                (*bar, *many) = (frame as u32, *many + 1);
+            }
+        }
         let slot = match out {
             OUT_BEAT => self.beat,
             OUT_BAR => self.bar,
