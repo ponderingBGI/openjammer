@@ -11,7 +11,7 @@
 
 use crate::settings::{Length, Settings, Tail, QUIET_LEVEL, QUIET_SECONDS, TAIL_MOST};
 use crate::MAX_FRAMES;
-use oj_transport::{Motion, Transport, Transports};
+use oj_transport::{Transport, Transports};
 
 /// Where a render is, and where it ends once that is known.
 #[derive(Debug, Clone)]
@@ -143,11 +143,12 @@ impl Course {
     /// follows is told to play on the first block, as if its autoplay were
     /// on (a transport the app made waits for a person to press play). One
     /// that plays already is not changed by it. Its loop, its count-in
-    /// and its click are for practising, and are left out. The host calls this once its
-    /// transports are made, before the first block runs.
+    /// and its click are for practising, and are left out, and it pauses on
+    /// the song's end. The host calls this once its transports are made,
+    /// before the first block runs.
     pub fn play_from_start(&self, transports: &mut Transports) -> Result<(), Vec<String>> {
-        match self.followed() {
-            Some(name) => transports.play_once(name).map_err(|e| vec![e]),
+        match &self.follow {
+            Some((name, end)) => transports.play_once(name, *end).map_err(|e| vec![e]),
             None => Ok(()),
         }
     }
@@ -196,17 +197,15 @@ impl Course {
                 )]
             })?;
             let beat = found.position();
-            let playing = matches!(found.motion(), Motion::Playing | Motion::Counting { .. });
+            let playing = found.motion().rolls();
             if beat < self.last_beat - 1e-9 {
                 return Err(vec![format!(
                     "the transport {name} went back to beat {beat:.3} before the song's end at beat {end:.3} (a seek): take out what seeks it, or render a length in seconds"
                 )]);
             }
             self.last_beat = beat;
-            if beat >= *end {
-                let map = found.map();
-                let over = (map.frame_at(beat) - map.frame_at(*end)).clamp(0, frames as i64);
-                let at = done - over as usize;
+            if let Some(on) = found.ended() {
+                let at = done - frames + on;
                 self.main = Some(at);
                 if self.fixed_tail {
                     self.stop = Some(at + self.tail_frames);

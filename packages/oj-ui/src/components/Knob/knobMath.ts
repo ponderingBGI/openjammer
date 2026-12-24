@@ -5,9 +5,9 @@
  */
 
 /** The tick's angle at `min`. */
-const KNOB_MIN_ANGLE = -135;
+export const KNOB_MIN_ANGLE = -135;
 /** Degrees swept between `min` and `max`. */
-const KNOB_ANGLE_SWEEP = 270;
+export const KNOB_ANGLE_SWEEP = 270;
 
 export const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
 

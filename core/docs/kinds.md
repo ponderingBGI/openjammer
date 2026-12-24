@@ -161,6 +161,8 @@ A wire joins two ports of the same flow and the same type. Anything else needs a
 
 - `choices=up,down,up_and_down` is for a value that chooses. Of a number the value is the place in the list, from 0, and the line says that range too: three choices need `min=0 max=2`. Of a text the word itself is the value (`in fit value text default="contain" choices=contain,cover`); the kind still says what it does with any other. `choices=off,on` is a switch. A word is letters, digits, `-`, `.` and `_`, which is shown as a space. An output can have them too, to be read out as a word.
 - `step=1` is for a number that counts: a dial on it goes by ones.
+- `as=offset` on a number output says that it gives no value but a movement: a part of the whole way of the input it goes to, from -1 to 1. The input keeps the value it is set to, which a hand, a lane of the song or a knob goes on turning, and the engine adds the two where the kind reads it, within the input's own `min` and `max`. An input whose `max` is a hundred times its `min` or more, both above 0, is moved by equal ratios. `ctl.sway` does this.
+- `as=own` on a number input of such a kind is for what turns that input by a wire: a knob of a device, a fader. The movement goes around what is wired there, in place of the value the input is set to, and with nothing wired it goes around that. The kind itself has no use for it.
 
 `kinds` gives both as `"choices"` and `"step"`. They are left out of the hash a kind is pinned and allowed by, so a kind that gains them is the version it was.
 
@@ -307,6 +309,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
 | `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
+| `audio.tune` | puts a voice in tune while it is sung, a few milliseconds late: natural, or hard from key to key |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.master` | the last thing a song goes through: turns all of it up without letting it past a ceiling, says how loud it is in LUFS, and plays a finished song beside it, as loud, to compare with |
@@ -317,6 +320,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `note.trigger`, `ctl.trigger` | press a button: with each note that begins, or each time a number rises past a half, such as a pedal going down |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
 | `ctl.morph` | one fader that turns up to sixteen inputs from one mood of the patch to another |
+| `ctl.sway` | moves an input around what it is set to: by a slow wave, an envelope or how loud a sound is |
 | `colour.hsv`, `colour.mix`, `colour.split`, `note.colour` | colours, described above; a colour for each chord |
 | `note.number` | a number from the last key that went down: by how high it is, or counted along the white keys to choose with |
 | `text.join`, `text.number` | texts, described above |

@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 oj-core = { path = "../oj-core" }
 # The transport, `ctl.transport`, run here as the `oj` host runs it.
-oj-transport = { path = "../oj-transport" }
+oj-transport = { path = "../oj-transport", default-features = false }
 # Notes played live, `keys.in` and `midi.in`, run here as the `oj` host runs them.
 oj-notes = { path = "../oj-notes" }
 # Groups made, taken apart and changed inside, as `oj serve` does it.

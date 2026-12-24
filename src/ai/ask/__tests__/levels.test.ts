@@ -140,7 +140,7 @@ describe('nodes put together', () => {
         const at = (part: string | RegExp) => lines.findIndex((line) => (typeof part === 'string' ? line === part : part.test(line)));
         expect(at('group group.2 box echo tone')).toBeGreaterThan(at('wire echo.audio -> tone.audio'));
         expect(at('inside group.2 node room audio.gain')).toBeGreaterThan(at('group group.2 box echo tone'));
-        expect(at('wire wob.value -> box.time')).toBeGreaterThan(at(/^inside group\.2 in time .*-> echo\.time$/));
+        expect(at(/^wire wob-sway\.move -> box\.time$/)).toBeGreaterThan(at(/^inside group\.2 in time .*-> echo\.time$/));
         expect(at(/^wire box\.wet -> /)).toBeGreaterThan(at(/^inside group\.2 out wet .*<- room\.audio$/));
         // The echo was heard before it went in, and still is.
         expect(wiresInto(good.after, 'out.audio').map(({ from }) => from).sort()).toEqual(['box.audio', 'box.wet']);

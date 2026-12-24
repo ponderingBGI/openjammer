@@ -51,7 +51,8 @@ test('a Screen shows a colour, a blend of two pictures, and follows one that mov
     await expect.poll(() => middle(page, 'screen')).toEqual([255, 0, 0, 255]);
 
     // Nothing is edited from here on: the picture moves by itself.
-    const moving = await edit(page, ['node lfo ctl.lfo rate=1', 'wire lfo.value -> both.mix']);
+    // The wave swings around where the mix stands, so it stands where there is room on both sides.
+    const moving = await edit(page, ['node lfo ctl.lfo rate=1', 'set both.mix 0.5', 'wire lfo.value -> both.mix']);
     expect(moving.ok, moving.text).toBe(true);
     expect(await coloursIn2s(page, 'screen')).toBeGreaterThan(12);
 });
@@ -139,7 +140,7 @@ test('a sound put into the size of a circle makes it pulse, and notes put into i
     await page.mouse.move(...(await at('dot', 'size')), { steps: 12 });
     await page.mouse.up();
     const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`));
-    await expect.poll(wires).toContain('synth-level.level -> dot.size');
+    await expect.poll(wires).toEqual(expect.arrayContaining(['synth-level.level -> synth-sway.by', 'synth-sway.move -> dot.size']));
     // What turns the sound into a number is on the cable, and no card.
     expect(await cards.count()).toBe(before);
 

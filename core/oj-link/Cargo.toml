@@ -1,0 +1,20 @@
+[package]
+name = "oj-link"
+description = "Ableton Link, in a program of its own beside the oj engine: the tempo, the beat and the start and stop that programs on one network share."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Ableton Link itself. It builds Ableton's C++ sources, which needs CMake, a
+# C++ compiler and libclang, so it is off by default; the installers have it.
+link = ["dep:rusty_link"]
+
+[dependencies]
+# Ableton's own sources of Link, through their C interface. GPL-2.0-or-later:
+# it may be joined with our AGPL-3.0 code, but not with the plugins under any
+# licence that the engine runs, since Ableton gave no exception for those. So
+# nothing but this program may depend on it (`core/deny.toml` holds us to it).
+rusty_link = { version = "=0.4.9", optional = true }

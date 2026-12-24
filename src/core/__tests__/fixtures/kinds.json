@@ -3531,6 +3531,95 @@
     "shipped": true
   },
   {
+    "id": "audio.tune",
+    "dir": "core/kinds/audio.tune",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "key",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 11,
+        "choices": [
+          "C",
+          "C_sharp",
+          "D",
+          "E_flat",
+          "E",
+          "F",
+          "F_sharp",
+          "G",
+          "A_flat",
+          "A",
+          "B_flat",
+          "B"
+        ]
+      },
+      {
+        "name": "scale",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4,
+        "choices": [
+          "all_keys",
+          "major",
+          "minor",
+          "major_pentatonic",
+          "minor_pentatonic"
+        ]
+      },
+      {
+        "name": "amount",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "time",
+        "flow": "value",
+        "type": "number",
+        "default": 0.06,
+        "min": 0,
+        "max": 0.5,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true,
+    "addon": "effects"
+  },
+  {
     "id": "audio.tuner",
     "dir": "core/kinds/audio.tuner",
     "in": [
@@ -4633,6 +4722,54 @@
         "flow": "value",
         "type": "number",
         "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "ctl.sway",
+    "dir": "core/kinds/ctl.sway",
+    "in": [
+      {
+        "name": "at",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "own": true
+      },
+      {
+        "name": "by",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "rest",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "depth",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": -1,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "move",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "offset": true,
         "fail": "hold"
       }
     ],
@@ -7587,6 +7724,105 @@
         "max": 1,
         "inside": [
           "organ.tone"
+        ]
+      },
+      {
+        "name": "d16",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d16"
+        ]
+      },
+      {
+        "name": "d513",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d513"
+        ]
+      },
+      {
+        "name": "d8",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d8"
+        ]
+      },
+      {
+        "name": "d4",
+        "flow": "value",
+        "type": "number",
+        "default": 3,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d4"
+        ]
+      },
+      {
+        "name": "d223",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d223"
+        ]
+      },
+      {
+        "name": "d2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d2"
+        ]
+      },
+      {
+        "name": "d135",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d135"
+        ]
+      },
+      {
+        "name": "d113",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d113"
+        ]
+      },
+      {
+        "name": "d1",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d1"
         ]
       },
       {
@@ -10794,6 +11030,14 @@
         "min": 0,
         "max": 4,
         "unit": "beats"
+      },
+      {
+        "name": "swing",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
       },
       {
         "name": "playing",

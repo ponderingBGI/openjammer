@@ -2,7 +2,7 @@
 
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { coreBuildCommand, coreJuceBuildCommand, coreVideoBuildCommand, parseNativeDevOptions, releaseCoreEnv } from '../dev';
+import { coreBuildCommand, coreJuceBuildCommand, coreLinkBuildCommand, coreVideoBuildCommand, parseNativeDevOptions, releaseCoreEnv } from '../dev';
 
 test('--all and --plugins build the JUCE plugin host, and are not handed to Tauri', () => {
   expect(parseNativeDevOptions([])).toEqual({ passthrough: [], juce: false });
@@ -39,6 +39,13 @@ test('bun native builds live video apart from the core, which plays without it',
   expect(cmd[cmd.indexOf('-p') + 1]).toBe('oj-video');
   expect(cmd[cmd.indexOf('--features') + 1]).toBe('oj-video/pipewire');
   expect(coreBuildCommand()).not.toContain('oj-video');
+});
+
+test('bun native builds Ableton Link apart from the core, whose licence it does not share', () => {
+  const cmd = coreLinkBuildCommand();
+  expect(cmd[cmd.indexOf('-p') + 1]).toBe('oj-link');
+  expect(cmd[cmd.indexOf('--features') + 1]).toBe('oj-link/link');
+  expect(coreBuildCommand()).not.toContain('oj-link');
 });
 
 test('a release app is pointed at the core bun native built', () => {

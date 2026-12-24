@@ -874,6 +874,36 @@ fn what_a_probe_reads_after_the_song_ends_is_left_out_in_the_block_it_ends_in() 
 }
 
 #[test]
+fn what_plays_along_with_the_transport_is_over_with_the_song() {
+    let scratch = Scratch::new("steps");
+    // Only a step sequencer is heard, which goes round for as long as the
+    // transport plays.
+    let steps = "node steps note.steps beats=0.5 s1=60 s3=64 s5=67 s7=72\n\
+         node lead audio.poly attack=0.001 release=0.001\n\
+         node lead-out audio.out\n\
+         wire steps.notes -> lead.notes\n\
+         wire lead.audio -> lead-out.audio\n";
+    let silent = PATCH.replace("wire synth.audio -> out.audio\n", "");
+    let patch = scratch.write("p.oj", &format!("{silent}{steps}"));
+    scratch.write("p.oj.song", SONG);
+    let out = scratch.path("out.wav");
+    let args = ["render", &patch, "--song", "--tail", "auto", "--out", &out];
+    let (ok, text) = oj(&args);
+    assert!(ok, "{text}");
+    let (_, _, channels, samples) = wav(&std::fs::read(&out).unwrap());
+    let channels = channels as usize;
+    // It is heard up to the song's end on beat 4, two seconds in, and the
+    // step of the next bar's first beat is not begun.
+    let end = 96_000 * channels;
+    assert!(samples[end - 12_000 * channels..end]
+        .iter()
+        .any(|s| s.abs() > 0.05));
+    assert!(samples[end + 1_000 * channels..].iter().all(|s| *s == 0.0));
+    // The file ends once that has been quiet a quarter of a second.
+    assert!(samples.len() < end + 16_000 * channels, "{}", samples.len());
+}
+
+#[test]
 fn the_song_follows_the_transport_of_its_own_tracks() {
     let scratch = Scratch::new("own-tracks");
     // The patch's first track is none of the song's, and follows a

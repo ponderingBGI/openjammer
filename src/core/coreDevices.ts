@@ -37,6 +37,7 @@ import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
 import { arriveLines, takeDials, textOf } from './deviceEdits';
+import { dialOf, holdOf } from './joins';
 import { morphAt } from './morph';
 import { emptyOverlay, type CoreModel } from './projection';
 import { formatNumber, quoteText, type CoreDoc } from './protocol';
@@ -110,7 +111,7 @@ export async function openWebMidi(ask = true): Promise<void> {
 function tellTurned(binding: CoreGraphBinding, node: string, output: string, value: number, before: number): void {
     const { holder, local } = splitStoreId(node);
     const level = scopeOf(binding.model(), binding.session.insides, holder);
-    const refs = [...level?.model.patch.wires ?? []].flatMap(([to, from]) => (from === `${local}.${output}` ? [`${level!.prefix}${to}`] : []));
+    const refs = [...level?.model.patch.wires ?? []].flatMap(([to, from]) => (from === `${local}.${output}` ? [`${level!.prefix}${dialOf(level!.model.patch, to)}`] : []));
     if (refs.length) knobTurned(`${node}.${output}`, refs, value, before);
 }
 
@@ -120,8 +121,10 @@ const followed = new WeakMap<CoreGraphBinding, (node: string, output: string, st
 /** Turn what a device's control turns, from the screen. The control takes it on from there, wherever it stands itself. */
 function turnControl(binding: CoreGraphBinding, node: string, output: string, { low, high, start }: Entry, value: number): void {
     const [least, most] = low < high ? [low, high] : [high, low];
-    void binding.session.note(`note ${node} put ${output} ${formatNumber(Math.min(most, Math.max(least, value)))}`);
+    const to = Math.min(most, Math.max(least, value));
+    void binding.session.note(`note ${node} put ${output} ${formatNumber(to)}`);
     followed.get(binding)?.(node, output, start);
+    binding.hub.turned(`${node}.${output}`, to);
 }
 
 /** Ports a device has arrived by since it was plugged in: taken back, it stays away. */
@@ -305,7 +308,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         moved = moved.dial === dial && moved.control === control ? { ...moved, times: moved.times + 1 } : { dial, control, times: 1 };
         if (moved.times !== 3) return;
         const outputs = outputsOf(controls, readMap(map), control)[control]!;
-        const now = level.model.patch.wires.get(`${splitStoreId(dial.node).local}.${dial.port}`);
+        const now = level.model.patch.wires.get(holdOf(level.model.patch, `${splitStoreId(dial.node).local}.${dial.port}`));
         if (!outputs.length || outputs.some((output) => now === `${local}.${output}`)) return;
         useDevices.setState((state) => ({ first: { ...state.first, [id]: control } }));
         useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);

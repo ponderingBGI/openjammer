@@ -888,6 +888,14 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   drum is lit in the colour of sound for as long as it rings, whoever plays it: the hand, the
   keys or the song. No names on it. Its four dials are in the fold. Reduced motion leaves the
   light alone.
+- **Drawbars** (`.drawbars`, `src/components/Nodes/drawn/Drawbars.tsx`) — an organ as the one
+  who plays it sees it: nine bars that come out of a rail, brown, white and black as on every
+  organ. A bar goes with the hand and falls into the nearest of its eight notches; a hand that
+  goes across takes one after the other along. What is out of the rail is what is heard, lit
+  as loud as that is. Which bar it is, and how far out, is in the rail over the hand. Beside
+  them the speaker from above, a horn over a drum: they turn while something sounds, and a press
+  lets them speed up or slow down as heavy things do. Reduced motion leaves them still; the hub
+  is `--accent-primary` while it is fast.
 - **Sample pads** (`.pads`, `src/components/Nodes/drawn/SamplePads.tsx`) — short sounds
   dropped together, each a pad with its wave, eight to a card, the kick first. A pad gives under
   the finger and rings to its end; a sound dropped on one takes its place. Opened, the card names

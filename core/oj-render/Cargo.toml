@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 # The transport a render of the song follows to the song's end.
-oj-transport = { path = "../oj-transport" }
+oj-transport = { path = "../oj-transport", default-features = false }
 
 [dev-dependencies]
 # Decodes the FLAC files written here, so the tests hold the encoder to a

@@ -30,12 +30,22 @@ allow = [
 ]
 confidence-threshold = 0.8
 
+# Ableton Link's own sources, in `oj-link` alone: a program beside the engine,
+# joined with nothing but our AGPL-3.0 code, which the GPL allows. The engine
+# also runs plugins under any licence (LICENSE-EXCEPTION.md), and Ableton gave
+# no exception for those, so it must never be built with this. `bans` below
+# keeps it out.
+[[licenses.exceptions]]
+crate = "rusty_link"
+allow = ["GPL-2.0-or-later"]
+
 [bans]
 # Duplicates are reported, not failed: a transitive dependency often forces one.
 multiple-versions = "warn"
 wildcards = "deny"
 # The core's crates depend on each other by path and are never published.
 allow-wildcard-paths = true
+deny = [{ crate = "rusty_link", wrappers = ["oj-link"] }]
 
 [sources]
 unknown-registry = "deny"

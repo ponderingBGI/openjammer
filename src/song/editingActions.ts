@@ -197,6 +197,23 @@ export function chosenClips(): Array<ArrangementClip & { id: string }> {
     return (useArrangementStore.getState().arrangement?.tracks ?? []).flatMap((track) => track.clips).filter((clip): clip is ArrangementClip & { id: string } => clip.id !== undefined && ids.has(clip.id));
 }
 
+/** The chosen clips that are sound: only these swell and fade. */
+export function chosenSounds(): Array<ArrangementClip & { id: string }> {
+    const sources = useArrangementStore.getState().arrangement?.sources;
+    return chosenClips().filter(({ sourceId }) => sources?.[sourceId]?.kind === 'audio');
+}
+
+/** Let the chosen sounds come in or go out over a bar, or half of a shorter one. The corner of a clip draws it longer or shorter. */
+export function fadeSelection(edge: 'in' | 'out'): void {
+    const { arrangement, apply } = useArrangementStore.getState();
+    if (!arrangement) return;
+    const bar = timebase(arrangement).ticksPerBar;
+    apply(chosenSounds().map(({ id, lengthTick, fadeIn, fadeOut }) => {
+        const [was, other] = edge === 'in' ? [fadeIn, fadeOut] : [fadeOut, fadeIn];
+        return { kind: 'setClipFade' as const, clipId: id, edge, fade: { ...was, lengthTick: Math.min(bar, Math.round(lengthTick / 2), lengthTick - (other?.lengthTick ?? 0)) } };
+    }));
+}
+
 /** How far on a second one of something goes: right behind the first, on the grid. */
 export const stepBehind = (length: number, grid: number): number => Math.max(1, Math.ceil(length / grid - 0.01) * grid);
 

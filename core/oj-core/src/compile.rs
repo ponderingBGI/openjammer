@@ -2,6 +2,7 @@
 //! flat schedule the executor can run without thinking.
 
 use crate::kind::{Fail, Flow, Kinds, PortSpec};
+use crate::offset::Offset;
 use crate::order::gathered;
 use crate::patch::{Node, Patch, PortRef};
 use crate::text::{Const, Error};
@@ -48,9 +49,31 @@ pub struct Input {
     pub min: f32,
     /// Upper bound from the kind's manifest.
     pub max: f32,
+    /// What moves it around the value in its slot, which is then its own
+    /// though it is wired.
+    pub offset: Option<Offset>,
     /// For a stream: how many channels it has, in as many buffers one after
     /// another from the slot's. 1 for everything else.
     pub channels: u8,
+}
+
+impl Input {
+    /// Every slot it reads: its own, and that of what moves it. Who works
+    /// out which node needs what another gives has to look at both.
+    pub fn slots(&self) -> impl Iterator<Item = Slot> {
+        core::iter::once(self.slot).chain(self.offset.map(|offset| offset.slot))
+    }
+
+    /// The number of a value input, with what moves it, within the kind's
+    /// range. `held` gives what a slot holds.
+    pub(crate) fn number(&self, held: impl Fn(Slot) -> f32) -> f32 {
+        let own = held(self.slot);
+        let value = match &self.offset {
+            Some(offset) => offset.moves(own, held(offset.slot)),
+            None => own,
+        };
+        value.clamp(self.min, self.max)
+    }
 }
 
 /// One node in running order.
@@ -165,12 +188,22 @@ pub struct Program {
 }
 
 impl Program {
-    /// Every step of every clock.
+    /// Every step of every clock. One loop over one list after the other, and
+    /// not a chain of the three: of a chain the compiler writes what is done
+    /// with a step three times over, in the engine that a page fetches too.
     pub fn all_steps(&self) -> impl Iterator<Item = &Step> {
-        self.steps
-            .iter()
-            .chain(&self.main)
-            .chain(self.ticks.iter().flat_map(|t| &t.steps))
+        let mut now = self.steps.iter();
+        let mut next = 0;
+        core::iter::from_fn(move || loop {
+            if let Some(step) = now.next() {
+                return Some(step);
+            }
+            now = match next {
+                0 => self.main.iter(),
+                tick => self.ticks.get(tick - 1)?.steps.iter(),
+            };
+            next += 1;
+        })
     }
 
     /// Give every number input wired to one of `values` a value of its own,
@@ -189,6 +222,32 @@ impl Program {
                     self.values.push(self.values[wired as usize]);
                     self.parted.push((own, wired));
                     input.slot = Slot::Value(own);
+                }
+            }
+        }
+    }
+
+    /// Have what moves an input inside a kind go the way of the dial it is
+    /// wired to, and not the one of the input behind it.
+    fn go_the_way_of(&mut self, dials: &[(crate::inline::Port, (f32, f32))], kinds: &Kinds) {
+        let ticks = self.ticks.iter_mut().flat_map(|tick| &mut tick.steps);
+        for step in self.steps.iter_mut().chain(&mut self.main).chain(ticks) {
+            if step.ins.iter().all(|input| input.offset.is_none()) {
+                continue;
+            }
+            let Some(kind) = kinds.get(&self.kinds[step.kind as usize]) else {
+                continue;
+            };
+            for (input, port) in step.ins.iter_mut().zip(&kind.ins) {
+                let Some(offset) = &mut input.offset else {
+                    continue;
+                };
+                let node = &self.nodes[step.node as usize];
+                let mut dials = dials.iter().rev();
+                if let Some((_, (min, max))) =
+                    dials.find(|((id, name), _)| id == node && *name == port.name)
+                {
+                    *offset = Offset::new(offset.slot, *min, *max);
                 }
             }
         }
@@ -222,6 +281,7 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // was replaced, and the wire goes to the output inside.
         let flat = crate::inline::flatten(patch, kinds)?;
         let mut program = scheduled(&flat.patch, kinds, &flat.made)?;
+        program.go_the_way_of(&flat.ways, kinds);
         for ((node, port), to) in flat.ins {
             program.reaches.insert(format!("{node}.{port}"), to);
         }
@@ -546,7 +606,20 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
             .iter()
             .enumerate()
             .map(|(k, port)| {
-                let slot = match (sources[i][k], port.flow) {
+                let moves = |(from, out): &(usize, usize)| specs[*from].outs[*out].offset;
+                let offset = sources[i][k].filter(moves);
+                // What moves it may say too where it is. The kind between
+                // reads none of that: a hand on a device that turns this
+                // input is still alone with it.
+                let base = |(from, _): (usize, usize)| {
+                    let own = specs[from].ins.iter().position(|port| port.own)?;
+                    sources[from][own].filter(|source| !moves(source))
+                };
+                let source = match offset {
+                    Some(offset) => base(offset),
+                    None => sources[i][k].filter(|_| !port.own),
+                };
+                let slot = match (source, port.flow) {
                     (Some((from, out)), _) => out_slots[from][out],
                     (None, Flow::Stream) => Slot::Stream(SILENCE),
                     (None, Flow::Event) => Slot::Event(NO_EVENTS),
@@ -578,6 +651,9 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
                     slot,
                     min: port.min,
                     max: port.max,
+                    offset: offset
+                        .filter(|_| !port.own)
+                        .map(|(from, out)| Offset::new(out_slots[from][out], port.min, port.max)),
                     channels: match port.flow {
                         Flow::Stream => channels(&formats.ins[i][k]),
                         _ => 1,

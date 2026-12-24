@@ -5,7 +5,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 import { subscribeTrackParams } from '../../song/automation';
-import { refsMoved, subscribePassing, valueInSong } from '../../song/turns';
+import { handInSong, refsMoved, subscribePassing, valueInSong } from '../../song/turns';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
 
@@ -19,7 +19,8 @@ let stop: (() => void) | null = null;
 function measure(ref: string): number | undefined {
     const value = valueInSong(ref);
     // As fine as a dial shows it: a slow line does not draw a card sixty times a second.
-    const now = value === undefined ? undefined : Number(value.toPrecision(4));
+    // A hand turns on from here, so what it holds is exact.
+    const now = value === undefined ? undefined : handInSong(ref) ?? Number(value.toPrecision(4));
     values.set(ref, now);
     return now;
 }

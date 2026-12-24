@@ -85,6 +85,9 @@ describe('the commands that fit', () => {
         expect(fitting('stop')).toEqual([['Stop all sound', true]]);
         expect(fitting('panic')).toEqual([['Stop all sound', true]]);
         expect(fitting('record')[0]).toEqual(['Record', true]);
+        // With no song yet, one begins under the marker.
+        commandNamed('marker', ctx)!.run(ctx);
+        expect(useArrangementStore.getState().arrangement!.locations).toMatchObject([{ name: 'Marker 1', kind: 'mark', startTick: 0 }]);
         // Said out loud, by another name for it too, and only in full.
         expect(commandNamed('Import.', ctx)?.title).toBe('Open file…');
         expect(commandNamed('Imp', ctx)).toBeUndefined();
@@ -95,6 +98,30 @@ describe('the commands that fit', () => {
         // No tempo there is, and an ask.
         expect(commandNamed('tempo 900', ctx)).toBeUndefined();
         expect(fitting('90 bpm house beat')).toEqual([]);
+        // By the song's own, and never out of what can be said.
+        told.mockClear();
+        for (const words of ['half time', 'double time']) commandNamed(words, ctx)!.run(ctx);
+        expect(told.mock.calls).toEqual([[60], [240]]);
+        useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 170 });
+        expect(commandNamed('double time', ctx)).toBeUndefined();
+    });
+
+    it('let a chosen sound come in and go out, for a bar or half of a shorter one', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        const song = structuredClone(SONG);
+        song.sources!.rain = { id: 'rain', kind: 'audio', name: 'Rain', assetId: 'a', frames: 960_000, sampleRate: 48_000, channels: 2 };
+        song.tracks.push({ ref: 'rain', id: 'rain', name: 'Rain', clips: [{ id: 'long', sourceId: 'rain', startTick: 0, sourceStart: 0, lengthTick: 38_400 }, { id: 'short', sourceId: 'rain', startTick: 38_400, sourceStart: 0, lengthTick: 960 }] });
+        useArrangementStore.getState().setArrangement(song);
+        const { setSelection } = useEditingContextStore.getState();
+        // Notes do not fade.
+        setSelection('arrangement', { clipIds: ['line-1'] });
+        expect(commandNamed('fade out', ctx)).toBeUndefined();
+        setSelection('arrangement', { clipIds: ['line-1', 'long', 'short'] });
+        for (const words of ['fade out', 'fade in']) commandNamed(words, ctx)!.run(ctx);
+        const { tracks } = useArrangementStore.getState().arrangement!;
+        expect(tracks.at(-1)!.clips.map(({ fadeIn, fadeOut }) => [fadeIn?.lengthTick, fadeOut?.lengthTick])).toEqual([[3840, 3840], [480, 480]]);
+        expect(tracks[0]!.clips[0]!.fadeOut).toBeUndefined();
     });
 
     it('set the meter, whichever it is', () => {

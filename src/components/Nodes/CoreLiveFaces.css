@@ -125,6 +125,9 @@
 }
 .core-voice__turn--back { left: 0; }
 .core-voice__turn--on { right: 0; }
+/* The drawbars of an organ go down to the edge: both are under its speaker. */
+.core-voice__picture--organ > .core-voice__turn { top: 82px; bottom: auto; width: 24px; }
+.core-voice__picture--organ > .core-voice__turn--back { left: auto; right: 24px; }
 .core-voice__turn svg { width: 16px; height: 16px; }
 .core-voice__turn--back svg { rotate: 180deg; }
 .core-voice__picture:hover > .core-voice__turn,
