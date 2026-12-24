@@ -22,6 +22,10 @@ export interface Card {
     folded?: readonly string[];
     /** Inputs that the card's picture shows, turned by its beads. */
     pictured?: readonly string[];
+    /** Its dials in groups, by the name of each, when it has too many for a card: they stand inside it, as on the front of a synthesizer. */
+    groups?: Readonly<Record<string, readonly string[]>>;
+    /** Those of them that are on the card as well: the few a hand goes to first. */
+    front?: readonly string[];
     /** Inputs that are a socket and no control. */
     socketOnly?: readonly string[];
     /** Inputs that show their socket only once they are wired, or while a wire is being dragged. */

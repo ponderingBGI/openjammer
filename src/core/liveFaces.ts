@@ -126,6 +126,12 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...portsFromCards((card) => card.pictured),
 };
 
+const GROUPS = fromCards((card) => card.groups);
+const FRONT = portsFromCards((card) => card.front);
+
+/** The dials of a kind that has too many for its card: in groups inside it, and the few that are on the card. */
+export const dialGroups = (kind: string): { groups?: ReadonlyArray<[name: string, ports: readonly string[]]>; front?: ReadonlySet<string> } => ({ groups: GROUPS[kind] && Object.entries(GROUPS[kind]), front: FRONT[kind] });
+
 /** Whether an input is seen in a kind's picture. */
 export function pictured(kind: string, port: string): boolean {
     return PICTURED_INPUTS[kind]?.has(port) ?? false;

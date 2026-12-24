@@ -165,7 +165,31 @@
     background: var(--accent-secondary);
 }
 
-/* A table is not the whole card here: it meets the edges at its sides, never what is above or below it. */
-.core-face .auto-param-panel--table {
-    margin-block: 0;
+/* The tops of the next dials, cut off by the edge of the card: there are more, and this is the way to them. */
+.core-face__more-dials {
+    display: flex;
+    justify-content: center;
+    gap: 40px;
+    height: 20px;
+    margin: 0 -14px -12px;
+    padding: 6px 0 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    background: transparent;
+    cursor: pointer;
+    transition: height var(--motion-spring);
+
+    i {
+        flex: none;
+        width: 40px;
+        height: 40px;
+        border: 1px solid var(--border-strong);
+        border-radius: 50%;
+        background: var(--bg-node);
+        opacity: 0.55;
+        transition: opacity var(--motion-fast);
+    }
+    &:is(:hover, :focus-visible) { height: 30px; }
+    &:is(:hover, :focus-visible) i { opacity: 1; }
 }

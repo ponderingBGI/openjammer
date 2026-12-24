@@ -192,6 +192,31 @@ test('a card with nothing inside spreads out over the canvas, its dials beside i
     }
 });
 
+test('a synthesizer has the first six of its dials on its card, and the tops of the next lead to all of them, in groups', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => (window as unknown as { __ojCore: { session: { edit(lines: string[]): Promise<unknown> } } }).__ojCore.session.edit(['node moog audio.synth', 'layout node moog place x=1200 y=0']));
+    const moog = card(page, 'moog');
+    await page.keyboard.press('Alt+0');
+    await expect(page.locator('.node-canvas-content[data-flying]')).toHaveCount(0);
+    await moog.locator('.oj-node__header').click();
+    const dials = moog.locator('.oj-knob[role=slider]');
+    await expect(dials).toHaveCount(6);
+    await moog.getByRole('button', { name: 'moog: all dials' }).click();
+    await expect(moog.getByRole('region')).toHaveCount(4);
+    await expect(dials).toHaveCount(32);
+    // All of it is on the card, and the card is on the canvas, over the timeline.
+    const astray = () => moog.evaluate((root) => {
+        const within = (a: DOMRect, b: DOMRect) => a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom;
+        const paper = new DOMRect(0, 0, innerWidth, document.querySelector('.arrangement-surface')!.getBoundingClientRect().top);
+        const shell = root.querySelector('.oj-node')!.getBoundingClientRect();
+        return [!within(shell, paper) && 'the card', ...[...root.querySelectorAll('.oj-knob-wrap')].map((dial) => !within(dial.getBoundingClientRect(), shell) && dial.textContent)].filter(Boolean);
+    });
+    await expect.poll(astray).toEqual([]);
+    await page.keyboard.press('q');
+    await expect(moog.getByRole('region')).toHaveCount(0);
+});
+
 test('seen from far away a card says its name louder, and nothing on it moves', async ({ page }) => {
     await page.goto('/?core=web');
     await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });

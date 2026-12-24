@@ -152,6 +152,9 @@ over the paper, until a word is typed.
   the canvas goes back to where it stood (`cardRoom.ts`). `.is-room` in `NodeShell.css` lays out any
   card made of a face and a fold; a kind does nothing for it. A MIDI device keeps its own drawing and
   only comes close.
+- **Very many dials stand in groups in there**, as on the front of a synthesizer (`groups` in
+  `src/core/cards/audio.synth.ts`). On the card are the few a hand goes to first, and under them the tops
+  of the next ones, cut off by its edge: a press on those leads in. No card shows a list of numbers.
 - **Another instrument is chosen in there, by its picture.** A press on the name brings the card close,
   and small pictures of all it could be take the place of the dials (`CoreVoicePicker.tsx`). One that is
   pressed says how it sounds with a short note (`src/core/tryOut.ts`), which is not kept in the timeline;

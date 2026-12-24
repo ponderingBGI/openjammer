@@ -191,6 +191,9 @@
     gap: var(--space-sm);
 }
 
+/* Wide enough for its dials, three to a row, before it knows a machine. */
+[data-core-live-panel='midi.out'] { min-width: 228px; }
+
 /* audio.recorder: the old Recorder card (RecorderNode.css); a take is dragged out. */
 .core-recorder,
 .core-plugin {

@@ -30,9 +30,9 @@ import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { LAMPS } from './lamps';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
-import { isPluginParam, paramLabel, pluginFaceParams } from './corePlugins';
+import { isPluginParam, paramLabel, PLAYED_ALONG, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
-import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
+import { KNOBS_IN_A_ROW } from '../components/params/paramModel';
 import { useLibraryStore } from '../store/libraryStore';
 import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
@@ -387,22 +387,9 @@ const SOCKET_ROW = 32;
 const DIAL_SOCKET = 10;
 /** How tall a row of knobs is, three to a row of a 200 px card. */
 const KNOB_ROW = 95;
-/** How tall one row of the parameter table is (`ParamRow`: label and value over a slider). */
-const TABLE_ROW = 42;
-/** A long table: its filter, its pinned section and its 320 px scroller. */
-const LONG_TABLE_HEIGHT = 36 + 62 + 320;
 
-/**
- * How tall the generic panel draws `count` parameters, by its own rule
- * (`AutoParamPanel`): up to KNOB_LIMIT they are knobs, above it a table of a
- * row each, and above LONG_TABLE a table that scrolls.
- */
-export function paramsHeight(count: number): number {
-    if (count <= 0) return 0;
-    if (count <= KNOB_LIMIT) return KNOB_ROW * Math.ceil(count / 3);
-    if (count <= LONG_TABLE) return TABLE_ROW * count + 4;
-    return LONG_TABLE_HEIGHT;
-}
+/** How tall the generic panel draws `count` dials (`AutoParamPanel`). */
+export const paramsHeight = (count: number): number => KNOB_ROW * Math.ceil(count / 3);
 
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
@@ -518,7 +505,7 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
 
 /**
  * A card at rest with no face of its own, as drawn: a row of sockets, the
- * picture it may have, its dials in one row or, when they are many, in a table, under each other what chooses and
+ * picture it may have, its dials in one row or, when they are many, three to a row, under each other what chooses and
  * the numbers with no ends, and what it reads.
  */
 function plainAtRest(kind: Kind, dials: number): { width: number; height: number } {
@@ -527,9 +514,6 @@ function plainAtRest(kind: Kind, dials: number): { width: number; height: number
     return { width: picture?.width ?? (dials > KNOBS_IN_A_ROW ? 258 : 200), height: 93 + (picture ? PICTURE_HEIGHT - 4 : 0) + (dials > KNOBS_IN_A_ROW ? paramsHeight(dials) : dials ? 83 : 0) + 38 * others + outputsHeight(kind) };
 }
 
-/** What a keyboard brings along beside its notes. */
-const PLAYED_ALONG = new Set(['bend', 'pedal', 'sustain', 'wheel']);
-
 /** The numbers a group's card has a dial for, as far as they can be told without reading what is inside (`groupDials`). */
 const dialsOutside = (kind: Kind, wired: Readonly<Record<string, string>>): string[] =>
     kind.in.filter((port) => isNumberInput(port) && !(port.name in wired && (port.inside ?? [port.name]).every((lead) => PLAYED_ALONG.has(lead.split('.').at(-1)!)))).map(({ name }) => name);
@@ -537,11 +521,11 @@ const dialsOutside = (kind: Kind, wired: Readonly<Record<string, string>>): stri
 /**
  * A group's card (`ContainerNode.css`), as drawn: its window, a row for each
  * socket past the first and one for every two dials, taller where a cable
- * turns one (`turned`). Too many for dials are a table.
+ * turns one (`turned`).
  */
 const groupCard = (dials: number, sockets: number, turned: boolean) => ({
     width: 220,
-    height: 215 + SOCKET_ROW * Math.max(0, sockets - 1) + (dials <= KNOB_LIMIT ? (88 + (turned ? DIAL_SOCKET : 0)) * Math.ceil(dials / 2) : paramsHeight(dials)),
+    height: 215 + SOCKET_ROW * Math.max(0, sockets - 1) + (88 + (turned ? DIAL_SOCKET : 0)) * Math.ceil(dials / 2),
 });
 
 /** How wide the generic face is with four dials in one row. */

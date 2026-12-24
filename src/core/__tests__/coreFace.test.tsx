@@ -39,6 +39,12 @@ const PATCH = [
     `node smp audio.sample sample=blob:${'c'.repeat(64)}:kick.wav`,
     'wire lfo.value -> sweep.value',
     'wire sweep.value -> lp.cutoff',
+    'node keys midi.in',
+    'node organ audio.organ',
+    'wire keys.notes -> organ.notes',
+    'wire keys.sustain -> organ.pedal',
+    'wire keys.bend -> organ.bend',
+    'wire lfo.value -> organ.transpose',
 ];
 const model: CoreModel = { kinds: KINDS, patch: docFromLines(PATCH), layout: docFromLines([]) };
 const nodes = projectGraph(model, emptyOverlay()).nodes;
@@ -149,6 +155,11 @@ describe('CoreFace', () => {
         expect(updateNodeData).not.toHaveBeenCalled();
         // It is there once: nothing lists it again.
         expect(screen.queryByRole('list', { name: 'Driven inputs' })).toBeNull();
+    });
+
+    it('does not read out what a keyboard brings along with its notes, only what else has no dial', () => {
+        face('organ');
+        expect(within(screen.getByRole('list', { name: 'Driven inputs' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([expect.stringMatching(/^transpose/i)]);
     });
 
     it('draws a number of a hand and one of a cable as the same dials', () => {

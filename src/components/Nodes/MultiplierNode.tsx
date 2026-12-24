@@ -9,8 +9,8 @@
  *
  * WHY A SCRUBBER AND NOT A KNOB: a knob needs two ends. This value has a floor
  * and no ceiling, so a dial would have to invent a maximum and then lie about
- * the range under the player's hand. Bounded parameters get knobs (see
- * `AutoParamPanel`'s KNOB_LIMIT); unbounded ones get the mono scrubber.
+ * the range under the player's hand. Bounded parameters get knobs
+ * (`AutoParamPanel`); unbounded ones get the mono scrubber.
  */
 
 import { useCallback } from 'react';

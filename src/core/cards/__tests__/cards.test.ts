@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { fromCards } from '..';
 import { FACES } from '../../../components/Nodes/faces';
 import kinds from '../../__tests__/fixtures/kinds';
-import { KIND_NAMES } from '../../projection';
+import { isNumberInput, KIND_NAMES } from '../../projection';
+import { isSwitch } from '../../passes';
+import type { Kind } from '../../protocol';
 
 const names = (folder: string, end: string) => readdirSync(folder).filter((file) => /\..+\./.test(file) && file.endsWith(end)).map((file) => file.slice(0, -end.length)).sort();
 
@@ -21,8 +23,19 @@ describe('what the interface knows of a kind, a file each', () => {
             expect(kind, id).toBeDefined();
             const ins = kind!.in.map(({ name }) => name);
             const outs = kind!.out.map(({ name }) => name);
-            for (const port of [...card.panelDials ?? [], ...card.panelInputs ?? [], ...card.folded ?? [], ...card.pictured ?? [], ...card.socketOnly ?? [], ...card.inputsWhenWired ?? [], ...(card.starts ?? []).map(([port]) => port), ...Object.values(card.ready ?? {}).flatMap(({ sets }) => Object.keys(sets))]) expect(ins, `${id}.${port}`).toContain(port);
+            for (const port of [...card.panelDials ?? [], ...card.panelInputs ?? [], ...card.folded ?? [], ...card.pictured ?? [], ...Object.values(card.groups ?? {}).flat(), ...card.front ?? [], ...card.socketOnly ?? [], ...card.inputsWhenWired ?? [], ...(card.starts ?? []).map(([port]) => port), ...Object.values(card.ready ?? {}).flatMap(({ sets }) => Object.keys(sets))]) expect(ins, `${id}.${port}`).toContain(port);
             for (const port of [...card.panelOutputs ?? [], ...card.outputsWhenWired ?? []]) expect(outs, `${id}.${port}`).toContain(port);
+        }
+    });
+
+    it('has every dial of a kind with groups in one of them, and those on the card too', () => {
+        const grouped = Object.entries(fromCards((card) => card.groups && card));
+        expect(grouped.length).toBeGreaterThan(0);
+        for (const [id, card] of grouped) {
+            const kind = kinds.find((kind) => kind.id === id)! as unknown as Kind;
+            const inGroups = Object.values(card.groups!).flat();
+            expect([...inGroups].sort(), id).toEqual(kind.in.filter((port) => isNumberInput(port) && !isSwitch(kind, port.name) && !card.panelInputs?.includes(port.name)).map(({ name }) => name).sort());
+            for (const port of card.front!) expect(inGroups, `${id}.${port}`).toContain(port);
         }
     });
 

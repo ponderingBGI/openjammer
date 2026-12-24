@@ -8,7 +8,7 @@ Put a kind's folder in `core/kinds/`, or in `kinds/` beside a patch, and the ask
 
 | Input | Control |
 |---|---|
-| a number with a `min` and a `max` | a dial, or a slider in a longer list; it goes by `step` where the kind says one (`step=1` counts) |
+| a number with a `min` and a `max` | a dial, however many there are; it goes by `step` where the kind says one (`step=1` counts) |
 | a number with no end on one side | the number itself, to pull sideways or type |
 | `choices=off,on` | a switch |
 | other `choices` | the choices side by side, as pictures where each word has one (`src/components/params/choicePaths.ts`), or a menu where they are many |
@@ -41,6 +41,7 @@ Then run `bun run kinds`: it writes the kind's ports, as the engine says them, i
 |---|---|
 | a panel above the dials (a keyboard, a list of takes) | `panel` in its card, drawn in `faces/<kind>.tsx` |
 | to fold away inputs that are seldom turned | `folded` in its card |
+| more dials than a card has room for, as a synthesizer has | `groups` in its card, each with a name and at most six to a row, and in `front` the few a hand goes to first: those are on the card, all of them inside it |
 | an input that is a socket and no control | `socketOnly` in its card |
 | a name that says more than the id's last word | `name` in its card: the field and the card both use it, and no two kinds have the same |
 | a picture of a note of an instrument, or of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/drawn/` (`note.ts`, `effects.ts`), and the inputs its beads turn in `pictured` in its card |

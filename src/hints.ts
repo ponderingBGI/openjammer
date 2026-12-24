@@ -99,6 +99,7 @@ export const HINTS = {
 
     // ── Canvas ──────────────────────────────────────────────────────────────
     goInside: { hint: 'Go inside', keys: 'E', explain: 'Press the window or pinch into it. Pinch out, or press Q, to come back.' },
+    allDials: { hint: 'All its dials', keys: 'E' },
     addNode: { hint: 'Add a node', keys: 'Right click', explain: 'Right click anywhere on the canvas adds one there.' },
     cardName: { hint: 'Rename', explain: 'Double-click it.' },
     cardAsk: { hint: 'Ask about it', explain: 'Type or say what it should do.' },

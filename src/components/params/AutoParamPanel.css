@@ -1,32 +1,18 @@
 /*
- * AutoParamPanel — the FREE faceplate.
- *
- * Every node without a bespoke component renders through this: a built-in with
- * `ui:'auto'` (Pan, Width), an AI-authored code node, a hosted VST3/AU/CLAP with
- * sixty parameters. So it has to be two different things well, and the number of
- * parameters decides which:
- *
- *   ≤ KNOB_LIMIT  → a FACE. Real dials, wrapped and centred inside the node's
- *                   own body padding. A Pan node should look like something you
- *                   play, not something you configure.
- *   > KNOB_LIMIT  → a TABLE. A scannable list of rows with a filter, a pinned
- *                   section and a footer, bled out to the card's edges because
- *                   at that size the list IS the node.
- *
- * Redesigned in W5-P6 (it was 14 lines carrying both jobs and neither well).
+ * The dials of every card with no panel of its own: a built-in one, one the
+ * assistant wrote, a plugin's few. Real dials, wrapped and centred, so that it
+ * looks like something you play. With `rows` they are lines among other lines.
  */
 
 /* ---- Shared ------------------------------------------------------------- */
 .auto-param-panel {
     display: flex;
     flex-direction: column;
+    gap: var(--space-sm);
     min-width: 0;
 }
 
 /* ---- The face ----------------------------------------------------------- */
-.auto-param-panel--dials {
-    gap: var(--space-sm);
-}
 
 .auto-param-panel__dials {
     display: flex;
@@ -41,12 +27,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-xs);
-}
-
-.auto-param-panel--dials .auto-param-panel__scroll {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-sm);
 }
 
 .param-open {
@@ -82,90 +62,27 @@
     &:has(> :nth-child(11)) { max-width: 468px; }
 }
 
-/* ---- The table ---------------------------------------------------------- */
-/* Full-bleed out of the NodeShell body padding (12px 14px), so the scroller and
-   the footer meet the card edges the way a plugin window does. */
-.auto-param-panel--table {
-    width: calc(100% + 28px);
-    min-width: 220px;
-    margin: -12px -14px;
-}
+/* Inside a card with very many they stand in groups, six to a row, as on the front of the real thing. */
+.auto-param-panel__groups {
+    display: grid;
+    grid-template-columns: repeat(2, max-content);
+    gap: var(--space-lg) 28px;
 
-.auto-param-panel--table > .oj-input {
-    height: 28px;
-    margin: var(--space-xs);
-    width: calc(100% - var(--space-sm));
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-}
-
-.auto-param-panel__scroll {
-    /* The card's own padding, so its sockets stand in one line with the others. */
-    padding: 2px 14px;
-}
-
-.auto-param-panel--dials .auto-param-panel__scroll {
-    padding-inline: 0;
-}
-
-/* Only a long table (LONG_TABLE) scrolls; a shorter one shows every row. */
-.auto-param-panel__scroll--long {
-    max-height: 320px;
-    overflow-y: auto;
-}
-
-/* In the room of a card there are three beside each other. */
-.is-room .auto-param-panel--table {
-    width: 640px;
-    margin: 0;
-
-    .auto-param-panel__scroll { padding-inline: 0; }
-    section { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; }
-    :is(h3, p, .auto-param-panel__group) { grid-column: 1 / -1; }
-    .auto-param-panel__pinned:has(> p) { display: none; }
-}
-
-/* A sticky section head. One hairline, no fill — a group name is a divider
-   with a word on it, not a bar. */
-.auto-param-panel__pinned h3,
-.auto-param-panel__group {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-sm);
-    width: 100%;
-    height: 22px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--bg-node);
-    color: var(--text-primary);
-    font-family: var(--font-sans);
-    font-size: var(--text-md);
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-}
-
-.auto-param-panel__group span {
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
-}
-
-.auto-param-panel__pinned p,
-.auto-param-panel__empty {
-    margin: 0;
-    padding: var(--space-sm) 0;
-    color: var(--text-muted);
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    line-height: 1.35;
+    h3 {
+        margin: 0 0 var(--space-sm);
+        padding-bottom: 2px;
+        border-bottom: 1px solid var(--border-subtle);
+        color: var(--text-secondary);
+        font-family: var(--font-sans);
+        font-size: var(--text-sm);
+        font-weight: 600;
+    }
+    .auto-param-panel__bank {
+        display: grid;
+        grid-template-columns: repeat(6, 68px);
+        gap: var(--space-md) 12px;
+    }
+    .auto-param-panel__others { margin-top: var(--space-sm); }
 }
 
 /* ---- Rows among rows ---------------------------------------------------- */
@@ -176,15 +93,8 @@
 .auto-param-panel--rows {
     --auto-param-name: 11ch;
     --auto-param-value: calc(9ch + 14px);
-    width: 100%;
-}
-
-.auto-param-panel--rows .auto-param-panel__scroll,
-.auto-param-panel--rows .auto-param-panel__scroll > section {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-xs);
-    padding: 0;
+    width: 100%;
 }
 
 .auto-param-panel--rows .oj-param-row {

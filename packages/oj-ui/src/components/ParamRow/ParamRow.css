@@ -30,34 +30,14 @@
 
 .oj-param-row__label {
     min-width: 0;
-    padding: 0;
     overflow: hidden;
-    border: 0;
-    background: transparent;
     color: var(--text-secondary);
     font-family: var(--font-sans);
     font-size: var(--text-sm);
     font-weight: 500;
     line-height: 16px;
-    text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: pointer;
-    border-radius: var(--radius-sm);
-    transition: color var(--motion-fast);
-}
-
-.oj-param-row__label:hover {
-    color: var(--text-primary);
-}
-
-.oj-param-row__label:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
-}
-
-.oj-param-row__label[aria-pressed='true']::before {
-    content: '⌐ ';
 }
 
 /* The value chip — same construction as ValueScrubber, since it IS one. */
