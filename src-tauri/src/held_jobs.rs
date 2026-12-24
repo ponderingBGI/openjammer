@@ -57,6 +57,7 @@ mod system {
 #[cfg(target_os = "linux")]
 mod system {
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Mutex, PoisonError};
     use std::time::{Duration, Instant};
     use zbus::blocking::{Connection, Proxy};
@@ -98,7 +99,7 @@ mod system {
                     (person.ok_or(format!("{timer} does not run"))?, true)
                 }
             };
-            let holder = holder(timer, std::process::id(), held.len());
+            let holder = holder(timer, std::process::id());
             start(&bus, own, &holder, timer, std::process::id())?;
             let since = Instant::now();
             // The timer is stopped first, and then its holder begins.
@@ -137,19 +138,16 @@ mod system {
             && name.len() < 200
     }
 
-    /// The unit that holds a timer back: one name for each time, since systemd
-    /// may still know the last one.
-    fn holder(timer: &str, app: u32, nth: usize) -> String {
+    /// The unit that holds a timer back, by a name that the person reads when
+    /// the password is asked for. It is another each time, since systemd may
+    /// still know the last one.
+    fn holder(timer: &str, app: u32) -> String {
+        static NTH: AtomicU32 = AtomicU32::new(1);
         let job = timer
             .trim_end_matches(".timer")
             .replace(['@', '\\', ':'], "-");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        format!(
-            "openjammer-holds-{job}-{app}-{nth}-{}.service",
-            now.as_millis()
-        )
+        let nth = NTH.fetch_add(1, Ordering::Relaxed);
+        format!("openjammer-holds-back-{job}-{app}-{nth}.service")
     }
 
     fn said(e: zbus::Error) -> String {
@@ -269,12 +267,9 @@ mod system {
 
         #[test]
         fn the_unit_is_named_after_the_job_and_the_app() {
-            let name = holder("backup@home.timer", 7, 0);
-            assert!(
-                name.starts_with("openjammer-holds-backup-home-7-0-"),
-                "{name}"
-            );
-            assert!(name.ends_with(".service"), "{name}");
+            let name = holder("backup@home.timer", 7);
+            assert!(name.starts_with("openjammer-holds-back-backup-home-7-"));
+            assert_ne!(name, holder("backup@home.timer", 7));
         }
     }
 }
