@@ -219,6 +219,12 @@ The old app's states are kept in the song: Write as Off, Touch and Latch as Play
 core: curves other than steps and straight lines, a value finer than a block (64 frames, 1.3 ms at 48 kHz), and
 the inputs of a group or inside one.
 
+**"Fade the song out"**, typed or said, draws such a line on the level of each track that something
+lies on (`src/song/fadeOut.ts`): over the last four bars, or over half of a short song, from the level it
+has there down to nothing. A track in a group goes with its group. The lines are shown, so the fade is
+made longer or shorter by their points. Past the end of the song its instruments are silent then, as the
+line says.
+
 ### An old project's song (on the core)
 
 File, Import Workflow brings an old project's song into the song beside the patch

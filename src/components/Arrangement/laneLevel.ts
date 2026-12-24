@@ -66,10 +66,10 @@ function levelled(tracks: readonly ArrangementTrack[], trackId: string, db: numb
     }));
 }
 
-/** The dial of a track's level, where the song moves it: a hand on it writes into the song then (`song/turns.ts`). */
-function inSong(trackId: string): string | undefined {
+/** The dial of a track's level or pan, where the song moves it: a hand on it writes into the song then (`song/turns.ts`). */
+function inSong(trackId: string, dial: 'gain' | 'pan' = 'gain'): string | undefined {
     const track = useArrangementStore.getState().arrangement?.tracks.find((item) => idOf(item) === trackId);
-    const ref = track && outputStageRefs(track).gain;
+    const ref = track && outputStageRefs(track)[dial];
     return ref && movedBySong(ref) ? ref : undefined;
 }
 
@@ -88,6 +88,22 @@ export function turnUp(trackId: string, by: number): void {
     const gainDb = Math.max(TRACK_GAIN_MIN_DB, Math.min(TRACK_GAIN_MAX_DB, from + by));
     if (ref) turnInSong(ref, gainDb);
     else apply({ kind: 'setTrackGain', trackId, gainDb });
+}
+
+/** Where `trackId` is heard from: -1 left, 1 right. */
+export function panOf(trackId: string): number {
+    const ref = inSong(trackId, 'pan');
+    return (ref ? valueInSong(ref) : undefined) ?? useArrangementStore.getState().arrangement?.tracks.find((track) => idOf(track) === trackId)?.pan ?? 0;
+}
+
+/** Say where `trackIds` are heard from: one step of undo. */
+export function setPan(trackIds: readonly string[], pan: number): void {
+    const own = trackIds.filter((trackId) => {
+        const ref = inSong(trackId, 'pan');
+        if (ref) turnInSong(ref, pan);
+        return !ref;
+    });
+    if (own.length) useArrangementStore.getState().apply(own.map((trackId) => ({ kind: 'setTrackPan', trackId, pan })));
 }
 
 /** The lid of `trackId` in a hand, on a head of `width` px: one step of undo however far it goes. */
