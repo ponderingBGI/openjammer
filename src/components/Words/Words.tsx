@@ -19,7 +19,7 @@ import { HINTS } from '../../hints';
 import { HISTORY_ENTRIES } from '../../keymap/history';
 import { useBindingSet } from '../../keymap/useKeymap';
 import type { BindingSet } from '../../keymap/types';
-import { isSung, readWords } from '../../song/words';
+import { isSung, readWords, withChordsIn, type WordLine } from '../../song/words';
 import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { usePressedBy } from '../Shell/usePressedBy';
@@ -54,6 +54,15 @@ export default function Words() {
         if (!node) leaveWords();
     }, [node]);
     return node ? <Sheet key={node.id} node={node} /> : null;
+}
+
+/** The words of a line, with the chords and what else is noted above them. */
+function Sung({ line: { words, above } }: { line: WordLine }) {
+    if (!above.length) return words;
+    return <>
+        {words.slice(0, above[0]!.at)}
+        {above.map(({ at, says }, n) => <span key={n} data-above={says}>{words.slice(at, above[n + 1]?.at)}</span>)}
+    </>;
 }
 
 function Sheet({ node }: { node: GraphNode }) {
@@ -112,7 +121,7 @@ function Sheet({ node }: { node: GraphNode }) {
                 placeholder="Paste the words here"
                 onBlur={(event) => {
                     const { value } = event.target;
-                    if (value.trim()) useGraphStore.getState().updateNodeData<NodeData>(node.id, { lyrics: value });
+                    if (value.trim()) useGraphStore.getState().updateNodeData<NodeData>(node.id, { lyrics: withChordsIn(value) });
                 }}
                 onPaste={(event) => {
                     // They are there at once, with nothing more to press.
@@ -137,7 +146,7 @@ function Sheet({ node }: { node: GraphNode }) {
                     pressLine(line.row);
                     sheet.current?.focus({ preventScroll: true });
                 }}
-            >{line.words}</button> : <p key={line.row} className={line.note ? 'words__note' : 'words__pause'}>{line.words}</p>))}
+            ><Sung line={line} /></button> : <p key={line.row} className={line.note ? 'words__note' : 'words__pause'}>{line.words}</p>))}
         </div>
         {!empty && !from && <Hint {...(timed ? HINTS.wordsTap : HINTS.wordsNext)} keys={pad}>
             <button

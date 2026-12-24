@@ -17,6 +17,8 @@ export interface WordLine {
     row: number;
     /** What is sung, or what a note says. Empty: a pause. */
     words: string;
+    /** What stands above the words, and before which letter: `[G]`, `[quietly]`. */
+    above: { at: number; says: string }[];
     /** `[Chorus]`, `[capo 2]`: for whoever reads, not sung. */
     note: boolean;
     /** Whether it says itself when it starts. */
@@ -51,6 +53,19 @@ function apart(line: string): { inside: string[]; words: string } {
     return { inside, words };
 }
 
+/** The words of a line, and what stands above them. */
+function sungOf(line: string, before: string[]): Pick<WordLine, 'words' | 'above'> {
+    const above = before.map((says) => ({ at: 0, says }));
+    let words = '';
+    let end = 0;
+    for (const mark of line.matchAll(/\[([^\]]*)\]/g)) {
+        words += line.slice(end, mark.index);
+        end = mark.index + mark[0].length;
+        if (mark[1]!.trim()) above.push({ at: words.length, says: mark[1]!.trim() });
+    }
+    return { words: words + line.slice(end), above };
+}
+
 const linesOf = (text: string) => text.trimEnd().split('\n');
 
 export function readWords(text: string, time: WordsTime): WordLine[] {
@@ -60,12 +75,12 @@ export function readWords(text: string, time: WordsTime): WordLine[] {
         const said = inside.filter((mark) => beatOf(mark, time) === null);
         if (!words && said.length) {
             const about = said.filter((note) => !ABOUT_THE_FILE.test(note)).join(' · ');
-            return about ? [{ row, words: about, note: true, marked: false, starts: [] }] : [];
+            return about ? [{ row, words: about, above: [], note: true, marked: false, starts: [] }] : [];
         }
         const marks = inside.flatMap((mark) => beatOf(mark, time) ?? []);
         const starts = marks.length ? marks : [next];
         next = starts.at(-1)! + time.bars * time.perBar;
-        return [{ row, words, note: false, marked: marks.length > 0, starts }];
+        return [{ row, ...sungOf(words, said), note: false, marked: marks.length > 0, starts }];
     });
 }
 
@@ -79,11 +94,11 @@ function markOf(beat: number, perBar: number): string {
     return `[${bar + 1}${rest ? `.${rest + 1}` : ''}]`;
 }
 
-/** A line that starts on this beat and on no other, or that says nothing about it. */
-function marked(line: string, beat: number | null, time: WordsTime): string {
-    const { inside, words } = apart(line);
-    const kept = inside.filter((mark) => beatOf(mark, time) === null).map((note) => `[${note}] `).join('');
-    return `${beat === null ? '' : `${markOf(beat, time.perBar)} `}${kept}${words}`.trimEnd();
+/** A line that starts on this beat and on no other. */
+function marked(line: string, beat: number, time: WordsTime): string {
+    // What else stands before the words stays as it is written.
+    const kept = line.trim().replace(/^(?:\[[^\]]*\]\s*)+/, (marks) => marks.replace(/\[([^\]]*)\]\s*/g, (whole, mark: string) => (beatOf(mark.trim(), time) === null ? whole : '')));
+    return `${markOf(beat, time.perBar)} ${kept}`.trimEnd();
 }
 
 /**
@@ -146,4 +161,59 @@ export function lineFrom(text: string, beat: number, by: 1 | -1, time: WordsTime
     const all = readWords(text, time).filter(isSung).flatMap(({ row, starts }) => starts.map((at) => ({ row, at }))).sort((a, b) => a.at - b.at);
     // The line it stands on is neither one on nor one back.
     return (by > 0 ? all.find(({ at }) => at > beat + 0.02) : all.filter(({ at }) => at < beat - 0.02).at(-1)) ?? null;
+}
+
+/** `G`, `C#m7`, `Bb/D`; and what stands between chords on a line of them. */
+const CHORD = /^\(?[A-H][#b♯♭]?(?:maj|min|dim|aug|sus|add|m|M|\+|°|ø|-|[#b]?\d+|\(|\)|,)*(?:\/[A-H][#b♯♭]?)?\)?$/;
+const BETWEEN = /^(?:\||\|\||-|%|N\.?C\.?|x\d+)$/;
+
+const chordsOn = (line: string): { at: number; says: string }[] | null => {
+    const parts = [...line.matchAll(/\S+/g)].map((part) => ({ at: part.index, says: part[0] }));
+    const chords = parts.filter(({ says }) => CHORD.test(says));
+    return chords.length && parts.every(({ says }) => CHORD.test(says) || BETWEEN.test(says)) ? chords : null;
+};
+
+/** The parts of a ChordPro file that have a name here. */
+const PARTS: Readonly<Record<string, string>> = { soc: 'Chorus', start_of_chorus: 'Chorus', chorus: 'Chorus', sov: 'Verse', start_of_verse: 'Verse', sob: 'Bridge', start_of_bridge: 'Bridge' };
+
+/** What a line in braces is in a ChordPro file: a note, or nothing anybody sings from. */
+function directive(line: string): string | null | undefined {
+    const [, name, about] = /^\{\s*([\w-]+)\s*(?::\s*(.*?))?\s*\}$/.exec(line.trim()) ?? [];
+    if (!name) return undefined;
+    const said = /^(c|comment|ci|comment_italic|cb|comment_box)$/.test(name) ? about : PARTS[name] && (about || PARTS[name]);
+    return said ? `[${said}]` : null;
+}
+
+/**
+ * Words as they are found: with the chords on a line of their own above them,
+ * or as a ChordPro file. Each chord goes into the words, before the letter it
+ * stands over. A text with none of that stays as it is.
+ */
+export function withChordsIn(text: string): string {
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const out: string[] = [];
+    for (let row = 0; row < lines.length; row++) {
+        const line = lines[row]!;
+        const said = directive(line);
+        if (said !== undefined) {
+            if (said) out.push(said);
+            continue;
+        }
+        const chords = chordsOn(line);
+        if (!chords) {
+            out.push(line);
+            continue;
+        }
+        const sung = lines[row + 1] ?? '';
+        if (!sung.trim() || chordsOn(sung) || /^\s*[[{]/.test(sung)) {
+            // Nobody sings: they are for whoever plays.
+            out.push(`[${line.trim().split(/\s+/).join(' ')}]`);
+            continue;
+        }
+        row++;
+        const end = sung.trimEnd().length;
+        const over = chords.filter(({ at }) => at < end).reduceRight((words, { at, says }) => `${words.slice(0, at)}[${says}]${words.slice(at)}`, sung.trimEnd());
+        out.push([over, ...chords.filter(({ at }) => at >= end).map(({ says }) => `[${says}]`)].join(' '));
+    }
+    return out.join('\n');
 }

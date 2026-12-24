@@ -115,11 +115,16 @@ test('words can be pasted in, and gone through by hand where no song plays', asy
     await say(page, 'show words');
     const field = page.locator('.words__first');
     await expect(field).toBeFocused();
-    await field.fill('One\n[slowly]\nTwo');
+    // As a page of chords on the web has them: over the words.
+    await field.fill('G            D/F#        Em7\nNight train rolling out of town\n[slowly]\nC        G\nEvery window is a star   \nAm  C  G');
     await page.keyboard.press('Escape');
     await expect(page.locator('.words__line')).toHaveCount(2);
+    expect(await lyrics(page)).toBe('[G]Night train r[D/F#]olling out o[Em7]f town\n[slowly]\n[C]Every win[G]dow is a star\n[Am C G]');
     await page.screenshot({ path: test.info().outputPath('pasted.png') });
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect(lit(page)).toHaveText('Two');
+    await expect(lit(page)).toHaveText('Every window is a star');
+    await page.setViewportSize({ width: 420, height: 720 });
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: test.info().outputPath('narrow.png') });
 });

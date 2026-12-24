@@ -50,6 +50,35 @@
     transition: opacity 160ms ease-out;
 }
 
+/* A chord stands over the letter it is written before, and takes room of its own only up there. */
+.words__line:has([data-above]) {
+    padding-top: 0.2em;
+    line-height: 1.75;
+}
+
+.words__line [data-above] {
+    position: relative;
+}
+
+.words__line [data-above]::before {
+    content: attr(data-above);
+    position: absolute;
+    left: 0;
+    bottom: 100%;
+    margin-bottom: -0.35em;
+    color: var(--accent-two-ink);
+    font-size: 0.46em;
+    line-height: 1;
+    letter-spacing: 0;
+    white-space: nowrap;
+}
+
+/* Over nothing that is sung, side by side. */
+.words__line [data-above]:empty {
+    display: inline-block;
+    min-width: 1.4em;
+}
+
 /* What comes next is read before it is sung. */
 .words__line[data-lit] ~ .words__line {
     opacity: 0.66;

@@ -160,6 +160,9 @@ sing from with both hands full. The line that is sung is lit, the next ones stan
   (`src/core/wordsOpen.ts`), on the beat meant, for a hand is a little late. It is done with the last
   line, `Escape` or Stop, and is one step of undo. Words that come again are written out first
   (`src/song/words.ts`).
+- **Chords.** `[G]` or `[quietly]` in a line stands above the letter it is written before, and `line`
+  leaves it out. Words pasted with their chords on a line above them, or as a ChordPro file, take them
+  in by themselves (`withChordsIn`).
 - **While the song stands** a line that is pressed is where it goes on from, and the arrows go from
   line to line. While it plays nothing but Tap along changes anything, so no slip on a stage can.
 - **In a set** the words stay open in the next song that has some (`src/core/wordsStay.ts`).
