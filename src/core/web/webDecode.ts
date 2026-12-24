@@ -5,10 +5,10 @@
  * sound would hold up the blocks after it there.
  */
 
-import type { SoundFilesModule } from './soundFiles';
+import type { FileRead, SoundFilesModule } from './soundFiles';
 import type { SoundDecoder } from './webBlobs';
-import { reasons, type DecodedSound, type WebKind } from './webEngine';
-import type { Decoded, KindsSaid } from './ojEngineWorker';
+import { reasons, type WebKind } from './webEngine';
+import type { Decoded, KindsSaid, ReadSaid } from './ojEngineWorker';
 import { parseKind, type Kind } from '../protocol';
 
 /** Make the worker: a module worker of this page's origin. */
@@ -17,62 +17,74 @@ export type WorkerMaker = () => Worker;
 /** The engine's worker of this page: one decodes, and each render (`webRender.ts`) has its own. */
 export const makeWorker: WorkerMaker = () => new Worker(new URL('./ojEngineWorker.ts', import.meta.url), { type: 'module', name: 'oj-engine' });
 
+/** What reads files in a worker: a sound of the song for the engine, and any other for the page. */
+export interface FileDecoder {
+    decode: SoundDecoder;
+    read(bytes: Uint8Array): Promise<FileRead | { why: string }>;
+    close(): void;
+}
+
 /**
- * Decodes the song's sounds in one long-lived worker, one at a time in the
- * order asked: the engine that plays is given them decoded, and never
- * decodes on the audio thread.
+ * Reads sound files in one worker, one at a time in the order asked: the
+ * engine that plays is given its sounds decoded, and never decodes on the
+ * audio thread. Closed, its worker ends, and the next file starts another.
  */
-export function soundDecoder(files: SoundFilesModule, make: WorkerMaker = makeWorker): { decode: SoundDecoder; close(): void } {
+export function soundDecoder(files: SoundFilesModule, make: WorkerMaker = makeWorker): FileDecoder {
     let worker: Worker | null = null;
     let given = false;
     let asked = 0;
-    const waiting = new Map<number, (decoded: { line: string; sound: DecodedSound } | { why: string }) => void>();
+    const waiting = new Map<number, (said: Decoded | ReadSaid | { why: string }) => void>();
+    const end = (why: string) => {
+        worker?.terminate();
+        worker = null;
+        given = false;
+        for (const resolve of waiting.values()) resolve({ why });
+        waiting.clear();
+    };
     const start = (): Worker => {
         if (worker) return worker;
         const made = make();
-        made.onmessage = (event: MessageEvent<Decoded>) => {
-            const said = event.data;
-            const resolve = waiting.get(said.id);
-            waiting.delete(said.id);
-            resolve?.('why' in said ? { why: said.why } : { line: said.line, sound: said.sound });
+        made.onmessage = (event: MessageEvent<Decoded | ReadSaid>) => {
+            const resolve = waiting.get(event.data.id);
+            waiting.delete(event.data.id);
+            resolve?.(event.data);
         };
         made.onerror = (event) => {
             event.preventDefault();
             // A worker that stopped answers no one: each waiting is told, and the next ask starts another.
-            for (const resolve of waiting.values()) resolve({ why: `the worker that decodes sounds stopped: ${event.message || 'the browser did not say why'}` });
-            waiting.clear();
-            made.terminate();
-            worker = null;
-            given = false;
+            end(`the worker that decodes sounds stopped: ${event.message || 'the browser did not say why'}`);
         };
         worker = made;
         return made;
     };
+    const ask = async (job: { type: 'decode'; hash: string } | { type: 'read' }, bytes: Uint8Array): Promise<Decoded | ReadSaid | { why: string }> => {
+        const module = await files();
+        return new Promise((resolve) => {
+            const id = ++asked;
+            let to: Worker;
+            try {
+                to = start();
+            } catch (error) {
+                resolve({ why: `this browser could not start the worker that decodes sounds: ${error instanceof Error ? error.message : String(error)}` });
+                return;
+            }
+            waiting.set(id, resolve);
+            const copy = bytes.slice();
+            const first = given ? undefined : module.slice(0);
+            given = true;
+            to.postMessage({ ...job, id, bytes: copy, files: first }, first ? [copy.buffer, first] : [copy.buffer]);
+        });
+    };
     return {
         async decode(hash, bytes) {
-            const module = await files();
-            return new Promise((resolve) => {
-                const id = ++asked;
-                let to: Worker;
-                try {
-                    to = start();
-                } catch (error) {
-                    resolve({ why: `this browser could not start the worker that decodes sounds: ${error instanceof Error ? error.message : String(error)}` });
-                    return;
-                }
-                waiting.set(id, resolve);
-                const copy = bytes.slice();
-                const first = given ? undefined : module.slice(0);
-                given = true;
-                to.postMessage({ type: 'decode', id, hash, bytes: copy, files: first }, first ? [copy.buffer, first] : [copy.buffer]);
-            });
+            const said = await ask({ type: 'decode', hash }, bytes);
+            return 'line' in said ? { line: said.line, sound: said.sound } : { why: 'why' in said ? said.why : 'nothing was decoded' };
         },
-        close() {
-            worker?.terminate();
-            worker = null;
-            for (const resolve of waiting.values()) resolve({ why: 'the page closed its engine' });
-            waiting.clear();
+        async read(bytes) {
+            const said = await ask({ type: 'read' }, bytes);
+            return 'read' in said ? said.read : { why: 'why' in said ? said.why : 'nothing was read' };
         },
+        close: () => end('the page closed its engine'),
     };
 }
 

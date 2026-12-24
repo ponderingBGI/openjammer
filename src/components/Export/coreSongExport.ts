@@ -127,12 +127,12 @@ export async function exportForAgentOnCore(
         const outcome = await renderSongInPage(line, ask, ask.name!, follow, () => {});
         if (outcome.status !== 'rendered') throw new Error(whyNot(outcome));
         downloadFile(outcome.file, ask.name!);
-        const lufs = await fileLoudness(await outcome.file.arrayBuffer(), outcome.rendered);
+        const lufs = await fileLoudness(await outcome.file.arrayBuffer());
         return { ...statsOf(outcome.rendered, ask.name!), lufs, constant: outcome.rendered.constant, notes: outcome.notes };
     }
     const outcome = await renderCurrentSong(line, ask, follow);
     if (outcome.status !== 'rendered') throw new Error(whyNot(outcome));
     const bytes = await fetchRender(line.session, outcome.rendered);
-    const lufs = typeof bytes === 'string' ? null : await fileLoudness(bytes.slice().buffer, outcome.rendered);
+    const lufs = typeof bytes === 'string' ? null : await fileLoudness(bytes.slice().buffer);
     return { ...statsOf(outcome.rendered, outcome.rendered.path), lufs, constant: outcome.rendered.constant, notes: outcome.notes };
 }

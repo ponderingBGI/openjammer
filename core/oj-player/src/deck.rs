@@ -1,18 +1,13 @@
 //! One player: what it was asked, where its song is and where it should be.
 
-use crate::read::{Kernel, FASTEST, GO};
+use crate::read::Kernel;
 use crate::song::{Grid, Key, Song};
-use crate::stretch::{self, Place, Plan, Search, Splice};
-use crate::{Settings, Start};
+use crate::stretch::{Reader, GO};
+use crate::{Search, Settings, Start};
 use std::collections::BTreeMap;
 
 /// How long a start, a stop and a jump take to fade, in seconds.
 const FADE: f64 = 0.004;
-/// How far from where it should be a song is brought back unheard, by
-/// reading it a little faster or slower; further, it jumps, in seconds.
-const NEAR: f64 = 0.002;
-/// The same for a song that keeps its key, which is brought back by splices.
-const FAR: f64 = 0.030;
 /// A transport that is further than this from where its tempo brings it was
 /// moved, in beats.
 const MOVED: f64 = 0.002;
@@ -176,21 +171,10 @@ struct Follow {
 
 /// A song being heard.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Voice {
+struct Voice {
     key: Key,
-    /// The frame of the song that is heard next.
-    at: f64,
-    /// The frame that should be.
-    pub(crate) goal: f64,
-    /// Frames of the song read for each frame of sound, and how many it
-    /// should move on by: others where it is stretched.
-    pace: f64,
-    pub(crate) moves: f64,
-    /// It is not stretched: what is left to its goal is mended by the pace alone.
-    plain: bool,
-    /// The splice it is stretched by that is looked for, and that is heard.
-    plan: Option<Plan>,
-    splice: Option<Splice>,
+    /// Where in it.
+    reader: Reader,
     follow: Option<Follow>,
     /// The pace it had with a transport that has stopped since, and the
     /// `speed` then: it plays on as it did until `speed` is moved.
@@ -211,16 +195,10 @@ pub(crate) struct Voice {
 
 impl Voice {
     /// A song that is heard whole from the frame `at` on.
-    pub(crate) fn new(key: Key, at: f64) -> Voice {
+    fn new(key: Key, at: f64) -> Voice {
         Voice {
             key,
-            at,
-            goal: at,
-            pace: 1.0,
-            moves: 1.0,
-            plain: false,
-            plan: None,
-            splice: None,
+            reader: Reader::new(at),
             follow: None,
             held: None,
             looped: None,
@@ -230,17 +208,6 @@ impl Voice {
             rise: 1.0,
             fall: 0.0,
         }
-    }
-
-    /// Go on from the frame `goal` of the song, read at `pace`, with nothing
-    /// left of where it was.
-    pub(crate) fn put(&mut self, goal: f64, pace: f64) {
-        let moves = self.moves;
-        // On its own frames where it is read as it was made.
-        let at = if pace == 1.0 { goal.round() } else { goal };
-        *self = Voice::new(self.key, at);
-        self.goal = goal;
-        (self.pace, self.moves) = (pace, moves);
     }
 
     /// Add its next frames to `out`, `rate` of them a second.
@@ -253,22 +220,10 @@ impl Voice {
     ) {
         let mut sound = [[0.0; 2]; GO];
         let sound = &mut sound[..out.len()];
-        kernel.read(song, self.round, self.at, self.pace, sound);
-        self.at += self.pace * out.len() as f64;
-        if let Some(splice) = &mut self.splice {
-            let mut was = [[0.0; 2]; GO];
-            let was = &mut was[..sound.len()];
-            kernel.read(song, self.round, splice.at, self.pace, was);
-            splice.at += self.pace * was.len() as f64;
-            for (new, was) in sound.iter_mut().zip(was) {
-                let (old, on) = match splice.done < 1.0 {
-                    true => splice.gains(rate),
-                    false => (0.0, 1.0),
-                };
-                *new = [0, 1].map(|n| new[n] * on + was[n] * old);
-            }
-            self.splice = self.splice.filter(|splice| splice.done < 1.0);
-        }
+        let round = self.round;
+        self.reader.make(rate, sound, |at, pace, out| {
+            kernel.read(song, round, at, pace, out)
+        });
         let step = 1.0 / (FADE * rate);
         for (out, [left, right]) in out.iter_mut().zip(sound) {
             // Untouched once it has faded in: its samples are the song's own.
@@ -287,10 +242,8 @@ impl Voice {
 
     /// Move by so many frames of the song.
     fn shift(&mut self, by: f64) {
-        self.at += by;
-        self.goal += by;
+        self.reader.shift(by);
         self.beat = i64::MIN;
-        self.plan = None;
     }
 
     /// Where it goes round, when it does.
@@ -298,97 +251,6 @@ impl Voice {
         let looped = self.looped;
         let looped = looped.map(|(from, count)| beats.first + (from + count) * beats.long);
         looped.or(self.round.then_some(song.frames() as f64))
-    }
-
-    /// Go on at a splice that is due. How many frames can be made until one is.
-    pub(crate) fn spliced(&mut self) -> usize {
-        let Some(plan) = self.plan else {
-            return usize::MAX;
-        };
-        let Some(due) = plan.due() else {
-            return usize::MAX;
-        };
-        if self.at < due {
-            return libm::ceil((due - self.at) / self.pace).max(1.0) as usize;
-        }
-        self.plan = None;
-        if let Some((splice, by)) = plan.splice(self.at) {
-            self.splice = Some(splice);
-            self.at += by;
-        }
-        usize::MAX
-    }
-
-    /// Look ahead for the next splice of a song that keeps its key, one place
-    /// in each block. It goes round at `edge`.
-    pub(crate) fn look(&mut self, search: &mut Search, song: &Song, edge: Option<f64>) {
-        let off = (self.goal - self.at).abs() > NEAR * song.rate();
-        let there = self.moves == self.pace && !off && self.plan.is_none();
-        if self.splice.is_some() || self.plain || there {
-            return;
-        }
-        let place = Place {
-            at: self.at,
-            goal: self.goal,
-            pace: self.pace,
-            moves: self.moves,
-            edge,
-        };
-        self.plan = self.plan.filter(|plan| !plan.over());
-        if self.plan.is_none() {
-            self.plan = Plan::new(song, &place);
-        }
-        if let Some(plan) = &mut self.plan {
-            plan.look(search, song, &place);
-        }
-    }
-
-    /// Set how the song is read to be at its goal, which moves on by `pace`
-    /// of its frames for each frame of sound; `same` are those of the song as
-    /// it was made. How far it is to jump when that is too far to be mended, and
-    /// the pace it is read at from there.
-    pub(crate) fn tend(
-        &mut self,
-        song: &Song,
-        rate: f64,
-        pace: f64,
-        keylock: bool,
-    ) -> Option<(f64, f64)> {
-        let same = song.rate() / rate;
-        // As near as a tempo given in 32 bits can say it.
-        let plain = (pace / same - 1.0).abs() < 1e-7;
-        let pace = if plain { same } else { pace.min(FASTEST) };
-        self.moves = pace;
-        let off = self.goal - self.at;
-        let lock = keylock && stretch::can(pace / same);
-        let far = match lock {
-            true => (3.0 * stretch::far(pace / same - 1.0)).max(FAR),
-            false => NEAR,
-        };
-        if off.abs() > far * song.rate() {
-            return Some((off, if lock { same } else { pace }));
-        }
-        // What is left of a tempo that was changed is spliced away too.
-        let spliced = self.plan.is_some() || self.splice.is_some();
-        self.plain = !(lock && (!plain || off.abs() > NEAR * song.rate() || spliced));
-        if !self.plain {
-            self.pace = same;
-            return None;
-        }
-        self.plan = None;
-        // On its own frames it stays on them, a few of them early or late.
-        let (whole, near) = (self.at.round(), self.goal.round());
-        if pace == 1.0 && self.at == whole && off.abs() <= 4.0 {
-            self.pace = 1.0;
-        } else if pace == 1.0 && (near - self.at).abs() < 0.02 {
-            (self.at, self.pace) = (near, 1.0);
-        } else {
-            let to = if pace == 1.0 { near } else { self.goal };
-            // Within 30 ms, and at most half a hundredth faster or slower.
-            let mend = ((to - self.at) / (0.03 * rate)).clamp(-0.005 * pace, 0.005 * pace);
-            self.pace = pace + mend;
-        }
-        None
     }
 }
 
@@ -522,7 +384,7 @@ impl Deck {
                 let song = self.named.and_then(|key| turn.songs.get(&key));
                 match (&mut self.voice, song) {
                     (Some(voice), Some(song)) if Some(voice.key) == self.named => {
-                        voice.goal = seconds * song.rate();
+                        voice.reader.goal = seconds * song.rate();
                         (voice.follow, voice.looped) = (None, None);
                         voice.beat = i64::MIN;
                     }
@@ -707,7 +569,7 @@ impl Deck {
         // Nothing clicks that begins in silence, and an attack on the first
         // frame is heard whole.
         let mut first = [[0.0; 2]; 1];
-        song.copy(at as i64, false, &mut first);
+        song.copy_round(at as i64, false, &mut first);
         let quiet = first[0].iter().all(|s| s.abs() < 0.001);
         self.voice(key, at, follow, quiet as u8 as f64);
     }
@@ -741,7 +603,7 @@ impl Deck {
                 }
                 // On the transport's beats, as near as that is.
                 _ => {
-                    let offset = (voice.goal - beats.first) / long - self.clock.beats;
+                    let offset = (voice.reader.goal - beats.first) / long - self.clock.beats;
                     match voice.again {
                         true => libm::floor(offset + 1e-3),
                         false => offset.round(),
@@ -754,11 +616,11 @@ impl Deck {
                 double,
                 long,
             });
-            voice.goal = beats.first + (self.clock.beats + offset) * long;
+            voice.reader.goal = beats.first + (self.clock.beats + offset) * long;
             self.clock.per * long
         } else {
             if voice.follow.take().is_some() && settings.follow {
-                voice.held = Some((voice.moves, settings.speed));
+                voice.held = Some((voice.reader.moves, settings.speed));
             }
             voice.held = voice
                 .held
@@ -766,15 +628,15 @@ impl Deck {
             voice.held.map_or(same * settings.speed, |held| held.0)
         };
         voice.again = false;
-        let goal = voice.goal;
-        let off = voice.tend(song, turn.rate, pace, settings.keylock);
-        let pace = voice.moves;
+        let goal = voice.reader.goal;
+        let off = voice.reader.tend(song, turn.rate, pace, settings.keylock);
+        let pace = voice.reader.moves;
         self.voice = Some(voice);
         if let Some((off, read)) = off {
             self.jump(off);
             // The voice is on its goal now, not past it.
             if let Some(moved) = &mut self.voice {
-                (moved.goal, moved.pace) = (goal, read);
+                (moved.reader.goal, moved.reader.pace) = (goal, read);
             }
         }
         pace
@@ -785,10 +647,11 @@ impl Deck {
     /// place; none when the song is over.
     fn turns(&mut self, turn: &Turn<'_>, song: &Song, beats: &Beats) -> Option<usize> {
         let voice = self.voice.as_mut()?;
-        let fade = FADE * turn.rate * voice.pace;
+        let fade = FADE * turn.rate * voice.reader.pace;
         let double = voice.follow.map_or(1.0, |follow| follow.double);
         let left = |to: f64, voice: &Voice| {
-            libm::ceil((to - voice.at) / voice.pace.max(1e-6)).clamp(1.0, 1e9) as usize
+            libm::ceil((to - voice.reader.at) / voice.reader.pace.max(1e-6)).clamp(1.0, 1e9)
+                as usize
         };
         // As short as two fades at the least.
         let asked = turn.settings.looped;
@@ -796,7 +659,7 @@ impl Deck {
         voice.looped = match (looped, voice.looped) {
             (Some(count), Some((from, _))) => Some((from, count)),
             (Some(count), None) => {
-                let on = (voice.goal - beats.first) / beats.long;
+                let on = (voice.reader.goal - beats.first) / beats.long;
                 Some((libm::floor(on + 0.02), count))
             }
             (None, had) => {
@@ -812,10 +675,10 @@ impl Deck {
             // What comes before the loop's first beat fades in over its end,
             // so that the beat itself is heard whole.
             let end = beats.first + from * beats.long + long - fade;
-            if voice.at < end {
+            if voice.reader.at < end {
                 return Some(left(end, voice));
             }
-            let laps = libm::floor((voice.at - end) / long) + 1.0;
+            let laps = libm::floor((voice.reader.at - end) / long) + 1.0;
             if let Some(follow) = &mut voice.follow {
                 follow.offset -= laps * count * double;
             }
@@ -837,7 +700,7 @@ impl Deck {
             repeat => (end - fade, repeat),
         };
         voice.round = repeat && even;
-        if voice.at < last {
+        if voice.reader.at < last {
             return Some(left(last, voice));
         }
         match (repeat, voice.follow.is_some()) {
@@ -898,9 +761,9 @@ impl Deck {
                     Some(most) => run = run.min(most),
                 }
                 if let Some(voice) = &mut self.voice {
-                    run = run.min(voice.spliced());
+                    run = run.min(voice.reader.spliced());
                     if beats.long > 0.0 {
-                        let on = (voice.goal - beats.first) / beats.long;
+                        let on = (voice.reader.goal - beats.first) / beats.long;
                         // On the frame nearest to it.
                         let frames = beats.long / pace;
                         let next = libm::ceil(on - 0.5 / frames);
@@ -912,7 +775,7 @@ impl Deck {
                         }
                     }
                     voice.make(song, turn.kernel, turn.rate, &mut out[done..done + run]);
-                    voice.goal += pace * run as f64;
+                    voice.reader.goal += pace * run as f64;
                 }
             }
             for tail in &mut self.tails {
@@ -944,7 +807,7 @@ impl Deck {
         };
         if turn.settings.keylock {
             let edge = voice.edge(song, &Deck::beats(&turn.settings, song));
-            voice.look(turn.search, song, edge);
+            voice.reader.look(turn.search, song, edge);
         }
     }
 
@@ -978,7 +841,10 @@ impl Deck {
         };
         if let Some(song) = song {
             let beats = Deck::beats(settings, song);
-            let at = playing.map_or_else(|| self.from(settings, song, &beats), |voice| voice.goal);
+            let at = playing.map_or_else(
+                || self.from(settings, song, &beats),
+                |voice| voice.reader.goal,
+            );
             now.length = song.length() as f64 / song.rate();
             now.position = (at / song.rate()).clamp(0.0, now.length);
             // What plays while another song is named is not what would play on.
@@ -987,7 +853,7 @@ impl Deck {
             }
             let own = beats.bpm * settings.speed;
             now.bpm = match playing {
-                Some(voice) => beats.bpm * voice.moves * turn.rate / song.rate(),
+                Some(voice) => beats.bpm * voice.reader.moves * turn.rate / song.rate(),
                 None if settings.follow && self.clock.on && beats.long > 0.0 => {
                     settings.tempo / self.double(turn, &beats, None)
                 }

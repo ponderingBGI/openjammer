@@ -23,7 +23,7 @@ export async function loadLayer(binding: CoreGraphBinding, node: string, sound: 
     let constant: string;
     if ('file' in sound) {
         // As a looper reads it, however long: a song would be kept as its file was made.
-        const [added] = await addToLibrary(session, [await sound.file()], false);
+        const [added] = await addToLibrary(session, [await sound.file()], 'pad');
         if (!added || 'why' in added) return `${sound.name}: ${added?.why ?? 'could not be read'}`;
         const item = useLibraryStore.getState().items[itemIdOf(added.hash)];
         if (!item) return `${sound.name} could not be kept`;

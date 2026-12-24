@@ -2,7 +2,7 @@
 
 Plays a whole song, or a loop, from a sound file as it is, in time with the patch's transport. The host provides this kind; its code is the `oj-player` crate, which the `oj` host and the core in a page both run, and its manifest is `oj-player/kind.oj`.
 
-**What it plays.** The `song` input holds the bytes of a file kept beside the patch (`oj blob add <patch> <file> <node>.song`): MP3, FLAC, WAV and AIFF (8 to 32 bits, and floats), AAC and Apple Lossless in M4A, and Ogg Vorbis, at any rate. Of a file with more than two channels the first two are heard. Opus is not read, and a file that cannot be read is said once, with why.
+**What it plays.** The `song` input holds the bytes of a file kept beside the patch (`oj blob add <patch> <file> <node>.song`): MP3, FLAC, WAV and AIFF (8 to 32 bits, and floats), AAC and Apple Lossless in M4A and CAF, Ogg Vorbis and Opus, at any rate. Of a file with more than two channels the first two are heard. A file that cannot be read is said once, with why.
 
 **Its beat.** The first time it reads a song it finds its tempo, its first downbeat and its strong attacks. This is for songs of one tempo from beginning to end, in bars of four beats: a drummer who drifts, or a song that changes its tempo, goes off the beat. The beat is where the lows, the mids and the highs attack at once, as a kick or a snare does and a hat or a bass between the beats does not. The first beat of a bar is told by where the chords change, where new parts of the song begin and where the lows attack. Drum and bass at 174 is found as 87, and followed at either.
 

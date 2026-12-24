@@ -22,6 +22,7 @@
 
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { soundReaderBuildCommand, stageSoundReader } from '../sound-reader';
 import { tier1Summary } from './lib/prereqs';
 
 const ROOT = resolve(import.meta.dir, '..', '..');
@@ -98,6 +99,15 @@ export async function dev(rawArgs: string[]): Promise<number> {
       if (linkCode !== 0) {
         process.stdout.write('[core] Ableton Link did not build — continuing without it; `bun run oj setup` installs what it needs.\n');
       }
+    }
+    // The page's own reader of sound files. Without it the system reads them, where it can.
+    if (coreCode === 0) {
+      process.stdout.write('[core] building what reads sound files…\n');
+      const readerCode = await spawnInherited(soundReaderBuildCommand(), {
+        notFoundHint: 'is Rust installed? run `bun run oj setup`.',
+      });
+      if (readerCode === 0) stageSoundReader();
+      else process.stdout.write('[core] it did not build — continuing: which sound files open is up to the system.\n');
     }
     // A release app does not look in core/target (it is not a development
     // build there): name the core just built for it.
