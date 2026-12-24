@@ -1,6 +1,7 @@
 /**
  * Sounds of plugins from the field to a playing node, on a real engine and a
- * real plugin host: found by what they are, loaded, kept, and taken back.
+ * real plugin host: found by what they are, loaded, kept, and taken back. And
+ * what is done in a plugin's own window, taken back.
  *
  * Needs `oj`, `oj-plughost` and the test plugins: `cd core && cargo build -p oj
  * -p oj-plughost -p oj-plugtest`. Without them this file skips, and says so.
@@ -15,6 +16,7 @@ import { fittingCommands } from '../../components/Ask/commands';
 import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
+import { focusEditor } from '../corePlugins';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
@@ -34,6 +36,9 @@ const SKIP =
     );
 
 const PRESET = 'clap.org.openjammer.test.preset';
+const GAIN = 'clap.org.openjammer.test.gain';
+/** Its window turns a control that is no input of the node. */
+const MANY = 'clap.org.openjammer.test.many';
 
 async function until<T>(what: string, read: () => T | undefined | false, ms = 60_000): Promise<T> {
     const end = Date.now() + ms;
@@ -50,6 +55,7 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
     let engine: ChildProcess | null = null;
     let session: CoreSession;
     let binding: CoreGraphBinding;
+    let door: { url: string; word: string };
     const notices: CoreNotice[] = [];
     const history = () => useHistoryStore.getState();
     const presets = () => [...session.patch.nodes].filter(([, { kind }]) => kind === PRESET);
@@ -76,7 +82,8 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
             const text = existsSync(`${patch}.ws`) ? readFileSync(`${patch}.ws`, 'utf8').trim() : '';
             return text.includes(' ') && (text.split(/\s+/) as [string, string]);
         });
-        session = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        door = { url, word };
+        session = new CoreSession({ ...door, socket: (at) => new NodeSocket(at), reconnect: false });
         binding = attachCoreGraph(session);
         binding.onNotice((notice) => notices.push(notice));
         useCoreRuntime.setState({ binding, status: 'live' });
@@ -150,5 +157,218 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         fittingCommands('deep bass', buildPaletteCtx())[0]!.action.run(buildPaletteCtx());
         await until('the step', () => steps() !== at);
         expect(called(node)).toBe('My lead');
+    }, 90_000);
+
+    // Without a display the windows of the test plugins are stubs, and a hand is at work in them once they open.
+    it('a knob turned in the window of a plugin is one step', async () => {
+        const node = (await binding.addWanted(GAIN))!;
+        await until('its value', () => session.patch.nodes.has(node));
+        await binding.setInput(node, 'gain', '0.5');
+        const at = steps();
+        await focusEditor(node);
+        await until('the step', () => steps() > at);
+        expect(steps()).toBe(at + 1);
+        expect(sets(node).gain).toBe('0.25');
+        await until('what the plugin holds', () => sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(steps()).toBe(at + 1);
+        history().undo();
+        await until('the value before', () => sets(node).gain === '0.5');
+        // Nothing the plugin says after that is a step, and the one taken back can come again.
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        expect(steps()).toBe(at);
+        history().redo();
+        await until('the value again', () => sets(node).gain === '0.25');
+        for (let left = steps(); left > at - 2; left--) history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    it('a knob the patch gave nothing goes back too, and so does the node after it', async () => {
+        const node = (await binding.addWanted(MANY))!;
+        await until('its node', () => session.patch.nodes.has(node));
+        const at = steps();
+        const before = sets(node).more;
+        await focusEditor(node);
+        await until('the step', () => steps() > at);
+        await until('what the plugin holds', () => sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(before).toBeUndefined();
+        history().undo();
+        // Said, not left out: the state named meanwhile has the turned value in it.
+        await until('the value before', () => sets(node).more === '"level_150=1"');
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    it('a preset picked in the window of a plugin is one step, all it changed', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        await until('its node', () => session.patch.nodes.has(node));
+        const at = steps();
+        await focusEditor(node);
+        await until('what it left the plugin in', () => sets(node).state);
+        const picked = sets(node);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(steps()).toBe(at + 1);
+        history().undo();
+        await until('the state before', () => sets(node).state !== picked.state && !sets(node).gain);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect(steps()).toBe(at);
+        history().redo();
+        await until('the preset again', () => sets(node).state === picked.state && sets(node).gain === picked.gain);
+        history().undo();
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    /** The test preset's window picks its preset as it opens. */
+    const pick = async (node: string) => {
+        await focusEditor(node);
+        await until('the values it moved', () => sets(node).gain === '0.25');
+    };
+    /** The first of the bytes a `blob:<hash>:<name>` names. */
+    const stateOf = (blob: string) => readFileSync(join(dir, 'song.oj.blobs', blob.split(':')[1]!), 'utf8').slice(0, 60);
+    const conflicts = () => notices.filter(({ level }) => level === 'conflict');
+
+    it('a preset taken back before its state is in the song leaves nothing of it there', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        const at = steps();
+        await pick(node);
+        await until('the step', () => steps() > at);
+        expect(sets(node).state).toBeUndefined();
+        history().undo();
+        const before = await until('the state before', () => !sets(node).gain && sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        expect(steps()).toBe(at);
+        // What it says of what it was given may be named again, never what was picked.
+        expect(stateOf(before).startsWith('ojtest1 value=1 shape=0')).toBe(true);
+        expect(stateOf(sets(node).state!).startsWith('ojtest1 value=1 shape=0')).toBe(true);
+        // The half of it that is known is no step to do again.
+        expect(history().canRedo()).toBe(false);
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(conflicts()).toEqual([]);
+    }, 90_000);
+
+    it('the next preset, picked right after one was taken back, is a step too', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        const at = steps();
+        await pick(node);
+        await until('its state', () => sets(node).state);
+        await until('the step', () => steps() === at + 1);
+        history().undo();
+        await until('the value before', () => !sets(node).gain);
+        // The plugin takes 600 ms to take a state, and what it says for two seconds after may be about that one.
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        await pick(node);
+        await until('the step', () => steps() === at + 1);
+        history().undo();
+        await until('the value before', () => !sets(node).gain);
+        expect(session.patch.nodes.has(node)).toBe(true);
+        expect(conflicts()).toEqual([]);
+        await until('no more than that', () => steps() === at);
+    }, 90_000);
+
+    it('a dial set back to what it was is no trouble for the steps before', async () => {
+        const node = (await binding.addWanted(MANY))!;
+        const at = steps();
+        await focusEditor(node);
+        await until('the step', () => steps() > at);
+        await until('what the plugin holds', () => sets(node).state);
+        await binding.setInput(node, 'more', '"level_150=1"');
+        for (let left = steps(); left > at - 1; left--) history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(conflicts()).toEqual([]);
+    }, 90_000);
+
+    it('a sound asked for while the window is open is one step', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        const at = steps();
+        await pick(node);
+        await until('its state', () => sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        history().undo();
+        await until('the state before', () => !sets(node).gain);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        useGraphStore.getState().selectNodes([node]);
+        fittingCommands('deep bass', buildPaletteCtx())[0]!.action.run(buildPaletteCtx());
+        await until('the step', () => steps() > at);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect(steps()).toBe(at + 1);
+        history().undo();
+        await until('the value before', () => !sets(node).gain);
+        expect(called(node)).not.toBe('Deep "one"');
+        expect(conflicts()).toEqual([]);
+    }, 90_000);
+
+    it('a preset taken back at once leaves the plugin too, where the song names the state before it', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        const at = steps();
+        await pick(node);
+        const picked = await until('its state', () => sets(node).state);
+        await until('the step', () => steps() === at + 1);
+        history().undo();
+        const before = await until('the one before', () => sets(node).state !== picked && sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        await pick(node);
+        await until('the step', () => steps() === at + 1);
+        // The song still names the state from before: to it, nothing changes.
+        expect(sets(node).state).toBe(before);
+        history().undo();
+        await until('the value before', () => !sets(node).gain);
+        // What the plugin holds would be named by now.
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        expect(stateOf(sets(node).state!).startsWith('ojtest1 value=1 shape=0')).toBe(true);
+        expect(steps()).toBe(at);
+        expect(conflicts()).toEqual([]);
+    }, 90_000);
+
+    it('one preset after another goes back one after the other', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        const at = steps();
+        await pick(node);
+        const picked = await until('its state', () => sets(node).state);
+        await until('the step', () => steps() === at + 1);
+        // The one it began with, given by the page, then the picked one again.
+        history().undo();
+        const other = await until('the one before', () => sets(node).state !== picked && sets(node).state);
+        history().redo();
+        await until('the picked one', () => sets(node).state === picked);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await binding.setInput(node, 'state', other);
+        await until('the other', () => sets(node).state === other && steps() === at + 2);
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        await focusEditor(node);
+        await until('the step after it', () => steps() === at + 3);
+        await until('its state again', () => sets(node).state !== other);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        history().undo();
+        await until('the other again', () => sets(node).state === other);
+        history().undo();
+        await until('the first again', () => sets(node).state === picked);
+        history().undo();
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(conflicts()).toEqual([]);
+    }, 90_000);
+
+    it('another client keeps the preset it gave the plugin', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        await pick(node);
+        await until('its state', () => sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // As an agent does, or a page elsewhere.
+        const theirs = [...session.patch.nodes].map(([, { sets: held }]) => held.get('state')).find((state) => state && state !== sets(node).state)!;
+        const other = new CoreSession({ ...door, socket: (at) => new NodeSocket(at), reconnect: false });
+        await other.connect();
+        expect((await other.request(`set ${node}.state ${theirs}`)).ok).toBe(true);
+        await until('their preset', () => sets(node).state === theirs);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        history().undo();
+        await until('the word on it', () => conflicts().length);
+        expect(sets(node).state).toBe(theirs);
+        other.close();
     }, 90_000);
 });

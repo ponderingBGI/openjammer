@@ -134,6 +134,8 @@ interface HistoryState {
     begin: (label: string, scope?: HistoryScope) => void;
     record: (verbs: EditVerb[], inverse: EditVerb[], label?: string, scope?: HistoryScope) => void;
     commit: () => void;
+    /** Take the newest step out, for one that has more in it to take its place. False when it is not the newest any more. */
+    takeOut: (entry: HistoryEntry) => boolean;
     abort: () => void;
     undo: () => void;
     redo: () => void;
@@ -190,6 +192,12 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         const entry: HistoryEntry = { verbs: open.verbs, inverse: open.inverse, label: open.label, scope: open.scope, chose: open.chose };
         set({ entries: [...state.entries.slice(0, state.cursor), entry], cursor: state.cursor + 1 });
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(open.scope));
+    },
+    takeOut: (entry) => {
+        const { entries, cursor, cleanCursor, open } = get();
+        if (open || cursor !== entries.length || entries[cursor - 1] !== entry) return false;
+        set({ entries: entries.slice(0, -1), cursor: cursor - 1, ...(cleanCursor === cursor && { cleanCursor: -1 }) });
+        return true;
     },
     abort: () => {
         const open = get().open;
