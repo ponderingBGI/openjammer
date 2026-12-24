@@ -91,4 +91,21 @@ test('a clip pulled to another track takes its effect along, and undo puts both 
     await expect.poll(() => through(page)).toEqual([there, '']);
     await expect.poll(() => cutoff(there!)).toBe('321');
     await expect.poll(() => has(page, 'filter')).toBe(false);
+
+    // Cut, it is gone with its clip, and comes along to where that is pasted.
+    await clips(page).first().click({ position: { x: 100, y: 44 } });
+    await page.keyboard.press('ControlOrMeta+x');
+    await expect.poll(() => through(page)).toEqual(['']);
+    await expect.poll(() => has(page, there!)).toBe(false);
+    await page.locator('.arrangement-track__name', { hasText: 'Riff' }).click();
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect.poll(async () => (await through(page)).filter(Boolean)).toEqual([expect.stringMatching(/^filter_on_/)]);
+    const back = (await through(page)).find(Boolean)!;
+    expect(back).not.toBe(there);
+    await expect.poll(() => cutoff(back)).toBe('321');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => has(page, back)).toBe(false);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => through(page)).toEqual([there, '']);
+    await expect.poll(() => cutoff(there!)).toBe('321');
 });

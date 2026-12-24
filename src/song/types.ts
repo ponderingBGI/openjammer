@@ -83,6 +83,8 @@ export interface ArrangementClip {
     fadeOut?: ClipFade;
     /** Effects of the patch it alone goes through, by their nodes (`through.ts`). */
     through?: string[];
+    /** What the clip it was copied from on another track went through: its own are set like those. Not kept with the song. */
+    copiedThrough?: string[];
     name?: string;
 }
 

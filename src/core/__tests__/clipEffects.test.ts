@@ -1,11 +1,12 @@
 /** An effect on clips: a card on their track that is off, which the clips name. */
 
 import { describe, expect, it } from 'vitest';
-import type { Arrangement } from '../../song/types';
-import { applyVerb } from '../../song/verbs';
-import { alongLines, effectOnClips, effectsAlong, namesTaken, sameClipsAs } from '../clipEffects';
+import { throughOn } from '../../song/through';
+import type { Arrangement, ArrangementClip } from '../../song/types';
+import { applyVerb, type Verb } from '../../song/verbs';
+import { effectOnClips, effectsAlong, EffectsFollow, namesTaken, sameClipsAs } from '../clipEffects';
 import { patchAfter } from '../joins';
-import { docFromLines, type Kind } from '../protocol';
+import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds';
 
 const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -53,46 +54,139 @@ describe('an effect on clips', () => {
 describe('a clip that goes to another track', () => {
     const song = { ...SONG, tracks: [{ ...SONG.tracks[0]!, clips: [clip('one', ['verb']), clip('two', ['verb'])] }, SONG.tracks[1]!] } as unknown as Arrangement;
     const before = model('node verb audio.reverb on=0 mix=0.7', 'node lfo ctl.lfo', 'unwire mix.a', 'wire bass-gain.audio -> verb.audio', 'wire verb.audio -> mix.a', 'wire lfo.value -> verb.mix');
-    const along = (was: Arrangement, now: Arrangement, at = before) => {
-        const lines = alongLines(at, effectsAlong(was, now), () => undefined, { placeOf: () => undefined });
-        return { lines, after: { ...at, patch: patchAfter(at.patch, lines) } };
+    const PLACE = { placeOf: () => undefined };
+    /** The song and the patch, which follows it step by step as the page has it. */
+    const follow = (from: Arrangement, patch = before) => {
+        const effects = new EffectsFollow();
+        let [now, at] = [from, patch];
+        /** The patch without the lines that move cards. */
+        const to = (next: Arrangement) => {
+            const change = effectsAlong(now, next);
+            const lines = effects.lines(at, change, PLACE);
+            const was = at.patch;
+            at = { ...at, patch: patchAfter(was, lines) };
+            // The engine's undo of an edit, as the patch it leads back to.
+            effects.done(change, undoLines(was, at.patch), at.patch.wires);
+            now = next;
+            return lines;
+        };
+        return {
+            to,
+            apply: (verb: Verb) => {
+                const { next, inverse } = applyVerb(now, verb);
+                to(next);
+                return inverse;
+            },
+            edit: (...lines: string[]) => { at = { ...at, patch: patchAfter(at.patch, lines) }; },
+            get song() { return now; },
+            get patch() { return at.patch; },
+            clip: (id: string) => now.tracks.flatMap(({ clips }) => clips).find((one) => one.id === id)!,
+        };
     };
+    const undoLines = (was: CoreDoc, is: CoreDoc) => [
+        ...[...is.nodes.keys()].filter((id) => !was.nodes.has(id)).map((id) => `del ${id}`),
+        ...[...was.nodes].filter(([id]) => !is.nodes.has(id)).map(([id, { kind, sets }]) => [`node ${id} ${kind}`, ...[...sets].map(([port, value]) => `${port}=${value}`)].join(' ')),
+        ...[...was.wires].flatMap(([input, output]) => (is.wires.get(input) === output ? [] : [`unwire ${input}`, `wire ${output} -> ${input}`])),
+    ];
+    const move = (clipId: string, trackId: string): Verb => ({ kind: 'moveClip', clipId, startTick: 0, trackId });
+    const paste = (one: ArrangementClip, id: string, from: string, trackId: string): Verb => ({ kind: 'addClip', trackId, clip: { ...one, id, startTick: 1920, ...(from !== trackId && { copiedThrough: one.through, through: throughOn(one.through, from, trackId) }) } });
 
     it('goes through an effect set and turned like its own there, and the one it leaves goes with the last clip', () => {
-        const first = applyVerb(song, { kind: 'moveClip', clipId: 'one', startTick: 0, trackId: 'keys' }).next;
-        expect(first.tracks[1]!.clips.find(({ id }) => id === 'one')!.through).toEqual(['verb_on_keys']);
-        const one = along(song, first);
-        const { nodes, wires } = one.after.patch;
+        const all = follow(song);
+        const lines = all.to(applyVerb(song, move('one', 'keys')).next);
+        expect(all.clip('one').through).toEqual(['verb_on_keys']);
+        const { nodes, wires } = all.patch;
         expect(nodes.has('verb')).toBe(true);
         expect([...nodes.get('verb_on_keys')!.sets]).toEqual([...nodes.get('verb')!.sets]);
         expect(wires.get('verb_on_keys.audio')).toBe('keys-gain.audio');
         expect(wires.get('verb_on_keys.mix')).toBe('lfo.value');
         const input = [...wires].find(([, from]) => from === 'verb_on_keys.audio')![0];
-        expect(one.lines.indexOf(`unwire ${input}`)).toBe(one.lines.indexOf(`wire verb_on_keys.audio -> ${input}`) - 1);
-        expect(one.lines).toContain(`unwire ${input}`);
+        expect(lines).toContain(`unwire ${input}`);
+        expect(lines.indexOf(`unwire ${input}`)).toBe(lines.indexOf(`wire verb_on_keys.audio -> ${input}`) - 1);
 
-        const second = applyVerb(first, { kind: 'moveClip', clipId: 'two', startTick: 960, trackId: 'keys' }).next;
-        const two = along(first, second, one.after);
-        expect(two.after.patch.nodes.has('verb')).toBe(false);
-        expect(two.after.patch.wires.get('mix.a')).toBe('bass-gain.audio');
-        expect(two.lines.filter((line) => line.startsWith('node '))).toEqual([]);
+        const more = all.to(applyVerb(all.song, move('two', 'keys')).next);
+        expect(all.patch.nodes.has('verb')).toBe(false);
+        expect(all.patch.wires.get('mix.a')).toBe('bass-gain.audio');
+        expect(more.filter((line) => line.startsWith('node '))).toEqual([]);
     });
 
     it('has its own effect back on the way back, and leaves nothing behind', () => {
-        const move = applyVerb(song, { kind: 'moveClip', clipId: 'one', startTick: 0, trackId: 'keys' });
-        const there = along(song, move.next);
-        const back = applyVerb(move.next, move.inverse).next;
-        expect(back.tracks[0]!.clips[0]!.through).toEqual(['verb']);
-        const { patch } = along(move.next, back, there.after).after;
-        expect(new Set(patch.nodes.keys())).toEqual(new Set(before.patch.nodes.keys()));
-        expect(new Map(patch.wires)).toEqual(new Map(before.patch.wires));
+        const all = follow(song);
+        all.apply(all.apply(move('one', 'keys')));
+        expect(all.clip('one').through).toEqual(['verb']);
+        expect(new Set(all.patch.nodes.keys())).toEqual(new Set(before.patch.nodes.keys()));
+        expect(new Map(all.patch.wires)).toEqual(new Map(before.patch.wires));
     });
 
     it('leaves an effect alone that all of its track goes through, and one of a clip that is deleted', () => {
-        const all = { ...before, patch: patchAfter(before.patch, ['set verb.on 1']) };
-        const moved = ['one', 'two'].reduce((now, clipId) => applyVerb(now, { kind: 'moveClip', clipId, startTick: 0, trackId: 'keys' }).next, song);
-        expect(along(song, moved, all).after.patch.nodes.has('verb')).toBe(true);
+        const all = follow(song, { ...before, patch: patchAfter(before.patch, ['set verb.on 1']) });
+        all.apply(move('one', 'keys'));
+        all.apply(move('two', 'keys'));
+        expect(all.patch.nodes.has('verb')).toBe(true);
         const gone = ['one', 'two'].reduce((now, clipId) => applyVerb(now, { kind: 'removeClip', clipId }).next, song);
         expect(effectsAlong(song, gone)).toEqual({ come: [], go: [] });
+    });
+
+    const alone = { ...song, tracks: [{ ...song.tracks[0]!, clips: [clip('one', ['verb'])] }, song.tracks[1]!] } as unknown as Arrangement;
+
+    it('keeps its effect when what was copied before is pasted where it came from', () => {
+        const all = follow(alone);
+        const copy = all.clip('one');
+        all.apply(move('one', 'keys'));
+        all.edit('set verb_on_keys.mix 0.2');
+        all.apply(paste(copy, 'pasted', 'bass', 'bass'));
+        expect(all.patch.nodes.get('verb_on_keys')!.sets.get('mix')).toBe('0.2');
+        expect(all.patch.nodes.get('verb')!.sets.get('on')).toBe('0');
+        expect(all.patch.wires.get('verb.audio')).toBe('bass-gain.audio');
+    });
+
+    it('takes its effect along when it is cut and pasted, and an undo of the cut has it back', () => {
+        const all = follow(alone);
+        all.apply(move('one', 'keys'));
+        all.edit('set verb_on_keys.mix 0.2');
+        const cut = all.clip('one');
+        const back = all.apply({ kind: 'removeClip', clipId: 'one' });
+        expect(all.patch.nodes.has('verb_on_keys')).toBe(false);
+        const unpaste = all.apply(paste(cut, 'pasted', 'keys', 'bass'));
+        expect(all.clip('pasted').through).toEqual(['verb_on_bass']);
+        expect(all.patch.nodes.get('verb_on_bass')!.sets.get('mix')).toBe('0.2');
+        all.apply(unpaste);
+        expect(all.patch.nodes.has('verb_on_bass')).toBe(false);
+        // Also when a cable changed meanwhile.
+        all.edit('node other audio.reverb');
+        all.apply(back);
+        expect(all.patch.nodes.get('verb_on_keys')!.sets.get('mix')).toBe('0.2');
+        expect(all.patch.wires.get('verb_on_keys.audio')).toBe('keys-gain.audio');
+    });
+
+    it('is set like the one of the clip that was copied, not like another made after the same', () => {
+        const all = follow({ ...song, tracks: [...song.tracks, { ...song.tracks[1]!, id: 'third', ref: 'third', clips: [] }] } as unknown as Arrangement, { ...before, patch: patchAfter(before.patch, ['node third timeline.track', 'node third-pan audio.pan', 'node third-gain audio.gain', 'node tone audio.poly', 'wire third.pan -> third-pan.pan', 'wire third.level -> third-gain.gain', 'wire tone.audio -> third-pan.audio', 'wire third-pan.audio -> third-gain.audio', 'node mix2 audio.mix', 'wire third-gain.audio -> mix2.a']) });
+        all.apply(move('one', 'keys'));
+        all.edit('set verb_on_keys.mix 0.2');
+        all.apply(paste(all.clip('one'), 'pasted', 'keys', 'third'));
+        expect(all.patch.nodes.get('verb_on_third')!.sets.get('mix')).toBe('0.2');
+        expect(all.patch.nodes.get('verb')!.sets.get('mix')).toBe('0.7');
+    });
+
+    it('has its effect kept where its new track can take none', () => {
+        const all = follow(alone, { ...before, patch: patchAfter(before.patch, ['del keys']) });
+        all.apply(move('one', 'keys'));
+        expect(all.patch.nodes.has('verb')).toBe(true);
+        all.apply(move('one', 'bass'));
+        expect(all.patch.nodes.get('verb_on_bass')!.sets.get('mix')).toBe('0.7');
+    });
+
+    it('goes through two effects in the order it had them', () => {
+        const all = follow({ ...alone, tracks: [{ ...song.tracks[0]!, clips: [clip('one', ['echo', 'verb'])] }, song.tracks[1]!] } as unknown as Arrangement, { ...before, patch: patchAfter(before.patch, ['node echo audio.delay on=0', 'unwire verb.audio', 'wire bass-gain.audio -> echo.audio', 'wire echo.audio -> verb.audio']) });
+        all.apply(move('one', 'keys'));
+        expect(all.patch.wires.get('echo_on_keys.audio')).toBe('keys-gain.audio');
+        expect(all.patch.wires.get('verb_on_keys.audio')).toBe('echo_on_keys.audio');
+        expect(all.patch.nodes.has('echo') || all.patch.nodes.has('verb')).toBe(false);
+    });
+
+    it('leaves the name its effects were made after to them', () => {
+        const all = follow(alone);
+        all.apply(move('one', 'keys'));
+        expect(namesTaken(all.song, new Set())).toEqual(new Set(['verb_on_keys', 'verb']));
     });
 });

@@ -54,7 +54,7 @@ import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
-import { alongLines, effectsAlong } from './clipEffects';
+import { EffectsFollow, effectsAlong } from './clipEffects';
 import { goesAlong } from '../song/show';
 import { goneTo } from '../song/shiftTime';
 import { LONGEST_LOOP, loopBpm } from '../song/loopTempo';
@@ -1510,8 +1510,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
      */
     /** What undoes a track's leaving of the patch, by its node, with the ones that left in the same step. */
     const wasThere = new Map<string, { with: readonly string[]; lines: string[] }>();
-    /** What brings back an effect of clips that went when they did, while the patch is wired as it left it. */
-    const effectWas = new Map<string, { lines: string[]; wires: Array<[string, string]> }>();
+    const effects = new EffectsFollow();
     /** The song as a gesture that is open found it: its previews were not sent. */
     let gestureFrom: Arrangement | null = null;
     const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void, done?: () => void) => {
@@ -1689,21 +1688,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Into another group, or out of one: its sound goes there, after its own mix.
         const were = new Map(before?.tracks.map((track) => [trackOf(track), track.into]));
         const moved = arr.tracks.filter((track) => track.into !== were.get(trackOf(track)));
-        const strips = [...new Set([...mixed, ...moved.map(trackOf)])];
+        // The effects that clips alone go through are where the clips are, behind the mix of the track.
+        const alongside = whole && whole.tracks !== arr.tracks ? effectsAlong(whole, arr) : undefined;
+        const strips = [...new Set([...mixed, ...moved.map(trackOf), ...alongside?.come.map(({ track }) => track) ?? []])];
         if (strips.length) giveStrips(strips);
         if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
-        // The effects that clips alone go through are where the clips are.
-        const effects = whole && whole.tracks !== arr.tracks ? effectsAlong(whole, arr) : undefined;
-        if (effects && (effects.come.length || effects.go.length)) patchEdit(() => {
-            const wires = [...session.patch.wires];
-            return alongLines(session, effects, (id) => {
-                const kept = effectWas.get(id);
-                effectWas.delete(id);
-                return kept && kept.wires.length === wires.length && kept.wires.every(([to, from]) => session.patch.wires.get(to) === from) ? kept.lines : undefined;
-            }, placesOnCanvas());
-        }, (lines) => {
-            for (const id of effects.go) if (!session.patch.nodes.has(id)) effectWas.set(id, { lines, wires: [...session.patch.wires] });
-        });
+        if (alongside && (alongside.come.length || alongside.go.length)) patchEdit(() => effects.lines(session, alongside, placesOnCanvas()), (lines) => effects.done(alongside, lines, session.patch.wires));
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);

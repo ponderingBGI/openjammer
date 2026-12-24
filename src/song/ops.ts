@@ -367,9 +367,12 @@ function takeClips(arrangement: Arrangement, tracks: readonly ArrangementTrack[]
 }
 
 /** A copy of a clip on the track `to`, through effects like its own there. */
-function copyOn<T extends Pick<ArrangementClip, 'through'>>(clip: T, from: string, to: string): T {
+function copyOn<T extends Pick<ArrangementClip, 'through' | 'copiedThrough'>>(clip: T, from: string, to: string): T {
     const copy = structuredClone(clip);
-    if (copy.through) copy.through = throughOn(copy.through, from, to);
+    if (copy.through && from !== to) {
+        copy.copiedThrough = copy.through;
+        copy.through = throughOn(copy.through, from, to);
+    }
     return copy;
 }
 
