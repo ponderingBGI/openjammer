@@ -33,6 +33,7 @@ import { songTransportDriven, transportAwaitingEngine, useArrangementStore } fro
 import { useEditingContextStore } from '../store/editingContextStore';
 import { openLanes } from '../song/beginSong';
 import { playSong, showsInk } from '../song/playInk';
+import { writeText } from '../utils/writeText';
 
 export { TRANSPORT_KIND };
 
@@ -354,7 +355,7 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
             const n = Number(hub.get(beat));
             if (!readout.current || !Number.isFinite(b) || !Number.isFinite(n) || b <= 0) return;
             const text = barBeat(b, n);
-            readout.current.textContent = text;
+            writeText(readout.current, text);
             readout.current.setAttribute('aria-label', `Playhead at ${text}`);
         };
         const offs = [hub.subscribe(bar, write), hub.subscribe(beat, write)];

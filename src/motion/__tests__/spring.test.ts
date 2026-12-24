@@ -61,9 +61,12 @@ describe('Pose', () => {
         return (count: number) => {
             for (let i = 0; i < count; i++) {
                 now += 1000 / 60;
-                const calls = [...waiting.values()];
-                waiting.clear();
-                for (const call of calls) call(now);
+                // As a browser does it: one that is called off before its turn in this frame does not run.
+                for (const one of [...waiting.keys()]) {
+                    const call = waiting.get(one);
+                    waiting.delete(one);
+                    call?.(now);
+                }
             }
             return waiting.size;
         };
@@ -86,6 +89,24 @@ describe('Pose', () => {
         pose.to([10, 0], { response: 0.2 });
         expect(run(120)).toBe(0);
         expect(drawn.at(-1)).toEqual([10, 0]);
+    });
+
+    it('follows a goal that is moved in every frame, before the pose has its turn', () => {
+        const run = frames();
+        const drawn: number[][] = [];
+        const pose = new Pose((at) => drawn.push([...at]));
+        let goal = 0;
+        // The song's playhead: asked for first, so it comes first in each frame.
+        requestAnimationFrame(function song() {
+            if (goal < 120) requestAnimationFrame(song);
+            pose.to([goal], { response: 0.12 });
+            goal += 2;
+        });
+        run(60);
+        // Two a frame, and never more than a few frames behind.
+        expect(drawn.at(-1)![0]).toBeGreaterThan(105);
+        expect(run(60)).toBe(0);
+        expect(drawn.at(-1)).toEqual([120]);
     });
 
     it('is where the hand is, at once', () => {
