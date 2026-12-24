@@ -9,12 +9,13 @@
 //! given it by RealtimeKit, the service every desktop has for this, on its
 //! condition: a real-time thread that runs [`GRANTED_MOST`] without a pause
 //! ends the process. So that this never happens, the kernel says so long
-//! before ([`RUNS_MOST`]), and the threads go on at ordinary priority for a
-//! while ([`REST`]): a late block, not a silent stage. PipeWire's library,
+//! before ([`RUNS_MOST`]), and the thread that ran too long, that one alone,
+//! goes on at ordinary priority until it has paused ([`Rest`]): a late block,
+//! not a silent stage. PipeWire's library,
 //! which cards are listed and opened through, sets the same limit for the whole
 //! process and takes that early word away, so it is looked after for as long
-//! as a thread comes first. What the engine was at when a thread ran too long
-//! ([`now_at`]) is written down. On Windows and macOS a thread asks for
+//! as a thread comes first. Which thread ran too long, and what the engine was
+//! at ([`now_at`]), is written down. On Windows and macOS a thread asks for
 //! itself.
 
 #[cfg(target_os = "linux")]
@@ -43,7 +44,7 @@ mod linux {
     use std::io::{self, Write};
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Mutex, MutexGuard, OnceLock};
     use std::thread::{Builder, Thread};
     use std::time::{Duration, Instant};
 
@@ -52,8 +53,16 @@ mod linux {
     const RUNS_MOST: Duration = Duration::from_millis(50);
     /// The most RealtimeKit grants, after which the kernel ends the process.
     const GRANTED_MOST: Duration = Duration::from_millis(200);
-    /// How long the threads go on at ordinary priority after one ran too long.
+    /// How long a thread that ran too long goes on at ordinary priority at
+    /// most.
     const REST: Duration = Duration::from_secs(5);
+    /// How long it does at least, where it ran too long only once, and how
+    /// many times longer each time it does so again within [`AGAIN`].
+    const REST_LEAST: Duration = Duration::from_millis(20);
+    const REST_LONGER: u32 = 4;
+    const AGAIN: Duration = Duration::from_secs(10);
+    /// How often to look whether a thread that rests has paused.
+    const PAUSED: Duration = Duration::from_millis(5);
     /// How long to wait after RealtimeKit refused: it takes so many requests
     /// in 20 seconds, and refuses the rest.
     const ASK_AGAIN: Duration = Duration::from_secs(21);
@@ -82,10 +91,75 @@ mod linux {
             asked: AtomicU32::new(0),
         }
     }; 64];
-    static RESTING: AtomicBool = AtomicBool::new(false);
+    /// The threads that ran too long of late.
+    static RESTS: Mutex<Vec<Rest>> = Mutex::new(Vec::new());
     static KEEPER: OnceLock<Thread> = OnceLock::new();
     /// What the engine is at, for whoever asks why a thread ran too long.
     static AT: Mutex<String> = Mutex::new(String::new());
+
+    /// A thread that ran too long and goes on at ordinary priority for it. The
+    /// kernel counts from a thread's last pause, and forgets the count when it
+    /// wakes up at a real-time priority: so it is raised while it sleeps.
+    #[derive(Clone)]
+    struct Rest {
+        thread: u32,
+        priority: u32,
+        since: Instant,
+        least: Duration,
+        over: bool,
+    }
+
+    impl Rest {
+        fn is_due(&self) -> bool {
+            let rested = self.since.elapsed();
+            !self.over
+                && (rested >= REST
+                    || rested >= self.least && Task::of(self.thread).is_none_or(|t| !t.runs))
+        }
+    }
+
+    fn rests() -> MutexGuard<'static, Vec<Rest>> {
+        RESTS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What the kernel says of a thread of this process.
+    struct Task {
+        thread: u32,
+        name: String,
+        /// Its real-time priority, or 0.
+        priority: u32,
+        /// Whether it runs, or would if a processor were free.
+        runs: bool,
+    }
+
+    impl Task {
+        fn of(thread: u32) -> Option<Task> {
+            let stat = std::fs::read_to_string(format!("/proc/self/task/{thread}/stat")).ok()?;
+            // The name is in brackets and may have any character in it.
+            let (before, after) = stat.rsplit_once(')')?;
+            let (_, name) = before.split_once('(')?;
+            let fields: Vec<&str> = after.split_whitespace().collect();
+            Some(Task {
+                thread,
+                name: name.to_string(),
+                priority: fields.get(37)?.parse().ok()?,
+                runs: *fields.first()? == "R",
+            })
+        }
+
+        /// The real-time threads that run now, but for the calling one:
+        /// PipeWire's own are among them.
+        fn ahead(me: u32) -> Vec<Task> {
+            let Ok(all) = std::fs::read_dir("/proc/self/task") else {
+                return Vec::new();
+            };
+            all.filter_map(|t| t.ok()?.file_name().to_str()?.parse().ok())
+                .filter(|&thread| thread != me)
+                .filter_map(Task::of)
+                .filter(|t| t.runs && t.priority > 0)
+                .collect()
+        }
+    }
 
     /// Gives a thread's place back when the thread ends.
     struct Held(Cell<Option<&'static Place>>);
@@ -125,16 +199,10 @@ mod linux {
             place.asked.store(0, SeqCst);
             place.priority.store(carries as u32, SeqCst);
             held.0.set(Some(place));
-            let raised = !RESTING.load(SeqCst)
-                && limit(None).is_ok()
-                && schedule(me, libc::SCHED_RR, carries as u32).is_ok();
+            let raised =
+                limit(None).is_ok() && schedule(me, libc::SCHED_RR, carries as u32).is_ok();
             place.raised.store(raised, SeqCst);
             place.thread.store(me, SeqCst);
-            // Let rest just now, before it was in its place.
-            if !raised || RESTING.load(SeqCst) {
-                place.raised.store(false, SeqCst);
-                let _ = schedule(me, libc::SCHED_OTHER, 0);
-            }
             keeper.unpark();
         });
     }
@@ -142,7 +210,6 @@ mod linux {
     /// Whether the calling thread is ahead of ordinary ones now.
     pub fn have_come() -> bool {
         HELD.with(|held| held.0.get().is_some_and(|p| p.raised.load(SeqCst)))
-            && !RESTING.load(SeqCst)
     }
 
     /// Wait until the calling thread, which asked, is ahead of ordinary ones
@@ -188,16 +255,12 @@ mod linux {
         };
         let watch = Builder::new().name("oj rest".into()).spawn(move || {
             // SAFETY: as in `come_first`.
-            let _ = raise(unsafe { libc::gettid() } as u32, WATCH);
+            let me = unsafe { libc::gettid() } as u32;
+            let _ = raise(me, WATCH);
             for _ in signals.forever() {
-                RESTING.store(true, SeqCst);
-                for place in &PLACES {
-                    let thread = place.thread.load(SeqCst);
-                    // For the kernel, 0 is the thread that asks: this one.
-                    if place.raised.swap(false, SeqCst) && thread != 0 {
-                        let _ = schedule(thread, libc::SCHED_OTHER, 0);
-                    }
-                }
+                let ran = let_rest(me);
+                // The kernel moved it up by a second when it said so.
+                let _ = limit(None);
                 if let Some(keeper) = KEEPER.get() {
                     keeper.unpark();
                 }
@@ -206,12 +269,15 @@ mod linux {
                     true => "nothing that was asked of it".to_string(),
                     false => format!("'{at}'"),
                 };
+                let ran = match ran.is_empty() {
+                    true => "a thread that sound waits for".to_string(),
+                    false => ran.join(" or "),
+                };
                 // Whoever reads it may be gone.
                 let _ = writeln!(
                     io::stderr(),
-                    "a thread that sound waits for ran {} ms without a pause, while the engine was at {at}: sound goes on at ordinary priority for {} s",
+                    "{ran} ran {} ms without a pause, while the engine was at {at}: it goes on at ordinary priority until it has paused",
                     RUNS_MOST.as_millis(),
-                    REST.as_secs()
                 );
             }
         });
@@ -223,13 +289,73 @@ mod linux {
         }
     }
 
+    /// Let the thread that ran too long go on at ordinary priority: one that
+    /// runs right now. Where none does, it ran at a priority that another lent
+    /// it, so all that asked rest. Gives the names of those that ran.
+    fn let_rest(me: u32) -> Vec<String> {
+        let ran = Task::ahead(me);
+        let names = ran.iter().map(|t| format!("'{}'", t.name)).collect();
+        let mut tired: Vec<(u32, u32)> = ran.iter().map(|t| (t.thread, t.priority)).collect();
+        if tired.is_empty() {
+            let raised = PLACES.iter().filter(|p| p.raised.load(SeqCst));
+            tired = raised
+                .map(|p| (p.thread.load(SeqCst), p.priority.load(SeqCst)))
+                // For the kernel, 0 is the thread that asks: this one.
+                .filter(|&(thread, _)| thread != 0 && thread != u32::MAX)
+                .collect();
+        }
+        // Before anything that may wait: the kernel goes on counting.
+        for &(thread, _) in &tired {
+            let _ = schedule(thread, libc::SCHED_OTHER, 0);
+        }
+        let mut rests = rests();
+        for &(thread, priority) in &tired {
+            let before = rests.iter().find(|r| r.thread == thread);
+            let least = before
+                .filter(|r| r.since.elapsed() < AGAIN)
+                .map_or(REST_LEAST, |r| (r.least * REST_LONGER).min(REST));
+            rests.retain(|r| r.thread != thread);
+            rests.push(Rest {
+                thread,
+                priority,
+                since: Instant::now(),
+                least,
+                over: false,
+            });
+        }
+        // In the list of those that rest first, so that none is raised early.
+        for place in &PLACES {
+            let thread = place.thread.load(SeqCst);
+            if tired.iter().any(|&(t, _)| t == thread) {
+                place.raised.store(false, SeqCst);
+            }
+        }
+        names
+    }
+
+    /// End the rests that are due. A thread that asked is raised with the
+    /// others that did; one of a library is raised here.
+    fn end_rests() {
+        let now = rests().clone();
+        for rest in now.iter().filter(|r| r.is_due()) {
+            if !PLACES.iter().any(|p| p.thread.load(SeqCst) == rest.thread) {
+                let _ = raise(rest.thread, rest.priority);
+            }
+            for r in rests().iter_mut() {
+                r.over |= r.thread == rest.thread && r.since == rest.since;
+            }
+        }
+        rests().retain(|r| !r.over || r.since.elapsed() < AGAIN);
+    }
+
+    fn is_resting(thread: u32) -> bool {
+        rests().iter().any(|r| r.thread == thread && !r.over)
+    }
+
     /// Raise every thread that asked, and again after a rest.
     fn keep() {
         loop {
-            if RESTING.load(SeqCst) {
-                std::thread::sleep(REST);
-                RESTING.store(false, SeqCst);
-            }
+            end_rests();
             let mut refused = false;
             for place in &PLACES {
                 let thread = place.thread.load(SeqCst);
@@ -237,14 +363,11 @@ mod linux {
                     || thread == u32::MAX
                     || place.raised.load(SeqCst)
                     || place.asked.load(SeqCst) >= ASKED_MOST
+                    || is_resting(thread)
                 {
                     continue;
                 }
                 match raise(thread, place.priority.load(SeqCst)) {
-                    // Raised after the others were let rest: rests too.
-                    Ok(()) if RESTING.load(SeqCst) => {
-                        let _ = schedule(thread, libc::SCHED_OTHER, 0);
-                    }
                     Ok(()) => {
                         place.asked.store(0, SeqCst);
                         place.raised.store(true, SeqCst);
@@ -255,14 +378,12 @@ mod linux {
                     }
                 }
             }
-            if RESTING.load(SeqCst) {
-                continue;
-            }
             let again = refused.then(|| Instant::now() + ASK_AGAIN);
             while !wanted(again) {
-                if PLACES.iter().any(|p| p.raised.load(SeqCst)) {
+                let rests = rests().iter().any(|r| !r.over);
+                if rests || PLACES.iter().any(|p| p.raised.load(SeqCst)) {
                     let _ = warned_in_time();
-                    std::thread::park_timeout(LOOK);
+                    std::thread::park_timeout(if rests { PAUSED } else { LOOK });
                 } else if let Some(again) = again {
                     std::thread::park_timeout(again.saturating_duration_since(Instant::now()));
                 } else {
@@ -272,16 +393,19 @@ mod linux {
         }
     }
 
-    /// Whether [`keep`] has something to do: a rest, or a thread to raise. One
-    /// that was refused is asked for once more when `again` has come.
+    /// Whether [`keep`] has something to do: a rest that is over, or a thread
+    /// to raise. One that was refused is asked for once more when `again` has
+    /// come.
     fn wanted(again: Option<Instant>) -> bool {
         let again = again.is_some_and(|again| Instant::now() >= again);
-        RESTING.load(SeqCst)
+        let now = rests().clone();
+        now.iter().any(Rest::is_due)
             || PLACES.iter().any(|p| {
                 let (thread, asked) = (p.thread.load(SeqCst), p.asked.load(SeqCst));
                 thread != 0
                     && thread != u32::MAX
                     && !p.raised.load(SeqCst)
+                    && !now.iter().any(|r| r.thread == thread && !r.over)
                     && (asked == 0 || again && asked < ASKED_MOST)
             })
     }
@@ -387,10 +511,18 @@ mod linux {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::sync::Arc;
 
         fn policy() -> i32 {
             // SAFETY: asks how the calling thread is run.
             unsafe { libc::sched_getscheduler(0) & !libc::SCHED_RESET_ON_FORK }
+        }
+
+        fn runs(long: Duration) {
+            let began = Instant::now();
+            while began.elapsed() < long {
+                std::hint::spin_loop();
+            }
         }
 
         fn soon(what: impl Fn() -> bool) -> bool {
@@ -431,14 +563,36 @@ mod linux {
             assert!(soon(|| limits().unwrap().rlim_cur == early));
             let child = std::thread::spawn(policy).join().unwrap();
             assert_eq!(child, libc::SCHED_OTHER, "what it starts is ordinary");
-            let began = Instant::now();
-            while began.elapsed() < Duration::from_millis(400) {
-                std::hint::spin_loop();
-            }
+            // Beside it one thread that pauses, and one of a library, which
+            // never asked here and runs too long as well.
+            let stop = Arc::new(AtomicBool::new(false));
+            let stops = stop.clone();
+            let pauses = std::thread::spawn(move || {
+                come_first(Carries::Card);
+                let mut kept = soon(have_come);
+                while !stops.load(SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                    kept &= policy() == libc::SCHED_RR;
+                }
+                kept
+            });
+            let library = std::thread::spawn(|| {
+                // SAFETY: gives the calling thread's number.
+                raise(unsafe { libc::gettid() } as u32, 9).unwrap();
+                runs(Duration::from_millis(100));
+                let rested = policy() == libc::SCHED_OTHER;
+                rested && soon(|| policy() == libc::SCHED_RR)
+            });
+            runs(Duration::from_millis(400));
             assert!(!have_come());
             assert_eq!(policy(), libc::SCHED_OTHER);
+            let paused = Instant::now();
             assert!(soon(have_come), "it comes back after a rest");
+            assert!(paused.elapsed() < REST / 2, "as soon as it has paused");
             assert_eq!(policy(), libc::SCHED_RR);
+            assert!(library.join().unwrap(), "a library's thread comes back");
+            stop.store(true, SeqCst);
+            assert!(pauses.join().unwrap(), "one that pauses never rests");
         }
     }
 }
