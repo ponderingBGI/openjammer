@@ -24,7 +24,8 @@ fn probe_binary() -> &'static Path {
             .expect("cargo builds CLAP probes");
         assert!(status.success(), "probe build failed");
         let library = workspace
-            .join("target/debug")
+            .join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
+            .join("debug")
             .join(if cfg!(target_os = "windows") {
                 "oj_hosting_probes.dll"
             } else if cfg!(target_os = "macos") {
