@@ -1,0 +1,102 @@
+/** Which edit brings a song in after what plays, and what follows from what a Decks says. */
+
+import { describe, expect, it } from 'vitest';
+import shipped from './fixtures/kinds.json';
+import { bringing, follows, glideTo, playersIn, rowOf, tempoFor, type DecksSaid } from '../decks';
+import { docFromLines, type Kind } from '../protocol';
+
+const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
+const plan = (patch: string[], player = 'song', { bars = 8, sounding = [] as string[], said = undefined as DecksSaid | undefined } = {}) =>
+    bringing({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), player, bars, new Set(sounding), () => said);
+
+const BEAT = ['node clock ctl.transport', 'node steps note.steps', 'node kit audio.drums', 'wire steps.notes -> kit.notes', 'node song audio.player song=x', 'node out audio.out'];
+const HANDS = ['node keys keys.in', 'node synth audio.voice', 'wire keys.notes -> synth.notes'];
+
+describe('the first song after a beat', () => {
+    const mixed = [...BEAT, ...HANDS, 'node m1 audio.mix', 'node m2 audio.mix', 'wire kit.audio -> m1.a', 'wire synth.audio -> m1.b', 'wire m1.audio -> m2.a', 'wire song.audio -> m2.b', 'wire m2.audio -> out.audio'];
+
+    it('gets a Decks between the speaker and what plays by itself; hands stay beside it', () => {
+        expect(plan(mixed)).toEqual({
+            decks: 'decks', row: 2, made: true,
+            lines: [
+                'node decks audio.decks bars=8',
+                'unwire kit.audio -> out.audio', 'unwire song.audio -> out.audio',
+                'wire kit.audio -> decks.in1', 'wire song.audio -> decks.in2', 'wire decks.audio -> out.audio',
+                'set song.start 3',
+            ],
+        });
+    });
+
+    it('puts it before what is done to all of the sound', () => {
+        const room = mixed.map((line) => (line === 'wire m2.audio -> out.audio' ? 'wire m2.audio -> room.audio' : line)).concat('node room audio.reverb', 'wire room.audio -> out.audio');
+        expect(plan(room)!.lines).toContain('wire decks.audio -> room.audio');
+    });
+
+    it('takes all that plays into the first row, and no player that stands still', () => {
+        const more = [...mixed.filter((line) => line !== 'wire m2.audio -> out.audio'), 'node other audio.player song=y', 'node loop audio.looper', 'node m3 audio.mix', 'node m4 audio.mix', 'wire m2.audio -> m3.a', 'wire other.audio -> m3.b', 'wire m3.audio -> m4.a', 'wire loop.audio -> m4.b', 'wire m4.audio -> out.audio'];
+        const into = (sounding: string[]) => plan(more, 'song', { sounding })!.lines.filter((line) => line.endsWith('in1'));
+        expect(into([])).toEqual(['wire kit.audio -> decks.in1']);
+        expect(into(['other', 'loop'])).toEqual(['wire kit.audio -> decks.in1', 'wire other.audio -> decks.in1', 'wire loop.audio -> decks.in1']);
+    });
+
+    it('needs none where nothing plays by itself, or nobody can say where', () => {
+        expect(plan(['node song audio.player song=x', 'node out audio.out', 'wire song.audio -> out.audio'])).toBeNull();
+        expect(plan([...HANDS, 'node song audio.player song=x', 'node out audio.out', 'node m audio.mix', 'wire synth.audio -> m.a', 'wire song.audio -> m.b', 'wire m.audio -> out.audio'])).toBeNull();
+        expect(plan([...BEAT, 'node out2 audio.out', 'wire kit.audio -> out.audio'])).toBeNull();
+    });
+});
+
+describe('the next song', () => {
+    const REST: DecksSaid = { front: 2, coming: 0, waiting: 0, progress: 0 };
+    const set = [...BEAT, 'node decks audio.decks', 'wire kit.audio -> decks.in1', 'wire song.audio -> decks.in2', 'wire decks.audio -> out.audio'];
+
+    it('is called where it is', () => {
+        expect(plan(set, 'song', { bars: 16 })).toEqual({ decks: 'decks', row: 2, made: false, lines: ['set song.start 3'] });
+        expect(plan(set)!.lines).toEqual(['set decks.bars 8', 'set song.start 3']);
+    });
+
+    it('takes the next free row', () => {
+        expect(plan([...set, 'node next audio.player song=y start=3'], 'next', { said: REST, bars: 16 })).toEqual({ decks: 'decks', row: 3, made: false, lines: ['wire next.audio -> decks.in3'] });
+    });
+
+    it('takes the row of a song that is over when all are taken', () => {
+        const full = [...set, 'node next audio.player song=y start=3', ...[3, 4, 5, 6, 7, 8].flatMap((n) => [`node p${n} audio.player song=x`, `wire p${n}.audio -> decks.in${n}`])];
+        const taken = plan(full, 'next', { said: REST, bars: 16, sounding: ['song', 'p3'] })!;
+        expect([taken.row, taken.lines]).toEqual([4, ['unwire decks.in4', 'wire p4.audio -> out.audio', 'wire next.audio -> decks.in4']]);
+        expect(plan(full, 'next', { said: REST, sounding: ['song', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'] })).toBeNull();
+    });
+
+    it('knows the players of a row, through an effect too', () => {
+        const patch = docFromLines([...set.filter((line) => !line.endsWith('in2')), 'node fx audio.filter', 'wire song.audio -> fx.audio', 'wire fx.audio -> decks.in2']);
+        expect([playersIn(patch, 'decks', 1), playersIn(patch, 'decks', 2), playersIn(patch, 'decks', 3)]).toEqual([[], ['song'], []]);
+        expect(rowOf(patch, 'song')).toEqual({ decks: 'decks', row: 2 });
+    });
+});
+
+describe('what follows', () => {
+    const at = (front: number, coming = 0, waiting = 0, progress = 0): DecksSaid => ({ front, coming, waiting, progress });
+
+    it('a row that is called starts, its tempo leads from half way, and then it rests', () => {
+        expect(follows(at(1), at(1, 0, 2))).toEqual({ play: 2 });
+        expect(follows(at(1, 0, 2), at(1, 2, 0, 0.01))).toEqual({});
+        expect(follows(at(1, 2, 0, 0.49), at(1, 2, 0, 0.5))).toEqual({ lead: 2 });
+        expect(follows(at(1, 2, 0, 0.6), at(1, 2, 0, 0.7))).toEqual({});
+        expect(follows(at(1, 2, 0, 0.99), at(2))).toEqual({ rests: true });
+    });
+
+    it('goes back to the old row without starting it, and rests when called off', () => {
+        expect(follows(at(1, 2, 0, 0.7), at(2, 1, 0, 0.3))).toEqual({});
+        expect(follows(at(2, 1, 0, 0.4), at(2, 1, 0, 0.5))).toEqual({ lead: 1 });
+        expect(follows(at(1, 0, 2), at(1))).toEqual({ rests: true });
+        expect(follows(at(1), at(2))).toEqual({ rests: true });
+        expect(follows(at(1, 2, 0, 0.5), at(1, 2, 3, 0.51))).toEqual({ play: 3 });
+    });
+
+    it('goes to the tempo that is near, and slowly to one that is far', () => {
+        expect(tempoFor(63, 120)).toBe(126);
+        expect(tempoFor(174, 90)).toBe(87);
+        expect(glideTo(126, 120, 16.4)).toEqual({ beats: 16, after: false });
+        expect(glideTo(140, 120, 16)).toEqual({ beats: 34, after: true });
+        expect(glideTo(120, 120, 16)).toBeNull();
+    });
+});

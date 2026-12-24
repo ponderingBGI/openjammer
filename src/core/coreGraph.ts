@@ -68,6 +68,7 @@ import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
+import { attachDecks } from './decksRun';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
@@ -1896,7 +1897,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
-    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding));
+    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding));
     return binding;
 }
 
