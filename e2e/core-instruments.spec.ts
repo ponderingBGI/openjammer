@@ -60,7 +60,17 @@ test('a piano that is typed is the recorded one, plays at once, and becomes a vi
 test('drums that are typed are hit on their card, each drum with a sound', async ({ page }) => {
     await page.goto('/?core=web');
     await type(page, 'drums');
+    // The kit is fetched now: its card says so from the moment it is there, or a first hit would be silent without a word.
+    const says = page.evaluate(() => new Promise<boolean>((resolve) => {
+        new MutationObserver((_, watch) => {
+            const drums = document.querySelector('[data-canvas-node-root="drums"]');
+            if (!drums) return;
+            watch.disconnect();
+            resolve(drums.querySelector('[data-sound="loading"]') !== null);
+        }).observe(document.body, { childList: true, subtree: true });
+    }));
     await page.keyboard.press('Enter');
+    expect(await says).toBe(true);
     await expect(card(page, 'drums')).toBeVisible();
     expect((await holds(page, 'drums')).kind).toBe('instrument.drums');
     await loaded(page, 'drums');

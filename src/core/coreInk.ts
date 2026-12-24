@@ -125,7 +125,7 @@ export function attachCoreInk(session: CoreSession): () => void {
                 if (goesIntoLoop(session, on)) place.looped = true;
                 if (hit || !isTaken(node, place.tick, pads)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, on, channel);
             } else if (note.what === 'off' && note.key !== undefined) release(node, note.key, at, channel);
-            else if (note.what === 'all') release(node, null, at);
+            else if (note.what === 'all') letGo([node]);
             else if (note.what === 'cc' && note.controller === SUSTAIN) pedal(node, (note.amount ?? 0) >= 0.5, at);
         }
     };

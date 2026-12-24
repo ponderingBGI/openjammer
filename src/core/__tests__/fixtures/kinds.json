@@ -10847,6 +10847,14 @@
         "unit": "beats"
       },
       {
+        "name": "swing",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
         "name": "playing",
         "flow": "value",
         "type": "number",
