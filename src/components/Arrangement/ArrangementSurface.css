@@ -724,12 +724,12 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     .clip-seams__newest { opacity: 0; }
     .arrangement-clip-roll svg { transition: none; }
 }
-.arrangement-clip-take { position: absolute; z-index: 5; height: 18px; padding: 0 6px; border: 0; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--track-tint) 26%, var(--timeline-clip-bg)); color: var(--text-primary); font: 600 var(--text-xs)/18px var(--font-mono); font-variant-numeric: tabular-nums; translate: calc(-100% - 12px) calc(-100% - 4px); cursor: pointer; transition: background var(--motion-fast); }
+.arrangement-clip-take { position: absolute; z-index: 7; height: 18px; padding: 0 6px; border: 0; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--track-tint) 26%, var(--timeline-clip-bg)); color: var(--text-primary); font: 600 var(--text-xs)/18px var(--font-mono); font-variant-numeric: tabular-nums; translate: calc(-100% - 12px) calc(-100% - 4px); cursor: pointer; transition: background var(--motion-fast); }
 .arrangement-clip-take:is(:hover, [aria-expanded="true"]) { background: color-mix(in oklab, var(--track-tint) 55%, var(--timeline-clip-bg)); }
 .arrangement-clip-take:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* The effects of a clip alone, in its other corner. */
-.arrangement-clip-effects { position: absolute; z-index: 5; display: flex; gap: 4px; overflow: hidden; translate: 8px calc(-100% - 4px); pointer-events: none; }
+.arrangement-clip-effects { position: absolute; z-index: 7; display: flex; gap: 4px; overflow: hidden; translate: 8px calc(-100% - 4px); pointer-events: none; }
 .arrangement-clip-effect { display: flex; min-width: 0; height: 18px; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--track-tint) 26%, var(--timeline-clip-bg)); color: var(--text-primary); pointer-events: auto; transition: background var(--motion-fast); }
 .arrangement-clip-effect:hover { background: color-mix(in oklab, var(--track-tint) 55%, var(--timeline-clip-bg)); }
 .arrangement-clip-effect button { border: 0; background: none; color: inherit; cursor: pointer; }
