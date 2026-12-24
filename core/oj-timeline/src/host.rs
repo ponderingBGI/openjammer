@@ -204,6 +204,9 @@ struct Aim {
     /// The lane, counted in the conductor's lanes; none once the lane is
     /// gone, until the program is compiled again.
     lane: Option<usize>,
+    /// Whether the lane only turns it up from its constant
+    /// ([`Lane::lifts`]).
+    lifts: bool,
 }
 
 /// The value inputs the song's lanes move, by node, for the program that
@@ -252,6 +255,7 @@ impl Aims {
                 constant,
                 hand: Some(hand),
                 lane: None,
+                lifts: false,
             });
         }
         self.aim(lanes);
@@ -272,13 +276,14 @@ impl Aims {
                 match aims.iter_mut().find(|a| a.slot == slot) {
                     // The first lane of an input moves it.
                     Some(aim) if aim.lane.is_some() => {}
-                    Some(aim) => aim.lane = Some(i),
+                    Some(aim) => (aim.lane, aim.lifts) = (Some(i), lane.lifts),
                     None => aims.push(Aim {
                         node,
                         slot,
                         constant,
                         hand: None,
                         lane: Some(i),
+                        lifts: lane.lifts,
                     }),
                 }
             }
@@ -300,7 +305,8 @@ impl Aims {
     /// Before a node runs: the inputs the song's lanes move hold the lanes'
     /// values for this block, or their own constants where a lane does not
     /// play. One that a hand on a device turns too goes with the hand for as
-    /// long as it moves, and back to its lane when it rests.
+    /// long as it moves, and back to its lane when it rests. An effect that
+    /// clips go through is on while one is heard, and else as it is set.
     pub fn set(&mut self, node: u32, conductor: &Conductor, io: &mut Io<'_>) {
         if let Some(&(start, count)) = self.aimed.get(node as usize) {
             for aim in &mut self.aims[start as usize..(start + count) as usize] {
@@ -309,7 +315,11 @@ impl Aims {
                     Some(hand) => hand.turns(conductor, io),
                     None => (aim.constant, 0.0),
                 };
-                let value = lane.map_or(own, |lane| lane + (own - lane) * has);
+                let value = match lane {
+                    Some(lane) if aim.lifts => lane.max(own),
+                    Some(lane) => lane + (own - lane) * has,
+                    None => own,
+                };
                 io.set_value(aim.slot, value);
             }
         }

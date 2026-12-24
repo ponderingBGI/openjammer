@@ -41,6 +41,11 @@
 //! each pass on the layer above the last, so the newest take is the one
 //! heard and the ones under it are kept.
 //!
+//! A clip that goes `through` effects of the patch, named by their ids with
+//! a space between, has them switched on while it is heard: each is a node
+//! with an input `on` ([`oj_core::KindSpec::switched`]) that the patch has
+//! off (`on=0`), so its track is heard without it everywhere else.
+//!
 //! An `automation` node is a lane: points (`at:value`, ticks and the
 //! value there) that move one value input of the patch, `target`
 //! (`node.port`), or the `gain` or `pan` of its `track`, as the playhead
@@ -113,7 +118,8 @@ in gain value default=1 min=0 max=4 unit=x
 in fade_in value default=0 min=0 max=16777216 unit=ticks
 in fade_out value default=0 min=0 max=16777216 unit=ticks
 in fade_in_curve value text
-in fade_out_curve value text",
+in fade_out_curve value text
+in through value text",
     "kind location
 in type value text
 in at value default=0 min=0 max=16777216 unit=ticks
@@ -385,6 +391,9 @@ pub struct Lane {
     /// Its points, in beats and the value there, in the order of their
     /// beats; points on the same beat in the order the song wrote them.
     pub points: Vec<(f64, f32)>,
+    /// Whether it only ever turns its target up from what the patch sets it
+    /// to: a lane made of the clips that go through an effect ([`through`]).
+    pub lifts: bool,
 }
 
 impl Lane {
@@ -608,7 +617,8 @@ pub struct Song {
     /// The tracks, by id.
     pub tracks: BTreeMap<String, Track>,
     /// The lanes of automation, in the order of their ids. A lane whose
-    /// target is empty is left out.
+    /// target is empty is left out. After them those of the effects its
+    /// clips go through.
     pub lanes: Vec<Lane>,
 }
 
@@ -693,6 +703,65 @@ fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
             .collect();
     }
     left
+}
+
+/// The lanes that switch on the effects that clips of `song` go `through`:
+/// one for each effect, at 1 while a clip that names it is heard and at 0
+/// while none is.
+fn through(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
+    let clips = || {
+        (song.nodes.iter())
+            .filter(|n| n.kind == "clip" && number(n, "mute", 0.0) < 0.5)
+            .map(|clip| {
+                let at = number(clip, "at", 0.0);
+                (
+                    clip,
+                    text(clip, "track"),
+                    at,
+                    at + number(clip, "len", 3840.0),
+                )
+            })
+    };
+    let heard = |id: &str| {
+        (song.nodes.iter())
+            .find(|n| n.kind == "track" && n.id == id)
+            .is_some_and(|n| number(n, "mute", 0.0) < 0.5 && (aside(n) || solo.lets(id)))
+    };
+    let layer = |clip: &Node| number(clip, "layer", 0.0);
+    let mut on: BTreeMap<&str, (&str, Vec<(f64, f64)>)> = BTreeMap::new();
+    for (clip, track, from, to) in clips().filter(|(clip, ..)| !text(clip, "through").is_empty()) {
+        let over: Vec<(f64, f64)> = clips()
+            .filter(|(other, on, ..)| *on == track && layer(other) > layer(clip))
+            .map(|(_, _, from, to)| (from, to))
+            .collect();
+        let heard = heard(track).then(|| uncovered(from, to, &over));
+        for effect in text(clip, "through").split_whitespace() {
+            let (_, spans) = on.entry(effect).or_insert((track, Vec::new()));
+            spans.extend(heard.iter().flatten().filter(|(from, to)| to > from));
+        }
+    }
+    let lane = |(effect, (track, mut spans)): (&str, (&str, Vec<(f64, f64)>))| {
+        sort_by(&mut spans, |a, b| a.0.total_cmp(&b.0));
+        let mut points: Vec<(f64, f32)> = vec![(0.0, 0.0)];
+        for (from, to) in spans {
+            let (from, to) = (from / ppq, to / ppq);
+            match points.last_mut() {
+                // It goes on from the clip before, or lies in it.
+                Some((end, _)) if *end >= from && *end > 0.0 => *end = end.max(to),
+                _ => points.extend([(from, 1.0), (to, 0.0)]),
+            }
+        }
+        Lane {
+            id: String::new(),
+            track: track.to_string(),
+            target: Target::Input(format!("{effect}.{}", oj_core::ON)),
+            playing: true,
+            linear: false,
+            points,
+            lifts: true,
+        }
+    };
+    on.into_iter().map(lane).collect()
 }
 
 impl Default for Song {
@@ -930,10 +999,12 @@ impl Song {
                         .into_iter()
                         .map(|(at, value)| (at / ppq, value))
                         .collect(),
+                    lifts: false,
                 })
             })
             .collect();
         sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
+        lanes.extend(through(song, &solo, ppq));
         for track in tracks.values_mut() {
             sort_by(&mut track.notes, |a, b| {
                 a.on.total_cmp(&b.on).then(a.key.cmp(&b.key))
@@ -990,6 +1061,51 @@ mod tests {
 
     fn song(text: &str) -> Song {
         Song::from_patch(&read("s", text).unwrap())
+    }
+
+    #[test]
+    fn an_effect_is_on_while_a_clip_that_goes_through_it_is_heard() {
+        let text = "node t track
+node u track
+node m midi
+node a clip track=\"t\" source=\"m\" at=0 len=960 through=\"verb\"
+node b clip track=\"t\" source=\"m\" at=960 len=960 through=\"echo verb\"
+node c clip track=\"t\" source=\"m\" at=3840 len=3840 through=\"verb\"
+node d clip track=\"t\" source=\"m\" at=4800 len=960 layer=1
+node e clip track=\"u\" source=\"m\" at=9600 len=960 through=\"echo\"";
+        let at = |song: &Song, effect: &str, beat: f64| {
+            let target = Target::Input(format!("{effect}.on"));
+            let mut lanes = song.lanes.iter().filter(|l| l.target == target);
+            let on = lanes.next().unwrap().at(beat).unwrap();
+            assert!(lanes.next().is_none());
+            on
+        };
+        let whole = song(text);
+        let heard = |song: &Song, effect: &str| -> Vec<f64> {
+            let beats = (0..12).map(f64::from);
+            beats.filter(|b| at(song, effect, *b) == 1.0).collect()
+        };
+        // One take after another, and not where a take lies over it.
+        assert_eq!(heard(&whole, "verb"), [0.0, 1.0, 4.0, 6.0, 7.0]);
+        assert_eq!(heard(&whole, "echo"), [1.0, 10.0]);
+        assert!(whole.lanes.iter().all(|l| l.lifts && l.playing));
+        // One nobody hears switches nothing on, and an effect of no clip
+        // that is heard is off.
+        assert_eq!(
+            heard(&song(&format!("{text}\nset c.mute 1")), "verb"),
+            [0.0, 1.0]
+        );
+        assert_eq!(heard(&song(&format!("{text}\nset t.mute 1")), "verb"), []);
+        assert_eq!(
+            heard(&song(&format!("{text}\nset t.solo 1")), "echo"),
+            [1.0]
+        );
+        // An edit of one track leaves what the others switch.
+        let (mut kept, one) = (whole.clone(), read("s", text).unwrap());
+        let clip = |patch: &Patch| patch.nodes.iter().find(|n| n.id == "e").unwrap().clone();
+        let two = read("s", &format!("{text}\nset e.at 0")).unwrap();
+        kept.update(&two, &[clip(&one)], &[clip(&two)]);
+        assert_eq!(kept, Song::from_patch(&two));
     }
 
     #[test]
@@ -1433,6 +1549,7 @@ node c automation track=\"t\"",
             playing: true,
             linear,
             points: points.to_vec(),
+            lifts: false,
         }
     }
 
