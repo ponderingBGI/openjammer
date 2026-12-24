@@ -41,7 +41,8 @@ import { PLAYER } from './playsAtOnce';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
 import { holdOf, jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
-import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
+import { hearLines } from './hearYourself';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_MIC_UNHEARD_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
@@ -698,6 +699,7 @@ function projectNode(
     }
     const track = node.kind === AUDIO_IN_KIND ? trackHearing(model.patch, id) : null;
     if (track) data[CORE_MIC_TRACK_KEY] = track;
+    else if (node.kind === AUDIO_IN_KIND && hearLines(model, new Set(), id)) data[CORE_MIC_UNHEARD_KEY] = true;
     Object.assign(data, overlay.ui.get(id));
     const projected: GraphNode = {
         id,

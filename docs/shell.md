@@ -397,6 +397,12 @@ what it recorded (`dry=0`): the voice as it is sung stays out. An input
 that was given another name, a guitar, is heard as it is played. Record on a looper or a recorder opens
 the microphone it takes in, unless that would come out of the speaker (`src/core/coreInput.ts`).
 
+**Hearing yourself** is asked for: by "hear myself" in the field, or by the button on the opened card of
+a microphone nobody hears. It leads the end of its chain to the speaker, and opens what held it back, a
+mute or a looper that gives only its loop (`src/core/hearYourself.ts`). "Guitar input" adds the same
+input as a card called Guitar. It is heard at once, except where the input may take in the room: a
+built-in microphone, or one the computer only calls its default.
+
 **A cable goes around the cards before it.** It runs through the gap between two of them, or past the
 outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
 socket, however many cards there are. A card that is let go on a cable makes it swing aside, and one

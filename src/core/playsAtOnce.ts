@@ -44,7 +44,7 @@ import { heardThrough, MASTER, masterOf } from './master';
 import { MORPH_KIND } from './morph';
 import { leavesKeys, playedByHand } from './playedByHand';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
-import { connectLines, freeId, freeName, givenName, startSets, type CoreModel } from './projection';
+import { chosenName, connectLines, freeId, freeName, givenName, startSets, type CoreModel } from './projection';
 import { parseOp, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
@@ -136,9 +136,12 @@ export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node:
 }
 
 /** The lines that join a node of the patch, which nothing is wired to yet, to what plays there. None when nobody can say where. */
-export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: string): string[] {
+export const joinLines = (model: CoreModel, claimed: ReadonlySet<string>, id: string): string[] => cabled(model, claimed, joinsOf(model, id));
+
+/** The same lines, with every cable beside those that are in its socket already. */
+export function cabled(model: CoreModel, claimed: ReadonlySet<string>, wanted: readonly string[]): string[] {
     let patch = model.patch;
-    return joinsOf(model, id).flatMap((line) => {
+    return wanted.flatMap((line) => {
         const op = parseOp(line);
         const lines = op?.op === 'wire' ? connectLines({ ...model, patch }, op.from, op.to, claimed) : [line];
         patch = patchAfter(patch, lines);
@@ -191,7 +194,7 @@ function unheardInputs(model: CoreModel, beside: string | undefined): string[] {
 }
 
 /** An input is a microphone until it is called something else. */
-const isVoice = (model: CoreModel, input: string) => /mic|voice|vocal|sing/i.test(givenName(model.layout, input) ?? 'mic');
+const isVoice = (model: CoreModel, input: string) => /mic|voice|vocal|sing/i.test(givenName(model.layout, input) ?? chosenName(model.kinds, kindOf(model, input), input) ?? 'mic');
 
 /** Last of all, once. A speaker that is one track's own becomes everyone's: the track's level goes before the master, or it would turn what comes after too. */
 function masterJoins(model: CoreModel, id: string): string[] {
@@ -394,7 +397,7 @@ function speakerOf({ patch }: CoreModel): string | undefined {
 }
 
 /** Where a sound goes to be heard from that speaker. */
-function speakerIn(model: CoreModel): string | undefined {
+export function speakerIn(model: CoreModel): string | undefined {
     const speaker = speakerOf(model);
     return speaker && heardThrough(model.patch, speaker);
 }
