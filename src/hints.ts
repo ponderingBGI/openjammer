@@ -210,6 +210,7 @@ export const HINTS = {
     songLacking: { hint: 'Not here yet', explain: 'The list names it, and none of your folders has it. Press it to see where to buy it.' },
     songList: { hint: 'Show this list', explain: 'Its songs in their order: those you have, and those you do not have yet.' },
     songsLacking: { hint: 'Only what is not here' },
+    shopOwn: { hint: 'Their own shop', explain: 'Most of what you pay there goes to the artist. Once the file is in one of your folders, it stands here by itself.' },
     shop: { hint: 'Look for it there', explain: 'Once the file is in one of your folders, it stands here by itself.' },
     sideSplit: { hint: 'Split into songs', explain: 'A whole side of a record becomes songs of your own, each with its name.' },
     sideSleeve: { hint: 'Name the songs', explain: 'What you type is looked up at MusicBrainz, which knows the songs of a record and how long they are.' },

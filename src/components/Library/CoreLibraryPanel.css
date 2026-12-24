@@ -137,4 +137,9 @@
     color: var(--text-secondary);
 }
 .sound-shelf__terms { flex: 1; min-width: 0; }
+.sound-shelf__licence.is-shops { align-items: center; }
+.is-shops > .sound-shelf__terms { flex: 1 0 auto; }
+.is-shops > .oj-btn { flex: none; }
+.is-shops > .oj-btn.is-own { flex: 0 1 auto; gap: var(--space-xs); min-width: 0; }
+.is-own > span { padding-block: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sound-shelf__licence + .sound-shelf__words { border-top: 0; }

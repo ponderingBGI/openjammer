@@ -3,12 +3,10 @@
  * from MusicBrainz, whose people write that down for everybody (its facts are
  * free of rights, CC0, and need no key). Only the words typed into the search
  * go there, and only once they are typed.
- *
- * It answers one question a second, and none while many ask: then it is asked
- * again a little later.
  */
 
 import { tidy } from '../songs/listed';
+import { askMusicBrainz } from '../songs/musicbrainz';
 
 /** A record as the search finds it. */
 export interface Sleeve {
@@ -34,29 +32,7 @@ export interface SleeveSide {
     songs: readonly SleeveSong[];
 }
 
-const HOME = 'https://musicbrainz.org/ws/2/release';
-/** Between two questions, in milliseconds. */
-const APART = 1100;
-const TRIES = 6;
 const SHOWN = 6;
-
-let next = 0;
-async function ask(path: string, signal: AbortSignal): Promise<unknown> {
-    for (let tried = 1; ; tried++) {
-        const wait = next - Date.now();
-        next = Math.max(Date.now(), next) + APART;
-        if (wait > 0) await new Promise((done) => setTimeout(done, wait));
-        signal.throwIfAborted();
-        const answer = await fetch(`${HOME}${path}`, { credentials: 'omit', referrerPolicy: 'no-referrer', signal }).catch((error: unknown) => {
-            if (signal.aborted || !navigator.onLine) throw error;
-            return null;
-        });
-        if (answer?.ok) return answer.json();
-        if (answer && answer.status !== 503 && answer.status !== 429) throw new Error(`Not answered (${answer.status})`);
-        if (tried === TRIES) throw new Error('Busy');
-        next = Math.max(next, Date.now() + APART * tried);
-    }
-}
 
 interface Credit { name?: string; joinphrase?: string }
 interface Medium { format?: string | null; position?: number; 'track-count'?: number; tracks?: Array<{ number?: string; title?: string; length?: number | null; 'artist-credit'?: Credit[] }> }
@@ -67,7 +43,7 @@ const isVinyl = ({ media = [] }: Release) => media.some(({ format }) => /vinyl|s
 
 /** Records by some words, those on vinyl first, each kind of a record once. */
 export async function findSleeves(words: string, signal: AbortSignal): Promise<Sleeve[]> {
-    const { releases = [] } = await ask(`?${new URLSearchParams({ query: words, dismax: 'true', fmt: 'json', limit: '60' })}`, signal) as { releases?: Release[] };
+    const { releases = [] } = await askMusicBrainz<{ releases?: Release[] }>(`release?${new URLSearchParams({ query: words, dismax: 'true', fmt: 'json', limit: '60' })}`, signal);
     const sleeves = new Map<string, Sleeve>();
     for (const release of [...releases.filter(isVinyl), ...releases.filter((one) => !isVinyl(one))]) {
         const { id, title = '', date = '', media = [] } = release;
@@ -91,7 +67,7 @@ export async function findSleeves(words: string, signal: AbortSignal): Promise<S
 
 /** The sides of a record. */
 export async function sidesOf(id: string, signal: AbortSignal): Promise<SleeveSide[]> {
-    const { media = [], ...release } = await ask(`/${id}?inc=recordings+artist-credits&fmt=json`, signal) as Release;
+    const { media = [], ...release } = await askMusicBrainz<Release>(`release/${id}?inc=recordings+artist-credits&fmt=json`, signal);
     return media.flatMap(({ tracks = [], position = 1 }) => {
         const sides = new Map<string, SleeveSong[]>();
         for (const { number = '', title = '', length, 'artist-credit': credit } of tracks) {

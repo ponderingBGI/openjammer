@@ -47,15 +47,28 @@ test('a playlist shows what is here and where to buy the rest, and a song that c
     expect(await names(page)).toEqual(['Ufer, Sven', 'Nacht, Lea', 'Tide, Else']);
     await expect(page.locator('.is-lacking')).toHaveCount(2);
 
-    // What is here is heard; of the others it says where to buy them.
+    // What is here is heard; of the others it says where to buy them, from the artist first where their shop is known.
+    const asked: string[] = [];
+    await page.route('https://musicbrainz.org/**', (route) => {
+        const { pathname, searchParams } = new URL(route.request().url());
+        asked.push(searchParams.get('query') ?? pathname);
+        const sven = searchParams.get('query')?.includes('sven') ? [{ title: 'Ufer', 'artist-credit': [{ name: 'Sven', artist: { id: '1' } }] }] : [];
+        return route.fulfill({ json: pathname.includes('/artist/') ? { relations: [{ type: 'bandcamp', url: { resource: 'https://sven.bandcamp.com/' } }] } : { recordings: sven } });
+    });
     await row(page, 'Nacht').click({ position: { x: 60, y: 20 } });
     await expect.poll(() => heard(page)).toBeGreaterThan(0.05);
     await row(page, 'Ufer').click();
     await expect.poll(() => heard(page)).toBeLessThan(0.001);
     const opened = page.context().waitForEvent('page');
-    await page.context().route('https://bandcamp.com/**', (route) => route.fulfill({ body: 'shop' }));
+    await page.context().route(/bandcamp\.com/, (route) => route.fulfill({ body: 'shop' }));
+    await expect(page.locator('.is-own')).toHaveText('Bandcamp');
     await button(page, 'Bandcamp').click();
-    expect((await opened).url()).toBe('https://bandcamp.com/search?q=Sven%20Ufer&item_type=t');
+    expect((await opened).url()).toBe('https://sven.bandcamp.com/');
+    await row(page, 'Tide').click();
+    const search = page.context().waitForEvent('page');
+    await button(page, 'Bandcamp').click();
+    expect((await search).url()).toBe('https://bandcamp.com/search?q=Else%20Tide&item_type=t');
+    await expect.poll(() => asked.filter((one) => one.includes('else'))).toHaveLength(1);
 
     await button(page, /^not here/).click();
     await expect(rows(page)).toHaveCount(2);
