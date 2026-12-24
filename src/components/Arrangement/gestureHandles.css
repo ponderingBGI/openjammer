@@ -143,6 +143,84 @@
 .arrangement-loop-brace button:focus-visible,
 .arrangement-punch-brace button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
+/*
+ * What a loop was played like, rolled up at its end: the loop is the tape that
+ * comes off it. It hangs from the tape and is thicker with each round.
+ */
+.arrangement-loop-roll {
+    position: absolute;
+    z-index: 4;
+    top: 2px;
+    display: flex;
+    height: 20px;
+    padding: 0 6px 0 3px;
+    border: 0;
+    background: none;
+    cursor: ew-resize;
+    touch-action: none;
+    animation: loop-roll-in .5s cubic-bezier(.34, 1.56, .64, 1);
+}
+.arrangement-loop-roll::before { position: absolute; top: 0; left: -1px; width: 12px; height: 7px; background: var(--accent-primary); content: ''; }
+.arrangement-loop-roll svg { position: relative; overflow: visible; transform-origin: 50% 0; transition: scale var(--motion-spring); pointer-events: none; }
+.arrangement-loop-roll circle { fill: color-mix(in oklab, var(--accent-primary) 30%, var(--timeline-lane-bg)); stroke: var(--accent-primary); stroke-width: 1.5; }
+.arrangement-loop-roll path { transition: rotate .5s cubic-bezier(.2, .8, .3, 1); fill: none; stroke: var(--accent-primary); stroke-width: 1.4; stroke-linecap: round; }
+.arrangement-loop-roll:is(:hover, .is-pulling) circle { fill: color-mix(in oklab, var(--accent-primary) 45%, var(--timeline-lane-bg)); }
+.arrangement-loop-roll:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.arrangement-loop-roll > span {
+    position: absolute;
+    top: 1px;
+    left: 26px;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-primary);
+    color: var(--timeline-lane-bg);
+    font: 600 var(--text-sm)/16px var(--font-mono);
+    animation: clip-count-pop .26s cubic-bezier(.34, 1.56, .64, 1);
+}
+@keyframes loop-roll-in { from { scale: 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .arrangement-loop-roll, .arrangement-loop-roll > span { animation: none; }
+    .arrangement-loop-roll :is(svg, path) { transition: none; }
+}
+
+/*
+ * The song open under a hand: its paper is cut, and what is left and right of
+ * the cut casts its shadow on what is below. Folded, the right side lies on
+ * the left one.
+ */
+.arrangement-ruler-viewport.is-open { cursor: ew-resize; }
+.arrangement-seam {
+    --cut: 5px;
+    --below: color-mix(in oklab, var(--timeline-bg) 93%, black);
+    --shade: color-mix(in oklab, black 22%, transparent);
+    position: absolute;
+    z-index: 7;
+    top: var(--arrangement-ruler-height);
+    box-sizing: content-box;
+    margin-left: calc(-1 * var(--cut));
+    padding-inline: var(--cut);
+    background: linear-gradient(to right, var(--shade), transparent 16px), linear-gradient(to left, var(--shade), transparent 16px), var(--below);
+    animation: seam-open .34s cubic-bezier(.34, 1.7, .64, 1);
+}
+.arrangement-seam:not(:empty) { --cut: 0px; }
+.arrangement-seam.is-fold { background: none; }
+.arrangement-seam.is-fold::before { position: absolute; inset: 0 0 0 -20px; background: linear-gradient(to left, var(--shade), transparent); content: ''; }
+.arrangement-seam.is-gone { animation: seam-close .22s ease-in forwards; }
+.arrangement-seam > span {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    padding: 0 8px;
+    border-radius: var(--radius-pill);
+    background: var(--text-primary);
+    color: var(--timeline-lane-bg);
+    font: 600 var(--text-sm)/20px var(--font-mono);
+    translate: -50% 0;
+    white-space: nowrap;
+}
+@keyframes seam-open { from { transform: scaleX(0); } }
+@keyframes seam-close { to { opacity: 0; } }
+
 .arrangement-bars-row {
     position: absolute;
     right: 0;

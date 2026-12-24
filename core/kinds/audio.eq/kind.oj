@@ -1,0 +1,10 @@
+kind audio.eq
+in  audio     stream formats=1,2
+in  low       value default=0 min=-18 max=18 unit=dB
+in  low_freq  value default=120 min=20 max=1000 unit=Hz
+in  mid       value default=0 min=-18 max=18 unit=dB
+in  mid_freq  value default=1000 min=50 max=15000 unit=Hz
+in  mid_q     value default=0.8 min=0.2 max=12 unit=Q
+in  high      value default=0 min=-18 max=18 unit=dB
+in  high_freq value default=6000 min=1000 max=16000 unit=Hz
+out audio     stream formats=as:audio fail=bypass

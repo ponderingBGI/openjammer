@@ -13,6 +13,7 @@
 import { create } from 'zustand';
 import { isRollingMotion, type TransportFrame } from '../song/transportFrame';
 import { normalizeArrangement } from '../song/normalize';
+import { goneTo } from '../song/shiftTime';
 import { buildTempoMap, sampleToTick, tickToSample } from '../song/tempoMap';
 import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/trackBinding';
@@ -1147,6 +1148,14 @@ registerHistoryDriver((verbs) => {
         });
     }
     flush();
+});
+
+// Time was put into the song or taken out: a playhead that stands behind it goes along. One that moves is the engine's.
+useArrangementStore.subscribe(({ arrangement, docVersion, isPlaying, transportPending, playheadTick, playOriginTick, seek }, before) => {
+    if (docVersion === before.docVersion || !arrangement || isPlaying) return;
+    const stands = transportPending === 'seek' ? playOriginTick : playheadTick;
+    const tick = goneTo(arrangement, stands);
+    if (tick !== stands) seek(tick);
 });
 
 // Playwright's production-bundle gate cannot instantiate a physical MIDI device.

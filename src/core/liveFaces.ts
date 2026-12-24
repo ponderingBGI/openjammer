@@ -34,6 +34,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     ...forRecorded({ extraHeight: PICTURE_HEIGHT, width: 258 }, { extraHeight: 188, width: 298 }),
     'audio.drums': { extraHeight: 188, width: 298 },
     'note.steps': { extraHeight: 190, width: 302 },
+    'ctl.morph': { extraHeight: 130, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
     'audio.tuner': { extraHeight: PICTURE_HEIGHT, width: 258 },
@@ -45,6 +46,8 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'text.lyrics': { extraHeight: 190, width: 300 },
     'audio.gain': { extraHeight: 116, width: 258 },
     'audio.filter': { extraHeight: 160, width: 258 },
+    'audio.eq': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.pitch': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.distortion': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.delay': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.reverb': { extraHeight: PICTURE_HEIGHT, width: 258 },
@@ -108,6 +111,11 @@ const STEP_INPUTS = Array.from({ length: 8 }, (_, i) => stepInput(i + 1));
 /** What a `note.steps` keeps time by: it follows the song with no wire, so there is no dial. */
 export const STEPS_CLOCK = ['playing', 'position', 'bpm'] as const;
 
+/** What a fader between two moods keeps of each dial it turns (`kinds/ctl.morph/kind.oj`), and what it gives it: lines on its card. */
+export const MORPH_PLACES = 16;
+export const MORPH_INPUTS = ['log', ...Array.from({ length: MORPH_PLACES }, (_, i) => [`a${i + 1}`, `b${i + 1}`]).flat()];
+export const MORPH_OUTPUTS = Array.from({ length: MORPH_PLACES }, (_, i) => `v${i + 1}`);
+
 /** The inputs of a sampler's eight zones: each a sample and its root. */
 const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
@@ -115,6 +123,7 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
     'note.steps': STEP_INPUTS,
+    'ctl.morph': ['at'],
     'audio.looper': ['length'],
     'text.lyrics': ['lyrics'],
     'video.in': ['from', 'live'],
@@ -141,6 +150,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.in': new Set(['mute']),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
+    'ctl.morph': new Set(['at', ...MORPH_INPUTS]),
     'text.lyrics': new Set(['lyrics']),
     'video.in': new Set(['from', 'live']),
     'video.out': new Set(['picture', 'name']),
@@ -167,6 +177,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),
+    'ctl.morph': new Set(['now', ...MORPH_OUTPUTS]),
     'text.lyrics': new Set(['line', 'along', 'row']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
@@ -201,10 +212,13 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.chorus': new Set(['delay', 'feedback']),
     'audio.gain': new Set(['glide']),
     'audio.filter': new Set(['mode']),
+    'audio.eq': new Set(['mid_q']),
+    'audio.pitch': new Set(['fine']),
     'audio.looper': new Set(['wet', 'dry']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.steps': new Set(['step', 'velocity', 'beats']),
+    'ctl.morph': new Set(['glide']),
     'text.lyrics': new Set(['position', 'per_bar', 'bpm']),
     'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
@@ -230,6 +244,8 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...forRecorded(new Set(['attack', 'release', 'level']), new Set()),
     'audio.gain': new Set(['gain']),
     'audio.filter': new Set(['cutoff', 'resonance']),
+    'audio.eq': new Set(['low', 'low_freq', 'mid', 'mid_freq', 'high', 'high_freq']),
+    'audio.pitch': new Set(['shift', 'mix']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),
     'note.steps': new Set(['length']),

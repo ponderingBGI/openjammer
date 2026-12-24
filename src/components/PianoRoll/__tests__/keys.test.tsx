@@ -89,7 +89,6 @@ describe('the keys inside a clip', () => {
         expect(chosen().clipIds).toEqual([]);
         expect(useEditingContextStore.getState().editMode).toBe(editMode);
         expect(useArrangementStore.getState().punchEnabled).toBe(false);
-        expect(document.querySelector('.arrangement-time-prompt')).toBeNull();
         expect(inside()).toBe('line-1');
     });
 

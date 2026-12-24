@@ -70,6 +70,8 @@
     position: relative;
     flex: 1;
     overflow: auto;
+    /* What is brought into sight is not under the heads or the ruler. */
+    scroll-padding: var(--arrangement-ruler-height, 0px) 0 0 var(--arrangement-header-width, 148px);
     scrollbar-color: transparent transparent;
     scrollbar-width: auto;
     background: var(--timeline-bg);
@@ -905,19 +907,6 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     box-shadow: none;
     cursor: ns-resize;
 }
-
-/* ── Time prompt ─────────────────────────────────────────────────────────────── */
-
-.arrangement-time-prompt { position: absolute; z-index: 30; top: 88px; left: 50%; translate: -50% 0; display: flex; align-items: end; gap: 10px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-node); color: var(--text-primary); box-shadow: var(--shadow-overlay); font-family: var(--font-sans); }
-.arrangement-time-prompt strong { align-self: center; font: 600 var(--text-lg)/1 var(--font-sans); white-space: nowrap; }
-.arrangement-time-prompt label { display: grid; gap: 5px; color: var(--text-secondary); font: 600 var(--text-sm)/1 var(--font-sans); }
-.arrangement-time-prompt input, .arrangement-time-prompt select { min-height: 30px; padding: 4px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-node); color: var(--text-primary); font: 500 var(--text-sm)/1 var(--font-mono); }
-.arrangement-time-prompt input:focus, .arrangement-time-prompt select:focus { outline: none; border-color: var(--accent-primary); box-shadow: var(--focus-ring); }
-.arrangement-time-prompt > span { align-self: center; max-width: 24ch; color: var(--danger-ink); font: 500 var(--text-sm)/1.3 var(--font-sans); }
-.arrangement-time-prompt > div { display: flex; gap: 6px; }
-.arrangement-time-prompt button { min-height: 30px; padding: 0 12px; border: 0; border-radius: var(--radius-md); background: var(--bg-tertiary); color: var(--text-primary); font: 600 var(--text-sm)/1 var(--font-sans); }
-.arrangement-time-prompt button[type="submit"] { background: var(--accent-primary); color: var(--text-on-accent); }
-.arrangement-time-prompt button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* The first track before there is a song: its lane, and the clip a press would make. */
 .arrangement-paper { position: absolute; inset: 0; cursor: copy; }
