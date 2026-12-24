@@ -3,7 +3,8 @@
  * One, Cubase or any other program that writes the format
  * (https://github.com/bitwig/dawproject, version 1.0). Its groups, levels,
  * lines of level and pan, clips with their loops and fades, notes, sounds and
- * marks come along. Its plugins and its clip launcher do not.
+ * marks come along. Its plugins and its clip launcher do not. A set of Ableton
+ * Live is said again in this format first (`readLiveSet.ts`), and read here too.
  *
  * The format lets a timeline lie in a timeline, each with a beginning, a unit
  * and a loop of its own. Here all of it is laid out in beats of the song first.
