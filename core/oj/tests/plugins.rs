@@ -2500,6 +2500,32 @@ fn a_control_only_the_plugins_state_set_goes_back_to_where_it_was() {
 }
 
 #[test]
+fn what_a_plugin_says_of_the_state_it_was_just_given_is_no_edit() {
+    let s = Scratch::new("editor-late");
+    s.scan();
+    let patch = gain_patch(&s, "late.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    served.tell(&["editor-open", "g"]);
+    listener.until("edited g ", Duration::from_secs(10));
+    listener.during(Duration::from_secs(2));
+    served.tell(&["unset", "g.gain"]);
+    // It takes the value on its own time and says so, with its editor open.
+    // An op made of that would stand in the way of the next undo.
+    let own = s.write("own.state", "ojtest1 value=1 late=1.5 shape=0 played=0");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &own, "g.state"]);
+    assert!(ok, "{said}");
+    let heard = listener.during(Duration::from_secs(3));
+    assert!(
+        heard.iter().all(|l| !l.contains("g.gain 1.5")),
+        "{heard:#?}"
+    );
+    let state = saved_state(&s, &served, &patch, "g");
+    assert!(state.starts_with("ojtest1 value=1.5 "), "{state}");
+}
+
+#[test]
 fn a_change_made_in_a_plugin_editor_counts_while_something_moves_the_dial() {
     let s = Scratch::new("editor-moved");
     s.scan();

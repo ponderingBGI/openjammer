@@ -38,6 +38,7 @@ import {
     printOp,
     editRequests,
     songOpsRequest,
+    splitRef,
     quoteText,
     unquoteText,
     type Addon,
@@ -145,9 +146,10 @@ export interface CoreSessionEvents {
     /**
      * An op on the patch, from anyone (ourselves included). `echo` is true
      * for an op this session asked for in an {@link CoreSession.edit} that
-     * is still under way: the engine's word that it took it.
+     * is still under way: the engine's word that it took it. `had` is the
+     * value a `set` or `unset` took the place of.
      */
-    op: (op: CoreOp, line: string, echo: boolean) => void;
+    op: (op: CoreOp, line: string, echo: boolean, had?: string) => void;
     /** An op on the layout, from anyone; `echo` as for `op`. */
     layout: (op: CoreOp, line: string, echo: boolean) => void;
     /** No {@link CoreSession.edit} is under way any more. */
@@ -746,8 +748,10 @@ export class CoreSession {
             case 'op': {
                 const op = safeOp(rest);
                 if (!op) return;
+                const [node, port] = op.op === 'set' || op.op === 'unset' ? splitRef(op.ref) : [];
+                const had = node && this.patch.nodes.get(node)?.sets.get(port!);
                 applyOp(this.patch, op);
-                this.emit('op', op, rest, this.isEcho(rest));
+                this.emit('op', op, rest, this.isEcho(rest), had);
                 return;
             }
             case 'layout': {

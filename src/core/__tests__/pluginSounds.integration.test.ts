@@ -37,6 +37,8 @@ const SKIP =
 
 const PRESET = 'clap.org.openjammer.test.preset';
 const GAIN = 'clap.org.openjammer.test.gain';
+/** Its window turns a control that is no input of the node. */
+const MANY = 'clap.org.openjammer.test.many';
 
 async function until<T>(what: string, read: () => T | undefined | false, ms = 60_000): Promise<T> {
     const end = Date.now() + ms;
@@ -176,6 +178,24 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         history().redo();
         await until('the value again', () => sets(node).gain === '0.25');
         for (let left = steps(); left > at - 2; left--) history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    it('a knob the patch gave nothing goes back too, and so does the node after it', async () => {
+        const node = (await binding.addWanted(MANY))!;
+        await until('its node', () => session.patch.nodes.has(node));
+        const at = steps();
+        const before = sets(node).more;
+        await focusEditor(node);
+        await until('the step', () => steps() > at);
+        await until('what the plugin holds', () => sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(before).toBeUndefined();
+        history().undo();
+        // Said, not left out: the state named meanwhile has the turned value in it.
+        await until('the value before', () => sets(node).more === '"level_150=1"');
+        history().undo();
         await until('the node to go', () => !session.patch.nodes.has(node));
         expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
     }, 90_000);

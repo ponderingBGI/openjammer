@@ -31,6 +31,9 @@ export function attachPluginEdits(session: CoreSession, change: CoreGraphBinding
     const told = new Map<string, Told>();
     /** Nodes whose state the engine named, until it is known to be of a step or of none. */
     const named = new Map<string, ReturnType<typeof setTimeout>>();
+    /** Inputs the patch gave nothing until the plugin's window did, and the lines that give them what the plugin had. */
+    const bare = new Set<string>();
+    const back = new Set<string>();
     let last: { node: string; entry: HistoryEntry; at: number } | undefined;
     /** When this page last asked for an edit of each node, and when for a state: what its plugin says just after is of that. */
     const asked = new Map<string, number>();
@@ -51,6 +54,7 @@ export function attachPluginEdits(session: CoreSession, change: CoreGraphBinding
         told.delete(node);
         if (!session.patch.nodes.has(node)) return;
         const lines = [...undo.keys()].map(lineOf);
+        for (const [ref, line] of undo) if (bare.delete(ref)) back.add(line);
         const state = undo.has(`${node}.state`);
         const now = performance.now();
         if (state) forget(node);
@@ -61,18 +65,17 @@ export function attachPluginEdits(session: CoreSession, change: CoreGraphBinding
     };
 
     const offs = [
-        session.on('op', (op, line, own) => {
+        session.on('op', (op, line, own, had) => {
             if (op.op !== 'set' && op.op !== 'unset') return;
             const [node, port] = splitRef(op.ref);
             if (own) {
                 asked.set(node, performance.now());
+                if (port === 'state') given.set(node, performance.now());
                 // Taken back to what it held before the patch named anything: the steps before knew of none.
-                if (port === 'state') {
-                    given.set(node, performance.now());
-                    change([line], []);
-                }
+                if (port === 'state' || back.has(line)) change([line], []);
                 return;
             }
+            if (had === undefined && op.op === 'set' && openedHere(node)) bare.add(op.ref);
             // A sound that loads has this in its own step.
             if (port !== 'state' || loadsSound(node)) return;
             forget(node);

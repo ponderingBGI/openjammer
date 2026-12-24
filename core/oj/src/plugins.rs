@@ -2993,6 +2993,10 @@ impl Hosts {
                             continue;
                         };
                         let now = value as f32;
+                        // Of the state it is taking, or has just taken: some
+                        // take the values of one on their own time.
+                        let told = n.since.is_some() || n.given.is_some_and(|g| g.elapsed() < TOLD);
+                        let news = *new == "new" && !told;
                         let sent = match (port, &param) {
                             (Some(k), _) => Some(&mut n.sent[k]),
                             (None, Param::Index(i)) => n.more_sent.get_mut(i),
@@ -3001,7 +3005,7 @@ impl Hosts {
                         match sent {
                             // Never sent: the state had the last word on it,
                             // and still has unless the value is a new one.
-                            Some(sent) if sent.is_nan() && *new != "new" => continue,
+                            Some(sent) if sent.is_nan() && !news => continue,
                             Some(sent) if sent.to_bits() != now.to_bits() => *sent = now,
                             _ => continue,
                         }
