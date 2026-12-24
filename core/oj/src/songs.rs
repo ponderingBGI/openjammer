@@ -362,7 +362,9 @@ mod tests {
         let lines = waves.answer(&[1; 32]).unwrap().unwrap();
         let first = format!("wave {} frames=9600 rate=48000", hex(&[1; 32]));
         assert!(lines[0].starts_with(&first), "{}", lines[0]);
-        assert!(lines[1].starts_with("bands 0 "));
+        // It begins at once, and its one hit is found at the first step of the look.
+        assert!(lines[1].starts_with("hits "), "{}", lines[1]);
+        assert!(lines[2].starts_with("bands 0 "));
         assert_eq!(waves.news(), [[1; 32]]);
         (2..=WAVES as u8 + 1).for_each(look);
         assert!(waves.answer(&[1; 32]).is_none());
