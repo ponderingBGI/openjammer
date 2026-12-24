@@ -45,6 +45,17 @@ const PLAYER_START = 2;
 const MICROPHONE = 'audio.in';
 const LOOPER = 'audio.looper';
 
+/** Songs let go on a Decks, each for the next row that is free, where a press brings it in; with none free one is a card like any other. */
+export function onRows<One extends { kind: string; set?: string }>(patch: CoreDoc, decks: string, made: readonly One[]): Array<One & { into?: string }> {
+    const free = DECK_ROWS.map((row) => `${decks}.${rowInput(row)}`).filter((input) => !patch.wires.has(input));
+    // The song and the change begin on the same line.
+    const start = `start=${startOf(patch, decks)}`;
+    return made.map((one) => {
+        const into = one.kind === PLAYER ? free.shift() : undefined;
+        return into ? { ...one, set: [...(one.set ?? '').split(' ').filter((set) => set && !set.startsWith('start=')), start].join(' '), into } : one;
+    });
+}
+
 /** Whether a player starts by itself: the numbers of its `start` and the Decks'. */
 export const startOf = (patch: CoreDoc, node: string): number => {
     const { kind, sets } = patch.nodes.get(node) ?? {};

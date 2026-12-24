@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
-import { bringing, follows, glideTo, playersIn, rowOf, tempoFor, type DecksSaid, lengthAt, namesRow, SHOWN } from '../decks';
+import { bringing, follows, glideTo, onRows, playersIn, rowOf, tempoFor, type DecksSaid, lengthAt, namesRow, SHOWN } from '../decks';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
@@ -11,6 +11,14 @@ const plan = (patch: string[], player = 'song', { bars = 8, sounding = [] as str
 
 const BEAT = ['node clock ctl.transport', 'node steps note.steps', 'node kit audio.drums', 'wire steps.notes -> kit.notes', 'node song audio.player song=x', 'node out audio.out'];
 const HANDS = ['node keys keys.in', 'node synth audio.voice', 'wire keys.notes -> synth.notes'];
+
+it('gives each song let go on a Decks the next free row and its line, and leaves the rest a card', () => {
+    const patch = docFromLines(['node decks audio.decks start=2', ...[1, 3, 4, 5, 6, 7].flatMap((row) => [`node p${row} audio.player`, `wire p${row}.audio -> decks.in${row}`])]);
+    const song = (name: string) => ({ kind: 'audio.player', set: `song=${name} start=3` });
+    expect(onRows(patch, 'decks', [song('a'), { kind: 'audio.sample', set: 'sample=k' }, song('b'), song('c')])).toEqual([
+        { kind: 'audio.player', set: 'song=a start=2', into: 'decks.in2' }, { kind: 'audio.sample', set: 'sample=k' }, { kind: 'audio.player', set: 'song=b start=2', into: 'decks.in8' }, song('c'),
+    ]);
+});
 
 describe('the first song after a beat', () => {
     const mixed = [...BEAT, ...HANDS, 'node m1 audio.mix', 'node m2 audio.mix', 'wire kit.audio -> m1.a', 'wire synth.audio -> m1.b', 'wire m1.audio -> m2.a', 'wire song.audio -> m2.b', 'wire m2.audio -> out.audio'];

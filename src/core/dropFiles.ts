@@ -42,6 +42,7 @@ import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
 import { areNotes, intoPads, isSong, LOOP_MOST, nodesOfSounds, soundInput, type KeptSound } from './dropSounds';
 import { cameIn, installPlugins, pluginsIn, type DroppedPlugin } from './dropPlugin';
+import { DECKS, onRows } from './decks';
 import { fetchMissing } from './morePlugins';
 import { PHOTO_KIND } from './pictureRefs';
 import { findSong } from './coreSongs';
@@ -137,11 +138,12 @@ async function openerHere(binding: CoreGraphBinding, file: File, addons: readonl
 /** A card of a level by its name there. */
 const localId = (card: string | undefined, holder: string | null) => (holder && card?.startsWith(`${holder}/`) ? card.slice(holder.length + 1) : card);
 
-/** Sounds as what they are together: more pads of the card they were let go on, when that has pads and room, and nodes of their own. */
+/** Sounds as what they are together: more pads or rows of the card they were let go on, when that has room, and nodes of their own. */
 const soundsOn = (card: string | undefined, holder: string | null, sounds: readonly KeptSound[]): Making => (patch) => {
     const id = localId(card, holder);
     const sets = id === undefined ? undefined : patch.nodes.get(id);
     if (sets?.kind === PLAYER && sounds.length === 1 && !patch.wires.has(`${id}.song`)) return { wanted: [], set: { id: id!, lines: songLines(id!, sets.sets, sounds[0]!.constant) } };
+    if (sets?.kind === DECKS) return { wanted: onRows(patch, id!, nodesOfSounds(sounds)) };
     if (sets?.kind !== SAMPLER) return { wanted: nodesOfSounds(sounds) };
     const { set, rest } = intoPads(sets.sets, (port) => patch.wires.has(`${id}.${port}`), sounds);
     return { wanted: nodesOfSounds(rest), set: set.length ? { id: id!, lines: set.map(([port, value]) => `set ${id}.${port} ${value}`) } : undefined };
