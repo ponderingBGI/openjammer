@@ -148,6 +148,13 @@ export function goneOn<One extends Pick<Played, 'from' | 'to' | 'at' | 'since' |
     return { ...next, from: one.from, at: one.at, since: one.since, came: Math.max(one.came, next.came) };
 }
 
+/**
+ * Whether a stretch was still going on when the transport stopped at `now`, in
+ * the pass `heard`: late words can end it just before, and what comes after
+ * them is too short to be told.
+ */
+export const wentOn = (one: Pick<Played, 'heard' | 'leaves' | 'until'>, heard: number, now: number): boolean => one.heard === heard && one.leaves === null && now - one.until < LAPSED;
+
 const overlap = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from < b.to && b.from < a.to;
 
 /** Whether what was played from `began` to `ended` was played to this stretch, and not to another song that was at the same bars before or after. */
@@ -167,10 +174,6 @@ function trackOf({ tracks, sources = {} }: Arrangement, hash: string): Arrangeme
 let coming: Promise<void> | null = null;
 /** Resolves once the songs that go into the timeline now are there; null while there are none. */
 export const songsComing = (): Promise<void> | null => coming;
-
-let goesAlong: (node: string, hash: string) => boolean = () => false;
-/** Whether a song has a place in the timeline, or is to have one as soon as what was played to it is kept: Play has it there. */
-export const isSongAlong = (node: string, hash: string): boolean => goesAlong(node, hash);
 
 export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () => void {
     let alive = true;
@@ -232,6 +235,8 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         let following = followed(bpm);
         const stops = (goesOn = false) => {
             following.end(goesOn);
+            const last = played.filter((one) => one.node === node && one.blob === blob).at(-1);
+            if (goesOn && last && wentOn(last, heard, performance.now())) last.goesOn = true;
             [came, leaves, heard] = [0, null, ++times];
         };
         const hear = (seconds: string | undefined) => {
@@ -335,14 +340,8 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         useInk.subscribe(({ phrases }, before) => { if (phrases !== before.phrases && phrases.some(({ kept }) => kept)) settle(); }),
     ];
     look();
-    goesAlong = (node, hash) => {
-        const { tracks = [], sources = {} } = useArrangementStore.getState().arrangement ?? {};
-        const lies = tracks.some(({ clips }) => clips.some(({ sourceId }) => { const source = sources[sourceId]; return source?.kind === 'audio' && source.assetId === hash; }));
-        return lies || played.some((one) => one.node === node && useInk.getState().phrases.some((phrase) => phrase.along && !phrase.wiped && playedTo(one, phrase.startedAt, phraseEnd(phrase, performance.now()))));
-    };
     return () => {
         alive = false;
-        goesAlong = () => false;
         for (const off of [...offs, ...watched.values()]) off();
         for (const node of [...playing.keys()]) ends(node);
     };

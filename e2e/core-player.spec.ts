@@ -195,6 +195,52 @@ test('a song that was played to goes into the timeline with what was played, and
     expect(await said(page, 'playing', 'player')).toBe(0);
 });
 
+test('a song that was played to comes back with Play when only what was played after it is kept, and after a Stop while it waited too', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await letGo(page, clicks(40), 'Long_Way_Home.wav');
+    const deck = node(page, 'player').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await keyboardOn(page);
+    const note = async () => {
+        await page.keyboard.down('z');
+        await page.waitForTimeout(300);
+        await page.keyboard.up('z');
+    };
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    await note();
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready');
+    // A new phrase, struck while all stands: the lanes show it in place of the one played to the song.
+    await page.waitForTimeout(3000);
+    await note();
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Space');
+    const clips = async () => (await askEngine(page, 'song')).filter((line) => / clip /.test(line));
+    await expect.poll(async () => (await clips()).length, { timeout: 15_000 }).toBe(1);
+    expect((await clips()).join()).not.toContain('audio');
+    await expect.poll(() => said(page, 'playing', 'player'), { timeout: 5000 }).toBe(1);
+
+    // From a place in the third bar it waits for its phrase, and Stop comes before that.
+    await page.keyboard.press('Space');
+    await expect.poll(() => said(page, 'playing', 'player')).toBe(0);
+    const seek = (beat: number) => askEngine(page, `transport seek ${beat}`);
+    await seek(8);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Space');
+    await expect.poll(() => said(page, 'waiting', 'player')).toBe(1);
+    await page.keyboard.press('Space');
+    await expect.poll(() => said(page, 'waiting', 'player')).toBe(0);
+    await seek(0);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Space');
+    await expect.poll(() => said(page, 'playing', 'player'), { timeout: 5000 }).toBe(1);
+});
+
 test('a song that was only listened to stays out of the timeline when another is played to at the same bars', async ({ page }) => {
     test.setTimeout(120_000);
     await page.goto('/');
