@@ -878,8 +878,7 @@ fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
 
 #[test]
 fn pads_play_the_drums_while_the_keys_play_the_synth() {
-    // It keeps a core busy: the tests that time the sound wait for it.
-    let _alone = quiet::alone();
+    let _beside = quiet::beside();
     let scratch = Scratch::new("pads");
     let keys = To::Node("m".into());
     let (one, two) = (
@@ -915,8 +914,7 @@ fn pads_play_the_drums_while_the_keys_play_the_synth() {
 
 #[test]
 fn a_pad_with_a_job_of_its_own_plays_no_note() {
-    // It keeps a core busy: the tests that time the sound wait for it.
-    let _alone = quiet::alone();
+    let _beside = quiet::beside();
     let scratch = Scratch::new("pad-job");
     let keys = To::Node("m".into());
     let mapped = from_midi("map=\"p1=n36|44@10 p2=n37@10\"");
