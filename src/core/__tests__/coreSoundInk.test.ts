@@ -111,6 +111,21 @@ describe('what a microphone hears', () => {
         expect(Math.abs(phrase!.startTick - 3 * 960)).toBeLessThan(6);
     });
 
+    it('leaves nothing between what Play kept and what is sung on with the song', async () => {
+        const { session, done } = engine(sing(7, [1, 5]), [[0, line('stopped', 0, 0)], [120_000, line('playing', 0, 120_000)]]);
+        // Play keeps what there is, and the song begins half a second later.
+        const { tap } = session;
+        session.tap = (ref, since) => {
+            if (since === 96_000) useInk.getState().phrases[0]!.take!.stop();
+            return tap(ref, since);
+        };
+        detach = attachSoundInk(session, 0);
+        await done();
+        const phrases = useInk.getState().phrases.filter(({ wiped }) => !wiped);
+        expect(phrases.map(({ along, startTick }) => [along, startTick])).toEqual([[false, 0], [true, 0]]);
+        expect(useInk.getState().phrases).toHaveLength(3);
+    });
+
     it('begins again with each pass of a loop, without a gap', async () => {
         const said: Array<[number, string]> = [[0, line('playing', 0, 0, 'loop=0-4')], [96_000, line('playing', 0, 96_000, 'loop=0-4')], [192_000, line('playing', 0, 192_000, 'loop=0-4')]];
         const { session, done } = engine(sing(7, [0.6, 6]), said);

@@ -29,6 +29,8 @@ const LISTENS = 50;
 const ASKS = 1000;
 /** As far as this from where the song would have gone on to, in seconds, it is another pass of a loop, or somewhere else. */
 const LOST = 0.4;
+/** The song has begun this soon after Play, in seconds, also where something is kept for it first. */
+const BEGUN = 2;
 
 interface Said {
     frame: number;
@@ -81,8 +83,10 @@ interface Hearing {
     /** The frame to ask for next. */
     next?: number;
     ear: Ear | null;
-    /** Its phrase in the ink, and by how many frames it came in late. */
-    phrase?: { id: number; take: Take; late: number };
+    /** Its phrase in the ink, by how many frames it came in late, and whether it goes on from the one before without a gap. */
+    phrase?: { id: number; take: Take; late: number; goesOn: boolean };
+    /** The frame the last phrase ended at. */
+    ended?: number;
     /** Until where the place in the song was looked at. */
     seen: number;
     busy: boolean;
@@ -125,12 +129,13 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             looped: goesIntoLoop(session, node) || undefined,
         };
         useInk.getState().sound(node, take, performance.now(), place);
-        hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late };
+        hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late, goesOn: hearing.ended === take.at + take.lead };
         hearing.seen = from;
     };
     const told = (node: string, hearing: Hearing, take: Take) => {
         if (!take.over) begins(node, hearing, take);
         else if (hearing.phrase?.take === take) {
+            hearing.ended = take.at + take.frames;
             useInk.getState().turned(hearing.phrase.id);
             delete hearing.phrase;
         }
@@ -157,6 +162,9 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             if (turned(middle)) after = middle;
             else before = middle;
         }
+        // Sung on over Play: what came before was kept with the press, and this is only what it took
+        // the song to begin. It stays in the lead of what comes now.
+        if (was === null && phrase.goesOn && phrase.take.seconds < BEGUN) useInk.getState().wipe(phrase.id);
         ear.cut(Math.round(after + phrase.late));
     };
 
