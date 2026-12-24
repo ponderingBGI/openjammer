@@ -62,3 +62,32 @@ test('what is sung stands in the timeline, and one press keeps it there', async 
     await expect(clip).toHaveCount(0);
     await expect(ink).toHaveCount(1);
 });
+
+test('what was sung is still there after a reload, and is kept from there', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await page.mouse.click(1000, 120);
+    expect((await edit(page, ['node mic audio.in'])).ok).toBe(true);
+    await page.locator('[data-canvas-node-root="mic"]').getByRole('button', { name: /^Listen with/ }).click();
+    const ink = page.getByTestId('ink');
+    await expect(ink).toBeVisible({ timeout: 15_000 });
+    // It is written once it is over.
+    const written = () => page.evaluate(() => new Promise<number>((resolve) => {
+        const open = indexedDB.open('openjammer-ink', 1);
+        open.onsuccess = () => {
+            const all = open.result.transaction('sounds').objectStore('sounds').count();
+            all.onsuccess = () => { open.result.close(); resolve(all.result); };
+        };
+    }));
+    await expect.poll(written, { timeout: 15_000 }).toBe(1);
+    const sung = (await ink.boundingBox())!;
+
+    // The microphone is shut now, so this is no new one.
+    await page.reload();
+    await expect(ink).toHaveCount(1, { timeout: 30_000 });
+    expect(Math.abs((await ink.boundingBox())!.width - sung.width)).toBeLessThan(4);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.arrangement-clip[data-clip-id]')).toHaveCount(1);
+    await expect.poll(written).toBe(0);
+});

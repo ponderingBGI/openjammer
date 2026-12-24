@@ -9,6 +9,7 @@ import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
+import { cardSaid, pairSaid } from './cardCommands';
 import { timeSaid } from './songCommands';
 
 /** How many are shown at once. */
@@ -153,9 +154,18 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
         })
         .sort((a, b) => b.worth - a.worth);
     const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);
-    return all
+    const fitting = all
         .filter((one) => shown.has(one))
         .map(({ action, named }) => ({ action, named }));
+    const card = cardSaid(said);
+    if (!card) {
+        const pair = fitting.length ? undefined : pairSaid(plain(said), (name) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action)));
+        return pair ? [{ action: pair, named: true }] : fitting;
+    }
+    // The whole name of a card is meant before how another command begins, and a command's own name before that.
+    const first = card.whole && !fitting.some(({ action }) => whole(said, action));
+    const one = { action: card.action, named: true };
+    return first ? [one, ...fitting] : [...fitting, one];
 }
 
 /** What it is called where it is clear that a press adds it. */

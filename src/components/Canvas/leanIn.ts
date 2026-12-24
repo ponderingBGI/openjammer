@@ -66,18 +66,18 @@ function reaches(from: string, to: string, wires: readonly Connection[]): boolea
     return false;
 }
 
-/** The sockets that would join two cards, or none. */
-export function joining(source: GraphNode, target: GraphNode, wires: readonly Connection[]): Lean['pairs'] {
+/** The sockets that would join two cards, or none. `asked` by name, also two that are wired already: a second sound in a socket adds up with the first. */
+export function joining(source: GraphNode, target: GraphNode, wires: readonly Connection[], asked = false): Lean['pairs'] {
     const cables = coreParts()?.cables;
     const [from, to] = [kindOf(source), kindOf(target)];
     if (!cables || !from || !to) return [];
     const speaking = (kind: Kind, side: 'in' | 'out', socket: string) => kind[side].some((port) => port.name === cables.portName(socket) && cables.speaks(port));
     const given = wires.some((wire) => wire.sourceNodeId === source.id && speaking(from, 'out', wire.sourcePortId));
     const fed = wires.some((wire) => wire.targetNodeId === target.id && speaking(to, 'in', wire.targetPortId));
-    if (given && fed) return [];
+    if (!asked && given && fed) return [];
     if (wires.some((wire) => wire.sourceNodeId === source.id && wire.targetNodeId === target.id) || reaches(target.id, source.id, wires)) return [];
     const taken = new Set(wires.filter((wire) => wire.targetNodeId === target.id).map((wire) => wire.targetPortId));
-    return cables.joinOf(from, to, (input) => !taken.has(input)).flatMap(([output, input]) => {
+    return cables.joinOf(from, to, (input) => !taken.has(input) || (asked && speaking(to, 'in', input))).flatMap(([output, input]) => {
         const socket = source.ports.find((port) => port.direction === 'output' && cables.portName(port.id) === output);
         return socket ? [[socket.id, input] as const] : [];
     });

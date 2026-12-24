@@ -40,7 +40,7 @@ import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor, stepBackForCards } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import type { PictureSource } from './corePictureFeed';
-import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
+import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type OpenInput, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
 import { attachPageInput, inputFor } from './coreInput';
@@ -1168,10 +1168,15 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const noted = new Map<string, string>();
         const asked = coreVerbs(verbs);
         let there: ReadonlySet<string> | undefined;
+        // The keyboard may have gone on to what is taken away now, by itself: no step says where it was.
+        const all = asked.flatMap(({ lines }) => lines);
+        const handed = handedOn(session, all).slice(all.length);
+        let open = asked.length;
         const answered = (result: CoreEditResult) => {
             if (result.ok && there) chooseNew(there);
             choosing = null;
             moved(step, result, noted);
+            if (--open === 0 && result.ok && handed.length && !detached) void binding.applyEdit(() => handed, 'Play', { aside: true });
         };
         // The other way is what the engine says takes this back, not what was asked for once: what came to a
         // node since (its track's cables) went with it, and comes back with it. The last of them is the first back.
@@ -2017,11 +2022,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
  * is there at once, so a newer door can retarget it before the first
  * conversation got anywhere; `connected` settles when that one does.
  */
-export function openCoreMode(target: CoreTarget, page?: { socket: SocketFactory; pictures: PictureSource }): { binding: CoreGraphBinding; connected: Promise<void> } {
+export function openCoreMode(target: CoreTarget, page?: { socket: SocketFactory; pictures: PictureSource; openInput: OpenInput }): { binding: CoreGraphBinding; connected: Promise<void> } {
     // An engine in this page (`page` given) is this page's alone: it never
     // reconnects to another door, and no other page can join it.
     const inPage = page !== undefined;
-    const session = new CoreSession({ url: target.url, word: target.word, ...(page ? { socket: page.socket, pictures: page.pictures, reconnect: false } : {}) });
+    const session = new CoreSession({ url: target.url, word: target.word, ...(page ? { socket: page.socket, pictures: page.pictures, openInput: page.openInput, reconnect: false } : {}) });
     const binding = attachCoreGraph(session);
     // Who else is on this engine: shown on the canvas and in the collaboration control.
     const leavePresence = attachCorePresence(session, {

@@ -14,7 +14,7 @@
 import processorUrl from './ojWebProcessor.ts?worker&url';
 import { loadBundle, loadExample, type WebBundle } from './webAssets';
 import { portSocketFactory } from './portSocket';
-import type { SocketFactory } from '../CoreSession';
+import type { OpenInput, SocketFactory } from '../CoreSession';
 import type { PictureSource } from '../corePictureFeed';
 import { insidesText, type Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
@@ -71,6 +71,8 @@ export interface WebCore {
     word: string;
     /** The pictures its patch makes, as they come. */
     pictures: PictureSource;
+    /** Opens its sound input, once the person let the browser. */
+    openInput: OpenInput;
     /** What could not be loaded but did not stop the engine (a kind's module, say). */
     problems: string[];
     /** The project it plays. */
@@ -147,6 +149,15 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         },
         (now, devices) => node.port.postMessage({ type: 'input', now, devices }),
     );
+
+    // What `openInput` opened, which the `audio input` after it only has to take.
+    let opened: string | null = null;
+    const openInput: OpenInput = async (name) => {
+        opened = null;
+        const stands = await inputs.choose(name);
+        if (stands) opened = name;
+        return stands;
+    };
 
     let endEngine: (why: string) => void = () => {};
     const ended = new Promise<string>((resolve) => (endEngine = resolve));
@@ -286,8 +297,9 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                     const moved = [...(bytes ? [bytes.buffer] : []), ...(answer.sound ? [answer.sound.sound.samples.buffer] : [])];
                     node.port.postMessage({ type: 'answered', ask: id, answer: sent }, moved);
                 };
-                const input = INPUT.exec(said.line)?.[1];
-                const answer = input !== undefined ? inputs.choose(unquoteDevice(input)).then(() => ({ text: 'ok' })) : said.line.startsWith('pixels ') ? pictures.answer(said.line) : WAVE.test(said.line) ? songs.answer(said.line) : desk.answer(said.line, said.context);
+                const quoted = INPUT.exec(said.line)?.[1];
+                const input = quoted === undefined ? undefined : unquoteDevice(quoted);
+                const answer = input !== undefined ? (input === opened ? Promise.resolve(true) : inputs.choose(input)).then(() => ({ text: 'ok' })) : said.line.startsWith('pixels ') ? pictures.answer(said.line) : WAVE.test(said.line) ? songs.answer(said.line) : desk.answer(said.line, said.context);
                 answer.then(
                     (answer) => answered(answer ?? { text: 'why not a request about blobs\nrefused' }),
                     (error: unknown) => answered({ text: `why ${error instanceof Error ? error.message : String(error)}\nrefused` }),
@@ -386,6 +398,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         socket: portSocketFactory((port) => node.port.postMessage({ type: 'connect', port }, [port]), ended),
         word,
         pictures,
+        openInput,
         problems,
         project,
         drained: () => writer?.drained() ?? Promise.resolve(),
