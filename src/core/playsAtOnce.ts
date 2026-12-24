@@ -43,7 +43,7 @@ import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { heardThrough, MASTER, masterOf } from './master';
 import { MORPH_KIND } from './morph';
 import { leavesKeys, playedByHand } from './playedByHand';
-import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
+import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, SWITCH, wiresOut } from './passes';
 import { connectLines, freeId, freeName, givenName, startSets, type CoreModel } from './projection';
 import { parseOp, splitRef, type Kind } from './protocol';
 
@@ -61,8 +61,7 @@ const MELODY = [57, -1, 64, 60, -1, 67, 64, 60];
 const BEAT = [36, 42, -1, 42, 38, 42, 36, 42];
 
 /** The lines that add a node of `kind` where it plays, or null when nobody can say where that is. */
-export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number | string> = new Map(), beside?: string): string[] | null {
-    const id = freeId(model, kind, claimed);
+export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number | string> = new Map(), beside?: string, id = freeId(model, kind, claimed)): string[] | null {
     const joins = joinsOf({ ...model, patch: patchAfter(model.patch, [[`node ${id} ${kind}`, ...[...sets].map(([port, value]) => `${port}=${value}`)].join(' ')]) }, id, beside);
     if (!joins.length) return null;
     const first = parseOp(joins[0]!);
@@ -111,12 +110,13 @@ export function heardToo(model: CoreModel, claimed: ReadonlySet<string>, names: 
  * The lines that copy an effect: behind the original, for beside it the same
  * sound would only be louder. What turns the original turns the copy too, each
  * through joints of its own: one of two dials would be a card. Null for what is
- * no effect, and where the original is not heard.
+ * no effect, and where the original is not heard. `on` puts it on what plays
+ * there instead, off and under a name of its own.
  */
-export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node: string): string[] | null {
+export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node: string, on?: { beside: string; id: string }): string[] | null {
     const passes = effectOf(kindOf(model, node));
     const { kind, sets } = model.patch.nodes.get(node)!;
-    const lines = passes ? playsAtOnce(model, claimed, kind, sets, node) : null;
+    const lines = passes ? playsAtOnce(model, claimed, kind, on ? new Map<string, number | string>([...sets, [SWITCH, 0]]) : sets, on?.beside ?? node, on?.id) : null;
     if (!lines) return null;
     const copy = lines[0]!.split(' ')[1]!;
     const joints = jointsOf(model.patch);

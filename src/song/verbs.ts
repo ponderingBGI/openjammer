@@ -18,6 +18,7 @@ import { groupsOf } from './groups';
 import { partOf, shorter } from './rounds';
 import { moveTime, type MoveTime } from './moveTime';
 import { markShift, movedIn, shiftTime, undone, type Moved } from './shiftTime';
+import { throughOn } from './through';
 
 export interface NotePatch {
     tick?: number;
@@ -363,10 +364,11 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const targetId = verb.trackId ?? found.track.id!;
             locateTrack(arr, targetId);
             let next = mapTrack(arr, found.ti, (track) => ({ ...track, clips: removeAt(track.clips, found.ci) }));
-            const { through, ...own } = found.clip;
-            // The effects it alone goes through stand on its track: on another it has none.
-            const leaves = through !== undefined && targetId !== (found.track.id ?? found.track.ref);
-            const clip: ArrangementClip = { ...(leaves ? own : found.clip), startTick: verb.startTick };
+            const { through } = found.clip;
+            const from = found.track.id ?? found.track.ref;
+            // The effects it alone goes through stand on its track: on another it goes through some like them.
+            const leaves = through !== undefined && targetId !== from;
+            const clip: ArrangementClip = { ...found.clip, ...(leaves && { through: throughOn(through, from, targetId) }), startTick: verb.startTick };
             if (verb.index === undefined) next = addClip(next, targetId, clip);
             else {
                 const target = locateTrack(next, targetId);

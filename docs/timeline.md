@@ -533,9 +533,11 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   ([An effect on a clip](../core/docs/timeline.md#an-effect-on-a-clip)). Its name is in the corner of
   each such clip (`ClipEffects.tsx`): a press shows the card, the cross or Delete takes it off, and off
   the last clip the card goes too. The button on the card puts all of the track through it. A copy, and
-  each part of a clip that is cut, keeps it on its own track. Moved or pasted to another track, a clip goes
-  without it, because the effect stands on the track it was put on; undo gives it back. What is added
-  behind such a card is for the same clips.
+  each part of a clip that is cut, keeps it on its own track. Moved or pasted to another track, a clip takes
+  it along: a card like it, with its dials as they are, comes on that track, one for all the clips that
+  come from there, and the card before goes when no clip needs it any more. Undo puts both back
+  (`throughOn` in `src/song/through.ts`, `effectsAlong`). What is added behind such a card is for the
+  same clips.
 
 ## An effect that tracks share
 

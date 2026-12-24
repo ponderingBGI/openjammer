@@ -4,15 +4,16 @@
  * has it on while one of them is heard.
  */
 
-import { clipsThrough, effectsNamed } from '../song/through';
+import { newPlaces, type EditPlace } from '../ai/ask/patchText';
+import { clipsThrough, effectsNamed, rootOf, standIn } from '../song/through';
 import type { Arrangement, ArrangementClip } from '../song/types';
 import { TRACK_KIND } from './backstage';
 import { songId } from './coreSongNotes';
 import { patchAfter } from './joins';
-import { SWITCH } from './passes';
-import { playsAtOnce } from './playsAtOnce';
-import type { CoreModel } from './projection';
-import { quoteText } from './protocol';
+import { closedLines, SWITCH } from './passes';
+import { copyBehind, playsAtOnce } from './playsAtOnce';
+import { deleteLines, givenName, type CoreModel } from './projection';
+import { parseOp, quoteText } from './protocol';
 
 export interface OnClips {
     /** The lines that add it, once for each track. */
@@ -55,4 +56,83 @@ const goesThrough = (clip: ArrangementClip, effects: readonly string[]): string 
 export function sameClipsAs(model: CoreModel, arrangement: Arrangement | null, node: string | undefined): string[] {
     const off = node !== undefined && model.patch.nodes.get(node)?.sets.get(SWITCH) === '0';
     return off ? clipsThrough(arrangement, node).map((clip) => clip.id!) : [];
+}
+
+/** What a change of the song asks of the effects that clips alone go through. */
+export interface EffectsAlong {
+    /** Those a clip names now that the patch may lack, by the one each is set like, and the track they are for. */
+    come: { id: string; like?: string; track: string }[];
+    /** Those no clip is left on. */
+    go: string[];
+}
+
+/**
+ * The effects that go along with the clips which went to another track, were
+ * pasted there, or came back. One goes when the clips on it went to another
+ * track, and one made for them here also when they are gone.
+ */
+export function effectsAlong(before: Arrangement, now: Arrangement): EffectsAlong {
+    const were = effectsNamed(before);
+    const are = effectsNamed(now);
+    const placed = (song: Arrangement) => song.tracks.flatMap((track) => track.clips.map((clip) => ({ clip, track: track.id ?? track.ref })));
+    const old = new Map(placed(before).map((found) => [found.clip.id, found]));
+    const there = new Map(placed(now).map((found) => [found.clip.id, found.track]));
+    const come = new Map<string, EffectsAlong['come'][number]>();
+    for (const { clip, track } of placed(now)) clip.through?.forEach((id, at) => {
+        if (were.has(id) || come.has(id)) return;
+        const like = old.get(clip.id)?.clip.through?.[at];
+        come.set(id, { id, track, ...(like !== undefined && { like }) });
+    });
+    const go = [...were].filter((id) => !are.has(id) && [...old.values()].some(({ clip, track }) => {
+        const on = clip.through?.includes(id) ? there.get(clip.id) : undefined;
+        return clip.through?.includes(id) && (on !== undefined ? on !== track : id === standIn(id, track));
+    }));
+    return { come: [...come.values()], go };
+}
+
+/**
+ * The lines that put the effects of {@link effectsAlong} in the patch, their
+ * cards where there is room, and take those away that are left; one that all of
+ * its track goes through stays. `kept` has what brings back one that went.
+ */
+export function alongLines(model: CoreModel, { come, go }: EffectsAlong, kept: (id: string) => readonly string[] | undefined, place: EditPlace): string[] {
+    const lines: string[] = [];
+    let patch = model.patch;
+    const more = (added: readonly string[]) => {
+        lines.push(...added);
+        patch = patchAfter(patch, added);
+    };
+    for (const { id } of come) {
+        const back = patch.nodes.has(id) ? undefined : kept(id);
+        if (!back) continue;
+        more(back);
+    }
+    const base = { ...model, patch };
+    const made: string[] = [];
+    const names: string[] = [];
+    for (const { id, like, track } of come) {
+        if (patch.nodes.has(id)) continue;
+        const node = songId(track);
+        // Pasted, it is set like the one it was made after, or another made after that.
+        const alike = [...patch.nodes].filter(([other, { sets }]) => rootOf(other) === rootOf(id) && sets.get(SWITCH) === '0').map(([other]) => other);
+        const from = like !== undefined && patch.nodes.has(like) ? like : alike.find((other) => other === rootOf(id)) ?? alike[0];
+        if (from === undefined || patch.nodes.get(node)?.kind !== TRACK_KIND) continue;
+        const added = copyBehind({ ...model, patch }, new Set(), from, { beside: node, id });
+        if (!added) continue;
+        // What the track went into is let go first: the engine never takes a second cable there.
+        more(added.flatMap((line) => {
+            const op = parseOp(line);
+            return op?.op === 'wire' && patch.wires.has(op.to) ? [`unwire ${op.to}`, line] : [line];
+        }));
+        made.push(id);
+        const name = givenName(model.layout, from);
+        if (name) names.push(`layout set ${id}.text ${quoteText(name)}`);
+    }
+    if (made.length) lines.push(...newPlaces(base, patch, made, place), ...names);
+    const left = go.filter((id) => patch.nodes.get(id)?.sets.get(SWITCH) === '0');
+    if (left.length) {
+        const now = { ...model, patch };
+        more([...closedLines(now, new Set(left)), ...deleteLines(now, left)]);
+    }
+    return lines;
 }

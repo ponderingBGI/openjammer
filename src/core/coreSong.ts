@@ -54,6 +54,7 @@ import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
+import { alongLines, effectsAlong } from './clipEffects';
 import { goesAlong } from '../song/show';
 import { goneTo } from '../song/shiftTime';
 import { LONGEST_LOOP, loopBpm } from '../song/loopTempo';
@@ -65,7 +66,7 @@ import { unkeptMode } from './keysModes';
 import { effectOf, endOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
 import { attachSends, sendLines, withoutSends } from './sends';
 import { mixesOf, wayTo } from './faderLast';
-import { cardsAt } from '../utils/canvasInSight';
+import { cardsAt, placesOnCanvas } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
 import { showWhole } from '../components/Canvas/showWhole';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -1509,6 +1510,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
      */
     /** What undoes a track's leaving of the patch, by its node, with the ones that left in the same step. */
     const wasThere = new Map<string, { with: readonly string[]; lines: string[] }>();
+    /** What brings back an effect of clips that went when they did, while the patch is wired as it left it. */
+    const effectWas = new Map<string, { lines: string[]; wires: Array<[string, string]> }>();
+    /** The song as a gesture that is open found it: its previews were not sent. */
+    let gestureFrom: Arrangement | null = null;
     const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void, done?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
         const at = edits.queue();
@@ -1605,8 +1610,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         return by ? { by } : null;
     };
 
-    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs. */
-    const send = (arr: Arrangement, before?: Arrangement | null) => {
+    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs, `whole` before all of a gesture. */
+    const send = (arr: Arrangement, before?: Arrangement | null, whole = before) => {
         // What the arrangement does not show is kept as it is, not deleted.
         // The ids the arrangement holds stay the names they were read from.
         const names = songNames(sent.nodes.keys(), followedNames());
@@ -1687,6 +1692,18 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const strips = [...new Set([...mixed, ...moved.map(trackOf)])];
         if (strips.length) giveStrips(strips);
         if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
+        // The effects that clips alone go through are where the clips are.
+        const effects = whole && whole.tracks !== arr.tracks ? effectsAlong(whole, arr) : undefined;
+        if (effects && (effects.come.length || effects.go.length)) patchEdit(() => {
+            const wires = [...session.patch.wires];
+            return alongLines(session, effects, (id) => {
+                const kept = effectWas.get(id);
+                effectWas.delete(id);
+                return kept && kept.wires.length === wires.length && kept.wires.every(([to, from]) => session.patch.wires.get(to) === from) ? kept.lines : undefined;
+            }, placesOnCanvas());
+        }, (lines) => {
+            for (const id of effects.go) if (!session.patch.nodes.has(id)) effectWas.set(id, { lines, wires: [...session.patch.wires] });
+        });
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
@@ -2250,13 +2267,16 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             // sent while it moves, one request at a time, and the gesture is
             // still one step of undo.
             if (state.isGestureOpen()) {
+                gestureFrom ??= before.arrangement;
                 if (state.arrangement && onlyLevelsMoved(before.arrangement, state.arrangement)) {
                     if (inflight > 0) levelsDue ??= before.arrangement;
                     else send(state.arrangement, before.arrangement);
                 }
                 return;
             }
-            if (state.arrangement !== before.arrangement && state.arrangement) send(state.arrangement, before.arrangement);
+            const from = gestureFrom ?? before.arrangement;
+            gestureFrom = null;
+            if (state.arrangement !== before.arrangement && state.arrangement) send(state.arrangement, before.arrangement, from);
             // A song from the engine waited for the gesture: it is taken in
             // once what the gesture made is sent and told back.
             if (waiting) {
