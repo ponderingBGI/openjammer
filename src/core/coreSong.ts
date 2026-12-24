@@ -53,6 +53,7 @@ import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
+import { EffectsFollow, effectsAlong } from './clipEffects';
 import { goesAlong } from '../song/show';
 import { goneTo } from '../song/shiftTime';
 import { LONGEST_LOOP, loopBpm } from '../song/loopTempo';
@@ -66,7 +67,7 @@ import { unkeptMode } from './keysModes';
 import { effectOf, endOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
 import { attachSends, sendLines, withoutSends } from './sends';
 import { mixesOf, wayTo } from './faderLast';
-import { canvasInSight, cardsAt, pebbleCorner } from '../utils/canvasInSight';
+import { canvasInSight, cardsAt, pebbleCorner, placesOnCanvas } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, nextColumn, type CardBox } from '../utils/spawnPlacement';
 import { stepBackForCards } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -1557,6 +1558,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
      */
     /** What undoes a track's leaving of the patch, by its node, with the ones that left in the same step. */
     const wasThere = new Map<string, { with: readonly string[]; lines: string[] }>();
+    const effects = new EffectsFollow();
     const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void, done?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
         const at = edits.queue();
@@ -1675,7 +1677,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         return by ? { by } : null;
     };
 
-    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs. */
+    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs */
     const send = (arr: Arrangement, before?: Arrangement | null) => {
         // What the arrangement does not show is kept as it is, not deleted.
         // The ids the arrangement holds stay the names they were read from.
@@ -1765,9 +1767,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Into another group, or out of one: its sound goes there, after its own mix.
         const were = new Map(before?.tracks.map((track) => [trackOf(track), track.into]));
         const moved = arr.tracks.filter((track) => track.into !== were.get(trackOf(track)));
-        const strips = [...new Set([...mixed, ...moved.map(trackOf)])];
+        // The effects that clips alone go through are where the clips are, behind the mix of the track.
+        const alongside = before && before.tracks !== arr.tracks ? effectsAlong(before, arr) : undefined;
+        const strips = [...new Set([...mixed, ...moved.map(trackOf), ...alongside?.come.map(({ track }) => track) ?? []])];
         if (strips.length) giveStrips(strips);
         if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
+        if (alongside && (alongside.come.length || alongside.go.length)) patchEdit(() => effects.lines(session, alongside, placesOnCanvas()), (lines) => effects.done(alongside, lines, session.patch.wires));
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
