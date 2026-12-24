@@ -576,7 +576,7 @@ struct HostWindow final : DocumentWindow {
            #if JUCE_LINUX || JUCE_BSD
             // The corner is where a desktop that heeds no hint expects a
             // window that has no place of its own.
-            setTopLeftPosition (placed ? Point<int> (at->x, at->y) : Point<int>());
+            setTopLeftPosition (placed ? juce::Point<int> (at->x, at->y) : juce::Point<int>());
             // Answered by the display, which then knows of the window.
             Desktop::getInstance().getMainMouseSource().getScreenPosition();
             if (auto* peer = getPeer()) Desk::tell ((Desk::Xid) (pointer_sized_uint) peer->getNativeHandle(), placed);
@@ -611,7 +611,7 @@ private:
     // Whether the middle of its top edge, where it is taken hold of, is on a
     // screen that is there now.
     static bool onScreen (const OjPlace& at) {
-        const Point<int> top (at.x + at.width / 2, at.y);
+        const juce::Point<int> top (at.x + at.width / 2, at.y);
         for (const auto& display : Desktop::getInstance().getDisplays().displays)
             if (display.totalArea.contains (top)) return true;
         return false;
