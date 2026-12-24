@@ -23,6 +23,7 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
+import { useCoreLibraryPanel } from '../coreLibraryPanel';
 import { useCoreLive } from '../coreLiveStore';
 import { _resetCoreAudioSettings, useCoreAudioSettings } from '../coreAudioSettings';
 import { useCoreRuntime } from '../coreRuntime';
@@ -149,21 +150,35 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(set(engine, 'smp.zone1')).toBeUndefined();
     });
 
-    it('chooses a sample from what the project keeps (blobs), WAV files only', async () => {
-        const { engine } = await served(['node smp audio.sampler'], {
-            blobs: [
-                `stored ${B} 1000 here "kick.wav" -`,
-                `stored ${C} 1000 here "font.sf2" -`,
-                `stored ${A} 0 missing "gone.wav" -`,
-            ],
-        });
+    it('takes a sound out of the library, which opens for it and shows where it goes', async () => {
+        const { engine } = await served(['node smp audio.sampler']);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Library…' }));
-        await settle();
-        const menu = screen.getByRole('menu', { name: 'Samples in the library' });
-        expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['kick.wav']);
-        fireEvent.click(within(menu).getByRole('menuitem', { name: 'kick.wav' }));
+        const library = useCoreLibraryPanel.getState;
+        const button = screen.getByRole('button', { name: 'Library…' });
+        const slot = document.querySelector('.sampler-slot')!;
+        fireEvent.click(button);
+        expect([library().open, library().waits?.node, slot.classList.contains('is-drop-target')]).toEqual([true, 'smp', true]);
+        // Pressed again, nothing waits, and the library that was opened for it goes.
+        fireEvent.click(button);
+        expect([library().open, library().waits, slot.classList.contains('is-drop-target')]).toEqual([false, null, false]);
+        // One that stood there before stays.
+        act(() => library().show());
+        fireEvent.click(button);
+        act(() => {
+            library().waits!.take({ constant: `blob:${B}:kick.wav` });
+            library().waitedFor('smp');
+        });
         await waitFor(() => expect(set(engine, 'smp.zone1')).toBe(`blob:${B}:kick.wav`));
+        expect([library().open, library().waits]).toEqual([true, null]);
+        act(() => library().close());
+    });
+
+    it('waits for no sound once its card is gone', async () => {
+        await served(['node smp audio.sampler']);
+        const { unmount } = render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Library…' }));
+        unmount();
+        expect(useCoreLibraryPanel.getState()).toMatchObject({ open: false, waits: null });
     });
 
     it('lists more zones, maps each key to the nearest root, and offers the next free zone', async () => {
@@ -210,24 +225,6 @@ describe('the Sampler card on an audio.sampler', () => {
         await settle();
         expect(set(engine, 'smp.zone1')).toBeUndefined();
         expect(heard(engine, 'set smp.zone1')).toEqual([]);
-    });
-
-    it('scrolls the library list under the wheel without passing the wheel to the canvas', async () => {
-        await served(['node smp audio.sampler'], { blobs: [`stored ${B} 1000 here "kick.wav" -`] });
-        render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Library…' }));
-        await settle();
-        let reached = 0;
-        const canvas = () => reached++;
-        document.addEventListener('wheel', canvas);
-        try {
-            const wheel = new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true });
-            screen.getByRole('menu', { name: 'Samples in the library' }).dispatchEvent(wheel);
-            expect(reached).toBe(0);
-            expect(wheel.defaultPrevented).toBe(false);
-        } finally {
-            document.removeEventListener('wheel', canvas);
-        }
     });
 
     it('spans and marks the map from the transposed roots, a shared root marked by the zone that plays it', async () => {

@@ -25,10 +25,11 @@ const TRANSPORT_WORDS: TransportHints = {
     tempo: HINTS.transportTempo,
     position: HINTS.transportPosition,
 };
-import { transportAwaitingEngine, useArrangementStore } from '../../store/arrangementStore';
+import { tempoNow, transportAwaitingEngine, useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { inMeterAt, tickToBarBeat, timebase } from '../../song/time';
+import { DEFAULT_PPQ, inMeterAt, tickToBarBeat, timebase } from '../../song/time';
+import { COUNTING_IN } from '../../song/transportFrame';
 import type { Arrangement } from '../../song/types';
 import { loopFromSelection } from '../../song/editingActions';
 import { useInk } from '../../song/ink';
@@ -132,17 +133,22 @@ export function TransportPillHost() {
         return registerTimelineFrameWriter(write);
     }, [arrangement, isPlaying, playheadTick]);
 
-    // The metronome's rod swings with the beat that is heard.
+    // The metronome's rod swings with the beat that is heard. A count-in is heard with the metronome off too; the song stands still in it, so the time is counted.
     const rodRef = useRef<SVGGElement>(null);
-    const ticking = isPlaying && clickEnabled && arrangement !== null;
+    const countsIn = useArrangementStore((s) => s.transportMotion === COUNTING_IN);
+    const ticking = isPlaying && (clickEnabled || countsIn) && arrangement !== null;
     useEffect(() => {
         if (!ticking || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         const rod = rodRef.current;
-        const stop = registerTimelineFrameWriter(() => {
-            const { arrangement: song, currentTick } = useArrangementStore.getState();
+        let counts: number | null = null;
+        const stop = registerTimelineFrameWriter((now) => {
+            const { arrangement: song, currentTick, transportMotion } = useArrangementStore.getState();
             if (!song) return;
+            counts = transportMotion === COUNTING_IN ? counts ?? now : null;
             const tick = currentTick();
-            swingRod(rod, tick / inMeterAt(timebase(song), tick).ticksPerBeat);
+            const { ticksPerBeat } = inMeterAt(timebase(song), tick);
+            const ticksPerMs = ((tempoNow() ?? 120) * (song.ppq ?? DEFAULT_PPQ)) / 60_000;
+            swingRod(rod, (counts === null ? tick : (now - counts) * ticksPerMs) / ticksPerBeat);
         });
         return () => { stop(); swingRod(rod, null); };
     }, [ticking]);
@@ -318,6 +324,7 @@ export function TransportPillHost() {
                               on: clickEnabled,
                               countInBars,
                               rodRef,
+                              swings: ticking,
                               onToggle: () => useArrangementStore.getState().setClick(!clickEnabled),
                               onCountIn: (bars) => useArrangementStore.getState().setCountIn(bars),
                           }

@@ -408,10 +408,13 @@ off the shelf; what was said of its sounds is there again when it comes back.
   kept. A file over 256 MiB, the most a project keeps of one, has none.
 - **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
+- **A card that takes a sound opens this shelf** ("Library…" on a sampler) and has no list of its own. Its slot shows
+  that it waits (`waits` in `core/coreLibraryPanel.ts`), and the chosen row has an arrow into it; `Enter` and a double
+  click do the same. A shelf that was opened for the card closes again.
 
 ## Beside the canvas
 
-The library and the settings stand beside the canvas (`src/components/Beside/`), one at a time, under the top bar and
+The library, the settings and Share stand beside the canvas (`src/components/Beside/`), one at a time, under the top bar and
 above the dock. Nothing behind them is dimmed or blocked: the music goes on, and what is changed is seen and heard at
 once. New cards and messages keep clear of them. `Escape` closes them, and the keys go back to where they were.
 
@@ -619,7 +622,7 @@ way up. It shows only what is **true**:
 | Record | a track is armed, or a take runs | What is played is heard with Play, without it ([timeline.md](timeline.md)). |
 | `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
 | Loop | the song has a loop | |
-| Metronome | there is a song | Its rod swings with the beat that is heard. Pulled back, it counts one or two bars in: the further it leans, the more. |
+| Metronome | there is a song | Its rod swings with the beat that is heard, in a count-in too. Pulled back, it counts one or two bars in: the further it leans, the more. |
 | Tempo | with `bar.beat` | Drag `Δx/3` per BPM, `Shift` fine, `Alt` coarse, clamped 20–300, ONE `setTempo` on release. |
 
 **One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they

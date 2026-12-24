@@ -128,6 +128,20 @@ describe('TransportPillHost', () => {
             useInk.setState({ phrases: [] });
         });
 
+        it('swings the metronome\'s rod while the song counts in, with the metronome off, and lets it rest after', () => {
+            const { container } = render(<TransportPillHost />);
+            const rod = container.querySelector<SVGGElement>('.oj-transport__rod')!;
+            const lean = container.querySelector<SVGGElement>('.oj-transport__lean')!;
+            const rests = lean.style.rotate;
+            act(() => useArrangementStore.setState({ isPlaying: true, clickEnabled: false, countInBars: 1, transportMotion: 3 }));
+            expect([rod.style.rotate, lean.style.rotate]).toEqual(['26deg', '0deg']);
+            act(() => useArrangementStore.setState({ transportMotion: 1 }));
+            expect(rod.style.rotate).toBe('');
+            expect(lean.style.rotate).not.toBe('0deg');
+            act(() => useArrangementStore.setState({ isPlaying: false, countInBars: 0, transportMotion: 0 }));
+            expect(lean.style.rotate).toBe(rests);
+        });
+
         it('drives the loop toggle through the engine', () => {
             // The song's transport (the core's), asked to loop.
             const loop = vi.fn();

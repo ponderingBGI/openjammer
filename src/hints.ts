@@ -172,7 +172,6 @@ export const HINTS = {
     cropWired: { hint: 'Wired', explain: 'A wire sets this edge. Unwire it to drag it.' },
     samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
     samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
-    samplerNoSamples: { hint: 'No samples yet', explain: 'Add sounds in the library, or drop a file on the sampler.' },
     inputOpen: { hint: 'Listen' },
     inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
     inputLive: { hint: 'Hear what you sing while you sing it', explain: 'For headphones: a microphone that hears its own speakers howls.' },

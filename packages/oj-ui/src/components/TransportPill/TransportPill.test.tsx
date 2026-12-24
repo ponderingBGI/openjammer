@@ -260,6 +260,16 @@ describe('TransportPill', () => {
             expect(all[2]![0]).toBeLessThan(all[1]![0]);
         });
 
+        it('stands upright while it swings, until a hand pulls it', () => {
+            const { container } = render(<TransportPill playing onPlayToggle={() => {}} metronome={{ on: true, countInBars: 2, onToggle: () => {}, onCountIn: () => {}, swings: true }} />);
+            const lean = () => parseFloat(container.querySelector<SVGGElement>('.oj-transport__lean')!.style.rotate);
+            expect(lean()).toBe(0);
+            fireEvent.pointerDown(screen.getByRole('button', { name: /^Metronome/ }), { button: 0, pointerId: 1, clientX: 100 });
+            fireEvent.pointerMove(window, { clientX: 122 });
+            expect(lean()).toBeLessThan(0);
+            fireEvent.pointerUp(window);
+        });
+
         it('by the arrow keys too', () => {
             const onCountIn = vi.fn();
             render(<TransportPill playing={false} onPlayToggle={() => {}} metronome={{ on: false, countInBars: 1, onToggle: () => {}, onCountIn }} />);

@@ -86,6 +86,8 @@ export interface TransportMetronome {
     onCountIn: (bars: 0 | 1 | 2) => void;
     /** Its rod, for the owner to swing with the beat (`swingRod`). */
     rodRef?: RefObject<SVGGElement | null>;
+    /** Whether it swings now: around the middle, however many bars it counts in. */
+    swings?: boolean;
 }
 
 export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onPlay'> {
@@ -422,7 +424,7 @@ function PositionZone({ position, elementRef, words }: { position: TransportPosi
  * bars it counts before the song begins.
  */
 function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; words: HintEntry }) {
-    const { on, countInBars: bars, onToggle, onCountIn, rodRef } = metronome;
+    const { on, countInBars: bars, onToggle, onCountIn, rodRef, swings = false } = metronome;
     /** How far the hand has it, in bars, while it pulls. */
     const [pulled, setPulled] = useState<number | null>(null);
     const wasPulled = useRef(false);
@@ -431,12 +433,14 @@ function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; wo
     const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
         wasPulled.current = false;
         if (event.button !== 0) return;
-        const from = event.clientX;
+        const { clientX: from, currentTarget: button, pointerId } = event;
         let said: number = bars;
         const move = (e: PointerEvent) => {
             const at = Math.max(0, Math.min(2, bars + (from - e.clientX) / PX_PER_BAR));
             // Less than a third of the way is a press.
             if (!wasPulled.current && Math.abs(at - bars) < 0.3) return;
+            // What the hand passes on the way does not answer to it.
+            if (!wasPulled.current) button.setPointerCapture?.(pointerId);
             wasPulled.current = true;
             setPulled(at);
             const to = Math.round(at);
@@ -455,10 +459,10 @@ function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; wo
         window.addEventListener('pointercancel', up);
     };
 
-    // Between two bars it stands between the two.
+    // Between two bars it stands between the two; one that swings does so around the middle.
     const at = pulled ?? bars;
     const before = Math.min(1, Math.floor(at));
-    const lean = LEANS[before]! + (LEANS[before + 1]! - LEANS[before]!) * (at - before);
+    const lean = swings && pulled === null ? 0 : LEANS[before]! + (LEANS[before + 1]! - LEANS[before]!) * (at - before);
 
     return (
         <Hint {...words}>
