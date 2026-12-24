@@ -561,3 +561,79 @@ fn a_client_fires_a_trigger_input_wired_or_not() {
     one.ask("stop");
     served.join().unwrap();
 }
+
+#[test]
+fn what_a_speaker_played_is_kept_as_whole_bars_after_a_stop_and_an_edit() {
+    let scratch = Scratch::new("past");
+    // 173.3 beats a minute: a bar is 66474.32 frames. The speaker is muted,
+    // which changes nothing of what it holds.
+    let text = "node t ctl.transport bpm=173.3\nnode c audio.click length=0.05\n\
+                node out audio.out mute=1\nwire c.audio -> out.audio\n";
+    let path = scratch.write("p.oj", text);
+    let options = oj::serve::Options {
+        patch: path.clone(),
+        kinds: Vec::new(),
+        sample_rate: RATE,
+        tcp: None,
+        ws: None,
+        sound: None,
+        input: None,
+        midi: None,
+        or_default: false,
+    };
+    let (listening, heard) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = listening.send(());
+        })
+        .unwrap();
+    });
+    heard.recv_timeout(Duration::from_secs(60)).unwrap();
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    let started = Instant::now();
+    // The first bar line may fall before the memory was there.
+    let said = loop {
+        let (lines, ok) = one.ask("past out");
+        if ok && field(&lines[0], "whole") == "3" {
+            break lines[0].clone();
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "{lines:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(field(&said, "rate"), "48000");
+    let to: u64 = field(&said, "to").parse().unwrap();
+    let (more, _) = one.ask(&format!("past out {to}"));
+    assert!(more[0].len() < said.len(), "{more:?}");
+    // Neither a stop nor an edit elsewhere empties it.
+    assert!(one.ask("transport stop").1);
+    assert!(one.ask("node lfo ctl.lfo").1);
+    let (lines, ok) = one.ask("past out keep bars 2");
+    assert!(ok && lines == ["keeping 1"], "{lines:?}");
+    let line = other.until("recorded out ");
+    let words: Vec<&str> = line.split(' ').collect();
+    assert!(words[2].ends_with(":out-2-bars.wav"), "{line}");
+    assert_eq!(words[4], "past=1");
+    let hex = words[2].split(':').nth(1).unwrap();
+    let bytes = std::fs::read(oj::blobs::own_dir(&path).join(hex)).unwrap();
+    let samples: Vec<f32> = (bytes[44..].as_chunks::<4>().0.iter())
+        .map(|b| f32::from_le_bytes(*b))
+        .step_by(2)
+        .collect();
+    let bar = 4.0 * 60.0 / 173.3 * RATE as f64;
+    assert!((samples.len() as f64 - 2.0 * bar).abs() <= 1.0, "{line}");
+    // It begins on the beat and has the eight clicks of two bars.
+    let clicks = onsets(&samples);
+    assert_eq!(clicks.len(), 8, "{clicks:?}");
+    assert_ne!(samples[0], 0.0);
+    // A stretch by its frames, and what is not there.
+    let (lines, ok) = one.ask("past out keep 96000 100000");
+    assert!(ok, "{lines:?}");
+    let line = other.until("recorded out ");
+    assert!(line.ends_with(" 0.083 past=2"), "{line}");
+    assert!(!one.ask("past out keep bars 40").1);
+    assert!(!one.ask("past c keep phrase").1);
+    assert!(!one.ask("past out keep").1);
+    assert!(one.ask("stop").1);
+    served.join().unwrap();
+}

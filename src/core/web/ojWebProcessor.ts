@@ -20,7 +20,7 @@
  *   { type: 'restore', ask, patch, layout, song, own }    go back to a version, as an edit
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
- *   { type: 'kept', node, hash, seconds }    the project keeps the sound `node` made
+ *   { type: 'kept', node, hash, seconds, past? }    the project keeps the sound `node` made
  *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
  *   { type: 'input', now, devices }    the page's sound input that is open, and those there are (`webInputs.ts`)
  *   { type: 'pictures', port | why }    the worker that makes the pictures is at the other end of `port`, or it stopped
@@ -160,7 +160,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         } else if (data.type === 'give') {
             const said = this.pictures?.give(data.hash, data.bytes) ?? 'refused';
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
-        } else if (data.type === 'kept') this.hub?.made(data.node, data.hash, data.seconds);
+        } else if (data.type === 'kept') this.hub?.made(data.node, data.hash, data.seconds, data.past);
         else if (data.type === 'decoded') {
             if (data.sound) this.engine?.giveSound(data.hash, data.sound);
             else this.engine?.unplayable(data.hash, data.why ?? 'it could not be decoded');

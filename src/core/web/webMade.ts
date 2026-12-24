@@ -1,9 +1,10 @@
 /**
- * The sound the patch makes to be kept (a recorder's take), put together on
+ * The sound the patch makes to be kept (a recorder's take, a
+ * stretch of what a speaker played), put together on
  * the main thread. The audio thread hands it over a piece at a time
  * (`core/oj-web/src/pieces.rs`) and never holds or hashes a long sound. Each
- * piece is a line, `<node> <number> <channels> <rate> more|end|gone`, then its
- * samples as a WAV file holds them, so a file is a head and its pieces.
+ * piece is a line, `<node> <number> <channels> <rate> more|end|gone`
+ * and the name of its file when that is not its node's, then its samples as a WAV file holds them, so a file is a head and its pieces.
  */
 
 import { wavHead } from '../coreSamples';
@@ -14,6 +15,8 @@ export interface MadeSound {
     node: string;
     bytes: Uint8Array;
     seconds: number;
+    /** What the file is called, and the number a speaker's `keep` was answered with. */
+    past?: { name: string; number: number };
 }
 
 /** Puts the pieces together and hands on each sound that is whole, one after another in the order they ended. */
@@ -30,7 +33,7 @@ export class MadeSounds {
     /** Take the next piece, as the engine gave it. */
     take(piece: Uint8Array): void {
         const end = piece.indexOf(10);
-        const [node = '', number = '', channels = '', rate = '', then] = decodeUtf8(piece.subarray(0, end)).split(' ');
+        const [node = '', number = '', channels = '', rate = '', then, name] = decodeUtf8(piece.subarray(0, end)).split(' ');
         const parts = this.coming.get(number) ?? [];
         parts.push(piece.subarray(end + 1));
         if (then === 'more') {
@@ -48,6 +51,6 @@ export class MadeSounds {
             at += part.length;
         }
         const seconds = length / (4 * Number(channels)) / Number(rate);
-        this.last = this.last.then(() => this.whole({ node, bytes, seconds })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
+        this.last = this.last.then(() => this.whole({ node, bytes, seconds, past: name ? { name, number: Number(number) } : undefined })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
     }
 }

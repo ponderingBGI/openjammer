@@ -295,6 +295,8 @@ impl Player {
         self.sandbox.timeline.begin_block(frames);
         self.engine.block(&mut self.sandbox, frames);
         self.sandbox.notes.end();
+        let (bars, late) = (self.sandbox.transports.bars(), self.engine.latency());
+        self.sandbox.pasts.bars(bars, frames, late);
         if !self.sandbox.plugins.latencies.is_empty() {
             self.line_up();
         }

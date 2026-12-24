@@ -47,6 +47,7 @@ mod layout;
 pub mod level;
 mod moved;
 pub mod order;
+pub mod past;
 mod patch;
 mod shared;
 mod sync;

@@ -18,7 +18,7 @@ export type ToPictures = ArrayBuffer | { patch: string; own: string; rate: numbe
 export type FromPictures = ArrayBuffer | { lost: true } | { told: string[] };
 
 /** What the pictures' engine needs not hear: it changes neither the patch, nor a kind. */
-const ELSE = /^(layout|song|record|takes|made|transport|news|time|told|note|watch|pixels|missing|kinds|parts|leave|patch$|own$|log$|check$)/;
+const ELSE = /^(layout|song|record|takes|made|transport|news|time|past|told|note|watch|pixels|missing|kinds|parts|leave|patch$|own$|log$|check$)/;
 
 /** Bytes a block's sound waits for at most, when a blob is given while the page sounds: a tenth of what a block lasts. */
 const PIECE = 64 * 1024;

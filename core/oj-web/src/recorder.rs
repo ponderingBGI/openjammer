@@ -70,7 +70,7 @@ impl Recorder {
         let Some(take) = self.take.take().filter(|take| take.frames > 0) else {
             return;
         };
-        pieces.hand(node, take.sound, &self.held, Then::End);
+        pieces.hand(node, take.sound, &self.held, Then::End, "");
         self.held.clear();
         self.last = take.frames as f32 / take.sound.rate as f32;
     }
@@ -94,7 +94,7 @@ impl Stage {
                 self.recorders.0.insert(node.to_string(), Recorder::new());
             }
         }
-        self.pieces.room(nodes.into_iter());
+        self.pieces.room(nodes.into_iter().chain(self.pasts.one()));
     }
 
     /// Let go of the recorders that do not stay.
@@ -103,7 +103,7 @@ impl Stage {
         self.recorders.0.retain(|node, recorder| {
             let stays = stays(node);
             if let (false, Some(take)) = (stays, &recorder.take) {
-                pieces.hand(node, take.sound, &[], Then::Gone);
+                pieces.hand(node, take.sound, &[], Then::Gone, "");
             }
             stays
         });
@@ -170,7 +170,7 @@ impl Stage {
                     recorder.begin(channels, rate as u32, pieces);
                 }
             } else if recorder.held.len() >= PIECE * take.sound.channels {
-                pieces.hand(node, take.sound, &recorder.held, Then::More);
+                pieces.hand(node, take.sound, &recorder.held, Then::More, "");
                 recorder.held.clear();
             }
         }
@@ -456,7 +456,10 @@ mod tests {
         let room = bench.stage.pieces.out.capacity();
         for _ in 0..20 {
             let samples = [0.0; PIECE * 2];
-            bench.stage.pieces.hand("rec", sound, &samples, Then::More);
+            bench
+                .stage
+                .pieces
+                .hand("rec", sound, &samples, Then::More, "");
         }
         assert_eq!(bench.stage.pieces.out.capacity(), room);
     }

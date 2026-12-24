@@ -478,6 +478,7 @@ export class WebHub {
                 }
                 break;
             case 'tap':
+            case 'past':
                 return this.engine.say(line);
             case 'videos':
                 if (words.length === 1) return [...this.videos.map((name) => `video ${name}`), 'ok'].join('\n');
@@ -834,9 +835,9 @@ export class WebHub {
     }
 
     /** The project keeps the sound a node made (`webMade.ts`): the engine and every client are told, as a served engine tells them. */
-    made(node: string, hash: string, seconds: number): void {
+    made(node: string, hash: string, seconds: number, past?: { name: string; number: number }): void {
         this.engine.say(`made ${node} ${hash}`);
-        this.tellAll(`recorded ${node} blob:${hash}:${node.split('/').pop()}.wav ${seconds.toFixed(3)}`);
+        this.tellAll(`recorded ${node} blob:${hash}:${past?.name ?? node.split('/').pop()}.wav ${seconds.toFixed(3)}${past ? ` past=${past.number}` : ''}`);
     }
 
     /** The page's sound started or stopped: every client reads `audio` again. */
