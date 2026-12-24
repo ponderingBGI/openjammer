@@ -5,14 +5,14 @@
  * back, learning a control in its editor and taking a learn back, saving its
  * state before a project save, and a plugin that crashes on the Bench and restarted.
  *
- * Needs `oj`, `oj-plughost` and the test plugins built beside each other:
+ * Needs `oj`, `oj-plughost` and the test plugins built:
  * `cd core && cargo build -p oj -p oj-plughost -p oj-plugtest`. Skips without them.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CoreSession } from '../CoreSession';
 import type { CoreGraphBinding } from '../coreGraph';
@@ -23,17 +23,17 @@ import { attachAddons } from '../addons';
 import { kindActions } from '../kindActions';
 import { coreBenchCards } from '../../components/Bench/coreBench';
 import { NodeSocket } from './nodeSocket';
-import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
+import { built, engineEnv, OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
 
-const HOST = OJ && join(dirname(OJ), 'oj-plughost');
-const PLUGINS = OJ && join(dirname(OJ), process.platform === 'darwin' ? 'liboj_plugtest.dylib' : 'liboj_plugtest.so');
+const HOST = built('oj-plughost');
+const PLUGINS = built(process.platform === 'darwin' ? 'liboj_plugtest.dylib' : 'liboj_plugtest.so');
 // The plugins are hosted on Linux only here; elsewhere this file does not apply.
 const SKIP =
     process.platform !== 'linux' ||
     skipWithoutOj(
-        Boolean(OJ && HOST && PLUGINS && existsSync(HOST) && existsSync(PLUGINS)),
-        '`oj`, `oj-plughost` and the test plugins beside each other: `cd core && cargo build -p oj -p oj-plughost -p oj-plugtest`',
+        Boolean(OJ && HOST && PLUGINS),
+        '`oj`, `oj-plughost` and the test plugins: `cd core && cargo build -p oj -p oj-plughost -p oj-plugtest`',
     );
 
 const MANY = 'clap.org.openjammer.test.many';
@@ -99,7 +99,7 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         useCorePlugins.setState({ scan: { running: false, result: null } });
         expect((await session.request('addon add clap')).ok).toBe(true);
         const result = await until('the scan', () => !useCorePlugins.getState().scan.running && useCorePlugins.getState().scan.result, 60_000);
-        expect(result).toMatchObject({ ok: true, kinds: 9, probed: 1, known: 0, leftOut: [] });
+        expect(result).toMatchObject({ ok: true, kinds: 10, probed: 1, known: 0, leftOut: [] });
         // The kinds were read again before the page heard the scan was done.
         const tone = kindActions(session.kinds.values(), () => {}).find((action) => action.title === 'Add Test Tone');
         expect(tone).toMatchObject({ group: 'CLAP' });
