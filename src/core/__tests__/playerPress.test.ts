@@ -11,13 +11,13 @@ const ok = { ok: true, lines: [], reasons: [] };
 const status: CoreTransportStatus = { node: 't', state: 'stopped', position: 0, bar: 1, beat: 1, bpm: 126, meter: [4, 4], map: false, loop: false };
 
 /** A patch with a transport that stands still at 126 BPM: what is asked of the engine, in order. */
-function stage() {
+function stage(sets: Record<string, string> = { bpm: '126', given: '126' }) {
     const asked: string[] = [];
     const say = (line: string) => { asked.push(line); return Promise.resolve(ok); };
-    const session = { patch: { nodes: new Map([['t', { kind: 'ctl.transport', sets: new Map() }]]) }, fire: (port: string) => say(`fire ${port}`), transport: (verb: string) => say(verb) };
+    const session = { patch: { nodes: new Map([['t', { kind: 'ctl.transport', sets: new Map(Object.entries(sets)) }]]) }, fire: (port: string) => say(`fire ${port}`), transport: (verb: string) => say(verb) };
     const binding = {
         session,
-        setInput: (node: string, input: string, value: string) => say(`set ${node}.${input} ${value}`).then(() => true),
+        setInput: (node: string, input: string, value: string, _label: string, more: Record<string, string>) => say([`set ${node}.${input} ${value}`, ...Object.entries(more).map(([other, to]) => `${other} ${to}`)].join(', ')).then(() => true),
         applyEdit: (plan: () => string[]) => say(plan().at(-1)!),
     } as unknown as CoreGraphBinding;
     useCoreTransport.setState({ node: 't', status, asked: null });
@@ -41,7 +41,21 @@ describe('a song that begins the set', () => {
         useCoreLink.setState(alone);
         const { binding, asked } = stage();
         await pressPlayer(binding, 'p', song);
-        expect(asked).toEqual(['set t.bpm 100', 'play', 'fire p.play']);
+        expect(asked).toEqual(['set t.bpm 100, given 100', 'play', 'fire p.play']);
+    });
+
+    it('gives it to a patch whose tempo nobody has touched', async () => {
+        const { binding, asked } = stage({});
+        await pressPlayer(binding, 'p', song);
+        expect(asked[0]).toBe('set t.bpm 100, given 100');
+    });
+
+    it('leaves a tempo that was set by hand, also the one a patch is made with', async () => {
+        for (const bpm of ['126', '120']) {
+            const { binding, asked } = stage({ bpm, given: '100' });
+            await pressPlayer(binding, 'p', song);
+            expect(asked).toEqual(['play', 'fire p.play']);
+        }
     });
 
     it('goes along with the tempo others share', async () => {

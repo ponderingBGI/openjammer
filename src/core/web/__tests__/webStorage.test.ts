@@ -14,7 +14,7 @@ interface FakeFile {
     text: string;
     unreadable: boolean;
     getFile(): Promise<{ text(): Promise<string>; size: number }>;
-    createWritable(): Promise<unknown>;
+    createWritable(options?: { keepExistingData?: boolean }): Promise<unknown>;
 }
 
 function file(text = ''): FakeFile {
@@ -26,8 +26,8 @@ function file(text = ''): FakeFile {
             if (handle.unreadable) throw named('NotReadableError', 'the disk did not answer');
             return { text: async () => handle.text, size: handle.text.length };
         },
-        async createWritable() {
-            let written = '';
+        async createWritable(options?: { keepExistingData?: boolean }) {
+            let written = options?.keepExistingData ? handle.text : '';
             return {
                 seek: async () => undefined,
                 write: async (chunk: unknown) => void (written += String(chunk)),
@@ -90,20 +90,22 @@ afterEach(() => {
 });
 
 describe('opfsStorage', () => {
-    it('reads a missing versions.json or note as empty, and throws for one that is there but cannot be read', async () => {
+    it('reads missing steps or a missing note as empty, and throws for one that is there but cannot be read', async () => {
         const root = browser();
         const storage = await opfsStorage();
         const meta = await storage.create('A');
         expect(await storage.readVersions(meta.id)).toBe('');
+        expect(await storage.readSteps(meta.id)).toBe('');
         expect(await storage.readNote(meta.id, 'library.json')).toBe('');
 
-        await storage.writeVersions(meta.id, '{"v":1,"versions":[]}');
+        await storage.appendSteps(meta.id, '{"k":"base"}\n');
+        await storage.appendSteps(meta.id, '{"k":"at"}\n');
         await storage.writeNote(meta.id, 'library.json', '[]');
-        expect(await storage.readVersions(meta.id)).toBe('{"v":1,"versions":[]}');
+        expect(await storage.readSteps(meta.id)).toBe('{"k":"base"}\n{"k":"at"}\n');
         const folder = await folderOf(root, meta.id);
-        (folder.entries_.get('versions.json') as FakeFile).unreadable = true;
+        (folder.entries_.get('steps') as FakeFile).unreadable = true;
         (folder.entries_.get('library.json') as FakeFile).unreadable = true;
-        await expect(storage.readVersions(meta.id)).rejects.toThrow(/did not answer/);
+        await expect(storage.readSteps(meta.id)).rejects.toThrow(/did not answer/);
         await expect(storage.readNote(meta.id, 'library.json')).rejects.toThrow(/did not answer/);
     });
 
@@ -160,14 +162,14 @@ describe('opfsStorage', () => {
         expect(await storage.list()).toEqual([]);
     });
 
-    it('does not open a project whose history cannot be read, so its history is not written over', async () => {
+    it('opens a project whose steps cannot be read without them, and does not write over them', async () => {
         const root = browser();
         const storage = await opfsStorage();
         const meta = await storage.create('A');
-        const history = '{"v":1,"versions":[{"id":"v1","time":1,"why":"open","summary":"New","patch":"","layout":"","at":0}]}';
-        await storage.writeVersions(meta.id, history);
-        const versions = (await folderOf(root, meta.id)).entries_.get('versions.json') as FakeFile;
-        versions.unreadable = true;
+        const history = '{"k":"base"}\n';
+        await storage.appendSteps(meta.id, history);
+        const steps = (await folderOf(root, meta.id)).entries_.get('steps') as FakeFile;
+        steps.unreadable = true;
 
         const choice = await chooseProject({
             storage: async () => storage,
@@ -176,11 +178,9 @@ describe('opfsStorage', () => {
             remember: () => undefined,
             lock: async () => true,
         });
-        // The example plays, unsaved, with why: nothing of this project is written.
-        expect(choice.storage).toBeNull();
-        expect(choice.unsaved).toMatch(/did not answer/);
-        versions.unreadable = false;
-        expect(versions.text).toBe(history);
+        expect([choice.meta?.id, choice.steps, choice.unsaved]).toEqual([meta.id, null, undefined]);
+        steps.unreadable = false;
+        expect(steps.text).toBe(history);
     });
 
     it('keeps a project that was thrown away, unlisted, until it is brought back or erased', async () => {

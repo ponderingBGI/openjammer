@@ -101,7 +101,7 @@ impl Kept {
     }
 }
 
-fn is_sound(path: &Path) -> bool {
+pub(crate) fn is_sound(path: &Path) -> bool {
     path.extension()
         .and_then(|ending| ending.to_str())
         .is_some_and(|ending| SOUNDS.iter().any(|one| one.eq_ignore_ascii_case(ending)))
@@ -278,6 +278,53 @@ pub async fn folder_read(
     away(move || read(&kept.folder(&id)?, &path, from, to))
         .await
         .map(tauri::ipc::Response::new)
+}
+
+/// Tell the page when something changes in a folder
+/// ([`crate::folder_watch`]), until it asks for no more.
+#[tauri::command]
+pub async fn folder_watch(app: tauri::AppHandle, id: String, on: bool) -> Result<(), String> {
+    let kept = Kept::of(&app)?;
+    away(move || {
+        let watched = app.state::<crate::folder_watch::Watched>();
+        if !on {
+            watched.leave(&id);
+            return Ok(());
+        }
+        let folder = kept.folder(&id)?;
+        watched.watch(&app, id, &folder)
+    })
+    .await
+}
+
+/// What is found in a song by listening to it.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Heard {
+    seconds: f64,
+    /// 0 when no beat was found.
+    bpm: f64,
+    /// Such as `Am` or `Db`.
+    key: Option<&'static str>,
+}
+
+/// Listen to a song of a folder, as its player will. `null` for one that the
+/// player cannot read.
+#[tauri::command]
+pub async fn folder_hear(
+    app: tauri::AppHandle,
+    id: String,
+    path: String,
+) -> Result<Option<Heard>, String> {
+    let kept = Kept::of(&app)?;
+    away(move || {
+        let song = read(&kept.folder(&id)?, &path, 0, u64::MAX)?;
+        Ok(oj_player::find(song.into()).ok().map(|found| Heard {
+            seconds: found.frames as f64 / f64::from(found.rate),
+            bpm: found.grid.bpm,
+            key: found.key,
+        }))
+    })
+    .await
 }
 
 /// Put a sound into a folder. It comes as one line of JSON ([`Added`]) and

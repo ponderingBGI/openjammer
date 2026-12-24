@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
-import { madeSong } from './helpers/madeSong';
+import { A_MINOR, madeSong } from './helpers/madeSong';
 import { heard, hearThePage, mp3, patch, row, tone } from './helpers/shelf';
 import { loudness } from './journeys/coreSupport';
 
@@ -116,6 +116,21 @@ test('a song whose file says no tempo gets one as it is looked at, and is found 
     await page.reload();
     await openShelf(page);
     await expect(song.getByLabel('126 BPM')).toBeVisible({ timeout: 1000 });
+});
+
+test('a song another program puts into the folder is there within seconds, with its tempo and its key', async ({ page }) => {
+    // Written in two parts, as a slow copy is.
+    const bytes = madeSong(124, 40, 0, A_MINOR);
+    await putFile(page, 'Songs/New/Low Tide.wav', bytes.subarray(0, bytes.length / 2));
+    const song = row(page, 'Low Tide');
+    await expect(song).toBeVisible({ timeout: 5000 });
+    await putFile(page, 'Songs/New/Low Tide.wav', bytes);
+    await expect(song).toContainText('40s', { timeout: 8000 });
+    await expect(song.getByLabel('124 BPM')).toBeVisible({ timeout: 30_000 });
+    await expect(song.locator('.sound-row__key')).toHaveText('Am');
+    // Found by it too, as a DJ counts it.
+    await page.getByRole('region', { name: 'Library' }).getByRole('searchbox').fill('8A');
+    await expect(rows(page)).toHaveCount(1);
 });
 
 test('what is said of a sound stays with it when it moves, and new files show by themselves', async ({ page }) => {

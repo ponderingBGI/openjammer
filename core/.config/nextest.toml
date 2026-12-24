@@ -44,6 +44,7 @@ binary(notes) & (
     | test(=a_served_patch_slow_to_start_loses_nothing_of_its_input)
     | test(=an_edit_while_playing_leaves_no_gap_in_the_sound)
     | test(=an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second)
+    | test(=what_is_played_to_a_song_is_recorded_where_it_was_heard)
 )
 '''
 test-group = "alone"

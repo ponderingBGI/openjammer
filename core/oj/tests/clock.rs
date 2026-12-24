@@ -308,6 +308,18 @@ fn a_pedal_and_a_bend_that_knobs_hold_come_to_rest() {
     assert_eq!(sent, [[0xe2, 0, 64]]);
 }
 
+/// The wheel is left down on a machine that is played no more.
+#[test]
+fn a_wheel_that_is_up_goes_down_when_the_engine_ends() {
+    let mut stage = Stage::new("wheel", &["Volca Keys"]);
+    let machines = stage.machines.clone();
+    stage.ask("node synth midi.out name=\"Volca Keys\" wheel=1");
+    let from = until(&machines, "Volca Keys", 0, &[0xb0, 1, 127]).len();
+    drop(stage);
+    let sent = until(&machines, "Volca Keys", from, &[0xb0, 1, 0]);
+    assert_eq!(sent, [[0xb0, 1, 0]]);
+}
+
 /// Grouping a synthesizer while a key is down: the machine hears nothing of it.
 #[test]
 fn a_key_sounds_on_when_its_node_goes_into_a_group() {

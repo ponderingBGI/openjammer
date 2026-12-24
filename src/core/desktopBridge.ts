@@ -5,7 +5,7 @@
  * loaded can use it without pulling in the core's chunk.
  */
 
-import type { KeptSong } from './sheetLook';
+import type { KeptFiles } from './sheetLook';
 
 /** What a command is given: its arguments by name, or bytes as they are. */
 export type DesktopArgs = Record<string, unknown> | Uint8Array;
@@ -84,15 +84,15 @@ export function newDesktopStarter(starter: string, bridge: DesktopBridge | null 
 }
 
 /** The files of a project the app's list names, as they are kept, to draw it without serving it. */
-export function lookAtDesktopProject(patch: string, bridge: DesktopBridge | null = tauriBridge()): Promise<KeptSong> {
+export function lookAtDesktopProject(patch: string, bridge: DesktopBridge | null = tauriBridge()): Promise<KeptFiles> {
     if (!bridge) return Promise.reject(new Error('the desktop app reads its projects'));
-    return bridge.invoke<KeptSong>('core_look', { patch });
+    return bridge.invoke<KeptFiles>('core_look', { patch });
 }
 
 /** The files a starter set makes a project of. */
-export function lookAtDesktopStarter(starter: string, bridge: DesktopBridge | null = tauriBridge()): Promise<KeptSong> {
+export function lookAtDesktopStarter(starter: string, bridge: DesktopBridge | null = tauriBridge()): Promise<KeptFiles> {
     if (!bridge) return Promise.reject(new Error('the desktop app reads its starter sets'));
-    return bridge.invoke<KeptSong>('core_look_at_starter', { starter });
+    return bridge.invoke<KeptFiles>('core_look_at_starter', { starter });
 }
 
 /**

@@ -38,6 +38,10 @@ const way = (patch: CoreDoc, from: string): string[] => {
 };
 
 describe('a doubled track', () => {
+    it('of one that is heard nowhere has nothing to be like', () => {
+        expect(effectsAlone({ patch: docFromLines(['node b audio.poly']), kinds }, 'b.audio')).toEqual({ effects: [], to: [] });
+    });
+
     it('goes through effects of its own, set and turned alike, and through its own fader alone', () => {
         const { patch } = doubled(docFromLines(BASS));
         expect(way(patch, 'bass-2.audio')).toEqual(['audio.lowpass', 'audio.distortion', 'audio.pan', 'audio.gain', 'audio.mix', 'audio.out']);

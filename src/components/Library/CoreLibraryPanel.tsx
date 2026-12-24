@@ -42,10 +42,14 @@ import { whenKept } from '../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { songName } from '../../core/songGrid';
 import { pickFolder, takeFolder, type Picked } from '../../folders/folderSource';
+import { openExternal } from '../../ai/tauri';
 import { keepSong } from '../../songs/keepSong';
+import { shopsOf } from '../../songs/shops';
+import { takeLists, takeWords } from '../../songs/takeLists';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { addToFolder, fileOfSound, foldersOn, idOfFolder, loadFolders, lookAgain, lookThrough, putFolder, soundId, takeFolderOff, useFolderStore, type Folder } from '../../store/folderStore';
 import { useLibraryStore } from '../../store/libraryStore';
+import { loadLists, removeList, touchList, useListStore } from '../../store/listStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
 import { DOCK_SIZE, useUiViewStore } from '../../store/uiViewStore';
 import { placeInSight } from '../../utils/canvasInSight';
@@ -56,8 +60,9 @@ import { filesToCanvas } from '../Canvas/filesToCanvas';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { EmptyCue } from '../Nodes/EmptyCue';
 import { LicenceLine } from './LicenceLine';
+import { ShopLine } from './ShopLine';
 import { SoundRow } from './SoundRow';
-import { EVERYTHING, heardAs, keyOf, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, webWords, withWeb, wordsOfRows, type Search, type ShelfRow } from './shelf';
+import { EVERYTHING, heardAs, keyOf, ownSongs, rowsOfList, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, webWords, withWeb, wordsOfRows, type Search, type ShelfRow } from './shelf';
 import { ShelfTags } from './ShelfTags';
 import { useFreeSongs } from './useFreeSongs';
 import './CoreLibraryPanel.css';
@@ -116,6 +121,10 @@ const PAST = 4;
 const close = () => useCoreLibraryPanel.getState().close();
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const NOBODY: ReadonlySet<string> = new Set();
+/** What else the + takes: lists of songs, and exports. */
+const LIST_ACCEPT = '.m3u,.m3u8,.pls,.xspf,.csv,.tsv,.txt,.json,.html,.zip';
+/** So many lists stand among the tags; the others are found by their names. */
+const LISTS = 4;
 /** The add-on that looks for songs on the web. Nothing typed here leaves this computer before it is added. */
 const SONGS = 'songs';
 
@@ -142,8 +151,20 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const all = useMemo(() => shelfRows(libraryRows(list ?? [], items, ''), folders, said), [list, items, folders, said]);
     // The field answers at once, and a long list follows it.
     const wanted = useDeferredValue(search);
-    const mine = useMemo(() => searched(all, wanted), [all, wanted]);
-    const sought = webWords(search);
+    const lists = useListStore((state) => state.lists);
+    const listId = useCoreLibraryPanel((state) => state.list);
+    const openList = listId === null ? undefined : lists[listId];
+    const [onlyLacking, setOnlyLacking] = useState(false);
+    const ownOnes = useMemo(() => (openList ? ownSongs(all) : null), [all, openList]);
+    const listed = useMemo(() => (openList && ownOnes ? rowsOfList(openList, ownOnes) : null), [openList, ownOnes]);
+    const lacking = useMemo(() => listed?.filter(({ lacks }) => lacks) ?? [], [listed]);
+    const mine = useMemo(() => searched(listed ? (onlyLacking && lacking.length ? lacking : listed) : all, wanted), [all, listed, lacking, onlyLacking, wanted]);
+    /** The lists that stand among the tags: the latest, and with words those that are called so. */
+    const listsShown = useMemo(() => {
+        const word = wanted.words.trim().toLowerCase();
+        return Object.values(lists).filter(({ name }) => !word || name.toLowerCase().includes(word)).sort((a, b) => b.at - a.at).slice(0, LISTS);
+    }, [lists, wanted]);
+    const sought = listed ? null : webWords(search);
     const seeks = useAddons(({ addons }) => addons.find(({ id }) => id === SONGS)?.on);
     const { found, more } = useFreeSongs(seeks ? sought : null);
     /** The songs kept since these words were typed: they stay where they were found. */
@@ -166,6 +187,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     // Files come and go while the person is elsewhere.
     useEffect(() => {
         void loadFolders().then(lookAgain);
+        void loadLists();
         window.addEventListener('focus', lookAgain);
         return () => window.removeEventListener('focus', lookAgain);
     }, []);
@@ -225,7 +247,8 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
 
     const play = useCallback((row: ShelfRow, part?: number) => {
         choose(row.id);
-        const { id, kept, file, web } = row;
+        const { id, kept, file, web, lacks } = row;
+        if (lacks) return stopHearing();
         if (kept?.blob.where === 'missing') return;
         const heard = web ? hearAddress(id, web.hear, part) : kept ? hear(session, kept.blob.hash, part, isShort({ seconds: row.seconds, size: kept.blob.size })) : hearFile(id, isShort(file!.sound), () => fileOfRow(row), part);
         void heard.then((played) => { if (!played) setRefusal({ id, words: web && !navigator.onLine ? 'Offline' : 'Cannot be read' }); }, () => undefined);
@@ -259,8 +282,9 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     };
 
     /** The rows a gesture on one of them is about: all the chosen ones, or that one. */
-    const withChosen = (row: ShelfRow) => (chosen.has(row.id) && some.length ? some : [row]).filter(({ kept }) => kept?.blob.where !== 'missing');
+    const withChosen = (row: ShelfRow) => (chosen.has(row.id) && some.length ? some : [row]).filter(({ kept, lacks }) => !lacks && kept?.blob.where !== 'missing');
     const use = (row: ShelfRow) => {
+        if (row.lacks) return void openExternal(shopsOf(row.lacks)[0]!.url);
         const used = withChosen(row);
         stopHearing();
         if (used.length === 1 && used[0]!.kept) {
@@ -306,13 +330,21 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         focusRow(Math.min(at, rows.length - 2));
     };
 
+    const showList = (id: string | null) => {
+        if (id !== null) touchList(id);
+        setOnlyLacking(false);
+        setSearch(EVERYTHING);
+        useCoreLibraryPanel.getState().showList(id);
+    };
     /** Go to a sound that is there, or on its way. */
     const show = (id: string) => {
         setSearch(EVERYTHING);
+        showList(null);
         choose(id);
         coming.current = id;
     };
-    const add = async (dropped: readonly Dropped[]) => {
+    const add = async (all: readonly Dropped[]) => {
+        const dropped = await takeLists(all);
         // Of a zip, what is no sound is left out without a word.
         const files = dropped.filter(({ path, file }) => !path.includes('/') || SOUND_FILE.test(path) || file.type.startsWith('audio/')).map(({ file }) => file);
         if (!files.length) return;
@@ -368,9 +400,9 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             const carried = event.dataTransfer.getData(BLOB_DRAG_TYPE);
             // Kept, it is on the shelf: show which it is.
             if (carried) return whenKept(carried, (constant) => show(itemIdOf(parseBlobRef(constant)!.hash)));
-            const taken = droppedFolders(event.dataTransfer).map(takeFolder);
+            const folders = droppedFolders(event.dataTransfer).map(takeFolder);
             void unzipped(looseFiles(event.dataTransfer)).then(add).then(async () => {
-                for (const folder of taken) await addFolder(folder);
+                for (const folder of folders) await addFolder(folder);
             });
         },
     };
@@ -391,7 +423,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         Delete: (row) => void takeOff(row),
         Backspace: (row) => void takeOff(row),
         F2: (row) => {
-            if (row.web) return;
+            if (row.web || row.lacks) return;
             // The field is there once something is chosen, and takes the very next letter.
             if (!chosen.has(row.id)) flushSync(() => choose(row.id));
             wordsRef.current?.focus();
@@ -426,6 +458,11 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         className={`sound-shelf${over ? ' is-drop-target' : ''}`}
         data-core-library=""
         {...drops}
+        onPaste={(event) => {
+            // A set list that was copied; in the field words are words.
+            if (event.target instanceof HTMLInputElement && !event.clipboardData.getData('text').includes('\n')) return;
+            if (takeWords(event.clipboardData.getData('text'))) event.preventDefault();
+        }}
     >
         <PanelHeader
             title="Library"
@@ -459,6 +496,14 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             pressed={pressed}
             tags={tags}
             folders={folders}
+            lists={listsShown}
+            open={openList && listed ? { list: openList, here: listed.length - lacking.length, lacking: lacking.length, only: onlyLacking } : null}
+            onList={showList}
+            onLacking={setOnlyLacking}
+            onRemoveList={({ id, name }) => {
+                recordLibraryEdit(`Remove ${name}`, () => removeList(id));
+                showList(null);
+            }}
             onSearch={(words) => setSearch(words === pressed ? EVERYTHING : searchOf(words))}
             onTag={(key) => setSearch({ ...search, tags: search.tags.includes(key) ? search.tags.filter((one) => one !== key) : [...search.tags, key] })}
             onTakeOff={(folder) => {
@@ -467,7 +512,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             }}
             onKeep={keepIn}
         />
-        {list && all.length === 0 && sought === null && <div className="sound-shelf__empty"><EmptyCue glyph="⤓" words={HINTS.libraryEmpty} withControl>Drop sounds</EmptyCue></div>}
+        {list && all.length === 0 && !listed && sought === null && <div className="sound-shelf__empty"><EmptyCue glyph="⤓" words={HINTS.libraryEmpty} withControl>Drop sounds</EmptyCue></div>}
         {rows.length === 0 && (sought === null ? all.length > 0 : found?.state === 'end') && <p className="sound-shelf__none">No match</p>}
         {(rows.length > 0 || sought !== null) && <div ref={scroller} className="sound-shelf__scroll" onScroll={(event) => setFirst(Math.floor(event.currentTarget.scrollTop / ROW))}>
             {rows.length > 0 && <List role="listbox" aria-label="Sounds" aria-multiselectable className="sound-shelf__list" style={{ height: rows.length * ROW }} onKeyDown={onListKey}>
@@ -489,14 +534,15 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             {found?.state === 'looking' && <div className="sound-shelf__more" role="status" aria-label="Looking for free songs"><Spinner size={16} /></div>}
             {found?.state === 'failed' && <p className="sound-shelf__none">{navigator.onLine ? 'Free songs cannot be reached' : 'Offline'}</p>}
         </div>}
+        {some.length === 1 && some[0]!.lacks && <ShopLine song={some[0]!.lacks} />}
         {some.length === 1 && some[0]!.licence && <LicenceLine artist={some[0]!.artist} licence={some[0]!.licence} from={some[0]!.web?.from ?? some[0]!.file?.sound.from} />}
-        {some.length > 0 && some.every(({ web }) => !web) && <Words key={some.length === 1 ? some[0]!.id : some.length} ref={wordsRef} about={some} onSaid={(words) => {
+        {some.length > 0 && some.every(({ web, lacks }) => !web && !lacks) && <Words key={some.length === 1 ? some[0]!.id : some.length} ref={wordsRef} about={some} onSaid={(words) => {
             // One that is called something else stands elsewhere.
             coming.current = some.length === 1 ? some[0]!.id : null;
             say(some, words);
         }} onDone={() => focusRow(at)} />}
-        <input ref={filesRef} type="file" multiple hidden accept={SOUND_ACCEPT} data-core-library-files="" onChange={(event) => {
-            void add([...(event.target.files ?? [])].map((file) => ({ path: file.name, file })));
+        <input ref={filesRef} type="file" multiple hidden accept={`${SOUND_ACCEPT},${LIST_ACCEPT}`} data-core-library-files="" onChange={(event) => {
+            void unzipped([...(event.target.files ?? [])].map((file) => ({ path: file.name, file }))).then(add);
             event.target.value = '';
         }} />
     </Beside>;
