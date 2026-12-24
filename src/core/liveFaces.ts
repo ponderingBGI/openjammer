@@ -135,7 +135,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.organ': new Set(['pedal', 'bend', 'transpose', ...ORGAN]),
     'instrument.organ': new Set(['pedal', 'bend', 'transpose', ...ORGAN]),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
-    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', 'playing', 'position', 'bpm', 'resume', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), looperLayer(i + 1)]).flat()]),
+    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', 'playing', 'position', 'bpm', 'waits', 'resume', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), looperLayer(i + 1)]).flat()]),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
     'ctl.morph': new Set(['at', ...MORPH_INPUTS]),
 };

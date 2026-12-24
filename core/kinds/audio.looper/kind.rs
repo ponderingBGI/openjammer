@@ -367,7 +367,8 @@ impl State {
     /// Play on from where the loop would be by now, once there is one that
     /// stands stopped: its layers may still be on their way.
     fn come_back(&mut self) -> bool {
-        let there = self.mode == STOPPED && self.length > 0;
+        let waits = self.mode == PAUSED && self.waiting != 0;
+        let there = (self.mode == STOPPED || waits) && self.length > 0;
         if there {
             (self.mode, self.at) = (PLAYING, self.coming_at % self.length);
             // It is where it belongs in the song already.
@@ -673,7 +674,7 @@ impl State {
                 // The bytes a layer was kept as: it stays as it is.
                 self.of[i] = print;
             } else {
-                self.start_reading(i, &wav, p.sample_rate);
+                self.start_reading(i, &wav, p);
             }
         }
         self.heard() != before
@@ -703,7 +704,8 @@ impl State {
 
     /// Begin to read a file into a place. Alone, it says how long the loop
     /// is; over others it is as long as they are.
-    fn start_reading(&mut self, i: usize, wav: &Wav, rate: f32) {
+    fn start_reading(&mut self, i: usize, wav: &Wav, p: &Ports) {
+        let rate = p.sample_rate;
         if self.mode == OVERDUBBING && self.take as usize == i {
             (self.mode, self.rolling) = (PLAYING, 0);
         }
@@ -724,9 +726,14 @@ impl State {
         if (i + 1) * slot > POOL {
             return;
         }
-        // It can be played from now on, and starts when someone plays it.
+        // It can be played from now on, and starts when someone plays it, or
+        // with the transport.
         if self.mode == IDLE {
             (self.mode, self.at) = (STOPPED, 0);
+            if p.value(IN_WAITS) >= 0.5 {
+                (self.held, self.mode) = (PLAYING, PAUSED);
+                (self.waiting, self.away) = (1, 1);
+            }
         }
         (self.reading, self.read) = (i as u32 + 1, 0);
         (self.lead, self.still, self.longest, self.behind) = (0, 0, 0, 0);

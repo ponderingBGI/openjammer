@@ -1255,3 +1255,29 @@ fn a_loop_plays_on_when_its_looper_goes_into_a_group_and_comes_out_again() {
     }
     assert_eq!(p.value("layers"), 1.0);
 }
+
+#[test]
+fn a_loop_that_waits_begins_with_the_transport_when_the_patch_is_opened() {
+    let scratch = Scratch::new("waits");
+    let x = noise(at(0.1));
+    let file = keep(&scratch.0.join("loop.oj"), &x, 1, RATE as u32);
+    let looper = |waits: u32| {
+        let looper = format!("wet=1 dry=0 layer1={file} waits={waits}");
+        let mut text = patch(&looper, &[]);
+        text.push_str("node t ctl.transport bpm=240 autoplay=0\n");
+        text + "node tplay test.cues t1=0.2\nwire tplay.cue -> t.play\n"
+    };
+    let mut p = Playing::new(&scratch, &looper(1), Vec::new());
+    p.until(0.19);
+    assert_eq!(p.value("state"), 6.0, "held for the transport");
+    p.until(0.5);
+    assert_eq!(p.value("state"), 3.0);
+    assert!(p.heard(0.0, 0.2).iter().all(|s| *s == 0.0));
+    same(p.heard(0.2, 0.3), &x, "from its beginning");
+    same(p.heard(0.3, 0.4), &x, "and round");
+    // One that was stopped stays stopped.
+    let mut p = Playing::new(&scratch, &looper(0), Vec::new());
+    p.until(0.5);
+    assert_eq!(p.value("state"), 5.0);
+    assert!(p.heard(0.0, 0.5).iter().all(|s| *s == 0.0));
+}

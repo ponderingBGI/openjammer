@@ -33,6 +33,7 @@ in  layer5   value bytes
 in  layer6   value bytes
 in  layer7   value bytes
 in  layer8   value bytes
+in  waits    value default=0 min=0 max=1 choices=off,on
 in  resume   event trigger
 out audio    stream formats=as:audio fail=bypass
 out state    value
