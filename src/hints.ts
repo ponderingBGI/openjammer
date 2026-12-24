@@ -176,7 +176,7 @@ export const HINTS = {
     librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows; a press along its wave starts there. Enter, a double press or a drag puts it to use.' },
     libraryWords: { hint: 'Name and #tags', explain: 'Change its name, and add tags as #words. Choose several to tag them all.' },
     libraryKeep: { hint: 'Keep this search', explain: 'It stands among the tags from then on. Press again to let go of it.' },
-    libraryMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
+    soundMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────

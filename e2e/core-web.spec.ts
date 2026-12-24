@@ -942,11 +942,10 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
         expect((await asked(page, line)).some((l) => l.startsWith('undo '))).toBe(true);
     // The engine that plays is given the kept one decoded; the other is missing, and offered to be found, by its name.
     await expect.poll(() => asked(page, 'missing'), { timeout: 20_000 }).toEqual([`missing blob:${gone}`]);
-    const unplayable = () => page.evaluate(() => (window as unknown as { __problems: string[] }).__problems.filter((text) => text.includes('cannot be played')));
-    await expect.poll(unplayable).toEqual([`the song plays blob:${gone}, which cannot be played: this page does not hold its bytes`]);
-    await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
-    await page.getByRole('button', { name: 'File', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Find Missing Samples (1)...' }).click();
+    // Its clip says so where it lies, and nothing else does.
+    await expect(page.locator('.arrangement-clip.is-lost')).toHaveCount(1);
+    expect(await page.evaluate(() => (window as unknown as { __problems: string[] }).__problems)).toEqual([]);
+    await page.getByRole('button', { name: /^Find / }).click();
     const panel = page.getByRole('region', { name: 'Missing samples' });
     await expect(panel.getByText('gone.wav')).toBeVisible();
     await expect(panel.getByText('In the song')).toBeVisible();
