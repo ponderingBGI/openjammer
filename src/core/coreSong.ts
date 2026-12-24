@@ -88,6 +88,7 @@ import { useLibraryStore } from '../store/libraryStore';
 import { asSample } from './playerSongs';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, soundOutFrom, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { STRIPS } from '../song/strips';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints, writePoints } from './coreAutomation';
 import { dbFromGain, gainFromDb, setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
@@ -181,7 +182,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
         }
         const id = nameOf(source.id);
         midi.add(source.id);
-        doc.nodes.set(id, node('midi', [['name', source.name ? quoteText(source.name) : null], ['len', int(source.lengthTick)]]));
+        doc.nodes.set(id, node('midi', [['name', source.name ? quoteText(source.name) : null], ['len', int(source.lengthTick)], ...STRIPS.map((strip): [string, string | null] => [strip, source[strip]?.length ? quoteText(writePoints(source[strip])) : null])]));
         source.notes.forEach((note, index) => {
             doc.nodes.set(nameOf(note.id ?? `${source.id}.n${index}`), node('note', [
                 ['of', quoteText(id)],
@@ -334,7 +335,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
     const sources = new Map<string, MidiSource>();
     for (const [id, n] of of('midi')) {
         const name = text(n, 'name');
-        sources.set(id, { id: idOf(id), kind: 'midi', name: name || idOf(id), notes: [], lengthTick: num(n, 'len', 3840) });
+        sources.set(id, { id: idOf(id), kind: 'midi', name: name || idOf(id), notes: [], lengthTick: num(n, 'len', 3840), ...Object.fromEntries(STRIPS.flatMap((strip) => {
+            const line = readPoints(text(n, strip));
+            return line?.length ? [[strip, line]] : [];
+        })) });
     }
     const sounds = new Map<string, AudioSource>();
     for (const [id, n] of of('audio')) {

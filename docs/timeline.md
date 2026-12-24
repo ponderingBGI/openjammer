@@ -344,6 +344,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **Played over a clip, it joins that clip**, so all that was heard together stays. Between
   clips it gets one of its own. A clip that is muted, locked or sound is left
   as it is and heard with the new one; a copy that shares its notes with others gets its own.
+- **Bends and vibrato stay with the notes** (`src/song/strips.ts`). Where the pitch strip and the
+  mod strip went is kept in the notes' source, so it goes wherever the clip goes. Over a clip only
+  what the hand moved is written over what was there.
 - **Struck a hair early, it is not lost.** A note that comes up to 60 ms before a clip, the next round
   of a loop or the first bar of a new clip begins, and is held over that line, is the first note
   there.

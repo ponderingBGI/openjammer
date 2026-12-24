@@ -17,8 +17,9 @@ import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
 import { drawNotes, ownNotes, type OpResult } from './ops';
-import { lengthOfRound, roundAt, tickInSource } from './rounds';
+import { lengthOfRound, roundAt, roundsOf, tickInSource } from './rounds';
 import { MOST_SAMPLES, type Take } from './soundInk';
+import { from as linesFrom, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
 import { barEnd, barStart, meterAt, timebase, type Timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import { applyVerbs, type Verb } from './verbs';
@@ -58,6 +59,8 @@ export interface Phrase {
     startedAt: number;
     ticksPerMs: number;
     notes: InkNote[];
+    /** Where the strips beside the keys went meanwhile, from the phrase's start. */
+    strips?: StripLines;
     /** What a microphone heard, in place of notes: it grows as it sounds. */
     take?: Take;
     /** The tempo of the song it was sung to, 0 where nothing kept time ({@link tempoSungTo}): said once it is over. */
@@ -96,7 +99,6 @@ const LOST_MS = 400;
 const PHRASES_KEPT = 200;
 /** A phrase that goes on for longer than a long song, with no pause, goes on in another: each note is worked through at every key. */
 export const PHRASE_NOTES = 4000;
-/** A bar before there is a song. */
 /** The most samples that wait to be kept, of all phrases together. */
 const SAMPLES_KEPT = 2 * MOST_SAMPLES;
 
@@ -106,6 +108,8 @@ export interface Heard {
     pitch: number;
     /** A looper takes it: {@link InkPlace.looped}. */
     looped?: boolean;
+    /** The strips of the keyboard that move it too. */
+    strips?: readonly Strip[];
 }
 
 export interface InkState {
@@ -113,10 +117,14 @@ export interface InkState {
     /** For an instrument whose earlier phrase is looked at: which. */
     looked: Record<string, number>;
     pedals: Record<string, boolean>;
+    /** Where the strips of a keyboard stand, once they were moved. */
+    stand: Record<string, Partial<Record<Strip, number>>>;
     /** A key goes down on `node`, and what it plays (`on`) hears it: more than one where sounds are layered. */
     press: (node: string, key: number, vel: number, at: number, place: InkPlace, on?: string | readonly Heard[], channel?: number) => void;
     release: (node: string, key: number | null, at: number, channel?: number) => void;
     pedal: (node: string, on: boolean, at: number) => void;
+    /** A strip of `node` is pushed to `value`, which the instruments `on` hear. */
+    push: (node: string, strip: Strip, value: number, at: number, on: readonly string[]) => void;
     /** A phrase begins to sound at a microphone, at `place` in the song. */
     sound: (node: string, take: Take, at: number, place: InkPlace) => void;
     /** What a phrase holds has ended, or it goes into the song. */
@@ -178,11 +186,12 @@ export const useInk = create<InkState>((set) => ({
     phrases: [],
     looked: {},
     pedals: {},
+    stand: {},
     press: (node, key, vel, at, place, on = node, channel) => set((state) => {
         // Struck again while it still sounds, the old one ends there.
         let phrases = lift(state.phrases, node, at, (note) => (keyOf(note) === key && note.channel === channel ? ended(note) : null));
         const looked = { ...state.looked };
-        for (const { instrument, pitch, looped = place.looped } of typeof on === 'string' ? [{ instrument: on, pitch: key }] as Heard[] : on) {
+        for (const { instrument, pitch, looped = place.looped, strips } of typeof on === 'string' ? [{ instrument: on, pitch: key }] as Heard[] : on) {
             const here = { ...place, looped };
             const going = (which: (phrase: Phrase) => boolean) => {
                 const last = phrases.filter((phrase) => phrase.node === node && which(phrase)).at(-1);
@@ -194,8 +203,10 @@ export const useInk = create<InkState>((set) => ({
             const begun = phrase ?? first;
             const note: InkNote = { tick: begun ? ticksAt(begun, at) : 0, durTick: 1, pitch, ...(pitch !== key && { key }), vel, down: 'key', channel };
             delete looked[instrument];
+            // A wheel that is up as the first note comes is up in the song too.
+            const stand = Object.fromEntries((strips ?? []).flatMap((strip) => (state.stand[node]?.[strip] ? [[strip, [{ tick: 0, value: state.stand[node][strip] }]]] : [])));
             if (phrase) phrases = phrases.map((item) => (item === phrase ? { ...item, notes: [...item.notes, note] } : item));
-            else phrases = latest([...phrases, { id: ++lastId, node, on: instrument, startTick: Math.round(place.tick), ...(place.room !== undefined && { room: place.room }), along: place.rolling, inside: place.inside, looped, startedAt: first?.startedAt ?? at, ticksPerMs: place.ticksPerMs, notes: [note] }]);
+            else phrases = latest([...phrases, { id: ++lastId, node, on: instrument, startTick: Math.round(place.tick), ...(place.room !== undefined && { room: place.room }), along: place.rolling, inside: place.inside, looped, startedAt: first?.startedAt ?? at, ticksPerMs: place.ticksPerMs, notes: [note], ...(Object.keys(stand).length && { strips: stand }) }]);
         }
         return { looked, phrases };
     }),
@@ -215,12 +226,25 @@ export const useInk = create<InkState>((set) => ({
         pedals: { ...state.pedals, [node]: on },
         phrases: on ? state.phrases : lift(state.phrases, node, at, (note) => (note.down === 'pedal' ? ended(note) : null)),
     })),
+    push: (node, strip, value, at, on) => set((state) => {
+        const was = state.stand[node]?.[strip] ?? 0;
+        if (value === was) return state;
+        // A hand that lifts the keys still moves what rings on, and the next note of the phrase.
+        const latestOn = new Map(state.phrases.filter((phrase) => phrase.node === node && on.includes(phrase.on)).map((phrase) => [phrase.on, phrase]));
+        const moves = (phrase: Phrase) => !phrase.kept && !phrase.made && !phrase.wiped && !phrase.keeping && at - phraseEnd(phrase, at) < PHRASE_GAP_MS;
+        return {
+            stand: { ...state.stand, [node]: { ...state.stand[node], [strip]: value } },
+            phrases: state.phrases.map((phrase) => (latestOn.get(phrase.on) === phrase && moves(phrase)
+                ? { ...phrase, strips: { ...phrase.strips, [strip]: pushed(phrase.strips?.[strip], ticksAt(phrase, at), value, was) } }
+                : phrase)),
+        };
+    }),
     begins: (id, startTick, at) => set((state) => ({
         phrases: state.phrases.map((phrase) => {
             if (phrase.id !== id) return phrase;
             const later = Math.round((phrase.startedAt - at) * phrase.ticksPerMs);
             const notes = phrase.notes.map((note) => ({ ...note, tick: Math.max(0, note.tick + later), early: Math.max(0, -note.tick - later) }));
-            return { ...phrase, startTick, startedAt: at, notes };
+            return { ...phrase, startTick, startedAt: at, notes, strips: linesFrom(phrase.strips, -later) };
         }),
     })),
     look: (on, by) => set((state) => {
@@ -236,7 +260,7 @@ export const useInk = create<InkState>((set) => ({
         looked: Object.fromEntries(Object.entries(state.looked).filter(([, looked]) => kept || looked !== id)),
     })),
     bring: (phrases) => set((state) => ({ phrases: latest([...phrases.map((phrase) => ({ ...phrase, id: ++lastId })), ...state.phrases]) })),
-    clear: () => set({ phrases: [], looked: {}, pedals: {} }),
+    clear: () => set({ phrases: [], looked: {}, pedals: {}, stand: {} }),
 }));
 
 /** The phrases played on an instrument that are not in the song yet, the latest last. */
@@ -388,7 +412,15 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     const put = (more: Verb[]) => { verbs.push(...more); now = applyVerbs(now, more).next; };
     const selectedClipIds: string[] = [];
     const selectedNoteIds: string[] = [];
-    for (const { clip, from, to, notes } of landings(phrase, track.clips, tb, at)) {
+    const found = landings(phrase, track.clips, tb, at);
+    const begins = phrase.along || phrase.inside ? phrase.startTick : found[0]?.from ?? 0;
+    const ends = begins + Math.max(phraseTicks(phrase, at), ...STRIPS.map((strip) => phrase.strips?.[strip]?.at(-1)?.tick ?? 0));
+    /** What of the phrase lies from `from` to `to` in the song, whose tick `origin` is the first of the notes there. */
+    const stretch = (from: number, to: number, origin: number) => {
+        const [first, last] = [Math.max(from, begins), Math.min(to, ends)];
+        return { from: first - begins, to: last - begins, at: first - origin };
+    };
+    for (const { clip, from, to, notes } of found) {
         const source = clip && now.sources?.[clip.sourceId];
         if (clip && source?.kind === 'midi') {
             // A copy that shares its notes with others gets its own: each note is heard where it was played.
@@ -399,6 +431,9 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
                 tick: tickInSource(clip, note.tick), durTick: Math.min(note.durTick, roundAt(clip, note.tick).to - note.tick), pitch: note.pitch, vel: note.vel,
             })), mintId);
             put(drawn.verbs);
+            const own = now.tracks.flatMap((item) => item.clips).find((item) => item.id === clip.id)!.sourceId;
+            const lines = stripsWritten(source, phrase.strips, roundsOf(clip).map((round) => stretch(round.from, round.to, round.origin - (clip.sourceStart ?? 0))));
+            put(Object.entries(lines).map(([strip, points]) => ({ kind: 'setSourceStrip', sourceId: own, strip: strip as Strip, points })));
             selectedNoteIds.push(...drawn.selectedNoteIds ?? []);
             selectedClipIds.push(clip.id!);
             continue;
@@ -410,7 +445,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
         const name = track.name ?? 'Clip';
         const layer = heardLayer(track, from, to);
         put([
-            { kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: written, lengthTick: to - from } },
+            { kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: written, lengthTick: to - from, ...Object.fromEntries(Object.entries(stripsWritten(null, phrase.strips, [stretch(from, to, from)])).filter(([, line]) => line.length)) } },
             { kind: 'addClip', trackId, clip: { id: clipId, sourceId, startTick: from, lengthTick: to - from, ...(layer ? { layerIndex: layer } : {}) } },
         ]);
         selectedClipIds.push(clipId);

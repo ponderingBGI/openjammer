@@ -17,7 +17,7 @@
 //!   of it follows there.
 
 use crate::conduct::{Conductor, Sound, MOST_FRAMES};
-use crate::song::{check, check_part, Lane, Target};
+use crate::song::{check, check_part, Lane, Target, STRIPS};
 use crate::take::{peaks, Kept};
 use oj_core::order::{gathered, sort_by};
 use oj_core::{
@@ -79,6 +79,7 @@ pub type Movable = (u32, Slot, f32);
 /// that a lane of the song can move them too ([`Aims::set`]). For a program
 /// that was just compiled, before anything reads it.
 pub fn part_hands<'k>(program: &mut Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) {
+    let spec = &spec;
     let mut turned = Vec::new();
     for step in program.all_steps() {
         let id = &program.kinds[step.kind as usize];
@@ -88,9 +89,47 @@ pub fn part_hands<'k>(program: &mut Program, spec: impl Fn(&str) -> Option<&'k K
             }
         }
     }
+    turned.extend(strips(program, spec));
     if !turned.is_empty() {
         program.part(&turned);
     }
+}
+
+/// The values of `program` that say where the strips of a keyboard are, or
+/// those of two that play one instrument, added up.
+fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) -> HashSet<u32> {
+    let values = |slots: &mut dyn Iterator<Item = Slot>| -> Vec<u32> {
+        slots
+            .filter_map(|slot| match slot {
+                Slot::Value(v) => Some(v),
+                _ => None,
+            })
+            .collect()
+    };
+    let given: HashSet<u32> = (program.all_steps())
+        .flat_map(|step| values(&mut step.outs.iter().copied()))
+        .collect();
+    let parted: HashMap<u32, u32> = program.parted.iter().copied().collect();
+    let mut found = HashSet::new();
+    for step in program.all_steps() {
+        let id = &program.kinds[step.kind as usize];
+        if id == "ctl.add" {
+            let mut wired = values(&mut step.ins.iter().map(|input| input.slot));
+            for value in &mut wired {
+                *value = parted.get(value).copied().unwrap_or(*value);
+            }
+            wired.retain(|value| given.contains(value));
+            if !wired.is_empty() && wired.iter().all(|value| found.contains(value)) {
+                found.extend(values(&mut step.outs.iter().copied()));
+            }
+        }
+        for (slot, port) in step.outs.iter().zip(spec(id).iter().flat_map(|k| &k.outs)) {
+            if let (Slot::Value(v), true) = (slot, oj_notes::is_strip(id, &port.name)) {
+                found.insert(*v);
+            }
+        }
+    }
+    found
 }
 
 /// Give the tracks the keys held down through them since before they were
@@ -164,6 +203,9 @@ struct Hand {
     wire: u32,
     /// Nothing else hears the knob, so that it can go along with the lane.
     alone: bool,
+    /// Where it was in the block before, for a strip, which is where the
+    /// hand has it: a song that bends does not leave it bent.
+    strip: Option<f32>,
     /// The frame it has the input until, the way back counted in.
     until: u64,
     /// Where the hand left the input that its lane has now.
@@ -185,7 +227,11 @@ impl Hand {
         let (now, rate) = (conductor.now(), io.sample_rate as f64);
         let back = BACK * rate;
         let own = io.held(Slot::Value(self.wire));
-        if notes.turned(self.wire) {
+        let moved = match &mut self.strip {
+            Some(was) => std::mem::replace(was, own) != own,
+            None => notes.turned(self.wire),
+        };
+        if moved {
             self.until = now + ((HOLDS + BACK) * rate) as u64;
             self.left = None;
         }
@@ -243,6 +289,58 @@ pub struct Aims {
     /// how many there are.
     aimed: Vec<(u32, u32)>,
     nodes: usize,
+    /// What the notes of each `timeline.track` play: see [`instruments`].
+    instruments: HashMap<String, Vec<String>>,
+    /// The keyboard's strips that bend the instrument of each: the values
+    /// they give.
+    strips: HashMap<String, [Option<u32>; STRIPS.len()]>,
+}
+
+/// What the notes of each `timeline.track` of `program` play: every node they
+/// reach, through what makes notes of them (chords, an arpeggio) too, and
+/// every node it is inside of that the track is not in, for its inputs may be
+/// the ones that count.
+fn instruments(program: &Program) -> HashMap<String, Vec<String>> {
+    let mut readers: HashMap<Slot, Vec<&Step>> = HashMap::new();
+    for step in &program.steps {
+        for input in &step.ins {
+            if matches!(input.slot, Slot::Event(e) if e != NO_EVENTS) {
+                readers.entry(input.slot).or_default().push(step);
+            }
+        }
+    }
+    let mut found = HashMap::new();
+    let is_track = |step: &&Step| program.kinds[step.kind as usize] == crate::TRACK_KIND;
+    for track in program.steps.iter().filter(is_track) {
+        let name = &program.nodes[track.node as usize];
+        let mut names: Vec<String> = Vec::new();
+        let mut to_follow: Vec<Slot> = track.outs.first().copied().into_iter().collect();
+        let mut seen = HashSet::new();
+        while let Some(slot) = to_follow.pop() {
+            for step in readers.get(&slot).into_iter().flatten() {
+                if !seen.insert(step.node) {
+                    continue;
+                }
+                let mut node = program.nodes[step.node as usize].as_str();
+                loop {
+                    names.push(node.to_string());
+                    match node.rsplit_once('/') {
+                        Some((holder, _)) if !name.starts_with(&format!("{holder}/")) => {
+                            node = holder;
+                        }
+                        _ => break,
+                    }
+                }
+                let gives = program.notes.iter().filter_map(|(at, out)| {
+                    let from = &program.steps[*at as usize];
+                    (from.node == step.node).then(|| from.outs[*out as usize])
+                });
+                to_follow.extend(gives);
+            }
+        }
+        found.insert(name.clone(), names);
+    }
+    found
 }
 
 impl Aims {
@@ -257,8 +355,10 @@ impl Aims {
         // A hand that is on a knob while the patch changes stays on it.
         let held = std::mem::take(&mut self.aims);
         let held = |slot: Slot| held.iter().find(|a| a.slot == slot)?.hand;
-        let before = std::mem::replace(&mut self.movable, movable(program, spec));
+        let before = std::mem::replace(&mut self.movable, movable(program, &spec));
         self.nodes = program.nodes.len();
+        self.instruments = instruments(program);
+        let strips = strips(program, &spec);
         for (own, wire) in &program.parted {
             let found = (self.movable.iter()).find_map(|(name, to)| {
                 let at = to.iter().position(|m| m.1 == Slot::Value(*own))?;
@@ -271,7 +371,10 @@ impl Aims {
             let reads = program.all_steps().flat_map(|step| &step.ins);
             let hand = Hand {
                 wire: *wire,
-                alone: !reads.into_iter().any(|i| i.slot == Slot::Value(*wire))
+                strip: (strips.contains(wire))
+                    .then(|| was.and_then(|was| was.strip).unwrap_or(0.0)),
+                alone: !strips.contains(wire)
+                    && !reads.into_iter().any(|i| i.slot == Slot::Value(*wire))
                     && program.parted.iter().filter(|(_, w)| w == wire).count() == 1,
                 until: was.map_or(0, |was| was.until),
                 left: was.and_then(|was| was.left),
@@ -285,7 +388,30 @@ impl Aims {
                 lifts: false,
             });
         }
+        let wire = |node: &String, strip: &str| {
+            (self
+                .movable
+                .get(&format!("{node}.{strip}"))
+                .into_iter()
+                .flatten())
+            .find_map(|(_, slot, _)| self.aims.iter().find(|a| a.slot == *slot)?.hand)
+            .map(|hand| hand.wire)
+            .filter(|wire| strips.contains(wire))
+        };
+        self.strips = (self.instruments.iter())
+            .map(|(track, nodes)| {
+                let of = |(strip, ..): (&str, f32, f32)| nodes.iter().find_map(|n| wire(n, strip));
+                (track.clone(), STRIPS.map(of))
+            })
+            .collect();
         self.aim(lanes);
+    }
+
+    /// Where the strips of the keyboard are that bends what the notes of the
+    /// track node `track` play.
+    pub fn stripped(&self, track: &str, io: &Io<'_>) -> [f32; STRIPS.len()] {
+        let wires = self.strips.get(track).copied().unwrap_or_default();
+        wires.map(|wire| wire.map_or(0.0, |v| io.held(Slot::Value(v))))
     }
 
     /// Work out which inputs the song's lanes move. An input whose lane is
@@ -296,10 +422,16 @@ impl Aims {
             .map(|aim| Aim { lane: None, ..*aim })
             .collect();
         for (i, lane) in lanes.iter().enumerate() {
-            let Target::Input(target) = &lane.target else {
-                continue;
+            let targets = match &lane.target {
+                Target::Input(target) => vec![target.clone()],
+                Target::Played(strip) => {
+                    let nodes = self.instruments.get(&lane.track).into_iter().flatten();
+                    nodes.map(|node| format!("{node}.{strip}")).collect()
+                }
+                _ => continue,
             };
-            for &(node, slot, constant) in self.movable.get(target).into_iter().flatten() {
+            let movable = targets.iter().filter_map(|to| self.movable.get(to));
+            for &(node, slot, constant) in movable.flatten() {
                 match aims.iter_mut().find(|a| a.slot == slot) {
                     // The first lane of an input moves it.
                     Some(aim) if aim.lane.is_some() => {}
@@ -378,6 +510,7 @@ pub fn give_mix(conductor: &Conductor, node: &str, step: &Step, io: &mut Io<'_>)
 /// it leads to starts at its level.
 pub fn run_track(
     conductor: &mut Conductor,
+    aims: &Aims,
     node: &str,
     connected: bool,
     step: &Step,
@@ -395,6 +528,7 @@ pub fn run_track(
     let count = input.len().min(heard.len());
     heard[..count].copy_from_slice(&input[..count]);
     let armed = step.ins.get(2).is_some_and(|i| io.value(i) >= 0.5);
+    conductor.stripped(node, aims.stripped(node, io));
     let out = step.outs.first().copied();
     let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
     conductor.play(node, connected, &heard[..count], armed, &mut give);
