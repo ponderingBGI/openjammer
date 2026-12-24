@@ -653,6 +653,13 @@ the wheel, a pinch, fingers, the keys and words.
 pressed again there, back to that place. A
 control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).
 
+**Tidied up.** "Tidy up" gives every card a new place (`placeAll`, `src/utils/blocks.ts`): what a card hears stands
+before it, one row under the other, and the rows go on in another column where all of it is then seen larger in this
+window. The canvas flies to it. **A card that gets another place, by anything but a hand, glides there**
+(`stepAside.ts`): tidied, a step back or forward, the assistant, another page. Twelve or more that go at once let go of
+their cables and their names until they are there, and where all were in sight before, all are in sight after.
+A step back draws its cards where they belong before the engine has answered (`placesIn` in `coreGraph.ts`).
+
 **Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
 every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls
 out mid-chord leaves its notes on. It is not an edit, and the next key plays.
