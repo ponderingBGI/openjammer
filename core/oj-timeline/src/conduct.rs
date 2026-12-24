@@ -641,6 +641,8 @@ pub struct Conductor {
     stands: Vec<Stand>,
     /// The blocks begun so far.
     block: u64,
+    /// The frames begun so far, this block's among them.
+    now: u64,
 }
 
 /// What a velocity on a note event is, from 0 to 1.
@@ -729,9 +731,15 @@ impl Conductor {
     }
 
     /// A block begins: what each transport says of where it stands from now
-    /// on is this block's.
-    pub fn begin_block(&mut self) {
+    /// on is this block's. It has `frames` frames.
+    pub fn begin_block(&mut self, frames: usize) {
         self.block = self.block.wrapping_add(1);
+        self.now += frames as u64;
+    }
+
+    /// How many frames were begun, whether anything played or not.
+    pub fn now(&self) -> u64 {
+        self.now
     }
 
     /// The transport `node` ran this block: its playhead was on beat `now`

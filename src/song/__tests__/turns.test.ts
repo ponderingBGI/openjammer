@@ -4,12 +4,12 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { evaluateAutomation, placeOnDial, setTrackParamSource, trackOutputParams, type AddressableParam } from '../automation';
 import { normalizeArrangement } from '../normalize';
-import { dialTurned, dropMove, fewer, followHands, keepMove, letGo, movedBySong, turnInSong, useMove, valueInSong } from '../turns';
+import { dialTurned, dropMove, fewer, followHands, keepMove, knobTurned, letGo, lookAtMove, movedBySong, turnInSong, useMove, valueInSong } from '../turns';
 import type { AutomationLane, AutomationPoint } from '../types';
 
 const CUTOFF = 'f.cutoff';
 const dial = (ref: string, min: number, max: number): AddressableParam => ({ ref, id: 0, name: ref.split('.')[1]!, min, max, default: min, label: { group: 'Filter', name: ref } });
-const PARAMS = [dial(CUTOFF, 20, 20_000), dial('f.q', 0, 1), { ...dial('f.wired', 0, 1), status: 'Wired: the wire wins' }];
+const PARAMS = [dial(CUTOFF, 20, 20_000), dial('f.q', 0, 1), dial('f.q2', 0, 1), { ...dial('f.wired', 0, 1), status: 'Wired: the wire wins' }];
 
 /** 960 ticks a beat at 125 bpm: two ticks a millisecond. */
 const PER_MS = 2;
@@ -177,7 +177,7 @@ describe('a dial the song does not move', () => {
             }
         });
         const { move } = useMove.getState();
-        expect(move).toMatchObject({ node: 'f', trackId: 'lead', held: false, span: [2000, 3000] });
+        expect(move).toMatchObject({ node: 'f', dials: [{ ref: CUTOFF, trackId: 'lead' }], held: false, span: [2000, 3000] });
         expect(lanes()).toHaveLength(1);
         const [id] = keepMove();
         expect(useMove.getState().move).toBeNull();
@@ -213,6 +213,133 @@ describe('a dial the song does not move', () => {
         passes(10_000);
         expect(useMove.getState().move).toBeNull();
         expect(keepMove()).toEqual([]);
+    });
+});
+
+describe('a knob of a device', () => {
+    let box = 0;
+    beforeEach(() => { box++; });
+    /** A hand turns control `knob` of a device from 0 to `to` in half a second, with a message every 10 ms. */
+    const sweep = (knob: string, refs: string[], to = 1, each = (_value: number) => {}) => {
+        for (let i = 1; i <= 50; i++) {
+            const value = (to * i) / 50;
+            knobTurned(`${box}.${knob}`, refs, value, (to * (i - 1)) / 50);
+            each(value);
+            passes(10);
+        }
+    };
+
+    it('plays over the line it has a cable to, and the line goes on when it rests', () => {
+        sweep('k1', ['f.q'], 0.5, (value) => expect(valueInSong('f.q')).toBe(value));
+        expect(useMove.getState().move).toBeNull();
+        passes(1000);
+        expect(at(2500)).toBeCloseTo(0.25, 1);
+        // It was let go 0.6 s after its last message, and the line took 0.2 s to come back.
+        expect(at(4100)).toBeCloseTo(0.5);
+        expect(at(4700)).toBeCloseTo(0.67);
+        expect(valueInSong('f.q')).toBeCloseTo(0.7);
+        expect(undos()).toBe(1);
+    });
+
+    it('changes nothing in the song while that stands still or its timeline is closed: it is where a hand left it, not where the song is', () => {
+        for (const state of ['still', 'closed']) {
+            useArrangementStore.setState({ isPlaying: state === 'closed' });
+            useUiViewStore.setState(state === 'closed' ? { dockOpen: false, surface: 'canvas' } : {});
+            const there = tick;
+            knobTurned(`${box}.${state}`, ['f.q'], 0.9, 0);
+            expect(valueInSong('f.q')).toBe(0.9);
+            passes(610);
+            if (state === 'still') tick = there;
+            expect(valueInSong('f.q')).toBeCloseTo(evaluateAutomation(LINE, tick, 'Linear')!);
+        }
+        expect(line().points).toEqual(LINE);
+        expect(undos()).toBe(0);
+    });
+
+    it('turned for the first time is a move, and two hands on two cards make one', () => {
+        sweep('k1', [CUTOFF], 5000, (value) => knobTurned(`${box}.k2`, ['f.q2'], value / 5000, 0));
+        expect(useMove.getState().move).toMatchObject({ node: 'f', held: true });
+        passes(700);
+        expect(useMove.getState().move).toMatchObject({ held: false });
+        expect(useMove.getState().move!.dials.map(({ ref }) => ref).sort()).toEqual([CUTOFF, 'f.q2']);
+        const kept = keepMove();
+        expect(kept).toHaveLength(2);
+        expect(lanes().map(({ ref }) => ref).sort()).toEqual([CUTOFF, 'f.q', 'f.q2']);
+        expect(undos()).toBe(1);
+    });
+
+    it('is done when the song stops, at a press and at a shortcut, so an undo right after it is heard', () => {
+        const ways = [
+            () => useArrangementStore.setState({ isPlaying: false }),
+            () => { hand('pointerdown'); hand('pointerup'); },
+            () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true })); },
+        ];
+        for (const [i, way] of ways.entries()) {
+            song();
+            sweep(`way${i}`, ['f.q'], 0.5);
+            expect(undos()).toBe(0);
+            way();
+            expect(undos()).toBe(1);
+            useHistoryStore.getState().undo();
+            expect(line().points).toEqual(LINE);
+        }
+    });
+
+    it('that turns on over the end of a loop is there at the beginning of the round after it', () => {
+        store().apply({ kind: 'addLocation', index: 0, location: { id: 'loop', kind: 'loop', name: 'Loop', startTick: 2000, endTick: 4000 } });
+        useArrangementStore.setState({ loopOn: true });
+        // Down for a round, and the next message comes 30 ms into the one after it.
+        for (let i = 1; i <= 98; i++) {
+            knobTurned(`${box}.k1`, ['f.q2'], 1 - i / 100, 1 - (i - 1) / 100);
+            passes(10);
+        }
+        tick = 2060;
+        knobTurned(`${box}.k1`, ['f.q2'], 0.01, 0.02);
+        const { points } = useMove.getState().move!.dials[0]!;
+        expect(evaluateAutomation(points, 2000, 'Linear')).toBeCloseTo(0.02);
+        expect(evaluateAutomation(points, 2059, 'Linear')).toBeLessThan(0.021);
+        // The round before is there still, where this one has not been.
+        expect(evaluateAutomation(points, 3000, 'Linear')).toBeCloseTo(0.5, 1);
+    });
+
+    it('is taken while the hand still turns, and the hand goes on over the line', () => {
+        sweep('k1', [CUTOFF], 5000);
+        expect(useMove.getState().move).toMatchObject({ held: true });
+        // The other hand is at the mouse already.
+        lookAtMove(true);
+        expect(keepMove()).toHaveLength(1);
+        const kept = lanes().find(({ ref }) => ref === CUTOFF)!.points;
+        for (let i = 1; i <= 50; i++) {
+            knobTurned(`${box}.k1`, [CUTOFF], 5000 - 80 * i, 5080 - 80 * i);
+            passes(10);
+        }
+        passes(700);
+        expect(useMove.getState().move).toBeNull();
+        expect(lanes().filter(({ ref }) => ref === CUTOFF)).toHaveLength(1);
+        expect(lanes().find(({ ref }) => ref === CUTOFF)!.points).not.toEqual(kept);
+        expect(undos()).toBe(2);
+    });
+
+    it('does not go away while someone looks at it', () => {
+        sweep('k1', [CUTOFF], 5000);
+        lookAtMove(true);
+        passes(20_000);
+        expect(useMove.getState().move).toMatchObject({ held: false });
+        lookAtMove(false);
+        passes(5000);
+        expect(useMove.getState().move).toBeNull();
+    });
+
+    it('that is worn and trembles is no hand', () => {
+        const worn = (value: number) => knobTurned(`${box}.f1`, ['f.q'], value, 0.5);
+        worn(0.51);
+        passes(1000);
+        const points = line().points;
+        for (let i = 0; i < 20; i++) {
+            worn(i % 2 ? 0.51 : 0.5);
+            passes(100);
+        }
+        expect(line().points).toEqual(points);
     });
 });
 

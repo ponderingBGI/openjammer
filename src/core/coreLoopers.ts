@@ -22,25 +22,25 @@ import { LOOPER_HELD } from './liveFaces';
 import { useGraphStore } from '../store/graphStore';
 
 /** The kind that loops. */
-const LOOPER_KIND = 'audio.looper';
+export const LOOPER_KIND = 'audio.looper';
 
 type Walked = Pick<CoreSession, 'patch' | 'kinds' | 'insides'>;
-type Loopers = Walked & Pick<CoreSession, 'values' | 'fire' | 'readInside'>;
+export type Loopers = Walked & Pick<CoreSession, 'values' | 'fire' | 'readInside'>;
 
 /** How deep the walk goes into kinds made of a patch inside kinds made of a patch. */
 const DEEPEST = 16;
 
 /**
- * The loopers of the served patch, by the path the engine runs them under:
- * `loop` at the top, `g/loop` inside the group `g`, however deep, in the
- * order the patches have them. Only insides this session has read are
+ * The nodes of some kinds in the served patch, by the path the engine runs
+ * them under: `loop` at the top, `g/loop` inside the group `g`, however deep,
+ * in the order the patches have them. Only insides this session has read are
  * walked (`unreadInsides` says which are not).
  */
-export function loopersIn(session: Walked): string[] {
-    const found: string[] = [];
+export function nodesOf(session: Walked, wanted: (kind: string) => boolean): { path: string; kind: string }[] {
+    const found: { path: string; kind: string }[] = [];
     const walk = (patch: CoreDoc, prefix: string, depth: number) => {
         for (const [id, node] of patch.nodes) {
-            if (node.kind === LOOPER_KIND) found.push(`${prefix}${id}`);
+            if (wanted(node.kind)) found.push({ path: `${prefix}${id}`, kind: node.kind });
             const inside = session.kinds.get(node.kind)?.patch ? session.insides.get(node.kind) : undefined;
             if (inside && depth < DEEPEST) walk(inside.patch, `${prefix}${id}/`, depth + 1);
         }
@@ -48,6 +48,9 @@ export function loopersIn(session: Walked): string[] {
     walk(session.patch, '', 0);
     return found;
 }
+
+/** The loopers of the served patch ({@link nodesOf}). */
+export const loopersIn = (session: Walked): string[] => nodesOf(session, (kind) => kind === LOOPER_KIND).map(({ path }) => path);
 
 /** The kinds made of a patch that the served patch uses, at any depth read so far, whose inside is not read yet. */
 export function unreadInsides(session: Walked): string[] {

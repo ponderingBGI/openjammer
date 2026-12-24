@@ -2233,6 +2233,34 @@ fn an_off_lane_gives_the_input_back_to_the_patch() {
 }
 
 #[test]
+fn a_lane_of_an_input_a_devices_knob_turns_is_heard_while_the_knob_rests() {
+    // The knob gives 1 until a hand turns it, and no hand does in a render.
+    let scratch = Scratch::new("lane-knob");
+    let path = scratch.write(
+        "p.oj",
+        &format!("{GAINED}node m midi.in map=\"k1=74:0..1~1\"\nwire m.k1 -> g.gain\n"),
+    );
+    let one = steady(&path, 1.0);
+    let song = |lane: &str| {
+        format!(
+            "node b track\nnode s audio sound={one} frames=48000 rate=48000 channels=1\n\
+             node c clip track=\"b\" source=\"s\" at=0 len=1920\n{lane}"
+        )
+    };
+    let render = |lane: &str| {
+        scratch.write("p.oj.song", &song(lane));
+        let loaded = oj::load(&path, &[]).unwrap();
+        let song = oj_core::Patch::parse(&song(lane)).unwrap();
+        let notes = oj::timeline::lane_notes(&loaded.patch, &loaded.library.specs(), &song);
+        assert!(notes.is_empty(), "{notes:?}");
+        oj::render(&loaded, 0.25, RATE).unwrap().samples[20_000]
+    };
+    assert!((render("") - 1.0).abs() < 1e-6);
+    let lane = "node lane automation track=\"b\" target=\"g.gain\" points=\"0:0.25\"\n";
+    assert!((render(lane) - 0.25).abs() < 1e-6);
+}
+
+#[test]
 fn a_lane_of_a_tracks_gain_is_heard_in_decibels() {
     // From -60 dB (silence) up to 0 dB over the first beat, through the
     // track's strip: its output's fader follows, at its steady pace.

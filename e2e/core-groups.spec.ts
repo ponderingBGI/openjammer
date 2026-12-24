@@ -16,8 +16,27 @@ const lanes = (page: Page) => page.evaluate(() => (window as unknown as Bridge).
 const heads = (page: Page) => page.locator('.arrangement-track__header');
 const head = (page: Page, name: string) => heads(page).filter({ has: page.locator('.arrangement-track__name', { hasText: new RegExp(`^${name}$`) }) });
 
+/** Wait until every lane is where it stays: none folds or unfolds, and the heads lie still for a while, however slow the machine draws. */
+async function lanesStill(page: Page) {
+    await expect(page.locator('.arrangement-track.is-folding')).toHaveCount(0);
+    await page.evaluate(() => new Promise<void>((resolve) => {
+        const places = () => [...document.querySelectorAll('.arrangement-track__header')].map((head) => { const { top, height } = head.getBoundingClientRect(); return `${top},${height}`; }).join(' ');
+        let last = places();
+        let since = performance.now();
+        let frames = 0;
+        const look = () => {
+            const now = places();
+            if (now !== last) { last = now; since = performance.now(); frames = 0; }
+            if (++frames > 5 && performance.now() - since > 200) resolve();
+            else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+    }));
+}
+
 /** Carry the lane `name` to a place in the lane `to` and let it go there, after `stands` ms. */
 async function carry(page: Page, name: string, to: string, part: number, stands = 0) {
+    await lanesStill(page);
     const from = (await head(page, name).boundingBox())!;
     const over = (await head(page, to).boundingBox())!;
     const x = from.x + 90;
@@ -113,8 +132,7 @@ test('a folded group is one lane: a stretch of it is a stretch of all in it', as
     // A track let go on its lower half lies behind all of it, and is not in it.
     await page.locator('.arrangement-lane').first().dblclick({ position: { x: 700, y: 60 } });
     await expect(heads(page)).toHaveCount(4);
-    // Its lanes come out under it: a hand waits until they lie still.
-    await settleField(page);
+    // Its lanes come out under it.
     await carry(page, 'Two', 'Three', 0.9);
     await expect.poll(() => lanes(page)).toBe('One + Two* One<One + Two Three Two');
 });

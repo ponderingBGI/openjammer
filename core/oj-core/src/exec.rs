@@ -174,6 +174,14 @@ impl Io<'_> {
         }
     }
 
+    /// The number a value slot holds, as it is.
+    pub fn held(&self, slot: Slot) -> f32 {
+        match slot {
+            Slot::Value(v) => self.values[v as usize],
+            _ => 0.0,
+        }
+    }
+
     /// Publish a value output.
     pub fn set_value(&mut self, slot: Slot, value: f32) {
         if let Slot::Value(v) = slot {
@@ -831,7 +839,9 @@ impl Engine {
     /// Take over the keys held on the wires of `old`. What a node still
     /// sounds from a wire that is gone is let go of on the first frame of
     /// the next block, unless a source further up holds it still: a cable
-    /// that is put through another node cuts no note.
+    /// that is put through another node cuts no note. Nor does one that is
+    /// put into another instrument: what it left sounds on until its key
+    /// comes up, and the next key sounds on the other.
     fn carry_held(&mut self, old: &Engine) {
         fn name<'a>(program: &'a Program, step: &Step) -> (&'a str, &'a str) {
             (
@@ -870,12 +880,26 @@ impl Engine {
             return;
         }
         let wires = self.note_wires();
+        let before: BTreeMap<_, _> = gathered(
+            (old.note_wires().into_iter())
+                .filter_map(|((step, input), source)| Some(((moved(step)?, input), source))),
+        );
+        // The sources whose cable went into another input with this edit.
+        let went = |source: usize| {
+            (wires.iter()).any(|(to, from)| {
+                *from == source && before.get(to).and_then(|was| now[*was]) != Some(source)
+            })
+        };
         let mut sounds: BTreeMap<(usize, usize), Keys> = BTreeMap::new();
-        for ((step, input), source) in old.note_wires() {
-            let Some(step) = moved(step) else { continue };
+        // What an input whose cable went elsewhere sounds on with: its source.
+        let mut left: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for (&(step, input), &source) in &before {
             let wire = wires.get(&(step, input)).copied();
             if wire.is_none() || wire != now[source] {
                 sounds.insert((step, input), sources[source].keys);
+                if let Some(source) = now[source].filter(|source| went(*source)) {
+                    left.insert((step, input), source);
+                }
             }
         }
         for kept in kept {
@@ -884,6 +908,9 @@ impl Engine {
             };
             let keys = sounds.entry((step, kept.input)).or_default();
             keys[kept.channel as usize] |= 1 << kept.key;
+            if let Some(source) = now[kept.source].filter(|_| kept.left) {
+                left.insert((step, kept.input), source);
+            }
         }
         let owed =
             (owed.iter()).filter_map(|&(step, input, event)| Some((moved(step)?, input, event)));
@@ -904,17 +931,21 @@ impl Engine {
             for (channel, key) in each(&keys) {
                 let holds =
                     |s: &&usize| self.held.sources[**s].keys[channel as usize] >> key & 1 == 1;
+                let left = left.get(&(step, input)).filter(holds);
                 match above.iter().find(holds) {
-                    None => self.held.owed.push((step, input, off(channel, key))),
                     // The wire itself says when it comes up.
                     Some(source) if above.first() == Some(source) => {}
-                    Some(&source) => self.held.kept.push(Kept {
-                        step,
-                        input,
-                        source,
-                        channel,
-                        key,
-                    }),
+                    found => match found.or(left) {
+                        None => self.held.owed.push((step, input, off(channel, key))),
+                        Some(&source) => self.held.kept.push(Kept {
+                            step,
+                            input,
+                            source,
+                            channel,
+                            key,
+                            left: found.is_none(),
+                        }),
+                    },
                 }
             }
         }
