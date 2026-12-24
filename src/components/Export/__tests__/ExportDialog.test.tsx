@@ -13,7 +13,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 let native = false;
 vi.mock('../../../ai/tauri', () => ({ isTauri: () => native, openExternal: vi.fn() }));
-vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn() }));
 
 import { ExportDialog } from '../ExportDialog';
 import type { Arrangement } from '../../../song/types';

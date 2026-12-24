@@ -398,7 +398,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     opacity: 0;
     transition: opacity var(--motion-fast);
 }
-.arrangement-next-lane:is(:hover, :focus-within) { opacity: 1; }
+.arrangement-next-lane:is(:hover, :focus-within, .is-awaited) { opacity: 1; }
+.arrangement-next-lane.is-awaited .arrangement-next-lane__add { color: var(--text-primary); }
+.arrangement-next-lane.is-awaited .arrangement-next-lane__add svg { scale: 1.25; }
 .arrangement-next-lane__add {
     position: sticky;
     left: 0;
@@ -551,8 +553,10 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__controls > * { pointer-events: auto; opacity: 0; transition: opacity var(--motion-fast); }
 .arrangement-track__controls > :is([aria-pressed="true"], .is-on),
 .arrangement-track__header:is(:hover, :focus-within, .is-turned) .arrangement-track__controls > *,
+[data-learning] .arrangement-track__controls > *,
 .arrangement-track.is-selected .arrangement-track__controls > * { opacity: 1; }
 .arrangement-track__header:is(:hover, :focus-within, .is-turned) .arrangement-track__title,
+[data-learning] .arrangement-track__title,
 .arrangement-track.is-selected .arrangement-track__title,
 .arrangement-track__header:has(.arrangement-track__controls > :is([aria-pressed="true"], .is-on)) .arrangement-track__title { transform: translateY(-13px); }
 .arrangement-track__header.is-blank .arrangement-track__title { transform: none; }
@@ -605,7 +609,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * `--timeline-automation-line` would have satisfied the naming law alone but
  * only reaches 3.07 even at full opacity, which is the same razor margin again.
  */
-.arrangement-record-ghost > span { position: absolute; width: 8px; height: 3px; border-radius: 1px; background: var(--accent-two-ink); opacity: .8; }
+.arrangement-record-ghost > span { position: absolute; height: 3px; border-radius: 1px; background: var(--accent-two-ink); opacity: .8; }
 
 /* ── Clips ───────────────────────────────────────────────────────────────────
  * A clip is a card on the page: 6px radius, a wash of its track's tint over the
@@ -649,6 +653,11 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip.is-locked:hover { cursor: not-allowed; }
 /* The plugin that plays this track stopped: warn border + a ⚠ in the name bar. */
 .arrangement-clip.is-faulted { border-color: var(--accent-warning); border-width: 1.5px; }
+/* Its file is not in the project: the place of the sound, without the sound. */
+.arrangement-clip.is-lost { border-style: dashed; background: repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in oklab, var(--track-tint) 14%, transparent) 6px 7px), var(--timeline-clip-muted-bg); }
+.arrangement-clip-find { position: absolute; z-index: 7; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--bg-node); color: var(--text-primary); box-shadow: var(--shadow-raised); translate: -50% -50%; cursor: pointer; transition: scale var(--motion-fast); }
+.arrangement-clip-find:hover { scale: 1.12; }
+.arrangement-clip-find:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 /* Beside an open clip the others stand back; a press goes into them. */
 .arrangement-clip.is-beside { opacity: calc(1 - .5 * var(--open, 0)); box-shadow: none; cursor: pointer; }
 .arrangement-clip.is-beside:hover { opacity: 1; }

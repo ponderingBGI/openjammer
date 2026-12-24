@@ -18,9 +18,9 @@ import { buildTempoMap, sampleToTick, tempoAt, tickToSample } from '../song/temp
 import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/trackBinding';
 import type { Arrangement, ArrangementClip, AudioSource } from '../song/types';
-import type { CapturedNote, TempoMap } from '../core/wire';
-import { framesPerTick } from '../song/loopTempo';
-import type { RecordTrackBinding } from '../song/recording';
+import type { TakenNote } from '../song/takenNotes';
+import type { TempoMap } from '../core/wire';
+import { framesPerTick, playedTo } from '../song/loopTempo';
 import { logger } from '../utils/log';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type TransportSnapshot } from './historyStore';
 
@@ -165,6 +165,8 @@ export interface SongTransportDriver {
      * in words for the player, or `null`. Absent: this transport records nothing.
      */
     arm?: (arr: Arrangement, trackId: string, on: boolean, as?: 'midi' | 'audio') => string | null;
+    /** Open the microphones that lead to these tracks, before they record: why one stays shut, in words for the player. `null` where there is nothing to wait for. */
+    listen?: (trackIds: readonly string[]) => Promise<string | null> | null;
     /**
      * Record the armed tracks from `tick`, inside `punch` (ticks) when one is
      * given: recording starts, then play. Throws with words for the player.
@@ -184,6 +186,8 @@ export interface SongTransportDriver {
     bringSound?: (what: SoundDrop) => Promise<AudioSource | string>;
     /** The beats a minute of a sound that is a loop, 0 for any other. */
     soundBpm?: (source: AudioSource) => Promise<number>;
+    /** Whether something beside the song keeps its beat for who plays: the click, or a node that goes with the transport. */
+    beatHeard?: () => boolean;
     /**
      * Sound a key on the instrument a track plays, or let it go: the piano
      * roll's audition of a drawn or clicked note. Not recorded, not an edit.
@@ -240,9 +244,9 @@ export async function gestureOver(): Promise<void> {
 /**
  * A sound of the library, or a part of one `from` a second on and `ticks` long, which follows the song from its own
  * `bpm`, goes round as a clip does and fades in and out over so many ticks, at equal power; or a file, which may begin with a `lead`
- * of that many frames that is not heard until its edge is pulled out.
+ * of that many frames that is not heard until its edge is pulled out, and was played to a song of that `bpm`.
  */
-export type SoundDrop = { blob: string; name?: string; from?: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number] } | { file: File; name?: string; lead?: number; layer?: number };
+export type SoundDrop = { blob: string; name?: string; from?: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number] } | { file: File; name?: string; lead?: number; layer?: number; bpm?: number };
 
 /** What a sound let go on the timeline is called before it is in the song. */
 export const soundName = (sound: SoundDrop): string => (sound.name ?? ('file' in sound ? sound.file.name : 'the sound'));
@@ -261,6 +265,12 @@ export async function bringSound(sound: SoundDrop): Promise<AudioSource | string
 /** The tempo of a sound that is a loop, 0 for any other or when nothing here can say. */
 export async function loopTempo(source: AudioSource): Promise<number> {
     return (await songTransport?.soundBpm?.(source).catch(() => 0)) ?? 0;
+}
+
+/** The tempo what was played from `from` to `to` for the track `on` was played to, 0 where nothing kept time. */
+export function tempoPlayedTo(from: number, to: number, on?: string): number {
+    const { arrangement } = useArrangementStore.getState();
+    return arrangement ? playedTo(arrangement, from, to, songTransport?.beatHeard?.() ?? false, on) : 0;
 }
 
 /** A loop's length in ticks: its last beat ends where the next begins, whatever rings on. */
@@ -299,16 +309,16 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     if (!songTakesSounds()) return { clipIds: [], problems: [NO_SOUNDS] };
     const sources: AudioSource[] = [];
     /** How much of each stays unheard at its start, on which layer it goes, how long at most and how loud. */
-    const cuts: Array<{ lead: number; layer: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number] }> = [];
+    const cuts: Array<{ lead: number; layer: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number]; played?: boolean }> = [];
     const problems: string[] = [];
     for (const sound of sounds) {
         const source = await bringSound(sound);
         if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
         else {
-            // What was sung or played here is as it was played; a loop goes with the song, and a part of one as it is told.
+            // What was sung or played here is no loop, whatever is heard in it; a loop goes with the song, and they as they are told.
             const bpm = 'lead' in sound || 'from' in sound ? ('bpm' in sound && sound.bpm) || 0 : await loopTempo(source);
             sources.push(bpm ? { ...source, naturalBpm: bpm } : source);
-            cuts.push({ lead: 'from' in sound ? Math.round((sound.from ?? 0) * source.sampleRate) : 0, layer: 0, ...sound });
+            cuts.push({ lead: 'from' in sound ? Math.round((sound.from ?? 0) * source.sampleRate) : 0, layer: 0, ...sound, played: 'lead' in sound });
         }
     }
     if (!sources.length) return { clipIds: [], problems };
@@ -321,7 +331,7 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const arr = store.arrangement;
     if (!arr || (typeof on === 'string' && !arr.tracks.some((item) => (item.id ?? item.ref) === on))) return { clipIds: [], problems: [...problems, 'That track is gone.'] };
     // A song with nothing in it yet goes as its first loop does.
-    const first = arr.tracks.some((track) => track.clips.length) ? undefined : sources.find((source) => source.naturalBpm)?.naturalBpm;
+    const first = arr.tracks.some((track) => track.clips.length) ? undefined : sources.find((source, at) => source.naturalBpm && !cuts[at]!.played)?.naturalBpm;
     if (first) verbs.push({ kind: 'setTempo', tempoBpm: first });
     const map = buildTempoMap(first ? { ...arr, tempoBpm: first } : arr);
     const known = new Set(Object.keys(arr.sources ?? {}));
@@ -452,8 +462,7 @@ interface ArrangementStore {
     punchEnabled: boolean;
     isRecording: boolean;
     recordStartTick: number | null;
-    ghostNotes: CapturedNote[];
-    recordingBindings: RecordTrackBinding[];
+    ghostNotes: readonly TakenNote[];
     recordError: string | null;
 
     // ── actions ──
@@ -630,7 +639,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         if (!state.isRecording || !state.arrangement || state.recordStartTick === null) return;
         // The engine ends the take where the transport stops and puts it in
         // the song itself; it comes back as an edit with its own undo step.
-        set({ isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [] });
+        set({ isRecording: false, recordStartTick: null, ghostNotes: [] });
         try {
             songTransport?.stopRecording?.();
         } catch (error) {
@@ -665,7 +674,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         isRecording: false,
         recordStartTick: null,
         ghostNotes: [],
-        recordingBindings: [],
         recordError: null,
 
         setArrangement: (arr, options) => {
@@ -714,8 +722,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 isRecording: false,
                 recordStartTick: null,
                 ghostNotes: [],
-                recordingBindings: [],
-                recordError: null,
+                        recordError: null,
             });
             // A new document, a new transport: the old song's play origin is not
             // a reference for anything this one's engine will say.
@@ -939,7 +946,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         retryTransport: () => {
             // Belt and braces beside `transportAwaitingEngine`'s own exclusion:
             // re-entering `play()` here would re-issue the preview WITHOUT the
-            // record flag while `isRecording`, `recordingBindings` and the MIDI
+            // record flag while `isRecording` and the MIDI
             // journal still pointed at the dead session — a phantom take with no
             // way out. A recording is ended by Stop, never retried behind the
             // performer's back.
@@ -1087,6 +1094,14 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 finishRecording();
                 return;
             }
+            const opening = songTransport?.listen?.(get().armedTrackIds);
+            const shut = opening ? await opening : null;
+            if (shut) {
+                set({ recordError: shut });
+                return;
+            }
+            // Pressed again while the microphone was opened, it records already.
+            if (opening && get().isRecording) return;
             const state = get();
             if (!songTransport) {
                 set({ recordError: `Recording could not start: ${NO_ENGINE}` });
@@ -1116,9 +1131,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             }
             const generation = ++transportGeneration;
             playCommandSample = tickToSample(buildTempoMap(arr), startTick);
-            // What the ghost of the take is drawn on: each armed track.
-            const bindings: RecordTrackBinding[] = state.armedTrackIds.map((trackId) => ({ trackId, ref: arr.tracks.find((track) => (track.id ?? track.ref) === trackId)?.ref ?? trackId, node: -1, kind: 'midi', inputLabel: 'MIDI' }));
-            set({ isPlaying: true, isRecording: true, playOriginTick: state.isPlaying ? state.playOriginTick : startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordingBindings: bindings, recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', });
+            set({ isPlaying: true, isRecording: true, playOriginTick: state.isPlaying ? state.playOriginTick : startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', });
             armPendingTransportTimeout(generation, 'record');
         },
 
@@ -1257,23 +1270,3 @@ useArrangementStore.subscribe(({ arrangement, docVersion, isPlaying, transportPe
     const tick = goneTo(arrangement, stands);
     if (tick !== stands) seek(tick);
 });
-
-// Playwright's production-bundle gate cannot instantiate a physical MIDI device.
-// Under browser automation only, a test's note is drawn as the take's ghost, so the
-// end-to-end test still crosses the real record/store/UI path. This listener is
-// inert for every human session.
-if (typeof window !== 'undefined' && navigator.webdriver) {
-    window.addEventListener('openjammer:test-live-note', ((event: CustomEvent<{ note: number; velocity: number; on: boolean; tick: number }>) => {
-        const state = useArrangementStore.getState();
-        if (!state.isRecording) return;
-        const binding = state.recordingBindings.find((item) => item.kind === 'midi');
-        if (!binding) return;
-        const tick = Math.max(0, Math.round(event.detail.tick));
-        const note = { node: binding.node, note: event.detail.note, velocity: event.detail.velocity, on: event.detail.on, tick };
-        useArrangementStore.setState({
-            playheadTick: Math.max(state.playheadTick, tick),
-            transportFrameAtMs: null,
-            ghostNotes: [...state.ghostNotes, note],
-        });
-    }) as EventListener);
-}

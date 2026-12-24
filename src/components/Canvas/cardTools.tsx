@@ -16,7 +16,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { keysOf } from '../../store/keybindingsStore';
 import type { RingTool } from '../Ring/ToolRing';
 import { wouldBe } from '../Ring/wouldBe';
-import { goInside, hasInside } from './goInside';
+import { goInside } from './goInside';
 
 /** What the canvas itself does to the cards that are chosen. */
 interface CardVerbs {
@@ -43,7 +43,7 @@ export function cardTools(node: GraphNode, verbs: CardVerbs): RingTool[] {
         { id: 'ask', way: 0, icon: <IconAsk />, hint: { ...HINTS.cardAsk, keys: keysOf('commandBar.toggle') }, run: verbs.ask },
         plugin && state === 'running' && { id: 'window', way: 45, icon: <IconWindow />, hint: { hint: editor ? 'Close its window' : 'Open its window' }, run: () => void toggleEditor(node.id) },
         plugin && state === 'stopped' && { id: 'restart', way: 45, icon: <IconRestart />, hint: HINTS.cardRestart, run: () => void restartPlugin(node.id) },
-        !plugin && chosen.length < 2 && hasInside(node) && { id: 'inside', way: 45, icon: <IconInside />, hint: { hint: 'Go inside', keys: keysOf('canvas.enterNode') }, run: () => void goInside(node) },
+        !plugin && chosen.length < 2 && { id: 'inside', way: 45, icon: <IconInside />, hint: { hint: 'Go inside', keys: keysOf('canvas.enterNode') }, run: () => goInside(node) },
         { id: 'duplicate', way: 90, icon: <IconDuplicate />, hint: { ...HINTS.cardDuplicate, keys: keysOf('canvas.duplicate') }, run: verbs.duplicate },
         plugin && state === 'running' && { id: 'learn', way: 135, icon: <IconKnob />, hint: HINTS.cardLearn, run: () => void learnControl(node.id) },
         { id: 'remove', way: 180, icon: <IconBin />, hint: { ...HINTS.cardRemove, keys: keysOf('edit.delete') }, run: verbs.remove },

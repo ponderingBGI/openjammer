@@ -122,7 +122,7 @@ SegmentedControl, Tabs, List, ListRow, CodeBlock, ValueScrubber, ParamRow, + 12 
 
 Composites: Port (kind audio/control/universal · direction · connected · active · placeholder),
 PortRow, NodeShell, NodeFrame, KeyTile, Cable, **Meter**, **TransportPill**, TimeRuler,
-LaneButton, Waveform, WaveformView, WaveformCanvas, DeviceSelect, Modal, PanelHeader,
+LaneButton, Waveform, WaveformView, WaveformCanvas, DeviceSelect, PanelHeader,
 EditableLabel, Menu (+ MenuItem/MenuCategory/MenuSeparator).
 
 Three components are new with the New DNA and have **no Figma master yet**: **Knob**

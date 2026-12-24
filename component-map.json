@@ -5,9 +5,9 @@
   "repo": "ponderingBGI/openjammer",
   "branch": "canari",
   "coverage": {
-    "components": 53,
-    "withStory": 53,
-    "withFigma": 53
+    "components": 52,
+    "withStory": 52,
+    "withFigma": 52
   },
   "components": [
     {
@@ -265,14 +265,6 @@
       "ladleStoryId": "composites--menu--context-menu",
       "figmaNodeId": "23:31",
       "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=23-31"
-    },
-    {
-      "name": "Modal",
-      "codePath": "packages/oj-ui/src/components/Modal/Modal.tsx",
-      "githubUrl": "https://github.com/ponderingBGI/openjammer/blob/canari/packages/oj-ui/src/components/Modal/Modal.tsx",
-      "ladleStoryId": "composites--modal--alignments",
-      "figmaNodeId": "19:23",
-      "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=19-23"
     },
     {
       "name": "NodeFrame",

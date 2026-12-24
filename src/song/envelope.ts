@@ -50,7 +50,7 @@ export function drawn(clip: ArrangementClip, own: number, line: Line): Verb[] {
 }
 
 /** Whether `b` says nothing that its neighbours do not. */
-const between = (a: ClipEnvelopePoint, b: ClipEnvelopePoint, c: ClipEnvelopePoint): boolean =>
+export const between = (a: ClipEnvelopePoint, b: ClipEnvelopePoint, c: ClipEnvelopePoint): boolean =>
     c.tick > a.tick && Math.abs(Math.cbrt(swellAt([a, c], b.tick)) - Math.cbrt(b.gain)) < 1e-3 && b.tick > a.tick && b.tick < c.tick;
 
 /** How long the way is from one level to the next, in seconds: too short to hear, and no click. */

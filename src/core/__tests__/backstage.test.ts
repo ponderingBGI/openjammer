@@ -308,16 +308,15 @@ describe('a second instrument the keys play', () => {
         expect(x('low-end')).toBe(x('synth'));
     });
 
-    it('is heard where the one it was taken from is, and turned by what turns that', () => {
+    it('is heard where the one it was taken from is, through an effect of its own, and turned by what turns that', () => {
         const patch = track(docFromLines([...PLAYED.slice(0, 4), 'node filter audio.lowpass', 'node wave ctl.lfo', 'wire synth.audio -> filter.audio', 'wire filter.audio -> out.audio', 'wire wave.value -> synth.release']));
         const own = { id: 'own', ref: 'own', name: 'Synth', voice: 'audio.poly attack=0.2' };
         change(patch, trackPatchLines(song(own), patch, new Set(), undefined, KINDS).lines);
-        change(patch, instrumentLines(patch, docFromLines([]), [{ node: 'own', name: own.name, voice: own.voice, beside: 'synth' }], KINDS).filter((line) => !line.startsWith('layout ')));
+        change(patch, instrumentLines(patch, docFromLines([]), [{ node: 'own', name: own.name, voice: own.voice, beside: { track: 'k', instrument: 'synth' } }], KINDS).filter((line) => !line.startsWith('layout ')));
         expect(patch.nodes.get('synth-2')?.sets.get('attack')).toBe('0.2');
         expect(patch.wires.get('synth-2.release')).toBe('wave.value');
         const cables = [...cards(patch).connections.values()].map((wire) => `${wire.sourceNodeId} -> ${wire.targetNodeId}`);
-        expect(cables.filter((cable) => cable.endsWith('-> filter')).sort()).toEqual(['synth -> filter', 'synth-2 -> filter']);
-        expect(cables.filter((cable) => cable.endsWith('-> out'))).toEqual(['filter -> out']);
+        expect(cables.filter((cable) => cable.includes('filter')).sort()).toEqual(['filter -> out', 'filter-2 -> out', 'synth -> filter', 'synth-2 -> filter-2']);
     });
 
     it('goes with the instrument whose card is taken off, and the keyboard goes on to the one that stays', () => {

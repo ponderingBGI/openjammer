@@ -20,11 +20,14 @@ import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
 import type { CoreSession } from './CoreSession';
 import { parseNote, type CoreNote } from './coreLive';
-import { PADS, padHasJob, padIsJoining } from './drumPads';
+import { padHasJob, padIsJoining } from './drumPads';
+import { PADS } from './kindPorts';
 import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
+import { takenDown, takenUp } from '../song/takenNotes';
 import { goesIntoLoop } from './looperTakes';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { openPatchKey } from './patchKey';
+import { isTriedOut } from './tryOut';
 
 const KEYBOARDS = new Set(['keys.in', 'midi.in']);
 const SUSTAIN = 64;
@@ -51,13 +54,13 @@ export function inkPlace(now: number, countedFrom: number): InkPlace {
     return { rolling: false, tick, ticksPerMs, ...(clip && tick >= clip.startTick && tick < clip.startTick + clip.lengthTick && { inside: true }) };
 }
 
-/** Whether the engine records what `keyboard` plays at `tick`: into a track that is armed, and inside the punch. */
-function isTaken(keyboard: string, tick: number, pads: boolean): boolean {
+/** The tracks the engine records what `keyboard` plays at `tick` into: those that are armed, and inside the punch. */
+function takenBy(keyboard: string, tick: number, pads: boolean): string[] {
     const { arrangement, isRecording, armedTrackIds, punchEnabled } = useArrangementStore.getState();
-    if (!isRecording) return false;
+    if (!isRecording) return [];
     const punch = punchEnabled ? arrangement?.locations?.find((location) => location.kind === 'punch') : undefined;
-    if (punch?.endTick !== undefined && (tick < punch.startTick || tick >= punch.endTick)) return false;
-    return armedTrackIds.some((track) => playsTrack(keyboard, track, pads));
+    if (punch?.endTick !== undefined && (tick < punch.startTick || tick >= punch.endTick)) return [];
+    return armedTrackIds.filter((track) => playsTrack(keyboard, track, pads));
 }
 
 /** The ids of the notes and clips a step of the history wrote into the song. */
@@ -125,9 +128,13 @@ export function attachCoreInk(session: CoreSession): () => void {
                 const place = inkPlace(at, countedFrom);
                 const on = hit ? from : instrumentPlayed(node, pads);
                 if (goesIntoLoop(session, on)) place.looped = true;
-                if (hit || !isTaken(node, place.tick, pads)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, on, channel);
-            } else if (note.what === 'off' && note.key !== undefined) release(node, note.key, at, channel);
-            else if (note.what === 'all') letGo([node]);
+                const taken = hit ? [] : takenBy(node, place.tick, pads);
+                if (taken.length) takenDown(taken, note.key, place.tick);
+                else press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, on, channel);
+            } else if (note.what === 'off' && note.key !== undefined) {
+                release(node, note.key, at, channel);
+                takenUp(note.key, inkPlace(at, countedFrom).tick);
+            } else if (note.what === 'all') letGo([node]);
             else if (note.what === 'cc' && note.controller === SUSTAIN) pedal(node, (note.amount ?? 0) >= 0.5, at);
         }
     };
@@ -138,6 +145,7 @@ export function attachCoreInk(session: CoreSession): () => void {
             useInk.getState().pedal(node, false, at);
             useInk.getState().release(node, null, at);
         }
+        takenUp(null, inkPlace(at, countedFrom).tick);
     };
     /** What undo takes out of the song is ink again, and what redo puts back is not. What is deleted by hand stays gone. */
     const follow = (entry: HistoryEntry | undefined, kept: boolean) => {
@@ -149,7 +157,7 @@ export function attachCoreInk(session: CoreSession): () => void {
     const offs = [
         session.on('noted', (line) => {
             const [, node, ...words] = line.split(/\s+/);
-            if (node) hear(node, words);
+            if (node && !isTriedOut(node)) hear(node, words);
         }),
         session.on('played', (node, words) => hear(node, words.split(/\s+/))),
         session.on('status', (status) => {

@@ -22,6 +22,8 @@ import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
 import { isMappedOutput } from '../midi/controls';
+import { shownName } from '../midi/devices';
+import { MACHINE } from './machines';
 import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
@@ -297,10 +299,6 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
  */
 export const KIND_NAMES: Readonly<Record<string, string>> = {
     ...fromCards((card) => card.name),
-    'audio.organ': 'Drawbar organ',
-    'audio.multiply': 'Ring mod',
-    'keys.in': 'Keys',
-    'midi.in': 'MIDI in',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
@@ -476,7 +474,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { ...fromCards((card) => card.tallAtRest), 'audio.looper': 309, 'audio.sampler': 350, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])) };
+const TALL_AT_REST: Record<string, number> = { ...fromCards((card) => card.tallAtRest), ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])) };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { ...fromCards((card) => card.wideAtRest) };
 
@@ -651,8 +649,12 @@ export function positionOf(model: CoreModel, overlay: CoreOverlay, id: string): 
     return overlay.positions.get(id) ?? placeOf(model.layout, id) ?? overlay.auto.get(id) ?? { x: 0, y: 0 };
 }
 
-/** What the song of a player is called, on its card as on the shelf. */
+/** What the song of a player is called, on its card as on the shelf; or the machine a `midi.out` plays. */
 function titleOf({ kind, sets }: { kind: string; sets: ReadonlyMap<string, string> }): string | undefined {
+    if (kind === MACHINE) {
+        const name = parseConst(sets.get('name') ?? '""');
+        return name.type === 'text' && name.value ? shownName(name.value) : undefined;
+    }
     const song = kind === PLAYER ? parseBlobRef(sets.get('song') ?? '') : null;
     return song ? songCalled(useLibraryStore.getState().items, song) : undefined;
 }

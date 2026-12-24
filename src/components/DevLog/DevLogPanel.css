@@ -1,7 +1,7 @@
 /*
  * DevLogPanel (L4) — the in-app developer log.
  *
- * Everything with a state (the overlay, the header strip, the filter Chips, the
+ * Everything with a state (the header strip, the filter Chips, the
  * search Input, the buttons, the level pills, the rows) is an oj-ui part. This
  * file owns the fixed-height panel body, the facets strip, the correlation
  * strip, and the dense mono table the panel exists to render — including the
@@ -11,15 +11,9 @@
  * text on a tinted row and it has to hold AA in both themes.
  */
 
-/* The panel body fills the Modal's overlay Surface as a fixed-height flex
-   column so the windowed list below owns its own scroll (not the whole dialog).
-   The wider-than-`lg` ceiling keeps the dense log table readable. */
+/* As tall as there is room for: the windowed list in it has its own scroll. */
 .devlog-panel {
-    width: min(960px, calc(100vw - 2 * var(--space-lg)));
-    height: min(60vh, 640px);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    height: 640px;
 }
 
 /* ── Header badge (count + dropped chip) ──────────────────────────────────── */

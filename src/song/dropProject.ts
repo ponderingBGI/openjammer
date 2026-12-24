@@ -1,16 +1,19 @@
 /**
  * A project of another program let go on the timeline: a DAWproject, as
- * Bitwig Studio, Studio One and Cubase save one (`files/readDawproject.ts`).
+ * Bitwig Studio, Studio One and Cubase save one (`files/readDawproject.ts`), or
+ * a set of Ableton Live, with the folder its sounds are in (`files/readLiveSet.ts`).
  * All of it comes in as one step of undo: a track for each of its own, in the
  * same groups, with their levels, clips, sounds and marks. A track of notes is
  * played by the instrument its name says, and by a piano when it says none.
  *
  * A song with no clip yet becomes the project, from the first bar on, at its
- * tempo, with every change of it. One that has some keeps its own, and gets the project where it was
- * let go: the notes follow the beat there, and the sounds keep their speed.
+ * tempo, with every change of it. One that has some keeps its own, and gets the
+ * project where it was let go: the notes follow the beat there, as do the sounds
+ * that did in the project, and the others keep their speed.
  */
 
-import { playsOld, reaching, written } from '../core/recorded';
+import { tunedWav } from '../core/coreSamples';
+import { playsNamed, playsOld, reaching, written } from '../core/recorded';
 import { newTints } from '../components/Arrangement/trackTint';
 import { bringSound, gestureOver, songClock, songOpened, useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore } from '../store/historyStore';
@@ -18,43 +21,52 @@ import { outputStageRefs } from './automation';
 import { dropNotes, isMidiFile, type NotesPlace } from './dropNotes';
 import { emptySong } from './emptySong';
 import { buildTempoMap, secondsToTick, tickToSeconds } from './tempoMap';
+import { folderSet, zipSet } from '../utils/fileSet';
+import { isLiveSet, type SetFolder, type SetFolders } from './files/liveFolders';
 import { readDawproject, type DawNotes, type DawProject, type DawTrack } from './files/readDawproject';
+import { readLiveSet } from './files/readLiveSet';
 import type { ArrangementClip, AudioSource, AutomationLane } from './types';
 import type { Verb } from './verbs';
 
 /** The most a clip's gain may be in the song (+12 dB). */
 const CLIP_GAIN_MAX = 4;
 
-const isProjectFile = (file: File): boolean => /\.dawproject$/i.test(file.name);
+const isProjectFile = (file: File): boolean => /\.dawproject$/i.test(file.name) || isLiveSet(file.name);
 
 /** Whether a file is written music, not a sound: notes, or a whole project. */
 export const isMusicFile = (file: File): boolean => isMidiFile(file) || isProjectFile(file);
 
-/** What plays the notes of a track: by its name, moved by octaves when its sound does not reach them. */
+/** What plays the notes of a track: by its name or that of its instrument there, moved by octaves when its sound does not reach them. */
 function voiceOf(track: DawTrack): string | undefined {
     const pitches = track.clips.flatMap(({ plays }) => ('notes' in plays ? plays.notes.notes.map(({ pitch }) => pitch) : []));
-    return pitches.length ? written(reaching(playsOld(track.name), pitches)) : undefined;
+    return pitches.length ? written(reaching(playsNamed(track.name) ?? playsOld(track.instrument ?? ''), pitches)) : undefined;
 }
 
 /** The sounds of a project as sources of the song, and why some could not be. */
 async function soundsOf(project: DawProject): Promise<{ sources: Map<string, AudioSource>; problems: string[] }> {
     const sources = new Map<string, AudioSource>();
     const problems: string[] = [];
-    for (const [path, bytes] of project.sounds) {
-        const name = path.split('/').at(-1)!;
-        const source = await bringSound({ file: new File([bytes.slice()], name) });
+    for (const [id, { name, read, tune }] of project.sounds) {
+        // One at a time: together they may be more than there is room for.
+        const source = await read().then(async (bytes) => {
+            const made = tune ? await tunedWav(bytes, name, tune) : { bytes, name };
+            return typeof made === 'string' ? made : bringSound({ file: new File([made.bytes as Uint8Array<ArrayBuffer>], made.name) });
+        }).catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
         if (typeof source === 'string') problems.push(`${name} could not go into the song: ${source}`);
-        else sources.set(path, source);
+        else sources.set(id, project.paces.has(id) ? { ...source, naturalBpm: project.paces.get(id)! } : source);
     }
     return { sources, problems };
 }
 
 /** Bring a project into the song at `tick`, its tracks under the track `under`, or under them all. Resolves to the clips made and, in words for the player, what did not come along. */
-async function dropProject(file: File, tick: number, under?: string): Promise<{ clipIds: string[]; problems: string[] }> {
+async function dropProject(file: File, tick: number, under?: string, folder?: SetFolder): Promise<{ clipIds: string[]; problems: string[] }> {
     const opened = songOpened();
     let project: DawProject;
     try {
-        project = await readDawproject(new Uint8Array(await file.arrayBuffer()), useArrangementStore.getState().arrangement?.ppq);
+        const ppq = useArrangementStore.getState().arrangement?.ppq;
+        project = isLiveSet(file.name)
+            ? await readLiveSet(new Uint8Array(await file.arrayBuffer()), folder?.files ?? folderSet([]), folder?.home, ppq)
+            : await readDawproject(await zipSet(file), ppq);
         if (!project.tracks.length) throw new Error('there is nothing on its tracks');
     } catch (error) {
         return { clipIds: [], problems: [`${file.name} could not go into the song: ${error instanceof Error ? error.message : String(error)}`] };
@@ -83,8 +95,10 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
         return (at, ticks) => secondsToTick(here, tickToSeconds(here, from + at) + tickToSeconds(there, at + ticks) - tickToSeconds(there, at)) - from - at;
     })();
 
-    const known = new Set(Object.keys(song.sources ?? {}));
+    const known = new Map(Object.entries(song.sources ?? {}));
     const sourceOf = new Map<DawNotes, string>();
+    /** Sounds the song had already, that go at another pace in it. */
+    const others = new Set<string>();
     const clipOf = (track: DawTrack, { plays, startTick, lengthTick, round, into, fadeIn, fadeOut, gain, ...look }: DawTrack['clips'][number]): ArrangementClip | undefined => {
         const id = mintId('clip');
         const at = { ...look, id, startTick: from + startTick };
@@ -99,9 +113,12 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
         }
         const source = sources.get(plays.sound);
         if (!source) return undefined;
-        if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
-        known.add(source.id);
-        const long = (ticks: number) => Math.max(1, Math.round(lasts(startTick, ticks)));
+        const has = known.get(source.id);
+        if (!has) verbs.push({ kind: 'addSource', source });
+        else if (has.kind === 'audio' && has.naturalBpm !== source.naturalBpm) others.add(source.name);
+        const { naturalBpm } = (has ?? source) as AudioSource;
+        known.set(source.id, has ?? source);
+        const long = (ticks: number) => Math.max(1, Math.round(naturalBpm ? ticks : lasts(startTick, ticks)));
         const start = Math.round(plays.start * source.sampleRate);
         return {
             ...at, ...level, sourceId: source.id, lengthTick: long(lengthTick), ...(start ? { sourceStart: start } : {}),
@@ -146,13 +163,13 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
         useHistoryStore.getState().commit();
     }
     const there = new Set(useArrangementStore.getState().arrangement?.tracks.flatMap(({ clips }) => clips.map(({ id }) => id)));
-    return { clipIds: clipIds.filter((id) => there.has(id)), problems: [...problems, ...project.lost.map((why) => `${file.name}: ${why}`)] };
+    return { clipIds: clipIds.filter((id) => there.has(id)), problems: [...problems, ...[...others].map((name) => `${name} was in the song already and plays at the pace it has there.`), ...project.lost.map((why) => `${file.name}: ${why}`)] };
 }
 
-/** Bring written music into the song: MIDI files together, as {@link dropNotes} does, and each project with all it has. */
-export async function dropMusic(files: readonly File[], tick: number, place: NotesPlace): Promise<{ clipIds: string[]; problems: string[] }> {
+/** Bring written music into the song: MIDI files together, as {@link dropNotes} does, and each project with all it has, a set of Live with what lies in its folder. */
+export async function dropMusic(files: readonly File[], tick: number, place: NotesPlace, folders?: SetFolders): Promise<{ clipIds: string[]; problems: string[] }> {
     const notes = files.filter((file) => !isProjectFile(file));
     const all = notes.length ? [await dropNotes(notes, tick, place)] : [];
-    for (const file of files.filter(isProjectFile)) all.push(await dropProject(file, tick, place.under ?? (typeof place.on === 'string' ? place.on : undefined)));
+    for (const file of files.filter(isProjectFile)) all.push(await dropProject(file, tick, place.under ?? (typeof place.on === 'string' ? place.on : undefined), folders?.get(file)));
     return { clipIds: all.flatMap(({ clipIds }) => clipIds), problems: all.flatMap(({ problems }) => problems) };
 }

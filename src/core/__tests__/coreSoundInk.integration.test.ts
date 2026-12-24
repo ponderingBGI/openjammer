@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keepPhrase, useInk } from '../../song/ink';
+import { recordNow } from '../../song/recordNow';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
@@ -122,5 +123,21 @@ describe.skipIf(skipWithoutOj())('a voice on a served patch', () => {
         // It is ink again, and the track that came with it is gone.
         expect(useInk.getState().phrases.find((item) => item.id === phrase.id)).toMatchObject({ kept: false });
         expect(useArrangementStore.getState().arrangement!.tracks).toEqual([]);
+    }, 60_000);
+
+    it('is recorded into a track of its own with nothing but Record', async () => {
+        const store = () => useArrangementStore.getState();
+        recordNow();
+        await until('the take to run', () => store().isRecording && store().transportPending === null);
+        const track = store().arrangement!.tracks.find((item) => item.ref === 'mic')!;
+        expect(store().armedTrackIds).toEqual([track.id]);
+        // Until the voice has come once more.
+        const begun = store().currentTick();
+        await until('nine seconds of it', () => store().currentTick() - begun > 9 * 2 * 960);
+        recordNow();
+        const clip = await until('the take', () => store().arrangement!.tracks.find((item) => item.id === track.id)?.clips[0]);
+        expect(store().arrangement!.sources![clip.sourceId]).toMatchObject({ kind: 'audio', sampleRate: RATE });
+        // The engine's own recorder made it, so it is not in the ink a second time.
+        expect(useInk.getState().phrases.filter((phrase) => phrase.along && !phrase.wiped)).toEqual([]);
     }, 60_000);
 });

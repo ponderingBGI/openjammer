@@ -1,7 +1,7 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { endWalk, resolveKeydown } from './arbiter';
 import { registerBindingSet } from './registry';
-import type { BindingEntry, BindingSet } from './types';
+import type { BindingSet } from './types';
 
 export function useKeymapArbiter(): void {
     useEffect(() => {
@@ -21,15 +21,3 @@ export function useBindingSet(set: BindingSet | null): void {
         return registerBindingSet(set);
     }, [set]);
 }
-
-export function useModalKeymap(id: string, open: boolean, entries: BindingEntry[] = []): void {
-    useBindingSet(useMemoBindingSet(id, open, entries));
-}
-
-function useMemoBindingSet(id: string, open: boolean, entries: BindingEntry[]): BindingSet | null {
-    // Callers memoize non-empty entry arrays; empty modal blockers remain stable.
-    const key = entries.length === 0 ? EMPTY_ENTRIES : entries;
-    return useMemo(() => open ? { id, scope: 'modal', entries: key } : null, [id, open, key]);
-}
-
-const EMPTY_ENTRIES: BindingEntry[] = [];

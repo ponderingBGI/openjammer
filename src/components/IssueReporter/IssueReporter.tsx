@@ -19,7 +19,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip, Hint, StatusPill, Toggle, type HintEntry } from '@openjammer/oj-ui';
+import { PanelHeader, Field, Input, Textarea, CodeBlock, Button, Callout, Chip, Hint, StatusPill, Toggle, type HintEntry } from '@openjammer/oj-ui';
+import { Beside } from '../Beside/Beside';
 import { useLogStore } from '../../store/logStore';
 import { buildIssueReport } from '../../utils/diagnostics';
 import { REPORT_PART_IDS, REPORT_PART_NAMES, reportParts, type EngineHeard, type ReportPartId } from '../../utils/reportParts';
@@ -372,8 +373,9 @@ export function IssueReporter() {
 
     const sendHint = reading ? HINTS.reportReading : report.long ? HINTS.reportSendLong : HINTS.reportSend;
 
+    if (!open) return null;
     return (
-        <Modal open={open} onClose={close} ariaLabel="Report a problem" size="lg">
+        <Beside label="Report a problem" size="form" onClose={close}>
             <PanelHeader
                 title="Report a problem"
                 subtitle="Nothing leaves this device until you press Send."
@@ -381,9 +383,10 @@ export function IssueReporter() {
                 onClose={close}
             />
 
-            <div className="issue-body">
+            <div className="issue-body oj-beside__body oj-scroll">
                 <Field label="Title">
                     <Input
+                        data-autofocus="true"
                         type="text"
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
@@ -456,6 +459,6 @@ export function IssueReporter() {
                     Send
                 </Button>
             </footer>
-        </Modal>
+        </Beside>
     );
 }

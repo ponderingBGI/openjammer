@@ -1,7 +1,7 @@
 /** What a person adds is heard without a cable drawn by hand, wherever there is one place for it. */
 
-import { beforeAll, describe, expect, it } from 'vitest';
-import { loadLibrary } from '../../midi/deviceStore';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { loadLibrary, useDevices } from '../../midi/deviceStore';
 import shipped from './fixtures/kinds';
 import { goesOnAWire } from '../kindActions';
 import { jointsOf, patchAfter } from '../joins';
@@ -133,6 +133,20 @@ describe('an instrument', () => {
         expect(add('audio.string')).toEqual(['node string audio.string', 'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal', 'wire string.audio -> out.audio']);
     });
 
+    it('goes into the looper that loops what is played already, so that it is laid over the loop', () => {
+        const loops = (...sets: string[]) => [...START.slice(0, -1), ['node loop audio.looper', ...sets].join(' '), 'wire voice.audio -> loop.audio', 'wire loop.audio -> out.audio'];
+        const sound = (patch: string[]) => add('audio.string', patch)!.at(-1);
+        expect(sound(loops())).toBe('wire string.audio -> loop.audio');
+        // Also with an effect on the way in, or on the way out.
+        const room = ['node room audio.reverb', 'wire room.audio -> out.audio', 'wire loop.audio -> room.audio'];
+        expect(sound([...loops().slice(0, -1), ...room])).toBe('wire string.audio -> loop.audio');
+        expect(sound([...loops().slice(0, -2), 'wire loop.audio -> out.audio', 'node room audio.reverb', 'wire voice.audio -> room.audio', 'wire room.audio -> loop.audio'])).toBe('wire string.audio -> loop.audio');
+        // It would not be heard while it is played, or it is not that looper's to loop, or nobody can say which.
+        expect(sound(loops('dry=0'))).toBe('wire string.audio -> out.audio');
+        expect(sound([...START, 'node loop audio.looper', 'node mic audio.in', 'wire mic.audio -> loop.audio'])).toBe('wire string.audio -> out.audio');
+        expect(sound([...loops().slice(0, -1), 'node loop2 audio.looper', 'wire loop.audio -> loop2.audio', 'wire loop2.audio -> out.audio'])).toBe('wire string.audio -> out.audio');
+    });
+
     it('sounds beside what is there, also with the metronome on, whose speaker nobody sees', () => {
         const ticking = [...START, 'node transport ctl.transport', 'node click audio.click', 'node ticks audio.out mute=1', 'wire click.audio -> ticks.audio'];
         expect(add('audio.string', ticking)).toEqual(add('audio.string'));
@@ -208,6 +222,23 @@ it('a synthesizer that sends notes too is played, and plays nothing until a cabl
 it('a sample, which waits to be started, goes to the speaker beside what plays', () => {
     expect(add('audio.sample', ['node out audio.out'])).toEqual(['node sample audio.sample', 'wire sample.audio -> out.audio']);
     expect(add('audio.sample', [...START, 'node out2 audio.out'])).toBeNull();
+});
+
+describe('a synthesizer that is plugged in', () => {
+    const plugged = (...outputs: string[]) => useDevices.setState({ outputs });
+    beforeAll(async () => { await loadLibrary(); });
+    afterEach(() => plugged());
+
+    it('is played by the keyboard, and is the one that is there', () => {
+        plugged('Midi Through Port-0', 'Minilab3 MIDI', 'Minilogue xd:Minilogue xd MIDI 2 24:1');
+        expect(add('midi.out')).toEqual(['node out2 midi.out', 'unwire voice.notes', 'wire keys.notes -> out2.notes', 'wire keys.bend -> out2.bend', 'wire keys.wheel -> out2.wheel', 'wire keys.sustain -> out2.sustain', 'set out2.name "Minilogue xd MIDI 2"']);
+        expect(add('midi.out', START, undefined, new Map([['name', 'TR-8S']]))!.join()).not.toContain('Minilogue');
+    });
+
+    it('is left to a person where there are two', () => {
+        plugged('Minilogue xd MIDI 2', 'TR-8S MIDI');
+        expect(add('midi.out')!.join()).not.toContain('name');
+    });
 });
 
 describe('a sequencer', () => {

@@ -38,7 +38,7 @@ export class Take {
     readonly channels: number;
     /** The frame its first sample is of, and how many frames come before the first sound. */
     readonly at: number;
-    readonly lead: number;
+    lead: number;
     frames = 0;
     /** It has ended: nothing more comes to it. */
     over = false;
@@ -140,6 +140,8 @@ export class Ear {
     private free = 0;
     /** Until when it was loud. */
     private until = 0;
+    /** A person records: every sound counts, and quiet too. */
+    private all = false;
     private power = 0;
     private counted = 0;
     /** For each side, the last sample and what is left of it above the rumble. */
@@ -182,11 +184,24 @@ export class Ear {
         if (this.take && this.take.frames * this.channels >= MOST_SAMPLES) this.cut(this.next);
     }
 
-    /** What comes from the frame `at` on is another phrase, which goes on without a gap where it is loud. */
+    /** From the frame `at` on everything is one take, however quiet, until it rests. */
+    record(at: number): void {
+        this.all = true;
+        if (!this.take) this.begin(Math.min(this.next, Math.max(at, this.free, this.heard[0]?.at ?? at)));
+    }
+
+    /** What is recorded ends at the frame `at`, as a take does with Stop. What sounds on is another phrase. */
+    rest(at: number): void {
+        if (!this.all) return;
+        this.all = false;
+        this.end(at);
+    }
+
+    /** What comes from the frame `at` on is another phrase, which goes on without a gap where it is loud or recorded. */
     cut(at: number): void {
         const { take } = this;
         if (!take) return;
-        const sounds = this.until > at - 0.25 * this.rate;
+        const sounds = this.all || this.until > at - 0.25 * this.rate;
         this.end(sounds ? at : Math.min(at, this.until + TAIL * this.rate));
         this.free = at;
         if (sounds && at < this.next) this.begin(at);
@@ -213,7 +228,7 @@ export class Ear {
         const holds = Math.max(this.room + HOLDS, FAINT - HOLDS);
         if (this.take) {
             if (loud >= holds) this.until = at + this.hop;
-            else if (at + this.hop - this.until >= GAP * this.rate) this.end(this.until + TAIL * this.rate);
+            else if (!this.all && at + this.hop - this.until >= GAP * this.rate) this.end(this.until + TAIL * this.rate);
             return;
         }
         const opens = Math.max(this.room + OPENS, FAINT);

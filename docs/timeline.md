@@ -93,6 +93,14 @@ loud as it plays. Pulling the line of a marked part does not cut the clip: the l
 part begins and back up where it ends, over a hundredth of a second before each edge, so a beat on it
 is as loud as it should be from its start. A trim, a split or a move takes the line along with the music.
 
+**Two words for a chosen clip** (`src/core/workOnSounds.ts`, `src/song/turnedRound.ts`). "Normalize" sets the
+gain so that the loudest place that is heard, along the line drawn on the clip, is a decibel below full
+level. A sound too quiet for the 12 dB a line can add is made as a louder one instead. "Reverse" plays a
+clip backwards, with its fades, its line and its round: the turned sound is a sound of its own in the
+song, with up to ten seconds on either side of what the clip plays, so its edges still pull out. Said
+again, it plays forwards. Of notes it turns round the chosen ones in the time they take, or all that the
+chosen clip plays. Each is one step of undo, and other clips of the same sound stay as they are.
+
 **Sound files into the song.** Hold rows of the library, or sound files from the computer, over
 the timeline: the lanes part and a ghost lies where each will be. Over a track of sound they go
 on it, on the grid, one after the other. Anywhere else each gets a track of its own, called what
@@ -103,8 +111,14 @@ begins the song, and a file that is no sound goes to the canvas as its card.
 **A loop goes with the song** (`src/song/loopTempo.ts`). A sound of up to a minute that is whole bars
 long, at the tempo in its name or the one the engine hears in it, lands on its bars and follows the
 song's tempo in its own key; in a song with nothing in it yet, the song takes the loop's tempo. The ring
-on a clip gives any sound its own speed back, or lets it follow: a take from the tempo it was played
-to. What was sung or played here is as it was played until then.
+on a clip gives any sound its own speed back, or lets it follow, from the tempo the song has now.
+
+**A take goes with the song too**, when it was played to something: the click, a sequencer on the
+canvas, or a clip on another track that goes with the tempo itself (`playedTo` in the same file). It
+remembers the tempo it was played to, also when it is kept only later, sounds exactly as it was played at
+it, and keeps its place on the beat when the song gets another. What was played with nothing to keep
+time, or while the tempo moved, keeps its own speed. So do free takes played one over the other: they
+stay together, and the song can be given their tempo afterwards.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
 go like a sound, on a bar line unless another grid was chosen; a file of several parts let go on
@@ -122,16 +136,27 @@ the root of how many they are, so a song of ten parts is about as loud as one in
 
 **A project of another program into the song** (`src/song/dropProject.ts`,
 `src/song/files/readDawproject.ts`). A DAWproject, the open format Bitwig Studio, Studio One and Cubase
-save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks come in the groups they
+save, is let go like a MIDI file: on the canvas or on the timeline. So is a set of Ableton Live, with the
+folder of its project or a zip of that, because its sounds lie beside it. Its tracks come in the groups they
 are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
 fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
 its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
-clip yet it begins at the first bar, at its own tempo and meter, with every change of them; in any other it goes where it was let go,
-the notes on that song's beat and the sounds at their own speed. All of it is one step of undo.
-What stays behind is said on the timeline: a sound that was stretched there plays at its own speed,
+clip yet it begins at the first bar, at its own tempo and meter, with every change of them; in any
+other it goes where it was let go, the notes on that song's beat and the sounds at their own speed. A
+sound that was stretched to the tempo there follows it here too, and the line of a clip's gain comes
+along. All of it is one step of undo.
+What stays behind is said on the timeline: a sound that was stretched more in one place than in
+another is stretched evenly, one that is played at two paces keeps the one most of it has,
 and a sound that is not in the file is missing. Plugins,
-sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
-do not write this format: bring their songs as one sound file per track and a MIDI file.
+sends, the clip launcher and tracks with nothing on them are left out. Pro Tools does not write a
+format others read: bring its songs as one sound file per track and a MIDI file.
+
+A set of Live (`src/song/files/readLiveSet.ts`) is said again as a DAWproject and read as one, so both
+end up the same. A clip that is tuned there becomes a sound of its own, at that pitch. When nothing is
+on the arrangement, the scenes of the Session View come one after another, each with a mark. In a
+folder with several sets the newest at the top opens; Live's own `Backup` folder is not looked in
+(`src/song/files/liveFolders.ts`). The files are read when they are wanted, one at a time
+(`src/utils/fileSet.ts`), so a zip of a gigabyte opens too.
 
 **A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
 one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
@@ -149,6 +174,9 @@ instrument is changed on the canvas. Tempo and meter are the transport's. Song n
 arrangement cannot show (a clip whose track or source is missing, a note whose source is
 missing, a location type it has no mark for, a kind it does not know) are left as they are:
 an edit here changes and deletes only what the arrangement wrote or shows.
+
+**A clip whose file is not in the project** is silent, and says so where it lies: dashed, with its
+name, and one press on it goes to find the file (`ClipView.tsx`, from the engine's `missing`).
 
 ### Automation (on the core)
 
@@ -216,6 +244,12 @@ The old app's states are kept in the song: Write as Off, Touch and Latch as Play
 core: curves other than steps and straight lines, a value finer than a block (64 frames, 1.3 ms at 48 kHz), and
 the inputs of a group or inside one.
 
+**"Fade the song out"**, typed or said, draws such a line on the level of each track that something
+lies on (`src/song/fadeOut.ts`): over the last four bars, or over half of a short song, from the level it
+has there down to nothing. A track in a group goes with its group. The lines are shown, so the fade is
+made longer or shorter by their points. Past the end of the song its instruments are silent then, as the
+line says.
+
 ### An old project's song (on the core)
 
 File, Import Workflow brings an old project's song into the song beside the patch
@@ -244,8 +278,8 @@ a bass can be written without a keyboard or a cable, and its track begins with t
 a sequencer or an arpeggiator plays has none. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
-and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
-the canvas, until `Q` (`cardRoom.ts`).
+and `Q` comes out. A card with nothing inside spreads out over the canvas instead, with all its
+dials, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
@@ -337,7 +371,9 @@ the lane of the microphone, an `audio.in`.
 - A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
-"Recording"). Its button stands in the transport once a track is armed.
+"Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the
+hands are (`src/song/recordNow.ts`): into the track the keyboard plays now, or a new one for an instrument that has none,
+never over the part of another. "Record piano" records that instrument, with the keyboard on it.
 
 ## The whole song at its foot
 
@@ -564,6 +600,8 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   group stands between the two. The canvas does not show it: the cables run on as if it were not
   there. The first track's way to the speaker becomes the group's. Taken apart, its tracks stay in
   the effects it had; one that leaves it goes where the group goes, without them.
+  A cable drawn there from an instrument of the group, or from an effect of its own, leads through the
+  group (`keptInGroups`); one drawn to anywhere else goes just there.
 - **An effect on a lane**: with the head of a lane or a clip on it chosen, what is added from the field
   (`Ctrl+K`, or up in the ring) goes on that track, behind what is on it already. On a group it is for
   all in it.
@@ -573,9 +611,11 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   ([An effect on a clip](../core/docs/timeline.md#an-effect-on-a-clip)). Its name is in the corner of
   each such clip (`ClipEffects.tsx`): a press shows the card, the cross or Delete takes it off, and off
   the last clip the card goes too. The button on the card puts all of the track through it. A copy, and
-  each part of a clip that is cut, keeps it on its own track. Moved or pasted to another track, a clip goes
-  without it, because the effect stands on the track it was put on; undo gives it back. What is added
-  behind such a card is for the same clips.
+  each part of a clip that is cut, keeps it on its own track. Moved or pasted to another track, a clip takes
+  it along: a card like it, with its dials as they are, comes on that track, one for all the clips that
+  come from there, and the card before goes when no clip needs it any more. Undo puts both back
+  (`throughOn` in `src/song/through.ts`, `effectsAlong`). What is added behind such a card is for the
+  same clips.
 
 ## An effect that tracks share
 
@@ -731,8 +771,12 @@ what is chosen afterwards.
 
 **Below the last lane** a clip, or a copy of one, gets a track of its own, which rolls out under the hand
 before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of its instrument as it is
-set now, turned by what turns that one, and is heard where the track it comes from is, behind the same
-effects (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`). Clips of several tracks get one each.
+set now, turned by what turns that one, and is heard where the track it comes from is, behind effects of
+its own, set and turned alike (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`,
+`src/core/effectsLike.ts`), as is a track doubled with **Ctrl/Cmd+D**: the two are two channels, and the
+fader of one moves nothing of the other. The curves drawn for a dial of its instrument or its effects are
+drawn for those of the new one too. What more than one sound goes through stays shared, and as much
+of the new track goes to the effects that tracks share. Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
 timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,
@@ -814,7 +858,7 @@ if the hand is on it, or else for the clip or note under the hand alone. On the 
 | Way | On clips | On notes | On a lane's head |
 |---|---|---|---|
 | Up | ask about it: the field opens above the timeline, over the hand | the same | the same |
-| Right | another right behind (`Ctrl+D`) | the same | another track of the same sounds |
+| Right | another right behind (`Ctrl+D`) | the same | another track with the same clips, and an instrument of its own (`Ctrl+D`) |
 | Down | remove | the same | the same; the instrument's card stays on the canvas |
 | Left | mute, or let it be heard again | | the same |
 | Up and left | cut it where the hand is | the same | its automation, or put it away |
@@ -961,11 +1005,10 @@ out from the song as the gesture found it, so what a drag only passes over is wh
 ### Key resolution and the `inherit` allowlist
 
 Resolution is inside-out and, in order: an editable target or a native text copy yields
-outright; a live pointer drag consumes everything except Escape; the top-most modal is
-exclusive; then the focused binding set, each enclosing DOM surface outward, the active app
-surface if it is not already in that ancestry, and finally the global sets. The first entry
-whose combo matches, whose `guard` does not return `false`, and whose `run` returns `true`
-wins and calls `preventDefault`.
+outright; a live pointer drag consumes everything except Escape; then the focused binding
+set, each enclosing DOM surface outward, the active app surface if it is not already in that
+ancestry, and finally the global sets. The first entry whose combo matches, whose `guard`
+does not return `false`, and whose `run` returns `true` wins and calls `preventDefault`.
 
 **Fall-through is allowlisted, not blanket.** Only the innermost surface runs its whole set.
 An enclosing surface contributes just the entries flagged `inherit: true` on the
@@ -1008,7 +1051,7 @@ follow BC-39/40, including collision stops and commit-time thinning.
 
 ## Recording
 
-Tracks can be armed for MIDI everywhere and for audio in the desktop app. Count-in and click
+Tracks can be armed for MIDI and for sound, in the desktop app and in the browser. Count-in and click
 belong to the transport timeline. A recording pass commits clips and sources through the
 same reversible arrangement verbs as manual editing. Loop recording stacks takes with
 increasing `layerIndex`; the highest layer is the current take.
@@ -1021,7 +1064,7 @@ each note on the beat of its own frame, through the transport's tempo map, and m
 pass (to stop, pause, `record off`, the punch end, or a loop wrap) a `Take N`: a MIDI
 source and a clip, which arrives as `took <track> <clip> <source>` and is one step of
 undo here. A pass over earlier clips gets the next `layer`, and the highest layer is the
-one heard where it lies. While recording, an armed track does not play its own notes
+one heard where it lies. Its notes are drawn as they are played (`src/song/takenNotes.ts`). While recording, an armed track does not play its own notes
 inside the punch. Every note is also a line of a journal beside the song
 (`<patch>.song.take`), flushed to the disk off the audio thread, so a take survives the
 engine being killed: the next start makes it into the song and says so. The click is an
@@ -1040,9 +1083,16 @@ MIDI take. The track's `audio` output plays the audio clips through the transpor
 map, at the sound's own speed; sounds are read and decoded off the audio thread. While a
 pass records, what the recorder holds is kept beside the journal
 (`<patch>.song.take.<pass>.f32`), so a killed engine's take is recovered on the next start.
-There is no input latency compensation and no input chooser per track yet (the
-first `audio.in` is used); taking the recorder away on the canvas makes it a MIDI track
-again.
+There is no input latency compensation for a recorder yet; taking it away on the canvas
+makes its track a MIDI track again.
+
+**A voice.** Record (or "record mic") is enough: a microphone that is chosen, was sung into last,
+or is all there is on the canvas gets a track of its own, and its sound goes through that, ahead of
+its effects, so the take is dry. Record opens the microphone first and says why where it stays shut;
+one that would come out of the speaker as it is sung is not opened by it. In the browser version the
+take is what the ink heard (`docs/browser-core.md`, "Recording"): it is on the beat it was sung on,
+with the way through the sound card taken off, and a breath or a pickup before the first beat is in
+its lead, where the clip's edge finds it. All of it is kept from there to Stop, however quiet.
 
 ### Choosing the best take
 
@@ -1079,12 +1129,22 @@ has them, and Export works while they are on.
 cargo run --release -p oj -- render my.oj --seconds 30 --out song.wav
 ```
 
-**The song and each track** writes a file of every track beside the song's, for a mix somewhere
+**Each track** writes a file of every track beside the song's, for a mix somewhere
 else: as one zip in a page, into a new folder on the desktop. A track's file is what it adds to the
 song, through its effects, its level and its groups, and without the master. All files begin at bar 1
 and are as long as the song's, so they line up wherever they are put, and laid on each other they are
 the song before its master. A track that is not heard, a group (its tracks have files) and a finished
-song to compare with have none (`src/components/Export/trackFiles.ts`).
+song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI file with the notes, the
+tempos, the meters and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
+and any other program take the song from these.
+
+**Other program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as
+a project of their own (`src/song/files/writeDawproject.ts`, `src/components/Export/otherPrograms.ts`).
+Those have none of the instruments and effects here, so each track plays its file, and its notes or clips
+lie on a muted track under it, to go on with. The tempos and meters of the song are in it, and a sound that
+follows them follows them there. The groups are there at 0 dB, for the files went through
+them. A track that is not heard has its clips and no file. The desktop app makes the zip itself, from the
+files beside the patch (`core_save_packed`).
 
 Export does not yet freeze a track. A hosted plugin's latency is made up
 for, so tracks stay in time with each other. What a plugin that stops does to the sound is in

@@ -1,9 +1,10 @@
 import { coreParts } from '../../core/coreParts';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { placeInSight } from '../../utils/canvasInSight';
+import type { Dropped } from '../../utils/droppedFiles';
 
 /** Files on the canvas, where there is room in sight: each is the card that opens it. */
-export function filesToCanvas(files: File[]): void {
+export function filesToCanvas(files: readonly (File | Dropped)[]): void {
     const level = useCanvasNavigationStore.getState().currentViewNodeId;
     void coreParts()?.dropFiles(files, placeInSight({ width: 260, height: 200 }, level), level);
 }

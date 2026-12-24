@@ -5,15 +5,16 @@
  */
 
 import { IconAutomation, IconBin, IconClose, IconDuplicate, IconGroup, IconMute, IconRecord, IconSpeaker, IconSteps, IconUngroup } from '@openjammer/oj-ui';
-import { doubleTracks } from '../../core/coreSong';
 import { songId } from '../../core/coreSongNotes';
 import { inWebCore } from '../../core/coreSwitch';
+import { doubleTracks } from '../../core/trackLike';
 import { HINTS } from '../../hints';
 import { hearsOthers, isGroup } from '../../song/groups';
 import { chosenTracks, deleteSelection } from '../../song/editingActions';
-import { trackRecordKind } from '../../song/recording';
 import { trackIsBound } from '../../song/trackBinding';
+import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { useEditingContextStore } from '../../store/editingContextStore';
 import { keysOf } from '../../store/keybindingsStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import type { RingTool } from '../Ring/ToolRing';
@@ -33,6 +34,18 @@ export function toggleAutomation(trackId: string): void {
     showLine(track, undefined);
 }
 
+/** The chosen tracks there can be another of: what others go through, or stands beside the song, there is once. */
+function toDouble(): ArrangementTrack[] {
+    const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
+    return chosenTracks().filter((track) => track.clips.length > 0 && !track.aside && !hearsOthers(tracks, track.id ?? track.ref));
+}
+
+/** Another of each track that is chosen, with the same clips and an instrument of its own. The new ones are chosen then. */
+export function doubleChosen(): void {
+    const trackIds = doubleTracks(toDouble().map((track) => songId(track.id ?? track.ref)));
+    if (trackIds.length) useEditingContextStore.getState().setSelection('arrangement', { trackIds });
+}
+
 export function laneTools(): RingTool[] {
     const { arrangement, apply, armedTrackIds, armTrack } = useArrangementStore.getState();
     const tracks = chosenTracks();
@@ -44,17 +57,17 @@ export function laneTools(): RingTool[] {
     const bound = !beside && tracks.every((track) => trackIsBound(arrangement, track));
     const silent = tracks.every((track) => track.mute);
     const armed = armedTrackIds.includes(ids[0]!);
-    // A page's engine takes no sound in for an armed track.
+    // A page keeps what a microphone hears, and nothing of a recorder that a track starts.
+    const deaf = only !== undefined && inWebCore() && !armed && arrangement.graph.nodes.some(({ ref, type }) => ref === only.ref && type === 'audio.recorder');
     const isOneGroup = only && isGroup(arrangement.tracks, ids[0]!);
-    const canArm = only && !beside && !hearsOthers(arrangement.tracks, ids[0]!) && !(trackRecordKind(arrangement, only) === 'audio' && inWebCore() && !armed);
-    const ofSound = !beside && tracks.every((track) => track.clips.length > 0 && track.clips.every((clip) => arrangement.sources?.[clip.sourceId]?.kind === 'audio'));
+    const canArm = only && !beside && !hearsOthers(arrangement.tracks, ids[0]!) && !deaf;
     const lanes = () => ids.flatMap((id) => document.querySelector<HTMLElement>(`.arrangement-track[data-track-id="${CSS.escape(id)}"]`) ?? []);
 
     const tools: (RingTool | false | undefined)[] = [
         isOneGroup
             ? { id: 'ungroup', way: 45, icon: <IconUngroup />, hint: { ...HINTS.cardUngroup, keys: keysOf('arrangement.ungroup') }, run: ungroupChosen }
             : canGroup() && { id: 'group', way: 45, icon: <IconGroup />, hint: { ...HINTS.laneGroup, keys: keysOf('arrangement.group') }, run: groupChosen },
-        ofSound && { id: 'duplicate', way: 90, icon: <IconDuplicate />, hint: HINTS.cardDuplicate, run: () => doubleTracks(ids.map((id) => songId(id))) },
+        toDouble().length === tracks.length && { id: 'duplicate', way: 90, icon: <IconDuplicate />, hint: { ...HINTS.cardDuplicate, keys: keysOf('arrangement.duplicate') }, run: doubleChosen },
         canArm && { id: 'arm', way: 135, icon: <IconRecord />, hint: armed ? HINTS.laneDisarm : HINTS.laneArm, run: () => void armTrack(ids[0]!, !armed) },
         { id: 'remove', way: 180, icon: <IconBin />, hint: { ...HINTS.cardRemove, keys: keysOf('arrangement.delete') }, run: deleteSelection },
         bound && { id: 'mute', way: 270, icon: silent ? <IconSpeaker /> : <IconMute />, hint: silent ? HINTS.clipUnmute : HINTS.clipMute, run: () => apply(ids.map((trackId) => ({ kind: 'setTrackMute', trackId, mute: !silent }))) },

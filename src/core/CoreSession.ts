@@ -11,7 +11,7 @@
  * - events the engine says to every client at any time: `op`, `layout`,
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi here|opened|closed`, `heard`, `missing`, `recorded` (a
- *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
+ *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`, `step`, `named`,
  *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library), `waved` (a song was looked at),
  *   `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
@@ -59,6 +59,7 @@ import {
     parsePiece,
     quoteDevice,
     parseMissingLine,
+    whereNamed,
     parsePluginLine,
     parseStoredLine,
     parseTimeLine,
@@ -212,6 +213,14 @@ export interface CoreSessionEvents {
     editor: (node: string, open: boolean) => void;
     /** A person changed a plugin in its editor: the op that undoes the whole gesture. */
     edited: (node: string, undo: string) => void;
+    /**
+     * The next `count` `edited` lines of this node are one step of the person here, whose window it was done in:
+     * `more` of the step before, when that is the newest. `owes`: the state it left is named soon ({@link CoreSessionEvents.named}).
+     * `bare`: the inputs the patch gave nothing before.
+     */
+    step: (node: string, count: number, how: { more: boolean; owes: boolean; bare: string[] }) => void;
+    /** The state of a node's plugin was named in the patch by itself, or did not have to be. */
+    named: (node: string) => void;
     /**
      * A plugin kind's ports changed (`exposed`, `hidden`, `learned`). The
      * kinds are read again by the session itself, so faces get the new port.
@@ -460,7 +469,7 @@ export class CoreSession {
         failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
-        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), step: new Set(), named: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         waved: new Set(), taken: new Set(),
         scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), insideRead: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
@@ -922,6 +931,15 @@ export class CoreSession {
                 if (node) this.emit('editor', node, state === 'open');
                 return;
             }
+            case 'step': {
+                const [node, count, ...how] = rest.split(' ');
+                const bare = how.find((word) => word.startsWith('bare='))?.slice(5).split(',') ?? [];
+                if (node && Number(count) > 0) this.emit('step', node, Number(count), { more: how.includes('more'), owes: how.includes('owes'), bare });
+                return;
+            }
+            case 'named':
+                if (rest) this.emit('named', rest);
+                return;
             case 'edited': {
                 const gap = rest.indexOf(' ');
                 if (gap > 0) this.emit('edited', rest.slice(0, gap), rest.slice(gap + 1));
@@ -1660,7 +1678,7 @@ export class CoreSession {
     }
 
     /**
-     * The blobs the patch names whose bytes are not here, or `null` when the
+     * The blobs the patch, or its song, names whose bytes are not here, or `null` when the
      * engine did not answer (the connection went away, or it refused): an
      * unanswered check says nothing about what is missing.
      */
@@ -1670,7 +1688,8 @@ export class CoreSession {
         return answer.lines
             .filter((l) => l.head === 'missing')
             .map((l) => parseMissingLine(l.rest))
-            .filter((m): m is MissingBlob => m !== null);
+            .filter((m): m is MissingBlob => m !== null)
+            .map((m) => whereNamed(m, this.patch, this.song));
     }
 
     /**

@@ -8,9 +8,8 @@
  */
 
 import { dismissHint, IconDownload } from '@openjammer/oj-ui';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
-import type { Position } from '../../engine/types';
 import { firstCommands, fittingCommands, nameOf, pickCommand, type Fitting } from './commands';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
 import { Strand } from './Strand';
@@ -130,7 +129,8 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
     const [room] = useState(() => Math.max(194, Math.min(404, canvasBox().height - 90)));
     const [plucked, setPlucked] = useState(0);
 
-    useEffect(() => {
+    // With its first frame, not after it: a key pressed as soon as it is seen goes into it, and not to the canvas.
+    useLayoutEffect(() => {
         input.current?.focus({ preventScroll: true });
     }, []);
     // The field is as tall as its words.
@@ -141,9 +141,9 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
         field.style.height = `${field.scrollHeight}px`;
     }, [text]);
 
-    const run = (fit: Fitting, at?: Position) => {
+    const run = (fit: Fitting, there?: Partial<ActionCtx>) => {
         onClose();
-        pickCommand(fit.action, at ? { ...ctx, point: at } : ctx, text);
+        pickCommand(fit.action, { ...ctx, ...there }, text);
     };
     const onKeyDown = (event: KeyboardEvent) => {
         if (event.nativeEvent.isComposing) return;

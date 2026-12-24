@@ -21,6 +21,7 @@ import { partOf, shorter } from './rounds';
 import { moveTime, type MoveTime } from './moveTime';
 import { markShift, movedIn, shiftTime, undone, type Moved } from './shiftTime';
 import { tidyMeters, tidyTempos } from './tempoMap';
+import { throughOn } from './through';
 
 export interface NotePatch {
     tick?: number;
@@ -220,6 +221,9 @@ function restoreSongInverse(before: Arrangement, after: Arrangement, trackIds: s
     return { kind: 'compound', verbs: [...verbs, ...restoreLinesInverse(before, after), ...restoreLocationsInverse(before, after), ...(before.meters && after.meters !== before.meters ? [{ kind: 'setMeters' as const, meters: before.meters }] : []), ...(before.tempos && after.tempos !== before.tempos ? [{ kind: 'setTempos' as const, tempos: before.tempos }] : [])], shift: undone(moved) };
 }
 
+const BAD_FADE = 'invalid clip fade: it is {lengthTick}, no longer than its clip';
+const fadeFits = (fade: ClipFade | undefined, clip: ArrangementClip): boolean => !fade || (fade.lengthTick >= 0 && fade.lengthTick <= clip.lengthTick);
+
 export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; inverse: Verb } {
     switch (verb.kind) {
         case 'compound': {
@@ -368,10 +372,11 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const targetId = verb.trackId ?? found.track.id!;
             locateTrack(arr, targetId);
             let next = mapTrack(arr, found.ti, (track) => ({ ...track, clips: removeAt(track.clips, found.ci) }));
-            const { through, ...own } = found.clip;
-            // The effects it alone goes through stand on its track: on another it has none.
-            const leaves = through !== undefined && targetId !== (found.track.id ?? found.track.ref);
-            const clip: ArrangementClip = { ...(leaves ? own : found.clip), startTick: verb.startTick };
+            const { through } = found.clip;
+            const from = found.track.id ?? found.track.ref;
+            // The effects it alone goes through stand on its track: on another it goes through some like them.
+            const leaves = through !== undefined && targetId !== from;
+            const clip: ArrangementClip = { ...found.clip, ...(leaves && { through: throughOn(through, from, targetId) }), startTick: verb.startTick };
             if (verb.index === undefined) next = addClip(next, targetId, clip);
             else {
                 const target = locateTrack(next, targetId);
@@ -452,13 +457,13 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
         }
         case 'setClipFade': {
             const { clip } = locateClip(arr, verb.clipId);
-            if (verb.fade && (verb.fade.lengthTick < 0 || verb.fade.lengthTick > clip.lengthTick)) fail('invalid clip fade');
+            if (!fadeFits(verb.fade, clip)) fail(BAD_FADE);
             const key = verb.edge === 'in' ? 'fadeIn' : 'fadeOut';
             return { next: updateClip(arr, verb.clipId, (item) => withOptional(item, key, verb.fade)), inverse: { kind: 'setClipFade', clipId: verb.clipId, edge: verb.edge, fade: clip[key] } };
         }
         case 'setClipFades': {
             const { clip } = locateClip(arr, verb.clipId);
-            if (verb.fadeIn && verb.fadeIn.lengthTick > clip.lengthTick || verb.fadeOut && verb.fadeOut.lengthTick > clip.lengthTick) fail('invalid clip fades');
+            if (!fadeFits(verb.fadeIn, clip) || !fadeFits(verb.fadeOut, clip)) fail(BAD_FADE);
             let changed = withOptional(clip, 'fadeIn', verb.fadeIn);
             changed = withOptional(changed, 'fadeOut', verb.fadeOut);
             return { next: updateClip(arr, verb.clipId, () => changed), inverse: { kind: 'setClipFades', clipId: verb.clipId, fadeIn: clip.fadeIn, fadeOut: clip.fadeOut } };

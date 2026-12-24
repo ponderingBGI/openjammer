@@ -1,6 +1,7 @@
 import { nodeName } from '../engine/registry';
 import { songId } from '../core/coreSongNotes';
-import { CORE_KIND_KEY } from '../core/nodeKeys';
+import { MACHINE } from '../core/machines';
+import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../core/nodeKeys';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
@@ -11,7 +12,7 @@ import { newTints, toldApart } from '../components/Arrangement/trackTint';
 import { emptySong } from './emptySong';
 import { playedOn, useInk } from './ink';
 import type { Arrangement, ArrangementTrack } from './types';
-import { PADS } from '../core/drumPads';
+import { PADS } from '../core/kindPorts';
 import type { Verb } from './verbs';
 
 const PLAYED = new Set(['keys.in', 'midi.in']);
@@ -91,7 +92,7 @@ export function instruments(graph: Graph = useGraphStore.getState()): string[] {
     }
     return [...graph.nodes.values()].filter((node) => !node.parentId && !played.has(node.id)
         && node.ports.some((port) => port.id === 'notes' && port.direction === 'input')
-        && node.ports.some((port) => port.direction === 'output' && port.type === 'audio')
+        && (node.data[CORE_KIND_KEY] === MACHINE || node.ports.some((port) => port.direction === 'output' && port.type === 'audio'))
         && !node.ports.some((port) => port.direction === 'input' && port.type === 'audio')).map((node) => node.id);
 }
 
@@ -153,6 +154,21 @@ export function laneWithoutTrack(instrument: string, graph: Graph = useGraphStor
 export function instrumentPlayed(keys: string, pads = false): string {
     const track = useArrangementStore.getState().arrangement?.tracks.find((item) => playsTrack(keys, item.id ?? item.ref, pads));
     return track?.ref ?? openLanes().find((lane) => lane.keys === keys && Boolean(lane.pads) === pads)?.instrument ?? keys;
+}
+
+/** What the keyboards of the patch play now, with their keys and with their drum pads. */
+export function inHands(): string[] {
+    const keyboards = [...useGraphStore.getState().nodes.values()].filter((node) => !node.parentId && PLAYED.has(String((node.data as Record<string, unknown>)[CORE_KIND_KEY])));
+    return [...new Set(keyboards.flatMap(({ id }) => [instrumentPlayed(id), instrumentPlayed(id, true)].filter((instrument) => instrument !== id)))];
+}
+
+/** The microphones of the patch that a take is of: the one that was chosen or sung into last, or the first there is where nothing is played by hand. */
+export function sungInto(): string[] {
+    const { nodes, selectedNodeIds } = useGraphStore.getState();
+    const inputs = [...nodes.values()].filter((node) => !node.parentId && (node.data as Record<string, unknown>)[CORE_KIND_KEY] === AUDIO_IN_KIND).map(({ id }) => id);
+    const last = useInk.getState().phrases.at(-1)?.on;
+    const meant = inputs.filter((id) => id === last || selectedNodeIds.has(id));
+    return meant.length || inHands().length ? meant : inputs.slice(0, 1);
 }
 
 /** Whether `keys` is one of the keyboards that play the track `trackId`, or its drum pads do. */

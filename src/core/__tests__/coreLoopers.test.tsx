@@ -16,7 +16,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { heldLoopers, loopersIn, readAllInsides, toggleLoopers, unreadInsides } from '../coreLoopers';
 import { useInk } from '../../song/ink';
-import { attachLooperTakes, goesIntoLoop } from '../looperTakes';
+import { attachLooperTakes, goesIntoLoop, looperSeen } from '../looperTakes';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
 import shipped from './fixtures/kinds';
@@ -260,6 +260,8 @@ describe('the takes of a looper in the history', () => {
     /** What the engine takes, from anyone. */
     let op: (line: string) => void = () => {};
     const edits: string[] = [];
+    let slow = false;
+    const settle = () => act(async () => void await new Promise((done) => setTimeout(done)));
     const start = (model: CoreModel) => {
         const session = attach(model);
         op = (line) => act(() => {
@@ -269,8 +271,11 @@ describe('the takes of a looper in the history', () => {
         });
         takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async (build) => {
             const lines = build(model, new Set()) ?? [];
-            edits.push(...lines);
-            lines.forEach(op);
+            for (const line of lines) {
+                if (slow) await Promise.resolve();
+                edits.push(line);
+                op(line);
+            }
             return { ok: true, lines, undo: [], reasons: [] };
         });
     };
@@ -286,6 +291,7 @@ describe('the takes of a looper in the history', () => {
     afterEach(() => {
         takes?.detach();
         takes = null;
+        slow = false;
         edits.length = 0;
     });
 
@@ -362,10 +368,10 @@ describe('the takes of a looper in the history', () => {
         expect(steps()).toBe(1);
         // Undo takes the layer away, and its file with it; redo brings both back.
         undo();
-        tell({ 'loop.kept': '0' });
+        tell({ 'loop.kept': '0', 'loop.old': '1' });
         expect(edits.splice(0)).toEqual(['unset loop.layer1']);
         redo();
-        tell({ 'loop.kept': '1' });
+        tell({ 'loop.kept': '1', 'loop.old': '0' });
         expect(request.mock.calls).toEqual([['take loop 1'], ['take loop 1']]);
         taken(1);
         expect(edits.splice(0)).toEqual([`set loop.layer1 ${file(1)}`]);
@@ -392,7 +398,7 @@ describe('the takes of a looper in the history', () => {
         tell({ 'loop.kept': '1' });
         expect([edits, steps(), request.mock.calls.filter(([line]) => line.startsWith('take'))]).toEqual([[], 0, []]);
         // What is taken away by hand is a step.
-        tell({ 'loop.kept': '0' });
+        tell({ 'loop.kept': '0', 'loop.old': '1' });
         expect([edits.splice(0), steps()]).toEqual([['unset loop.layer1'], 1]);
     });
 
@@ -434,10 +440,89 @@ describe('the takes of a looper in the history', () => {
             expect([edits, steps()]).toEqual([[], made]);
         }
         // From then on what goes, goes: a step, and its file with it.
-        tell({ 'loop.kept': '1' });
+        tell({ 'loop.kept': '1', 'loop.old': '2' });
         expect([edits.splice(0), steps()]).toEqual([['unset loop.layer2'], made + 1]);
-        tell({ 'loop.state': '0', 'loop.kept': '0' });
+        tell({ 'loop.state': '0', 'loop.kept': '0', 'loop.old': '1' });
         expect(edits.splice(0)).toEqual(['unset loop.layer1', 'unset loop.waits']);
+    });
+
+    it('lets go of every file, clear after clear, and draws each layer as it was', async () => {
+        // The engine answers an edit later, and one line after the other.
+        slow = true;
+        follow();
+        tell({ 'loop.state': '2', 'loop.level': '0.5', 'loop.loop': '1' });
+        tell({ 'loop.loop': '2' });
+        tell({ 'loop.state': '3', 'loop.kept': '1' });
+        tell({ 'loop.state': '4', 'loop.position': '0.1', 'loop.level': '0.2' });
+        tell({ 'loop.position': '0.3' });
+        tell({ 'loop.state': '3', 'loop.kept': '3' });
+        const seen = () => [...looperSeen(useCoreRuntime.getState().hub, 'loop')!.memory.layers];
+        const shapes = seen();
+        // The first along the whole loop, the second where it was recorded.
+        expect(shapes.map(([n, shape]) => [n, [...shape!.keys()].filter((part) => !Number.isNaN(shape![part])).length])).toEqual([[1, 96], [2, 20]]);
+        const name = async () => {
+            taken(1);
+            taken(2);
+            await settle();
+            expect(edits.splice(0)).toEqual([`set loop.layer1 ${file(1)}`, `set loop.layer2 ${file(2)}`]);
+            tell({ 'loop.old': '0' });
+        };
+        await name();
+        for (const time of [1, 2, 3]) {
+            const made = steps();
+            tell({ 'loop.state': '0', 'loop.kept': '0', 'loop.old': '3' });
+            await settle();
+            expect([edits.splice(0), steps()]).toEqual([['unset loop.layer1', 'unset loop.layer2'], made + (time === 1 ? 1 : 0)]);
+            tell({ 'loop.old': '0' });
+            fire.mockClear();
+            undo();
+            expect(fire.mock.calls).toEqual([['loop.back', 1], ['loop.back', 2]]);
+            tell({ 'loop.kept': '1' });
+            tell({ 'loop.state': '3', 'loop.kept': '3' });
+            await name();
+            expect(seen()).toEqual(shapes);
+            useHistoryStore.getState().redo();
+        }
+    });
+
+    it('sees what became of the layers while nobody listened: a clear, and a take in the place of another', () => {
+        const away = () => {
+            act(() => emit('status', 'retrying'));
+            act(() => emit('status', 'live'));
+        };
+        start(modelOf([`node loop audio.looper layer1=${file(1)}`]));
+        tell({ 'loop.state': '3', 'loop.kept': '1', 'loop.old': '0' });
+        away();
+        tell({ 'loop.kept': '1', 'loop.old': '1', 'loop.state': '3' });
+        expect(request.mock.calls).toEqual([['take loop 1']]);
+        taken(1, file(2));
+        tell({ 'loop.position': '0.2' });
+        tell({ 'loop.old': '0' });
+        expect([edits.splice(0), request.mock.calls.length]).toEqual([[`set loop.layer1 ${file(2)}`], 1]);
+        away();
+        tell({ 'loop.kept': '0', 'loop.old': '1', 'loop.state': '0' });
+        expect([edits.splice(0), steps()]).toEqual([['unset loop.layer1'], 0]);
+    });
+
+    it('takes no step from a looper that failed and reads its files again', () => {
+        start(modelOf([`node loop audio.looper layer1=${file(1)}`]));
+        tell({ 'loop.state': '3', 'loop.kept': '1', 'loop.old': '0' });
+        act(() => emit('failed', "node 'loop' is started again: it ran for longer than a block"));
+        tell({ 'loop.state': '0', 'loop.kept': '0' });
+        tell({ 'loop.state': '5', 'loop.kept': '1' });
+        expect([edits, steps()]).toEqual([[], 0]);
+        tell({ 'loop.state': '0', 'loop.kept': '0', 'loop.old': '1' });
+        expect([edits, steps()]).toEqual([['unset loop.layer1'], 1]);
+    });
+
+    it('keeps a layer recorded in the place of a file that cannot be read', () => {
+        start(modelOf([`node loop audio.looper layer1=${file(1)} layer2=${file(2)}`]));
+        tell({ 'loop.state': '5', 'loop.kept': '1', 'loop.old': '0' });
+        tell({ 'loop.state': '4' });
+        tell({ 'loop.state': '3', 'loop.kept': '3', 'loop.old': '2' });
+        expect([request.mock.calls, steps()]).toEqual([[['take loop 2']], 1]);
+        taken(2, file(3));
+        expect(edits).toEqual([`set loop.layer2 ${file(3)}`]);
     });
 
     it('lets go of the files a take is recorded over, also when a fresh engine had not read them yet', () => {
@@ -477,7 +562,7 @@ describe('the takes of a looper in the history', () => {
         tell({ 'box/deepest.state': '3', 'box/deepest.kept': '1' });
         expect([edits, steps()]).toEqual([[], made]);
         // What is taken away then goes from the group.
-        tell({ 'box/deepest.kept': '0' });
+        tell({ 'box/deepest.kept': '0', 'box/deepest.old': '1' });
         expect([edits, steps()]).toEqual([['box: unset deepest.layer1'], made + 1]);
     });
 

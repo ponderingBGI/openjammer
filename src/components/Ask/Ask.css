@@ -261,6 +261,15 @@
     scale: 1;
 }
 
+/* Over the timeline it makes itself small, so that the lane it goes on is seen. */
+.ask-hand__card {
+    transition: scale var(--motion-spring);
+}
+
+.ask-hand__card.is-small {
+    scale: 0.45;
+}
+
 @keyframes ask-hand-comes {
     from {
         opacity: 0;
