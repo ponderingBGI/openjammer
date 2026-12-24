@@ -20,6 +20,7 @@ import type { CoreSession } from './CoreSession';
 import { parseNote, type CoreNote } from './coreLive';
 import { PADS, padHasJob } from './drumPads';
 import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
+import { goesIntoLoop } from './looperTakes';
 import { CORE_KIND_KEY } from './nodeKeys';
 
 const KEYBOARDS = new Set(['keys.in', 'midi.in']);
@@ -119,7 +120,9 @@ export function attachCoreInk(session: CoreSession): () => void {
             const pads = drum && [...useGraphStore.getState().connections.values()].some((wire) => wire.sourceNodeId === node && wire.sourcePortId === PADS);
             if (note.what === 'on' && note.key !== undefined) {
                 const place = inkPlace(at, countedFrom);
-                if (hit || !isTaken(node, place.tick, pads)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, hit ? from : instrumentPlayed(node, pads), channel);
+                const on = hit ? from : instrumentPlayed(node, pads);
+                if (goesIntoLoop(session, on)) place.looped = true;
+                if (hit || !isTaken(node, place.tick, pads)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, on, channel);
             } else if (note.what === 'off' && note.key !== undefined) release(node, note.key, at, channel);
             else if (note.what === 'all') release(node, null, at);
             else if (note.what === 'cc' && note.controller === SUSTAIN) pedal(node, (note.amount ?? 0) >= 0.5, at);

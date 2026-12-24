@@ -116,7 +116,7 @@ describe.skipIf(SKIP)('an old song as a core project', () => {
         expect(peakBetween(all, 0.05, at(2880))).toBeGreaterThan(0.01);
 
         // The keys unplayed: silence until the take's clip, its tone in it, silence after it.
-        oj(['op', patch, 'unwire', 'epiano2.notes'], dir);
+        oj(['op', patch, 'unwire', 'electric-piano2.notes'], dir);
         const vox = join(dir, 'vox.wav');
         oj(['render', patch, '--seconds', '3.5', '--out', vox], dir);
         expect(peakBetween(vox, 0, at(2880) - 0.05)).toBeLessThan(0.001);

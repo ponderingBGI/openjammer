@@ -61,6 +61,14 @@ async function bootEngine(start: ProjectStart | null, peer = 'page-a') {
     return { engine, booted, bundle };
 }
 
+/** Give an engine the sounds of the recorded instruments its patch has, as the page fetches them. */
+async function giveShipped(engine: WebEngine): Promise<number> {
+    const { sounds } = await staged!;
+    const wanted = lackingOf(engine).filter((hash) => sounds.includes(hash));
+    for (const hash of wanted) expect(engine.give(hash, new Uint8Array(await files.get(`staged:/sounds/${hash}`)))).toBe('ok');
+    return wanted.length;
+}
+
 /** The example, running, and a session on it; what the door keeps goes to `kept`. */
 async function start(begin: ProjectStart | null = null, options: HubOptions = {}): Promise<{ engine: WebEngine; hub: WebHub; session: CoreSession; kept: Stamped[] }> {
     const { engine, booted } = await bootEngine(begin);
@@ -528,6 +536,8 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(snapshotOf(engine).patch).toMatch(/ timeline\.track/);
         // Kept from the start: its first lines name the song's ops.
         expect(booted.stamped.song?.length).toBeGreaterThan(5);
+        // Its instrument is a recorded one, whose sounds ship with the page.
+        expect(await giveShipped(engine)).toBeGreaterThan(0);
         // The take is a sound the song plays: decoded off the audio thread, in an engine of its own, and given decoded.
         expect(lackingOf(engine)).toEqual([]);
         expect(soundsOf(engine)).toEqual([hash]);
@@ -611,6 +621,7 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(booted.stamped.own?.length).toBeGreaterThan(1);
         const desk = new BlobDesk(world.storage, meta.id, true, () => {});
         await desk.open();
+        expect(await giveShipped(engine)).toBeGreaterThan(0);
         for (const lacking of lackingOf(engine)) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
         expect(lackingOf(engine)).toEqual([]);
     });
@@ -633,6 +644,8 @@ describe.skipIf(skip)('the examples a project can start from', () => {
     it.each(['beat', 'loop-station', 'lofi'])('%s waits for Play, is heard within two seconds, goes on past its loop and stays under full scale', async (name) => {
         const { patch, layout, song } = await loadExample('staged:/', name, files);
         const { engine, session } = await start({ patch, layout, song });
+        await giveShipped(engine);
+        expect(lackingOf(engine)).toEqual([]);
         const seconds = (n: number) => Math.ceil((n * RATE) / BLOCK);
         // Every card has its place, and each place its node.
         for (const id of session.layout.nodes.keys()) expect(session.patch.nodes.has(id)).toBe(true);
