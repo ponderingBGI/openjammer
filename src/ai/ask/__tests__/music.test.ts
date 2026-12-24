@@ -55,6 +55,22 @@ describe('music lines', () => {
         expect([loop, then]).toEqual([true, { play: true }]);
     });
 
+    it('changes the tempo along the song, and reads back as it was written', () => {
+        const bar = 3840;
+        const { song } = write('tempo 1=120 31=120 33=80');
+        expect(song).toMatchObject({ tempoBpm: 120, tempos: [{ tick: 0, bpm: 120 }, { tick: 30 * bar, bpm: 120, glide: true }, { tick: 32 * bar, bpm: 80 }] });
+        for (const line of ['tempo 1=120 31=120 33=80', 'tempo 1=90 9=90 9=140', 'tempo 1=90 5.3=100', 'tempo 1=120 5=140 5=100', 'tempo 1=60 9=120 17=120 17=90 25=70']) {
+            expect(print(write(line).song)[0]).toBe(line);
+        }
+        expect(write('tempo 1=90 9=140 steps').song.tempos).toEqual([{ tick: 0, bpm: 90 }, { tick: 8 * bar, bpm: 140 }]);
+        // The song begins at the first there is.
+        expect(write('tempo 5=100 9=50').song).toMatchObject({ tempoBpm: 100, tempos: [{ tick: 0, bpm: 100 }, { tick: 4 * bar, glide: true }, { tick: 8 * bar }] });
+        // Faster as a whole, one tempo again, and nothing that is no tempo.
+        expect(print(write('tempo 60', song).song)[0]).toBe('tempo 1=60 31=60 33=40');
+        expect(print(write('tempo 1=100', song).song)[0]).toBe('tempo 100');
+        for (const line of ['tempo 1=120 3', 'tempo 1=5', 'tempo 0=120', 'tempo 90 100', 'tempo steps']) expect(plan(line), line).toHaveProperty('refused');
+    });
+
     it('gives the song its parts, and goes from one to another by name', () => {
         const { song } = write('track beat -> drums\nnotes beat 1 x8 kick\nsection 1 4 Verse\nsection 5 8 Last Chorus');
         expect(print(song).filter((line) => line.startsWith('section'))).toEqual(['section 1 4 Verse', 'section 5 8 Last Chorus']);

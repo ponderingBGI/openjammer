@@ -6,7 +6,7 @@
  * how the engine plays it (`Swell` in `core/oj-timeline`).
  */
 
-import { timebase } from './time';
+import { ticksPerMsAt } from './tempoMap';
 import type { Arrangement, ArrangementClip, ClipEnvelopePoint } from './types';
 import type { Verb } from './verbs';
 
@@ -71,8 +71,7 @@ export function levelledPart(song: Arrangement, clip: ArrangementClip, fromTick:
         const next = gainOf(gain);
         return next === gain ? [] : [{ kind: 'setClipGain', clipId, gain: next === 1 ? undefined : next }];
     }
-    const { ppq, tempoBpm } = timebase(song);
-    const way = Math.max(1, Math.min(Math.floor((to - from) / 2), Math.round((WAY * ppq * tempoBpm) / 60)));
+    const way = Math.max(1, Math.min(Math.floor((to - from) / 2), Math.round(WAY * 1000 * ticksPerMsAt(song, fromTick))));
     // A silent clip has only its line to say how loud a part of it is.
     const own = gain || 1;
     const line = gain ? clip.envelope : [{ tick: 0, gain: 0 }];

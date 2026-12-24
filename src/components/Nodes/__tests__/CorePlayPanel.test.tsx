@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { GraphNode } from '../../../engine/types';
 import { PlayPanel, VoicesPanel } from '../CoreLiveFaces';
@@ -38,6 +38,27 @@ describe('the Play panel', () => {
             expect(nudged).toHaveLength(2);
         } finally {
             Element.prototype.animate = had;
+            useCoreKeys.setState({ missed: 0 });
+        }
+    });
+
+    it('shows the letters on the keys for a moment after one was pressed for nothing', () => {
+        vi.useFakeTimers();
+        useCoreKeys.setState({ missed: 0 });
+        try {
+            const { container } = render(<PlayPanel node={node('a', 'keys.in')} kind="keys.in" />);
+            const letters = () => container.querySelector('.core-piano')!.textContent!.includes('Z');
+            expect(letters()).toBe(false);
+            act(() => useCoreKeys.setState({ missed: 1 }));
+            expect(letters()).toBe(true);
+            act(() => { vi.advanceTimersByTime(2000); });
+            act(() => useCoreKeys.setState({ missed: 2 }));
+            act(() => { vi.advanceTimersByTime(2000); });
+            expect(letters(), 'the second letter keeps them there').toBe(true);
+            act(() => { vi.advanceTimersByTime(1000); });
+            expect(letters()).toBe(false);
+        } finally {
+            vi.useRealTimers();
             useCoreKeys.setState({ missed: 0 });
         }
     });

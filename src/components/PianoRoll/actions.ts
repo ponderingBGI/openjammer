@@ -7,6 +7,7 @@ import { shownNotes } from '../../song/playInk';
 import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes, withRoom } from '../../song/ops';
 import { SHUFFLE, swingIn } from '../../song/feel';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
+import { ticksPerMsAt } from '../../song/tempoMap';
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { OpResult } from '../../song/ops';
@@ -261,8 +262,7 @@ export function loosenTunes(): void {
     const hand = notesInHand();
     const chosen = hand && hand.noteIds.length > 0 ? hand.noteIds : null;
     editClips(chosen ? [hand!.clip] : notesToQuantize(), (song, noteIds, clip) => {
-        const { tempoBpm, ppq } = timebase(song);
-        return loosenNotes(song, chosen ?? noteIds, { position: gridOf(song, clip).shift, from: clip.startTick, ticks: (LOOSE.ms * tempoBpm * ppq) / 60_000, hard: LOOSE.hard });
+        return loosenNotes(song, chosen ?? noteIds, { position: gridOf(song, clip).shift, from: clip.startTick, ticks: LOOSE.ms * ticksPerMsAt(song, clip.startTick), hard: LOOSE.hard });
     });
 }
 

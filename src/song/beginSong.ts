@@ -2,7 +2,10 @@ import { nodeName } from '../engine/registry';
 import { songId } from '../core/coreSongNotes';
 import { CORE_KIND_KEY } from '../core/nodeKeys';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
+import { useHistoryStore } from '../store/historyStore';
+import { useUiViewStore } from '../store/uiViewStore';
 import type { GraphNode } from '../engine/types';
 import { newTints, toldApart } from '../components/Arrangement/trackTint';
 import { emptySong } from './emptySong';
@@ -172,14 +175,33 @@ export function laneTrack(on: string | OpenLane | undefined, mintId: (prefix: st
     return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [...verbs, { kind: 'addTrack', index: song.tracks.length, track }] };
 }
 
+/**
+ * A track asked for on the timeline, chosen, in one step of undo: with an
+ * instrument of its own (`voice`, as the patch writes it), or of what is on
+ * the canvas already (`card`). The lane that stood there first stays first.
+ * The timeline opens for it.
+ */
+export function addTrack(of: { name: string; voice: string } | { card: string }): void {
+    const { apply, mintId } = useArrangementStore.getState();
+    const made = 'card' in of ? laneTrack(laneOf(of.card), mintId) : newTracks([of.name], mintId, { voice: of.voice });
+    useHistoryStore.getState().begin('Add track', 'arrangement');
+    try {
+        apply(made.verbs);
+    } finally {
+        useHistoryStore.getState().commit();
+    }
+    useUiViewStore.getState().setDockOpen(true);
+    useEditingContextStore.getState().setSelection('arrangement', { trackIds: ['trackId' in made ? made.trackId : made.trackIds[0]!] });
+}
+
 /** Whether sounds are at home on a track: it has some, or it is one that plays no instrument. */
 export function holdsSound(song: Pick<Arrangement, 'sources'>, track: ArrangementTrack): boolean {
     const kinds = track.clips.map((clip) => song.sources?.[clip.sourceId]?.kind);
     return kinds.includes('audio') || (!kinds.includes('midi') && track.ref === track.id);
 }
 
-/** A new track for each of the sounds `names`, called that, under the track `under`, or under them all. */
-export function soundTracks(names: readonly string[], mintId: (prefix: string) => string, under?: string): { trackIds: string[]; verbs: Verb[] } {
+/** A new track for each of `names`, called that, under the track `under`, or under them all: for a sound, or with an instrument `voice` of its own. */
+export function newTracks(names: readonly string[], mintId: (prefix: string) => string, { under, voice }: { under?: string; voice?: string } = {}): { trackIds: string[]; verbs: Verb[] } {
     const lane = firstLane();
     const began = !useArrangementStore.getState().arrangement?.tracks.length;
     // With nothing to play on the canvas, the song begins with the sound's track and no empty one above it.
@@ -188,7 +210,7 @@ export function soundTracks(names: readonly string[], mintId: (prefix: string) =
     const tints = newTints(tracks, names.length);
     const made = names.map((name, at) => {
         const id = mintId('track');
-        return { id, verb: { kind: 'addTrack', index: below + at, track: { id, name, ref: id, color: tints[at], clips: [] } } satisfies Verb };
+        return { id, verb: { kind: 'addTrack', index: below + at, track: { id, name, ref: id, color: tints[at], ...(voice && { voice }), clips: [] } } satisfies Verb };
     });
     return { trackIds: made.map(({ id }) => id), verbs: [...verbs, ...made.map(({ verb }) => verb)] };
 }

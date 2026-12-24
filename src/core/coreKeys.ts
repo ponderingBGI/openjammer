@@ -11,8 +11,9 @@
  *   row, so while a node is played they play, `4` and `8` (between them) do
  *   nothing, `1` is mode 1 again, and `Shift` with a number changes the mode
  *   at once.
- * - **None on.** A letter that is a note, and does nothing else on the page,
- *   is counted (`missed`): the numbers on the cards answer it with a nudge.
+ * - **None on.** A letter that does nothing on the page is counted (`missed`),
+ *   also one that would not be a note: who tries a letter wants to play. The
+ *   cards answer it by showing how.
  * - **Which keys.** Found by where they lie (`event.code`), as a tracker does:
  *   `Z S X D C ...` from C3 and `Q 2 W 3 E ...` an octave up; `-` and `=` move
  *   the octave. Only those keys are taken; everything else keeps its meaning.
@@ -140,7 +141,7 @@ interface CoreKeysState {
     drums: ReadonlyMap<string, OnDrums>;
     /** The node whose sustain pedal this page holds down (Space, or the face's Space key), or `null`. */
     pedal: string | null;
-    /** How often a letter was pressed that would be a note, had a keyboard been on. */
+    /** How often a letter was pressed that did nothing, for no keyboard was on. */
     missed: number;
 }
 
@@ -355,7 +356,7 @@ export function installCoreKeys(
         }
         const node = modeNode();
         if (!node) {
-            if (!event.repeat && !event.shiftKey && !number && keyForCode(event.code) !== undefined) setTimeout(() => missedNote(event));
+            if (!event.repeat && !event.shiftKey && !number && (event.code.startsWith('Key') || keyForCode(event.code) !== undefined)) setTimeout(() => missedNote(event));
             return;
         }
         const rows = useCoreKeys.getState().rows.get(node) ?? '';

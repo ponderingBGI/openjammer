@@ -67,13 +67,13 @@ describe('words moved into hints stay reachable', () => {
                 aria-label="Settings sections"
                 value="a"
                 onChange={() => undefined}
-                options={[{ value: 'a', label: 'Audio', hint: HINTS.tabAudio }]}
+                options={[{ value: 'a', label: 'Audio', hint: HINTS.setOutput }]}
             />,
         );
         const tab = screen.getByRole('tab', { name: 'Audio' });
         tabTo(tab);
         expect(getHintState().target?.element).toBe(tab);
-        expect(getHintState().target?.hint).toBe(HINTS.tabAudio.hint);
+        expect(getHintState().target?.hint).toBe(HINTS.setOutput.hint);
     });
 
     it('the sampler cue speaks when the keyboard reaches the load button beside it', () => {

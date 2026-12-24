@@ -1,5 +1,6 @@
 /**
- * Settings → Updates: the single explicit surface for release channel choice.
+ * Settings, updates: which version runs, the one place to choose the release
+ * channel, and what can be done about it. What is fine says nothing.
  *
  * Auto-update remains quiet (the Live Performance Rule): supported desktop
  * installs stage updates in the background and install silently after close. Platforms
@@ -10,13 +11,12 @@
 import {
     Button,
     Callout,
-    Chip,
+    IconButton,
     IconDownload,
     ProgressBar,
     SegmentedControl,
     Spinner,
     StatusPill,
-    Surface,
     Toggle,
 } from '@openjammer/oj-ui';
 import { useState } from 'react';
@@ -178,17 +178,6 @@ export function UpdatesPanel() {
     const lastGood = native ? (status?.last_good_version ?? null) : null;
     const isCanariBuild = currentVersion.includes('canari') || currentVersion.includes('canary');
 
-    // The hero headline is a HEADLINE — a few words you read at a glance. The
-    // sentence that explains the tier belongs in the row below it, not here.
-    const statusText = (() => {
-        if (!native) return 'Updates apply on reload';
-        if (!status) return 'Reading updater status…';
-        if (!autoUpdateAvailable) return status.manual_reason ?? 'Manual updates are used on this platform.';
-        if (checking) return 'Checking…';
-        if (pending) return 'Update ready · installs after you close OpenJammer';
-        return 'Up to date';
-    })();
-
     const switchChannel = async (channel: UpdateChannel) => {
         if (channel === updateChannel) return;
         setUpdateChannel(channel);
@@ -226,29 +215,7 @@ export function UpdatesPanel() {
     };
 
     const checkFailed = !!error && !checking;
-    const headline = checkFailed ? 'Couldn’t check for updates' : statusText;
-    const heroStatus = checkFailed
-        ? 'bad'
-        : pending
-          ? 'info'
-          : autoUpdateAvailable
-            ? 'ok'
-            : 'idle';
-
-    const primaryAction =
-        pending && pendingVersion ? (
-            <Button variant="primary" onClick={() => void handleInstallNow()}>
-                Update &amp; restart now
-            </Button>
-        ) : autoUpdateAvailable && !checking ? (
-            <Button
-                variant="secondary"
-                onClick={() => void checkNow(updateChannel)}
-                disabled={!!pinnedVersion}
-            >
-                Check now
-            </Button>
-        ) : null;
+    const version = native ? 'Version' : 'This page';
 
     return (
         <div className="oj-set oj-upd">
@@ -270,130 +237,77 @@ export function UpdatesPanel() {
                 </Callout>
             )}
 
-            <Surface
-                className="oj-upd-hero"
-                elevation="raised"
-                radius="lg"
-                role="status"
-                aria-live="polite"
-            >
-                <div className="oj-upd-hero-main">
-                    <div className="oj-upd-hero-state">
-                        {checking && <Spinner size={18} />}
-                        {/* A state worth a colour is its own words in a StatusPill;
-                            the calm idle and checking headlines stay plain text. */}
-                        {checking || heroStatus === 'idle' ? (
-                            <span className="oj-upd-hero-head">{headline}</span>
-                        ) : (
-                            <StatusPill status={heroStatus} className="oj-upd-hero-head" title={headline}>
-                                {headline}
-                            </StatusPill>
-                        )}
-                    </div>
-                    <div className="oj-upd-hero-meta">
-                        <code className="oj-upd-ver">{currentVersion}</code>
-                        <Chip>{channelLabel(updateChannel)}</Chip>
-                        {status?.install_kind && <Chip>{status.install_kind}</Chip>}
-                        {pending && <Chip tone="warning">Staged</Chip>}
-                    </div>
-                    {checking && (
-                        <ProgressBar
-                            indeterminate
-                            className="oj-upd-progress"
-                            aria-label="Checking for updates"
-                        />
-                    )}
-                    {!checking && pending && (
-                        <ProgressBar
-                            value={1}
-                            tone="success"
-                            className="oj-upd-progress"
-                            aria-label="Update downloaded and staged"
-                        />
-                    )}
+            <div className="oj-set-row">
+                <RowLabel words={{ hint: version, explain: native ? status?.manual_reason ?? 'What runs now.' : 'The page is the newest one each time it is loaded.' }}>OpenJammer</RowLabel>
+                <div className="oj-set-row__control" role="status" aria-live="polite">
+                    {pending ? <StatusPill status="info">Update ready</StatusPill> : checking ? <Spinner size={16} /> : null}
+                    <code className="oj-set-value">{currentVersion}</code>
                 </div>
-                {primaryAction}
-            </Surface>
+            </div>
+            {checking && <ProgressBar indeterminate aria-label="Checking for updates" />}
 
-            {installNote && <p className="oj-set-note">{installNote}</p>}
+            <div className="oj-set-row">
+                <RowLabel words={{ hint: 'Release channel', explain: CHANNEL_BLURB[updateChannel] }}>{native ? 'Updates' : 'Desktop app'}</RowLabel>
+                <div className="oj-set-row__control">
+                    <SegmentedControl
+                        aria-label="Release channel"
+                        options={[
+                            { value: 'stable', label: 'Stable' },
+                            { value: 'canary', label: 'Canari' },
+                        ]}
+                        value={updateChannel}
+                        disabled={!!pinnedVersion}
+                        onChange={(c) => void switchChannel(c)}
+                    />
+                    <IconButton
+                        label={`Download ${channelLabel(updateChannel)}`}
+                        hint={{ hint: `Download ${channelLabel(updateChannel)}`, explain: HINTS.setInstaller.explain }}
+                        icon={manualOpening ? <Spinner size={16} /> : <IconDownload size={16} aria-hidden="true" />}
+                        disabled={manualOpening}
+                        onClick={() => void handleManualDownload()}
+                    />
+                </div>
+            </div>
+            {native && updateChannel === 'stable' && isCanariBuild && (
+                <p className="oj-set-note">You’re ahead of Stable. You’ll move over when it catches up, no downgrade.</p>
+            )}
 
-            <section className="oj-set-section">
-                <h3 className="oj-set-section__title">Channel</h3>
-                {autoUpdateAvailable ? (
+            {autoUpdateAvailable && (
+                <>
                     <Toggle
                         label="Automatic updates"
-                        description="Downloads in the background, installs silently after you close OpenJammer."
+                        hint={{ hint: 'Automatic updates', explain: 'Downloads in the background, installs silently after you close OpenJammer.' }}
                         checked={autoUpdateEnabled}
                         disabled={!!pinnedVersion}
                         onChange={setAutoUpdateEnabled}
                     />
-                ) : (
-                    <div className="oj-set-row">
-                        <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">Automatic updates</span>
-                            <span className="oj-set-row__desc">
-                                {native
-                                    ? status?.manual_reason ?? 'This build uses manual downloads.'
-                                    : 'The browser version updates on reload; desktop channels are manual downloads here.'}
-                            </span>
-                        </div>
-                    </div>
-                )}
-
-                <div className="oj-set-row">
-                    <div className="oj-set-row__text">
-                        <RowLabel words={{ hint: 'Release channel', explain: CHANNEL_BLURB[updateChannel] }}>Release channel</RowLabel>
-                        {updateChannel === 'stable' && isCanariBuild && (
-                            <span className="oj-set-row__desc">
-                                You’re ahead of Stable — you’ll move over when it catches up, no downgrade.
-                            </span>
+                    <div className="oj-set-actions">
+                        {pending && pendingVersion ? (
+                            <Button variant="primary" onClick={() => void handleInstallNow()}>
+                                Update &amp; restart now
+                            </Button>
+                        ) : (
+                            <Button variant="secondary" onClick={() => void checkNow(updateChannel)} disabled={checking || !!pinnedVersion}>
+                                Check now
+                            </Button>
                         )}
                     </div>
+                </>
+            )}
+            {installNote && <p className="oj-set-note">{installNote}</p>}
+
+            {lastGood && !pinnedVersion && !confirmingRollback && (
+                <div className="oj-set-row">
+                    <RowLabel words={{ hint: 'The version before', explain: 'Brings back your projects, settings and AI memory from before the last update.' }}>
+                        Before: <code className="oj-set-value">{lastGood}</code>
+                    </RowLabel>
                     <div className="oj-set-row__control">
-                        <SegmentedControl
-                            aria-label="Release channel"
-                            options={[
-                                { value: 'stable', label: 'Stable' },
-                                { value: 'canary', label: 'Canari' },
-                            ]}
-                            value={updateChannel}
-                            disabled={!!pinnedVersion}
-                            onChange={(c) => void switchChannel(c)}
-                        />
+                        <Button variant="danger" onClick={() => setConfirmingRollback(true)}>
+                            Roll back…
+                        </Button>
                     </div>
                 </div>
-            </section>
-
-            <section className="oj-set-section">
-                <h3 className="oj-set-section__title">Installers</h3>
-                <div className="oj-set-actions">
-                    <Button
-                        variant="secondary"
-                        className="oj-upd-dl"
-                        hint={HINTS.setInstaller}
-                        disabled={manualOpening}
-                        onClick={() => void handleManualDownload()}
-                    >
-                        <IconDownload size={16} aria-hidden="true" />
-                        {manualOpening ? 'Opening…' : `Download ${channelLabel(updateChannel)}`}
-                    </Button>
-                </div>
-
-                {lastGood && !pinnedVersion && !confirmingRollback && (
-                    <div className="oj-set-row">
-                        <div className="oj-set-row__text">
-                            <span className="oj-set-row__desc">
-                                Restore <code className="oj-upd-ver">{lastGood}</code> and your
-                                projects, settings &amp; AI memory.
-                            </span>
-                        </div>
-                        <div className="oj-set-row__control">
-                            <Button variant="danger" onClick={() => setConfirmingRollback(true)}>
-                                Roll back…
-                            </Button>
-                        </div>
-                    </div>
-                )}
+            )}
 
                 {/* The confirm is an in-panel Callout, never a native dialog: a
                     native confirm() steals focus from a live instrument. */}
@@ -403,7 +317,7 @@ export function UpdatesPanel() {
                         title="Roll back your data?"
                         role="alertdialog"
                         aria-label="Confirm rollback"
-                        /* HA-23: Escape cancels the confirm, not Settings behind it. */
+                        /* Escape cancels the confirm, not the settings around it. */
                         onKeyDown={(event) => {
                             if (event.key !== 'Escape') return;
                             event.stopPropagation();
@@ -428,7 +342,6 @@ export function UpdatesPanel() {
                         </div>
                     </Callout>
                 )}
-            </section>
 
             {checkFailed && (
                 <Callout variant="danger" title="Update check failed">

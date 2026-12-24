@@ -1,17 +1,21 @@
 // The arithmetic of a tempo map: ticks to seconds and to samples.
 
+import { formatNumber } from '../core/protocol';
 import { PPQ, type TempoMap, type TempoPoint } from '../core/wire';
-import type { Arrangement } from './types';
+import type { Arrangement, SongTempo } from './types';
 
 const DEFAULT_SAMPLE_RATE = 48_000;
 const DEFAULT_TIME_SIGNATURE: readonly [number, number] = [4, 4];
 
 type TempoMapArrangement = Pick<
     Arrangement,
-    'ppq' | 'sampleRate' | 'tempoBpm' | 'timeSignature'
+    'ppq' | 'sampleRate' | 'tempoBpm' | 'tempos' | 'timeSignature'
 >;
 
-/** Build today's one-tempo/one-meter arrangement as a tempo map. */
+/** The slowest and the fastest a song goes, as the transport takes it. */
+const TEMPO_RANGE = [10, 999] as const;
+
+/** The tempos of an arrangement, and its meter, as a tempo map. */
 export function buildTempoMap(arrangement: TempoMapArrangement): TempoMap {
     const ppq = arrangement.ppq ?? PPQ;
     const sampleRate = arrangement.sampleRate ?? DEFAULT_SAMPLE_RATE;
@@ -20,15 +24,7 @@ export function buildTempoMap(arrangement: TempoMapArrangement): TempoMap {
     return normalizeTempoMap({
         ppq,
         sample_rate: sampleRate,
-        tempos: [
-            {
-                tick: 0,
-                sample: 0,
-                bpm_start: arrangement.tempoBpm,
-                bpm_end: arrangement.tempoBpm,
-                continuing: false,
-            },
-        ],
+        tempos: placed(arrangement.tempos ?? [{ tick: 0, bpm: arrangement.tempoBpm }], ppq, sampleRate),
         meters: [
             {
                 tick: 0,
@@ -39,6 +35,101 @@ export function buildTempoMap(arrangement: TempoMapArrangement): TempoMap {
             },
         ],
     });
+}
+
+/** The tempos with the whole frame each begins on, worked out from the one before it as the engine does. */
+function placed(tempos: readonly SongTempo[], ppq: number, sampleRate: number): TempoPoint[] {
+    const points: TempoPoint[] = [];
+    for (const [index, { tick, bpm, glide }] of tempos.entries()) {
+        const next = tempos[index + 1];
+        const point = { tick, sample: 0, bpm_start: bpm, bpm_end: glide && next ? next.bpm : bpm, continuing: false };
+        // Up to here the last point before it glides or holds to this one.
+        const before = points.at(-1);
+        if (before) point.sample = tickToSample({ ppq, sample_rate: sampleRate, tempos: [before, point], meters: [] }, tick, 0);
+        points.push(point);
+    }
+    return points;
+}
+
+/**
+ * The tempos as a song keeps them: from the beginning on, one at a place, none
+ * that changes nothing. Absent when the song keeps the tempo it begins at.
+ */
+export function tidyTempos(tempos: readonly SongTempo[]): SongTempo[] | undefined {
+    const [low, high] = TEMPO_RANGE;
+    const placedAt = new Map<number, SongTempo>();
+    for (const { tick, bpm, glide } of tempos) {
+        const at = Math.max(0, Math.round(tick));
+        // As exact as the engine's text keeps it, so that it reads back as the same song.
+        placedAt.set(at, { tick: at, bpm: Number(Math.max(low, Math.min(high, bpm)).toPrecision(7)), ...(glide ? { glide } : {}) });
+    }
+    const sorted = [...placedAt.values()].sort((a, b) => a.tick - b.tick);
+    if (!sorted.length) return undefined;
+    // It begins at the first tempo there is.
+    if (sorted[0]!.tick) sorted.unshift({ tick: 0, bpm: sorted[0]!.bpm });
+    const kept: SongTempo[] = [];
+    for (const [index, point] of sorted.entries()) {
+        const next = sorted[index + 1];
+        const { glide: _, ...holds } = point;
+        const it: SongTempo = point.glide && next && next.bpm !== point.bpm ? point : holds;
+        const before = kept.at(-1);
+        if (!before || before.glide || it.glide || before.bpm !== it.bpm) kept.push(it);
+    }
+    return kept.length > 1 ? kept : undefined;
+}
+
+/** The tempos as the transport's `map` takes them, or nothing for a song of one tempo. */
+export const tempoText = ({ tempos, ppq = PPQ }: Pick<Arrangement, 'tempos' | 'ppq'>): string =>
+    (tempos ?? []).map(({ tick, bpm, glide }) => `tempo ${formatNumber(tick / ppq)} ${formatNumber(bpm)}${glide ? ' ->' : ''}`).join('; ');
+
+/** What `tempoText` wrote. `null` for a map somebody wrote by hand that says more than a song keeps: it is left as it is. */
+export function readTempos(text: string, ppq: number = PPQ): SongTempo[] | null {
+    const tempos: SongTempo[] = [];
+    for (const part of text.split(';').filter((said) => said.trim())) {
+        const [, beat, bpm, glide] = /^\s*tempo\s+(\S+)\s+(\S+?)(\s+->)?\s*$/.exec(part) ?? [];
+        if (!beat || !bpm || !(Number(beat) >= 0) || !(Number(bpm) > 0)) return null;
+        tempos.push({ tick: Math.round(Number(beat) * ppq), bpm: Number(bpm), ...(glide ? { glide: true } : {}) });
+    }
+    return tempos;
+}
+
+/** The tempo at a place in the song, with a glide there as far as it has come. */
+export function tempoAt(arrangement: TempoMapArrangement, tick: number): number {
+    if (!arrangement.tempos) return arrangement.tempoBpm;
+    const map = buildTempoMap(arrangement);
+    const index = segmentAt(map.tempos, tick, (point) => point.tick);
+    const point = map.tempos[index]!;
+    const omega = rampOmega(map, point, map.tempos[index + 1]);
+    return (60 * map.sample_rate) * (1 / samplesPerQuarter(map, point.bpm_start) + (omega * (tick - point.tick)) / map.ppq);
+}
+
+/** How many ticks a millisecond is at a place in the song. */
+export const ticksPerMsAt = (arrangement: TempoMapArrangement, tick: number): number => ((arrangement.ppq ?? PPQ) * tempoAt(arrangement, tick)) / 60_000;
+
+/** The tempos with `by` ticks of room at `at`, or with what lies from `at` to `behind` taken out. */
+export function shiftTempos(arrangement: TempoMapArrangement, at: number, behind: number, by: number): SongTempo[] | undefined {
+    const { tempos } = arrangement;
+    if (!tempos) return undefined;
+    const there = tempos.filter(({ tick }) => tick <= behind).at(-1) ?? tempos[0]!;
+    const goesOn: SongTempo = { tick: behind + by, bpm: tempoAt(arrangement, behind), ...(there.glide ? { glide: true } : {}) };
+    const ahead = tempos.filter(({ tick }) => tick < at);
+    const after = tempos.filter(({ tick }) => tick > behind).map((point) => ({ ...point, tick: point.tick + by }));
+    // Room keeps the tempo there is where it opens.
+    const room: SongTempo[] = by > 0 && ahead.at(-1)?.glide ? [{ tick: at, bpm: tempoAt(arrangement, at) }] : [];
+    return tidyTempos([...ahead, ...room, goesOn, ...after]);
+}
+
+/** The tempos of the song in a new order: each piece has those it had, and steps to the one of the next. */
+export function moveTempos(arrangement: TempoMapArrangement, pieces: readonly { from: number; to: number; at: number }[]): SongTempo[] | undefined {
+    const { tempos } = arrangement;
+    if (!tempos) return undefined;
+    return tidyTempos(pieces.flatMap(({ from, to, at }) => {
+        const inside = tempos.filter(({ tick }) => tick > from && tick < to).map((point) => ({ ...point, tick: point.tick - from + at }));
+        const begins: SongTempo = { tick: at, bpm: tempoAt(arrangement, from), ...(tempos.filter(({ tick }) => tick <= from).at(-1)?.glide ? { glide: true } : {}) };
+        // A glide the piece ends in goes as far as it had come there.
+        const cut = (inside.at(-1) ?? begins).glide && Number.isFinite(to) ? [{ tick: to - 1 - from + at, bpm: tempoAt(arrangement, to - 1) }] : [];
+        return [begins, ...inside.filter(({ tick }) => !cut.length || tick < cut[0]!.tick), ...cut];
+    }));
 }
 
 /** Validate and defensively clone a complete authored map before publication. */
@@ -62,9 +153,6 @@ function normalizeTempoMap(map: TempoMap): TempoMap {
         requireNonNegativeInteger(point.sample, `tempos[${index}].sample`);
         requirePositiveFinite(point.bpm_start, `tempos[${index}].bpm_start`);
         requirePositiveFinite(point.bpm_end, `tempos[${index}].bpm_end`);
-        if (point.tick % map.ppq !== 0) {
-            throw new Error(`tempos[${index}] must be on a quarter-note boundary`);
-        }
         const previous = tempos[index - 1];
         if (previous && (point.tick <= previous.tick || point.sample <= previous.sample)) {
             throw new Error('tempo ticks and samples must be strictly increasing');
@@ -93,8 +181,7 @@ function normalizeTempoMap(map: TempoMap): TempoMap {
 }
 
 /** Convert a musical tick through a complete tempo map. */
-export function tickToSeconds(map: TempoMap, tick: number): number {
-    const index = segmentAt(map.tempos, tick, (point) => point.tick);
+export function tickToSeconds(map: TempoMap, tick: number, index = segmentAt(map.tempos, tick, (point) => point.tick)): number {
     const point = map.tempos[index];
     const next = map.tempos[index + 1];
     const deltaQuarters = (tick - point.tick) / map.ppq;
@@ -111,8 +198,8 @@ export function tickToSeconds(map: TempoMap, tick: number): number {
 }
 
 /** Resolve an authored tick to the whole sample it falls on. */
-export function tickToSample(map: TempoMap, tick: number): number {
-    return Math.max(0, Math.round(tickToSeconds(map, tick) * map.sample_rate));
+export function tickToSample(map: TempoMap, tick: number, index?: number): number {
+    return Math.max(0, Math.round(tickToSeconds(map, tick, index) * map.sample_rate));
 }
 
 /** Resolve an engine timeline sample back through the same authored map. */

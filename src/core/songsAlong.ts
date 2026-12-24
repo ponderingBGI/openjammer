@@ -14,7 +14,7 @@
  * there, or it would be heard twice.
  */
 
-import { soundTracks } from '../song/beginSong';
+import { newTracks } from '../song/beginSong';
 import { useInk } from '../song/ink';
 import { DEFAULT_PPQ } from '../song/time';
 import type { Arrangement, ArrangementTrack } from '../song/types';
@@ -268,7 +268,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
             ...(round ? { round: round * ppq, into: (into ?? 0) * ppq } : {}),
             fades: [(came - from) * ppq, leaves === null ? 0 : (to - leaves) * ppq] as const,
         };
-        const { problems } = await dropSounds(track ? track.id ?? track.ref : (names) => soundTracks(names, mintId), start, [sound]);
+        const { problems } = await dropSounds(track ? track.id ?? track.ref : (names) => newTracks(names, mintId), start, [sound]);
         if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
     };
 

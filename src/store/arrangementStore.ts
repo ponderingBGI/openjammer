@@ -14,7 +14,7 @@ import { create } from 'zustand';
 import { isRollingMotion, type TransportFrame } from '../song/transportFrame';
 import { normalizeArrangement } from '../song/normalize';
 import { goneTo } from '../song/shiftTime';
-import { buildTempoMap, sampleToTick, tickToSample } from '../song/tempoMap';
+import { buildTempoMap, sampleToTick, tempoAt, tickToSample } from '../song/tempoMap';
 import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/trackBinding';
 import type { Arrangement, ArrangementClip, AudioSource } from '../song/types';
@@ -210,6 +210,13 @@ export const songOpening = (): Promise<boolean> | null => songTransport?.opening
 /** The tempo and meter of the patch's own clock, when it has one: a song that begins there keeps them. */
 export function songClock(): Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | undefined {
     return songTransport?.clock?.() ?? undefined;
+}
+
+/** The tempo where the song is now, or the patch's while there is no song. */
+export function tempoNow(): number | undefined {
+    const { arrangement, currentTick } = useArrangementStore.getState();
+    if (!arrangement?.tempos) return arrangement?.tempoBpm ?? songClock()?.tempoBpm;
+    return tempoAt(arrangement, currentTick());
 }
 
 /** The song's transport's own audition of a key on a track, when it has one (on the core). */
@@ -994,7 +1001,10 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         returnToStart: () => get().seek(0),
         setTempo: (tempoBpm) => {
             if (!Number.isFinite(tempoBpm)) return;
-            get().apply({ kind: 'setTempo', tempoBpm: Math.max(20, Math.min(300, tempoBpm)) });
+            const { arrangement, currentTick } = get();
+            const wanted = Math.max(20, Math.min(300, tempoBpm));
+            // Where the song changes its tempo, it is the one at the playhead that is said.
+            get().apply({ kind: 'setTempo', tempoBpm: arrangement?.tempos ? (wanted * arrangement.tempoBpm) / tempoAt(arrangement, currentTick()) : wanted });
         },
 
         setLoopEnabled: (on) => {
