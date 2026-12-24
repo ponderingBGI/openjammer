@@ -587,8 +587,9 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             // Loading a new song stops any preview of the old one (release + restore).
             // On the core the transport belongs to the patch: a song opened while
             // nothing here plays it (the engine's own song, read on connecting)
-            // leaves it as it is.
-            if (!songTransport || get().isPlaying) stopPreview();
+            // leaves it as it is. So does the song read again: it plays on.
+            const goesOn = options?.history === 'keep';
+            if (!songTransport || (get().isPlaying && !goesOn)) stopPreview();
             const previous = get().arrangement;
             // Captured BEFORE the reset below: this is the arm the player had,
             // and the inverse of a preserved swap has to put it back.
@@ -615,17 +616,12 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 docVersion: get().docVersion + 1,
                 arrangement: normalized,
                 selectedClipId: null,
-                isPlaying: false,
-                playheadTick: 0,
-                transportSample: 0,
-                transportMotion: 0,
-                transportFrameAtMs: null,
+                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0 }),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,
                 lastQueuedEditResult: null,
                 pendingSeekSample: null,
-                playOriginTick: 0,
                 loopOn: false,
                 loopEnabled: false,
                 armedTrackIds: [],
