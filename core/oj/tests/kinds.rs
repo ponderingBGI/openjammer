@@ -101,7 +101,7 @@ fn oj(args: &[&str]) -> (bool, String) {
     )
 }
 
-const SOURCES: [(&str, &str, &str); 7] = [
+const SOURCES: [(&str, &str, &str); 8] = [
     // One sample of 1 at the very start, then silence.
     (
         "test.click",
@@ -113,6 +113,12 @@ const SOURCES: [(&str, &str, &str); 7] = [
         "test.wild",
         "kind test.wild\nout audio stream\n",
         "pub struct State { n: u32 }\nconst WILD: [f32; 10] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, -f32::MAX, 1.0e-40, -1.0e-40, 1.0e30, -1.0e30, 0.0];\npub fn process(s: &mut State, p: &Ports) {\n    for out in p.output(OUT_AUDIO).iter_mut() {\n        *out = WILD[(s.n / 7) as usize % 10];\n        s.n += 1;\n    }\n}\n",
+    ),
+    // A hit eight times a second, all noise, as bright as a cymbal.
+    (
+        "test.cymbal",
+        "kind test.cymbal\nout audio stream\n",
+        "pub struct State { n: u32, seed: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for out in p.output(OUT_AUDIO).iter_mut() {\n        s.seed = s.seed.wrapping_mul(1664525).wrapping_add(1013904223);\n        let left = 1.0 - (s.n % 6000) as f32 / 6000.0;\n        *out = (s.seed >> 8) as f32 / 8388608.0 * left * left - left * left;\n        s.n += 1;\n    }\n}\n",
     ),
     // A value that is `low` until `at` seconds, then `high`.
     (
@@ -995,6 +1001,17 @@ fn a_master_holds_the_loudest_under_its_ceiling_and_leaves_the_rest() {
     // A tone whose peaks lie between two samples is held under it there too.
     let between = through("audio.sine freq=12000 level=1", "gain=6 ceiling=-1");
     assert!(peak(&between[24_000..]) <= ceiling);
+    // And so is a cymbal, read half way between its samples.
+    let bright = through("test.cymbal", "gain=6");
+    let half_way = bright.windows(128).step_by(7).map(|near| {
+        let part = |(n, s): (usize, &f32)| {
+            let x = std::f32::consts::PI * (n as f32 - 63.5);
+            s * x.sin() / x * (x / 128.0).cos().powi(2)
+        };
+        near.iter().enumerate().map(part).sum::<f32>()
+    });
+    let most = half_way.fold(0.0, |most: f32, s| most.max(s.abs()));
+    assert!(most <= ceiling * 1.09, "{most}");
     // Whatever comes in, what comes out is a sound.
     let wild = through("test.wild", "gain=24");
     assert!(wild.iter().all(|s| s.is_finite() && s.abs() <= ceiling));

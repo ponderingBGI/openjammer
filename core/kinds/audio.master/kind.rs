@@ -2,15 +2,17 @@
 /// `kind.oj`. The limiter sees a peak this long before it is heard.
 const BEHIND: usize = 64;
 /// How many samples ahead of the one it looks at the peak between two is read.
-const AHEAD: usize = 4;
+const AHEAD: usize = 12;
 /// Over how many frames the limiter goes down for a peak.
 const REACH: usize = BEHIND - AHEAD + 1;
 /// Room for what is behind, a power of two.
 const RING: usize = 128;
 
-/// What lies half way between two samples, from the four on each side of it,
-/// the nearest first: a windowed sinc.
-const BETWEEN: [f32; 4] = [0.6174, -0.1592, 0.0526, -0.0108];
+/// What lies half way between two samples, from the twelve on each side of it,
+/// the nearest first: a windowed sinc, long enough for a cymbal.
+const BETWEEN: [f32; AHEAD] = [
+    0.6387, -0.2093, 0.1214, -0.0823, 0.0597, -0.0446, 0.0337, -0.0255, 0.0191, -0.014, 0.01, -0.0068,
+];
 
 /// The loudest sample taken; a louder one is held at this.
 const LOUDEST: f32 = 1.0e6;
