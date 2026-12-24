@@ -1659,10 +1659,9 @@ fn serve_one(
         None => None,
     };
     // One made ready in the wings has the card, and its level, from the
-    // patch before.
-    let mut levels = Levels::default();
+    // patch before; its nodes on cards of their own are never at full first.
+    let mut levels = Levels::read();
     if let Some(sound) = &mut sound {
-        levels = Levels::read();
         let asked = chosen.as_ref().and_then(|chosen| chosen.device.as_deref());
         sound.begin_at(levels.starts(place_of(sound), asked));
     }
@@ -7962,7 +7961,7 @@ impl Service {
         if was != level {
             self.tell_all("audio changed");
         }
-        Ok(vec![self.audio_line()])
+        Ok(self.audio_lines())
     }
 
     /// The card chosen by its name that is away now, or was at the start.

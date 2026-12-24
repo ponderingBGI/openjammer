@@ -105,11 +105,12 @@ pub struct Levels {
 }
 
 impl Levels {
+    /// The levels that are written down. Nothing is written before the patch
+    /// plays: one that is made ready in the wings only knows them.
     pub fn read() -> Levels {
         let text = std::fs::read_to_string(file()).unwrap_or_default();
         Levels {
             known: known(&text, now()),
-            writer: writer(),
             ..Levels::default()
         }
     }
@@ -118,6 +119,7 @@ impl Levels {
     /// `asked` is the card it was started for, when that one was not there:
     /// an engine that comes after a crash is no louder than that was.
     pub fn starts(&mut self, on: Place, asked: Option<&str>) -> f32 {
+        self.writer = self.writer.take().or_else(writer);
         let level = self.of_card(&on.card);
         self.on = on;
         // In use again, so it no longer counts for this sitting only.
@@ -167,6 +169,9 @@ impl Levels {
     pub fn moved(&mut self, to: Place, level: f32) {
         if to == self.on {
             return;
+        }
+        if to.card != SYSTEM {
+            self.lets_go();
         }
         self.on = to;
         self.carried = false;
@@ -250,12 +255,20 @@ impl Levels {
         }
     }
 
-    /// The engine ends as it was asked to.
-    pub fn end(&mut self) {
-        if let Some(level) = self.known.remove(SYSTEM) {
+    /// The patch leaves the system's output, if it plays there: its level
+    /// counts for this sitting. Only then, for another engine may have
+    /// written down another one since.
+    fn lets_go(&self) {
+        let level = self.known.get(SYSTEM).filter(|_| self.on.card == SYSTEM);
+        if let Some(&level) = level {
             let ended = Some(now());
             self.write(SYSTEM.to_string(), Some(Entry { level, ended }));
         }
+    }
+
+    /// The engine ends as it was asked to.
+    pub fn end(&mut self) {
+        self.lets_go();
         if let Some((tell, thread)) = self.writer.take() {
             drop(tell);
             let until = Instant::now() + PATIENCE;
@@ -485,6 +498,12 @@ mod tests {
             told.try_iter().last(),
             Some((SYSTEM.to_string(), Some(in_use)))
         );
+        // Another engine may have it on the system's output meanwhile.
+        levels.moved(m4(), 0.3);
+        let left = told.try_iter().find(|(card, _)| card == SYSTEM);
+        assert!(left.is_some_and(|(_, entry)| entry.unwrap().ended.is_some()));
+        levels.end();
+        assert_eq!(told.try_iter().find(|(card, _)| card == SYSTEM), None);
     }
 
     fn levels_at(from: &Levels) -> Levels {
