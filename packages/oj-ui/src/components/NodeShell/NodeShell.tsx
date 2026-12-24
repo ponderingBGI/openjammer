@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from 'react';
+import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useNodeRest } from './nodeRest';
 import './NodeShell.css';
 
@@ -54,9 +54,12 @@ export function NodeShell({
     ...rest
 }: NodeShellProps) {
     const { open, room } = useNodeRest();
+    /** A key is on one of its sockets, or in its fold. */
+    const [keyed, setKeyed] = useState(false);
     const classes = [
         'oj-node',
         open && 'is-open',
+        keyed && 'is-keyed',
         room && 'is-room',
         selected && 'is-selected',
         dragging && 'is-dragging',
@@ -66,7 +69,12 @@ export function NodeShell({
         .filter(Boolean)
         .join(' ');
     return (
-        <div className={classes} {...rest}>
+        <div
+            className={classes}
+            onFocus={({ target }) => setKeyed(target.matches(':focus-visible') && target.closest('.oj-port, .oj-node__fold') !== null)}
+            onBlur={() => setKeyed(false)}
+            {...rest}
+        >
             <div className="oj-node__header" {...headerProps}>
                 <span className="oj-node__title">{title}</span>
                 {headerAction}

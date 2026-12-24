@@ -411,7 +411,8 @@ off the shelf; what was said of its sounds is there again when it comes back.
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
 - **A card that takes a sound opens this shelf** ("Library…" on a sampler) and has no list of its own. Its slot shows
   that it waits (`waits` in `core/coreLibraryPanel.ts`), and the chosen row has an arrow into it; `Enter` and a double
-  click do the same. A shelf that was opened for the card closes again.
+  click do the same. The canvas moves so that the card is in sight beside the shelf. A shelf that was opened for the card
+  closes again.
 
 ## Beside the canvas
 
@@ -426,6 +427,10 @@ version. `settingsOpen.ts` opens them, at a part when one is asked for by its na
 - **The shortcuts are the computer's keyboard, drawn** (`KeyboardPicture.tsx`). Keys that do something stand up from it.
   Hold `Ctrl`, `Alt` or `Shift`, on it or for real, and others do. Point at one and the field under it says what it does;
   press it and its shortcuts stand below, each with a keycap that takes other keys. The field finds the rest by name.
+- **A shortcut is pulled from key to key.** What the key does comes off it, with its name, and goes onto the key where it
+  is let go, with `Ctrl`, `Alt` or `Shift` held there if one likes. Whatever was there gets the key that became free
+  (`setBinding`), and flies over to it (`keyFlight.ts`). Nothing asks first: `Ctrl+Z` in there takes it back, a reset of
+  all of them too. `Escape` always leads out, so it stays where it is, and so do the letters that lay down notes.
 - **A warning is said while it matters**: that another output pauses the sound shows on screen while the song plays, and
   in the hint of the row always.
 
@@ -595,7 +600,8 @@ that has nothing before it hangs. One that has to go back, to a card further lef
 leaves to the right and comes in from the left all the same, in a loop with round corners.
 
 **A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
-a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
+a little further to stand in a row or a column that is there (`freePlace`). It rather goes a little out of sight,
+where the canvas steps back to show it, than far from its own or to where the sound would go back to the left. Where one more row would
 push the canvas further away than one more column does, it begins a column, and what it feeds moves on
 to the right (`nextColumn`). So eight instruments are not one long column that is seen from far away.
 
