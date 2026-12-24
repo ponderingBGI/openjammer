@@ -83,6 +83,8 @@ function Versions() {
 
     useEffect(() => {
         if (!open) return undefined;
+        // Opened by its name, the keys go on in the list.
+        wrapRef.current?.querySelector<HTMLElement>('[data-testid="web-version"]')?.focus();
         const away = (event: PointerEvent) => {
             if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
         };
