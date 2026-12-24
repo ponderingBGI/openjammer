@@ -2435,10 +2435,12 @@ fn a_preset_picked_just_after_the_plugin_was_given_one_is_kept_too() {
     served.tell(&["editor-close", "p"]);
     listener.during(Duration::from_millis(2500));
     // As an undo gives it back, with the next pick right behind it: the
-    // plugin takes 600 ms for each.
+    // editor opens and picks 600 ms after the plugin took it.
     let (ok, said) = s.oj(&["blob", "add", &patch, &own, "p.state"]);
     assert!(ok, "{said}");
     listener.until("reloaded", patience);
+    std::thread::sleep(Duration::from_millis(100));
+    served.wait_for("plugins", "running", patience);
     served.tell(&["editor-open", "p"]);
     listener.until("op set p.state blob:", patience);
     let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
