@@ -600,6 +600,9 @@ control rather than carrying information, and they are held to the same 4.5:1 ba
 the ONLY one: a `Chip` carries information (a tag, a state, a count), so it sits on the
 13px floor with everything else — §5 used to say 12px and §3 forbade it, and §3 won.
 
+The words of a song (`src/components/Words`) are not interface text and not on this scale: they are
+read from across a stage, so they are as large as the screen has room for.
+
 ### Named Rules
 
 **The Outfit-Is-the-Voice Rule.** One sans does everything, at every size, in both themes.

@@ -100,6 +100,23 @@ const MORE = new RegExp(`^${HOW_FAR}(more|less) ${THE}(.+?)(?: (?:on|in|for|to|f
 const TURN = new RegExp(`^(?:turn (up|down)|(increase|raise)|(?:decrease|reduce|lower)) ${THE}(.+?)(?: (?:on|in|for|of) ${THE}(.+))?$`);
 const WISH = new RegExp(`^(?:make )?(?:it |${THE}(?!(?:${FAR}) )(.+?) )?${HOW_FAR}(${Object.keys(WISHES).join('|')})(?: ${THE}(.+))?$`);
 
+/** All that is heard, louder or quieter: "louder", "turn it down a bit", "master volume up". */
+const LOUD = new RegExp(`^(?:make )?(?:(it|everything|the song|(?:the )?master) )?${HOW_FAR}(louder|quieter|softer)$`);
+const VOLUME = /^(?:turn (up|down) (it|everything|the song|(?:the )?(?:master )?volume|(?:the )?master)|(?:turn )?(it|everything|the song|(?:the )?(?:master )?volume|(?:the )?master) (up|down))(?: (a bit|a little|a touch|a lot))?$/;
+
+/** The chosen instrument or effect, where it has a level of its own and not all is meant; else the speaker. */
+function loudness(all: boolean): { node: GraphNode; port: Dial } | undefined {
+    const cards = cardsInSight();
+    const { selectedNodeIds } = useGraphStore.getState();
+    const chosen = !all && selectedNodeIds.size === 1 ? cards.find(({ id }) => selectedNodeIds.has(id)) : undefined;
+    const speaker = cards.filter((node) => kindId(node) === 'audio.out').at(-1);
+    for (const node of [chosen, speaker]) {
+        const port = node && dialOf(node, 'volume');
+        if (port) return { node, port };
+    }
+    return undefined;
+}
+
 /** What the words turn, if they turn something that is there. */
 export function dialSaid(words: string): Action | undefined {
     const said = words.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -107,11 +124,16 @@ export function dialSaid(words: string): Action | undefined {
     const more = MORE.exec(said);
     const turn = TURN.exec(said);
     const wish = WISH.exec(said);
-    if (wish) [far, [what, way], where] = [wish[2] ?? '', WISHES[wish[3]!]! as [string, number], wish[1] ?? wish[4]];
+    const loud = LOUD.exec(said);
+    const volume = VOLUME.exec(said);
+    const of = loud?.[1] ?? volume?.[2] ?? volume?.[3];
+    if (loud) [far, way] = [loud[2] ?? '', loud[3] === 'louder' ? 1 : -1];
+    else if (volume) [far, way] = [volume[5] ?? '', (volume[1] ?? volume[4]) === 'up' ? 1 : -1];
+    else if (wish) [far, [what, way], where] = [wish[2] ?? '', WISHES[wish[3]!]! as [string, number], wish[1] ?? wish[4]];
     else if (more) [far, what, where, way] = [more[1] ?? '', more[3]!, more[4], more[2] === 'more' ? 1 : -1];
     else if (turn) [what, where, way] = [turn[3]!, turn[4], turn[1] === 'up' || turn[2] ? 1 : -1];
     else return undefined;
-    const found = meant(what, where);
+    const found = loud || volume ? loudness(/everything|song|master/.test(of ?? '')) : meant(what, where);
     const hand = found && handOn(found.node, found.port);
     if (!found || !hand) return undefined;
     const { node, port } = found;

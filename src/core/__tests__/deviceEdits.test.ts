@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds';
 import type { Control } from '../../midi/devices';
-import { arriveLines, controlWire, joinLines, takeDials, type Known } from '../deviceEdits';
+import { arriveLines, controlWire, joinLines, takeDials, takenTo, type Known } from '../deviceEdits';
 import { patchAfter, wiresInto } from '../joins';
 import { emptyOverlay, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
@@ -213,5 +213,45 @@ describe('controls an agent joins', () => {
     it('are refused where there is no such control or input', () => {
         expect(joinLines(model(patch), 'm', controls, [{ control: 'Knob 99', to: 'f.cutoff' }])).toEqual({ refused: 'm has no control Knob 99 to join' });
         expect(joinLines(model(patch), 'm', controls, [{ control: 'Knob 1', to: 'f.nothing' }])).toEqual({ refused: 'there is no input f.nothing' });
+    });
+});
+
+describe('a control taken to another dial', () => {
+    const patch = ['node m midi.in name="Box" map="k1=74:0.001..5x~0.005 k2=71:0..1~0.5 k3=74:0..1~0.3"', 'node synth audio.poly', 'node f audio.filter', 'wire m.k1 -> synth.attack', 'wire m.k2 -> synth.level', 'wire m.k3 -> f.resonance'];
+    it('lets go of all it turned, each where it stood, and keeps its first output', () => {
+        const after = patchAfter(model(patch).patch, takenTo(model(patch), 'm', controls, controls[0]!, 'f.cutoff') as string[]);
+        expect([...after.wires]).toEqual([['synth.level', 'm.k2'], ['f.cutoff', 'm.k1']]);
+        expect(after.nodes.get('synth')?.sets.get('attack')).toBe('0.005');
+        expect(after.nodes.get('f')?.sets.get('resonance')).toBe('0.3');
+        expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k2=71~0\.5"$/);
+    });
+    it('takes out what stood between it and a button it pressed', () => {
+        const pressing = [...patch.filter((line) => !line.includes('m.k3 ->')), 'node p audio.player', 'node t ctl.trigger', 'wire m.k3 -> t.value', 'wire t.trigger -> p.play'];
+        const lines = takenTo(model(pressing), 'm', controls, controls[0]!, 'f.cutoff') as string[];
+        expect(lines).toContain('del t');
+        expect(lines.some((line) => line.startsWith('set t.'))).toBe(false);
+        expect(patchAfter(model(pressing).patch, lines).nodes.has('t')).toBe(false);
+    });
+    it('lets go of an input that it turned with no place kept for it', () => {
+        const old = patch.map((line) => line.replace(/k1=74\S*/, 'k1=74'));
+        expect(old).not.toEqual(patch);
+        const after = patchAfter(model(old).patch, takenTo(model(old), 'm', controls, controls[0]!, 'f.cutoff') as string[]);
+        expect([...after.wires]).toEqual([['synth.level', 'm.k2'], ['f.cutoff', 'm.k1']]);
+    });
+    it('goes under what moves a dial, and gives a dial that something moves back its place', () => {
+        const moved = [...patch, 'node lfo ctl.lfo', 'node s ctl.sway', 'wire lfo.value -> s.by', 'wire s.move -> f.cutoff'];
+        const there = patchAfter(model(moved).patch, takenTo(model(moved), 'm', controls, controls[0]!, 'f.cutoff') as string[]);
+        expect(there.wires.get('s.at')).toBe('m.k1');
+        expect(there.wires.get('f.cutoff')).toBe('s.move');
+        expect(there.nodes.get('synth')?.sets.get('attack')).toBe('0.005');
+        const back = patchAfter(there, takenTo({ ...model(moved), patch: there }, 'm', controls, controls[0]!, 'f.resonance') as string[]);
+        expect(back.wires.has('s.at')).toBe(false);
+        expect(back.wires.get('f.cutoff')).toBe('s.move');
+        expect(back.nodes.get('f')?.sets.has('cutoff')).toBe(true);
+        expect(back.wires.get('f.resonance')).toBe('m.k1');
+    });
+    it('takes the place of the control that turned the dial until now', () => {
+        const after = patchAfter(model(patch).patch, takenTo(model(patch), 'm', controls, controls[0]!, 'synth.level') as string[]);
+        expect([...after.wires]).toEqual([['synth.level', 'm.k1']]);
     });
 });

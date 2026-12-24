@@ -17,11 +17,18 @@ import { join } from 'node:path';
 /** The core's folder: the tests run from the repository's root. */
 export const CORE = join(process.cwd(), 'core');
 
-/** The newest `oj` in `core/target`, or `undefined` when none is built. */
-export const OJ: string | undefined = ['target/debug/oj', 'target/release/oj']
-    .map((path) => join(CORE, path))
+/**
+ * The newest build of a file in `core/target`, or `undefined` when none is
+ * built. Each file by itself: `bun run build:core-web` makes a new release
+ * `oj` and leaves an old plugin host beside it.
+ */
+export const built = (file: string): string | undefined => ['target/debug', 'target/release']
+    .map((folder) => join(CORE, folder, file))
     .filter((path) => existsSync(path))
     .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+
+/** The newest `oj` in `core/target`, or `undefined` when none is built. */
+export const OJ: string | undefined = built('oj');
 
 /** Whether a missing engine fails the run instead of skipping it. */
 const OJ_REQUIRED = process.env.OJ_REQUIRED === '1';

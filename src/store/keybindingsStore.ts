@@ -177,7 +177,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'arrangement.zoomToSelection', label: 'Zoom to Arrangement Selection', category: 'Arrangement', defaultBinding: { key: 'z', shift: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.group', label: 'Group Tracks', category: 'Arrangement', defaultBinding: { key: 'g', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.ungroup', label: 'Ungroup Tracks', category: 'Arrangement', defaultBinding: { key: 'g', ctrl: true, shift: true }, scope: 'surface', surface: 'arrangement' },
-    { id: 'arrangement.duplicate', label: 'Duplicate Clips', category: 'Arrangement', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.duplicate', label: 'Duplicate Clips or Tracks', category: 'Arrangement', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.nudgeLeft', label: 'Nudge Clips Left', category: 'Arrangement', defaultBinding: { key: 'ArrowLeft' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.nudgeRight', label: 'Nudge Clips Right', category: 'Arrangement', defaultBinding: { key: 'ArrowRight' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.nudgeLeftFine', label: 'Fine Nudge Clips Left', category: 'Arrangement', defaultBinding: { key: 'ArrowLeft', shift: true }, scope: 'surface', surface: 'arrangement' },

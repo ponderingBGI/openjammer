@@ -13,6 +13,7 @@ import { PRESSES as NAMES, type Does } from '../midi/does';
 import { useCoreTransport, transportRolling } from './coreTransport';
 import { stepSong } from './setList';
 import { toggleTransport } from './toggleTransport';
+import { stepLine } from './wordsOpen';
 
 const rolling = () => useArrangementStore.getState().isPlaying || transportRolling(useCoreTransport.getState());
 
@@ -42,6 +43,8 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
         if (id) goToSection(id);
     },
     stay: () => stayHere(),
+    /** The next line of the words that are open: it starts now while tapping along, and the song goes there while it stands. */
+    line: () => void stepLine(1),
 };
 
 /** What a button is called: a part of the song by its own name. */

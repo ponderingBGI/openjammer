@@ -622,6 +622,34 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
     await expect(face.locator('[data-control]')).toHaveCount(23);
 });
 
+test('a dial held while a knob moves takes that knob, off the dial it turned before, and one undo gives it back', async ({ page }) => {
+    const { plug, send } = await fakeMidi(page);
+    await page.goto('/?core=web');
+    await opened(page);
+    await plug('Minilab3 MIDI');
+    await expect(node(page, 'keys').locator('[data-control]')).toHaveCount(23);
+    const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { model(): { patch: { wires: Map<string, string> } } } }).__ojCore.model().patch.wires].filter(([, from]) => from.startsWith('keys.k1') || from.startsWith('keys.k3')).map(([to, from]) => `${from} -> ${to}`));
+    await expect.poll(wires).toEqual(['keys.k1 -> synth.attack']);
+    const said = (id: string, port: string) => page.evaluate(([id, port]) => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get(id!)!.sets.get(port!) ?? '', [id, port]);
+    const place = async () => Number(/k1=[^ ]*~([\d.]+)/.exec(await said('keys', 'map'))?.[1]);
+    const before = await place();
+    await openCard(page, 'synth');
+    const box = (await node(page, 'synth').getByRole('slider', { name: 'Room' }).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    // Turned right before: it is not written down yet, and is where that dial stays.
+    await send([0xb0, 74, 90], [0xb0, 74, 100], [0xb0, 74, 110]);
+    await page.waitForTimeout(300);
+    await page.mouse.down();
+    for (const value of [10, 20, 30, 40, 50]) await send([0xb0, 74, value]);
+    await expect.poll(wires).toEqual(['keys.k1 -> synth.room']);
+    const left = Number(await said('synth', 'attack'));
+    expect(left).toBeGreaterThan(before * 2);
+    await page.mouse.up();
+    await page.keyboard.press('Control+z');
+    await expect.poll(wires).toEqual(['keys.k1 -> synth.attack']);
+    expect(await place()).toBeCloseTo(left, 4);
+});
+
 test('the page asks for MIDI only on a click, and then the device takes the midi.in and plays', async ({ page }) => {
     // A browser with one MIDI device; every ask is counted.
     await page.addInitScript(() => {
