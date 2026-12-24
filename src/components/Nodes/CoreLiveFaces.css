@@ -49,6 +49,16 @@
     height: 44px;
 }
 
+/* A letter was pressed and no keyboard was on: they come and go by themselves (`ASKED`). */
+.core-piano.is-asked .oj-key-tile__hint {
+    animation: core-piano-asked 2.4s ease-in-out both;
+}
+
+@keyframes core-piano-asked {
+    0%, 100% { opacity: 0; }
+    12%, 75% { opacity: 1; }
+}
+
 /* The tile's own socket is the old face's patch point; here the piano only plays. */
 .core-piano .oj-key-tile__port {
     display: none;

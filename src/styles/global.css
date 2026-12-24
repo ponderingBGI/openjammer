@@ -158,6 +158,7 @@ textarea:focus {
 
 /* A message rides on the dock. With the song up to the top it stands at its foot, where the tracks end. */
 .oj-toasts {
+    --toast-right: var(--space-md);
     --toast-foot: clamp(var(--space-md), 12 * (100vh - 280px - var(--oj-dock-rise)), max(var(--oj-dock-rise), var(--oj-dock-lip)) + var(--space-md));
 
     display: contents;

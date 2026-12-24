@@ -74,7 +74,7 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
     const { tempoBpm } = project;
     if (begins) {
         if (tempoBpm) verbs.push({ kind: 'setTempos', tempos: project.tempos ?? [{ tick: 0, bpm: Math.max(10, Math.min(999, tempoBpm)) }] });
-        if (project.timeSignature) verbs.push({ kind: 'setTimeSignature', timeSignature: project.timeSignature });
+        if (project.timeSignature) verbs.push({ kind: 'setMeters', meters: project.meters ?? [{ tick: 0, beats: project.timeSignature[0], unit: project.timeSignature[1] }] });
     }
     /** A sound lasts as long at any tempo, and so another number of beats: those of `ticks` from `at` in the project. */
     const lasts = ((): ((at: number, ticks: number) => number) => {

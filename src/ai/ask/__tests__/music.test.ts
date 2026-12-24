@@ -1,6 +1,7 @@
 /** Music as text: what the lines write on the timeline, and that what is read back is what writes it. */
 
 import { describe, expect, it } from 'vitest';
+import { songId } from '../../../core/coreSongNotes';
 import { applyVerbs } from '../../../song/verbs';
 import type { Arrangement } from '../../../song/types';
 import type { ChosenInSong } from '../../../song/chosen';
@@ -13,6 +14,7 @@ const players: Players = {
     instruments: () => ['piano', 'bass'],
     whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano',
     whyNoLane: (node, port, values) => (port === 'cutoff' && values.every((value) => value <= 2000) ? null : `${node}.${port} cannot be moved`),
+    shared: (kind, sets) => (kind === 'audio.reverb' ? { voice: ['audio.reverb', 'mix=1', ...sets.map((pair) => pair.join('='))].join(' ') } : { refused: `${kind} is no effect` }),
     reaches: (track, node) => track.ref === 'bass' && node === 'lp',
 };
 
@@ -43,9 +45,31 @@ describe('music lines', () => {
     it('say of an effect the tracks share what goes there, and write no notes on it', () => {
         const song: Arrangement = { ...EMPTY, tracks: [{ id: 'room', ref: 'room', clips: [], shared: true }] };
         const sends = new Map([['room', new Map([['bass', [{ node: 'bass-send', amount: 0.25 }]], ['keys', [{ node: 'keys-send', amount: 0, by: 'wave.value' }]]])]]);
-        expect(printMusic(song, false, kindOf, sends)).toContain('# room is an effect the tracks share, 0 to 1 of each: bass 0.25 (bass-send.amount), keys as wave.value turns it (keys-send.amount)');
-        expect(print(song)).toContain('# room is an effect the tracks share, 0 to 1 of each: nothing goes there yet');
+        expect(printMusic(song, false, kindOf, sends)).toContain('share room <- bass=0.25 keys=0 # wave.value turns keys, at keys-send.amount');
+        expect(print(song)).toContain('# room is an effect the tracks share, and nothing goes there yet');
         expect(plan('notes room 1 C4', song)).toMatchObject({ refused: expect.stringContaining('plays no notes') });
+    });
+
+    it('put in an effect the tracks share, say how much goes there, and let that move', () => {
+        const both = 'track keys -> piano\ntrack low -> bass\n';
+        const made = write(`share room audio.reverb size=0.8 <- keys=0.3 low=0.1\n${both}automate room.keys 1=0 5=0.5\nset room.gain -3`);
+        const room = made.song.tracks[2]!;
+        expect(room).toMatchObject({ name: 'Room', shared: true, voice: 'audio.reverb mix=1 size=0.8', gainDb: -3, clips: [] });
+        const to = songId(room.id!);
+        expect(made.sends).toEqual([{ from: 'keys', to, amount: 0.3 }, { from: 'low', to, amount: 0.1 }]);
+        expect(made.moves).toMatchObject([{ from: 'keys', to, line: { points: [{ bar: 1, value: 0 }, { bar: 5, value: 0.5 }] } }]);
+
+        expect(plan('automate keys.Room 1=0', made.song)).toMatchObject({ moves: [{ from: 'keys', to }] });
+        expect(plan('share Room <- low=0.4', made.song)).toMatchObject({ verbs: [], sends: [{ from: 'low', to, amount: 0.4 }] });
+        expect(plan('del Room', made.song)).toMatchObject({ verbs: [{ kind: 'removeTrack', trackId: room.id }] });
+        const refused = (line: string) => expect(plan(line, made.song));
+        refused('share Room audio.reverb <- low=0.4').toMatchObject({ refused: expect.stringContaining('is there already') });
+        refused('share Echo <- low=0.4').toMatchObject({ refused: expect.stringContaining('make one with its kind') });
+        refused('share Echo instrument.piano <- low=0.4').toMatchObject({ refused: 'instrument.piano is no effect' });
+        refused('share keys <- low=0.4').toMatchObject({ refused: expect.stringContaining('is a track that plays') });
+        refused('share Room <- drums=0.4').toMatchObject({ refused: expect.stringContaining('no track drums') });
+        refused('share Room <- low=3').toMatchObject({ refused: expect.stringContaining('0, nothing, to 1') });
+        refused('automate Room.low 1=0 2=4').toMatchObject({ refused: expect.stringContaining('0 to 1') });
     });
 
     it('repeat a bar, name drums, and set tempo, meter and loop', () => {
@@ -53,6 +77,26 @@ describe('music lines', () => {
         expect(song).toMatchObject({ tempoBpm: 92, timeSignature: [3, 4], locations: [{ kind: 'loop', startTick: 0, endTick: 5760 }] });
         expect(notesOf(song).filter(([, , pitch]) => pitch === 36).map(([tick]) => tick)).toEqual([0, 2880]);
         expect([loop, then]).toEqual([true, { play: true }]);
+    });
+
+    it('changes the meter along the song, and puts what comes after it in its bars', () => {
+        const { song } = write('meter 1=4/4 3=7/8 4=3/4\ntrack keys -> piano\nnotes keys 3.7 C3:1\nnotes keys 4 D3 E3 F3\nnotes keys 5.2 G3\nloop 3 4\nsection 3 3 Turn');
+        expect(song.meters).toEqual([{ tick: 0, beats: 4, unit: 4 }, { tick: 7680, beats: 7, unit: 8 }, { tick: 11_040, beats: 3, unit: 4 }]);
+        const placed = song.tracks[0]!.clips.flatMap((clip) => {
+            const source = song.sources![clip.sourceId]!;
+            return source.kind === 'midi' ? source.notes.map(({ tick, durTick }) => [clip.startTick + tick - (clip.sourceStart ?? 0), durTick]) : [];
+        });
+        // The last eighth of the bar of seven, the three of the next, and the second beat of the one behind it.
+        expect(placed).toEqual([[10_560, 480], [11_040, 960], [12_000, 960], [12_960, 960], [14_880, 960]]);
+        expect(song.locations).toMatchObject([{ kind: 'loop', startTick: 7680, endTick: 13_920 }, { kind: 'section', startTick: 7680 }]);
+        const lines = print(song, true);
+        for (const line of ['meter 1=4/4 3=7/8 4=3/4', 'loop 3 4', 'section 3 3 Turn']) expect(lines).toContain(line);
+        // What is read back writes the same song.
+        const again = write(lines.join('\n')).song;
+        expect(print(again, true)).toEqual(lines);
+        expect(print(write('meter 6/8', song).song)).toContain('meter 6/8');
+        // The same bar twice is one bar and a times, unless the bars are not as long.
+        for (const line of ['meter 5=3/4', 'meter 1=4/4 1=3/4', 'meter 1=4/4 3', 'meter 1=0/4', 'meter 1=4/4 3=7/7', 'meter 3/4 4/4']) expect(plan(line), line).toHaveProperty('refused');
     });
 
     it('changes the tempo along the song, and reads back as it was written', () => {

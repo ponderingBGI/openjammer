@@ -15,7 +15,7 @@ import { followLeft } from '../song/inkLeft';
 import { followSong } from '../song/playInk';
 import { followShow } from '../song/show';
 import { followHands } from '../song/turns';
-import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
+import { DEFAULT_PPQ as PPQ, meterAt, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
 import type { CoreSession } from './CoreSession';
@@ -40,7 +40,7 @@ export function inkPlace(now: number, countedFrom: number): InkPlace {
     if (arrangement && isPlaying && transportPending !== 'play') {
         if (transportMotion !== COUNTING_IN) return { rolling: true, tick: currentTick(), ticksPerMs };
         // The song stands where it will begin: a pick-up is as long before that as there is left to count.
-        const tick = playheadTick - countInBars * timebase(arrangement).ticksPerBar + (now - countedFrom) * ticksPerMs;
+        const tick = playheadTick - countInBars * meterAt(timebase(arrangement), playheadTick).ticksPerBar + (now - countedFrom) * ticksPerMs;
         if (tick >= -EARLY) return { rolling: true, tick, ticksPerMs };
     }
     // Play is asked for and the engine has not begun: what is struck now is played along (`playInk.ts` puts it where the song is once it has).

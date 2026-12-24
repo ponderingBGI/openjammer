@@ -10,10 +10,15 @@ import { coreTrackParams, laneTrouble } from '../../core/coreAutomation';
 import { whyNoTrack } from '../../core/coreSong';
 import { songEditsSent } from '../../core/coreSongQueue';
 import { firstTransport } from '../../core/coreTransport';
+import { patchAfter } from '../../core/joins';
+import { freeId } from '../../core/projection';
+import { sendLines, sendsOf } from '../../core/sends';
+import { effectOf } from '../../core/passes';
 import type { CoreDoc, Kind } from '../../core/protocol';
 import type { ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { SHARED_HEIGHT } from '../../components/Arrangement/sending';
 import { useHistoryStore } from '../../store/historyStore';
 import { describeArrangement } from '../../song/describe';
 import { applyVerbs, type Verb } from '../../song/verbs';
@@ -55,7 +60,7 @@ import { useClipboardStore } from '../../store/clipboardStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { goTo, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { playSong } from '../../song/playInk';
-import { timebase } from '../../song/time';
+import { barOf, timebase } from '../../song/time';
 import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
 
@@ -124,6 +129,9 @@ export function readSong(): Found {
     };
 }
 
+/** What the step is called that changes the song by verbs. */
+export const EDIT_SONG = 'Edit the song';
+
 /**
  * Change the song by `verbs`, then by `ops`, as one step. A page with no song yet starts an
  * empty one for it, as the timeline's own "add a track" does.
@@ -132,7 +140,7 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
     const verbs = args.verbs ?? [];
     const ops = args.ops ?? [];
     if (!verbs.length && !ops.length) return { ok: false, summary: 'edit_song: there are no verbs and no ops in it.' };
-    return inSong(binding, 'Edit the song', () => apply(verbs, ops));
+    return inSong(binding, EDIT_SONG, () => apply(verbs, ops));
 }
 
 /** Why the music of an edit cannot be written on the patch `after` it, or null. */
@@ -146,8 +154,22 @@ const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: Ch
     chosen, kindOf: (node) => patch.nodes.get(node)?.kind,
     whyNot: (node) => whyNoTrack(patch, node, kinds), instruments: () => [...patch.nodes.keys()].filter((node) => !whyNoTrack(patch, node, kinds)), taken: (id) => patch.nodes.has(id),
     whyNoLane: (node, port, values) => whyNoLane(patch, kinds, node, port, values),
+    shared: (kind, sets) => sharedVoice(kinds, kind, sets),
     reaches: (track, node) => track.ref === node || coreTrackParams(patch, kinds, track).some(({ ref }) => ref.startsWith(`${node}.`)),
 });
+
+/** An effect that tracks share, all of it wet: the dry sound is heard on its own track. */
+function sharedVoice(kinds: ReadonlyMap<string, Kind>, name: string, sets: readonly [string, string][]): { voice: string } | { refused: string } {
+    const kind = kinds.get(name);
+    if (!kind || !effectOf(kind)) return { refused: `${name} is ${kind ? 'no effect' : 'no kind there is'}: what tracks share takes a sound and gives one, like audio.reverb or audio.delay` };
+    for (const [input, value] of sets) {
+        const port = kind.in.find((one) => one.name === input && one.flow === 'value');
+        if (!port) return { refused: `${name} has no input ${input}; it has ${kind.in.filter(({ flow }) => flow === 'value').map((one) => one.name).join(', ')}` };
+        if (port.type === 'number' && !(Number(value) >= (port.min ?? -Infinity) && Number(value) <= (port.max ?? Infinity))) return { refused: `${name}.${input} goes from ${port.min} to ${port.max}` };
+    }
+    const wet = kind.in.some((input) => input.name === 'mix') && !sets.some(([input]) => input === 'mix') ? [['mix', '1'] as const] : [];
+    return { voice: [name, ...[...wet, ...sets].map((pair) => pair.join('='))].join(' ') };
+}
 
 function whyNoLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, node: string, port: string, values: readonly number[]): string | null {
     const ref = `${node}.${port}`;
@@ -176,11 +198,12 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         // One that goes only once they let go stays in view until then.
         if (!queued) for (const [track, lane] of Object.entries(view.automationLaneByTrack)) if (plan.gone.includes(lane)) view.showAutomationLane(track, null);
         for (const [track, lane] of plan.lanes) view.showAutomationLane(track, lane);
+        for (const verb of plan.verbs) if (verb.kind === 'addTrack' && verb.track.shared) view.setLaneHeight(verb.track.id!, SHARED_HEIGHT);
         if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
     });
     if (!written.ok || 'refused' in plan) return written;
-    const { then, click } = plan as PlannedMusic;
+    const { then, click, sends, moves } = plan as PlannedMusic;
     if (then && 'play' in then) {
         if (then.play && then.from !== undefined) store.seek(then.from);
         if (then.play) playSong();
@@ -192,10 +215,11 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         const id = sectionNamed(then.go);
         const at = id ? goTo(id, then.now) : null;
         const { arrangement, isPlaying } = useArrangementStore.getState();
-        if (at !== null && isPlaying) when = `It goes there at bar ${Math.floor(at / timebase(arrangement!).ticksPerBar) + 1}.`;
+        if (at !== null && isPlaying) when = `It goes there at bar ${barOf(timebase(arrangement!), at)}.`;
     }
     // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
     let refused = await songEditsSent();
+    if (!refused.length && (sends.length || moves.length)) refused = await writeSends(binding, sends, moves, label);
     if (!refused.length && click !== undefined) store.setClick(click);
     if (!refused.length && then && 'record' in then) {
         const armed = store.armTrack(then.record, true);
@@ -208,6 +232,30 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         }
     }
     return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : { ...written, summary: [written.summary, when].filter(Boolean).join(' '), tracks: (plan as PlannedMusic).tracks };
+}
+
+/** Let as much of each track go to the effect it shares as was said, and the song move what it is to move. What was refused. */
+async function writeSends(binding: CoreGraphBinding, sends: PlannedMusic['sends'], moves: PlannedMusic['moves'], label: string): Promise<string[]> {
+    const lost: string[] = [];
+    // What moves over time needs its send, whatever it begins at.
+    const all = [...sends, ...moves.flatMap(({ from, to, line }) => (line.points.length ? [{ from, to, amount: Math.max(...line.points.map(({ value }) => value), 0.01), first: true }] : []))];
+    const answer = await binding.applyEdit((model, claimed) => {
+        let { patch } = model;
+        lost.length = 0;
+        return all.flatMap(({ from, to, amount, ...more }) => {
+            if ('first' in more && sendsOf(patch).get(to)?.has(from)) return [];
+            const lines = sendLines({ patch, kinds: model.kinds }, from, to, amount, (base, now) => freeId({ ...model, patch: now }, base, claimed));
+            if (!lines.length && amount > 0 && !sendsOf(patch).get(to)?.has(from)) lost.push(`${from} cannot go there: it makes no sound of its own, or it would come round to itself`);
+            patch = patchAfter(patch, lines);
+            return lines;
+        });
+    }, label, { quiet: true });
+    if (!answer.ok && answer.reasons.length) return answer.reasons;
+    if (lost.length || !moves.length) return lost;
+    const there = sendsOf(binding.model().patch);
+    const lines = moves.flatMap(({ from, to, line }) => (there.get(to)?.get(from) ?? []).map(({ node }) => ({ ...line, node, port: 'amount' })));
+    const moved = await writeMusic(binding, lines, label);
+    return moved.ok ? [] : [moved.summary];
 }
 
 /** Do something to the song as one step of the person's undo, on a new song when there is none. */

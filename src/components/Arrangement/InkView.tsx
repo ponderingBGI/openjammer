@@ -7,6 +7,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Hint, IconChevronRight, IconClose } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
+import type { Timebase } from '../../song/time';
 import { keepPhrase, phraseWindow, useInk, wetPhrases, type InkNote, type Phrase } from '../../song/ink';
 import type { OpenLane } from '../../song/beginSong';
 import type { ArrangementTrack } from '../../song/types';
@@ -51,13 +52,13 @@ const InkNotes = memo(function InkNotes({ notes, at, pxPerTick, top, hi, row, th
     was.length === notes.length && was.every((note, index) => note === notes[index]) && (Object.keys(now) as (keyof typeof now)[]).every((key) => before[key] === now[key])
 ));
 
-export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, pitches, above, below, inside, sight, share }: {
+export function InkView({ phrase, on, track, pxPerTick, timebase: tb, laneHeight, pitches, above, below, inside, sight, share }: {
     phrase: Phrase;
     /** The track it goes to, or the instrument that gets one with it. */
     on: string | OpenLane;
     track: ArrangementTrack;
     pxPerTick: number;
-    ticksPerBar: number;
+    timebase: Timebase;
     laneHeight: number;
     pitches: PitchRange;
     above: number;
@@ -74,7 +75,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     /** Until when what is held has been drawn. */
     const [until, setUntil] = useState(phrase.startedAt);
     const held = phrase.take ? !phrase.take.over : phrase.notes.some((note) => note.down);
-    const { from, to, notesAt } = phraseWindow(phrase, track, ticksPerBar, Math.max(until, phrase.startedAt));
+    const { from, to, notesAt } = phraseWindow(phrase, track, tb, Math.max(until, phrase.startedAt));
 
     // What a finger still holds grows with it.
     useEffect(() => {
@@ -84,11 +85,11 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
             for (const note of heldRef.current?.querySelectorAll<HTMLElement>('[data-held]') ?? []) {
                 note.style.width = `${Math.max(LEAST_NOTE, (ticks - Number(note.dataset.held)) * pxPerTick)}px`;
             }
-            const next = phraseWindow(phrase, track, ticksPerBar, now);
+            const next = phraseWindow(phrase, track, tb, now);
             // The box of a sound grows by itself, and moves on where it no longer fits.
             if (next.from !== from || (!phrase.take && next.to !== to)) setUntil(now);
         });
-    }, [held, phrase, track, ticksPerBar, pxPerTick, from, to]);
+    }, [held, phrase, track, tb, pxPerTick, from, to]);
 
     const { top: y, height } = shareBox(laneHeight, share);
     const { top, row } = pitchRows(pitches, height, { above, below });

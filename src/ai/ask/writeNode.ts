@@ -146,6 +146,9 @@ interface Writing {
     at?: Position;
 }
 
+/** What the step is called that puts a written node in the patch, before its kind. */
+export const WRITE = 'Write ';
+
 /** Put one node of a kind in the patch, as one step of undo, unless `go` says it is too late when its turn comes. */
 async function placeNode(binding: CoreGraphBinding, kind: string, at: Position | undefined, go: () => boolean): Promise<Found> {
     let id = '';
@@ -159,7 +162,7 @@ async function placeNode(binding: CoreGraphBinding, kind: string, at: Position |
         if (!go()) return null;
         id = planned.added[0]!;
         return planned.lines;
-    }, `Write ${kind}`, { quiet: true });
+    }, `${WRITE}${kind}`, { quiet: true });
     return answer.ok && id ? { ok: true, summary: '', nodeId: id } : { ok: false, summary: answer.reasons.join('; ') || refused };
 }
 

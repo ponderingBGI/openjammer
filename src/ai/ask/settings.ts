@@ -1,6 +1,7 @@
 /** The settings an agent may read and change: how the engine plays, the theme, and how hard a key strikes. */
 
-import { applyTheme, getSavedThemeId, getThemeById, saveThemeId } from '@openjammer/oj-tokens';
+import { getSavedThemeId } from '@openjammer/oj-tokens';
+import { changeTheme } from '../../components/Settings/changeTheme';
 import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { useAudioStore } from '../../store/audioStore';
@@ -71,12 +72,8 @@ export async function changeSettings(binding: CoreGraphBinding, patch: AskSettin
         await move('latency', latency, 'latencyMs');
     }
     if (patch.themeId !== undefined && patch.themeId !== getSavedThemeId()) {
-        const theme = getThemeById(patch.themeId);
-        if (theme) {
-            applyTheme(theme);
-            saveThemeId(theme.id);
-            applied.push('themeId');
-        } else refused.push(`themeId: there is no theme '${patch.themeId}'`);
+        if (changeTheme(patch.themeId)) applied.push('themeId');
+        else refused.push(`themeId: there is no theme '${patch.themeId}'`);
     }
     if (typeof patch.defaultVelocity === 'number' && patch.defaultVelocity !== useAudioStore.getState().defaultVelocity) {
         useAudioStore.getState().setDefaultVelocity(patch.defaultVelocity);

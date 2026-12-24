@@ -10,8 +10,8 @@
  * controllers and later meters are left out. A file cut short gives what is there.
  */
 
-import { tidyTempos } from './tempoMap';
-import type { ArrangementNote, SongTempo } from './types';
+import { tidyMeters, tidyTempos } from './tempoMap';
+import type { ArrangementNote, SongMeter, SongTempo } from './types';
 
 export interface MidiPart {
     /** What the file calls it, or nothing. */
@@ -33,6 +33,8 @@ export interface MidiFile {
     /** Its tempos, where they change. */
     tempos?: SongTempo[];
     timeSignature?: [number, number];
+    /** Its meters, where they change. */
+    meters?: SongMeter[];
 }
 
 const DRUM_CHANNEL = 9;
@@ -116,7 +118,7 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
 
     const parts: MidiPart[] = [];
     const said: SongTempo[] = [];
-    let timeSignature: [number, number] | undefined;
+    const metersSaid: SongMeter[] = [];
 
     while (chunks.more) {
         const kind = String.fromCharCode(...chunks.take(4));
@@ -146,7 +148,7 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
                 if (what === 0x2f) break;
                 if (what === 0x03) called ??= text(data) || undefined;
                 else if (what === 0x51 && data.length >= 3) said.push({ tick: now(), bpm: Math.round(6e9 / Math.max(1, new Reader(data).whole(3))) / 100 });
-                else if (what === 0x58 && data.length >= 2) timeSignature ??= [data[0]! || 4, 2 ** Math.min(5, data[1]!)];
+                else if (what === 0x58 && data.length >= 2) metersSaid.push({ tick: now(), beats: Math.min(64, data[0]! || 4), unit: 2 ** Math.min(5, data[1]!) });
                 continue;
             }
             if (first >= 0xf0) {
@@ -187,5 +189,8 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
     if (!parts.length) throw new Error('there are no notes in it');
     const tempos = tidyTempos(said);
     const tempoBpm = (tempos ?? said)[0]?.bpm;
-    return { parts, ...(tempoBpm ? { tempoBpm } : {}), ...(tempos ? { tempos } : {}), ...(timeSignature ? { timeSignature } : {}) };
+    const meters = tidyMeters(metersSaid, ppq);
+    // Of several at one place the first is the song's.
+    const [meter] = meters ?? metersSaid;
+    return { parts, ...(tempoBpm ? { tempoBpm } : {}), ...(tempos ? { tempos } : {}), ...(meter ? { timeSignature: [meter.beats, meter.unit] as [number, number] } : {}), ...(meters ? { meters } : {}) };
 }

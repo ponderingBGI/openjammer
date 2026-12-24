@@ -146,8 +146,15 @@ export function giveKeyboard(session: CoreSession, binding: Pick<CoreGraphBindin
 
 /** Give the keyboard to what the person chooses. */
 export function attachKeyboardInHand(session: CoreSession, binding: Pick<CoreGraphBinding, 'applyEdit'>): () => void {
-    const give = (chosen: { node?: string; track?: string }) => giveKeyboard(session, binding, chosen);
+    /** A track chosen as it was made: it has its instrument in a moment. */
+    let coming: string | undefined;
+    const isThere = (track: string) => session.patch.nodes.has(songId(track));
+    const give = (chosen: { node?: string; track?: string }) => {
+        coming = chosen.track !== undefined && !isThere(chosen.track) ? chosen.track : undefined;
+        giveKeyboard(session, binding, chosen);
+    };
     const offs = [
+        session.on('settled', () => { if (coming !== undefined && isThere(coming)) give({ track: coming }); }),
         useGraphStore.subscribe(({ selectedNodeIds }, before) => {
             if (selectedNodeIds !== before.selectedNodeIds && selectedNodeIds.size === 1) give({ node: [...selectedNodeIds][0]! });
         }),
