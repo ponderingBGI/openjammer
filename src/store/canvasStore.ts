@@ -26,6 +26,8 @@ interface CanvasStore {
     pan: Position;
     zoom: number;
     flight: Flight | null;
+    /** Whether any card is a tile (`turnCards.ts`). */
+    tiled: boolean;
     canvasRect: { left: number; top: number; width: number; height: number };
 
     // Interaction State
@@ -104,6 +106,7 @@ export function wholeView(bounds: NodeBounds, viewportWidth: number, viewportHei
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
     // Initial State
     flight: null,
+    tiled: false,
     pan: { ...HOME },
     zoom: DEFAULT_ZOOM,
     canvasRect: { left: 0, top: 0, width: 0, height: 0 },

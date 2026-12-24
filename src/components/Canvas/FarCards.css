@@ -1,24 +1,21 @@
-/* Cards seen from far away. `--away` is how much smaller they are, so `--px` is a pixel of the screen.
-   In flight (`showWhole.ts`) those in sight near by are drawn from its beginning, behind their tiles, and half way the
-   tiles let them be seen. The others stay tiles all the way. */
+/* Cards seen from far away. `--away` is how much smaller they are, so `--px` is a pixel of the screen. */
 
-.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn], [data-opening]),
-.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn], [data-opening]) > .oj-node {
+[data-afar='tile']:not([data-as-drawn]), [data-afar='tile']:not([data-as-drawn]) > .oj-node {
     opacity: 0;
     transition: none;
 }
 /* Nothing in them is painted or goes anywhere by itself: WebKit puts the window together again for every meter that
    does, seen or not. What is being typed into stays: it would lose the keys. */
-.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn], [data-opening]) > .oj-node:not(:focus-within) * {
+[data-afar='tile']:not([data-as-drawn]) > .oj-node:not(:focus-within) * {
     visibility: hidden;
     transition: none;
     animation: none;
 }
 /* While the controls are walked by Tab, each card has its socket. Not always: a card with anything visible in it is a
    picture of its own to put together, and a large song then has a third fewer of them a second. */
-:root[data-walking] .node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn], [data-opening]) > .oj-node .oj-port[tabindex="0"] { visibility: visible; }
+:root[data-walking] [data-afar='tile']:not([data-as-drawn]) > .oj-node .oj-port[tabindex="0"] { visibility: visible; }
 /* All of a card is one thing to press, and nothing on it. */
-.node-canvas-content[data-tiles] .oj-node::after {
+[data-afar='tile'] .oj-node::after {
     content: '';
     position: absolute;
     inset: 0;
@@ -38,8 +35,9 @@
     background: color-mix(in oklab, var(--track-tint, var(--bg-node)) 42%, var(--bg-node));
     box-shadow: 0 0 0 var(--px) color-mix(in oklab, var(--track-tint, var(--border-strong)) 80%, var(--border-strong));
 }
-.far-card.is-opening { transition: opacity var(--motion-fast); }
-.node-canvas-content[data-arriving] .far-card.is-opening { opacity: 0; }
+/* It goes as its card comes. The other way it is there at once: in flight, where the card is still drawn, not so. */
+.far-card[data-open] { opacity: 0; }
+.far-card[data-open], .node-canvas-content[data-flying] .far-card { transition: opacity var(--motion-fast); }
 .far-card.is-chosen { box-shadow: 0 0 0 calc(var(--px) * 1.5) var(--accent-primary); }
 .far-card .kind-toy { width: 74%; height: 74%; }
 

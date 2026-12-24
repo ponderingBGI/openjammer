@@ -310,26 +310,26 @@
     box-shadow: 24px 24px 0 -1px var(--bg-node), 24px 24px 0 0 var(--border-strong), var(--shadow-overlay);
 }
 
-/* Seen from far away, a card says its name louder, in the room its head has (`farness.ts`). Nothing on it moves. */
+/* Seen from far away, a card says its name louder, in the room its head has (`turnCards.ts`). Nothing on it moves. */
 .node-canvas-content .oj-node:not(.is-device) > .oj-node__header .name-field {
     transform-origin: 0 50%;
     transition: transform var(--motion-spring);
 }
 /* Said to what uses it, not to the whole canvas: that would work out the style of everything on every card again. */
-.node-canvas-content[data-far] .oj-node__header { --far: 2.3; }
-.node-canvas-content[data-far='1'] .oj-node__header { --far: 1.3; }
-.node-canvas-content[data-far='2'] .oj-node__header { --far: 1.8; }
+[data-afar] .oj-node__header { --far: 2.3; }
+[data-afar='1'] .oj-node__header { --far: 1.3; }
+[data-afar='2'] .oj-node__header { --far: 1.8; }
 .node-canvas-content[data-far='1'] .connections-layer { --oj-cable-far: 1.2; }
 .node-canvas-content[data-far='2'] .connections-layer { --oj-cable-far: 1.5; }
 .node-canvas-content[data-far='3'] .connections-layer { --oj-cable-far: 2; }
 .node-canvas-content[data-far='4'] .connections-layer { --oj-cable-far: 3; }
 .node-canvas-content[data-far='5'] .connections-layer { --oj-cable-far: 6; }
 .node-canvas-content[data-far='6'] .connections-layer { --oj-cable-far: 10; }
-.node-canvas-content[data-far] .oj-node:not(.is-device) > .oj-node__header {
+.node-canvas-content [data-afar] .oj-node:not(.is-device) > .oj-node__header {
     .oj-node__title { flex: 1; min-width: 0; }
     .name-field { max-width: min(24ch, calc(100% / var(--far))); transform: scale(var(--far)); }
 }
 /* What could not be read from there makes room for what can, and a socket is met from further away. */
-.node-canvas-content[data-far] .oj-port { --oj-port-hit: 32px; }
+[data-afar] .oj-port { --oj-port-hit: 32px; }
 .node-canvas-content .oj-knob__label { transition: opacity var(--motion-fast); }
-.node-canvas-content:is([data-far='2'], [data-far='3']) .oj-knob__label { opacity: 0; }
+.node-canvas-content :is([data-afar='2'], [data-afar='3']) .oj-knob__label { opacity: 0; }

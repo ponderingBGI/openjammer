@@ -17,12 +17,13 @@ import { paintedNow } from './farness';
 import { namesWithRoom, type FarCard } from './farNames';
 import { drawnSizes } from './levelBounds';
 import { holdTile } from './stepAside';
+import { showTiles } from './turnCards';
 import './FarCards.css';
 
 /** The sizes of the names change in steps of this many to a doubling. */
 const FINE = 4;
 
-const Tile = memo(function Tile({ node, width, height, named, pointed, opens }: { node: GraphNode; width: number; height: number; named: boolean; pointed: boolean; opens: boolean }) {
+const Tile = memo(function Tile({ node, width, height, named, pointed }: { node: GraphNode; width: number; height: number; named: boolean; pointed: boolean }) {
     const kind = useCoreRuntime((state) => state.binding?.session.kinds.get(String((node.data as Record<string, unknown>)[CORE_KIND_KEY])));
     const chosen = useGraphStore((state) => state.selectedNodeIds.has(node.id));
     const lane = useCardLane(node.id);
@@ -32,7 +33,7 @@ const Tile = memo(function Tile({ node, width, height, named, pointed, opens }: 
     return (
         <span
             ref={tile}
-            className={['far-card', chosen && 'is-chosen', pointed && 'is-pointed', opens && 'is-opening'].filter(Boolean).join(' ')}
+            className={['far-card', chosen && 'is-chosen', pointed && 'is-pointed'].filter(Boolean).join(' ')}
             style={{ left: node.position.x, top: node.position.y, width, height, ...(lane.tint ? { '--track-tint': lane.tint } : {}) } as React.CSSProperties}
         >
             <KindToy kind={kind} lively={pointed} />
@@ -44,7 +45,6 @@ const Tile = memo(function Tile({ node, width, height, named, pointed, opens }: 
 export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
     // In flight the names are gone, and come at the size they have at its far end.
     const step = useCanvasStore((state) => Math.floor(Math.log2(state.flight?.far ?? state.zoom) * FINE));
-    const near = useCanvasStore((state) => state.flight?.ids);
     const zoom = 2 ** (step / FINE);
     const painted = useCanvasStore(paintedNow);
     // A card keeps its size while it is a tile, so they are measured when one comes or goes, once it is there.
@@ -56,6 +56,7 @@ export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
         const asDrawn = new Set([...document.querySelectorAll<HTMLElement>('[data-canvas-node-root][data-as-drawn]')].map((root) => root.dataset.canvasNodeRoot));
         setSizes(new Map(all.split(' ').flatMap((id) => { const node = drawn.get(id); return node ? [[id, { ...sizeOf(node), asDrawn: asDrawn.has(id) }] as const] : []; })));
     }, [all]);
+    useLayoutEffect(showTiles, [sizes]);
     const named = useMemo(() => namesWithRoom([...nodes.values()].flatMap((node): FarCard[] => {
         const size = sizes.get(node.id);
         return size ? [{ id: node.id, name: nodeName(node), ...node.position, ...size, weight: cardTint(node.id) ? 1 : 0 }] : [];
@@ -72,7 +73,7 @@ export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
         <div className="far-cards" style={{ transform: `scale(${1 / painted})` }} aria-hidden="true"><div style={{ transform: `scale(${painted})`, '--away': 1 / zoom } as React.CSSProperties}>
             {[...nodes.values()].map((node) => {
                 const size = sizes.get(node.id);
-                return size && !size.asDrawn && <Tile key={node.id} node={node} width={size.width} height={size.height} named={named.has(node.id)} pointed={pointed === node.id} opens={near?.has(node.id) ?? false} />;
+                return size && !size.asDrawn && <Tile key={node.id} node={node} width={size.width} height={size.height} named={named.has(node.id)} pointed={pointed === node.id} />;
             })}
         </div></div>
     );

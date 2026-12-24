@@ -142,6 +142,7 @@ export function holdTile(id: string, tile: HTMLElement): () => void {
     if (x || y) tile.style.setProperty('translate', `${x}px ${y}px`);
     return () => tiles.delete(id);
 }
+export const tileOf = (id: string): HTMLElement | undefined => tiles.get(id);
 /** A frame has its place in its `transform`, so it goes aside by the other property. */
 const draw = (id: string, { card, at }: Pushed): void => {
     const [x, y] = [`${at.x.toFixed(2)}px`, `${at.y.toFixed(2)}px`];

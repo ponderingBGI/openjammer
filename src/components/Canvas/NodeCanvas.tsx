@@ -20,7 +20,7 @@ import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture'
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { useGlide } from './glide';
-import { liveAmong, restCards } from '../../motion/live';
+import { liveAmong } from '../../motion/live';
 import { nameCard } from '../Nodes/naming';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
@@ -44,6 +44,7 @@ import { showAll, showFocused } from './showWhole';
 import { useSockets } from './sockets';
 import { WayBack } from './WayBack';
 import { css } from './camera';
+import { turnCards } from './turnCards';
 import { zoomBy } from './zoomBy';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { CanvasCable, LiveBundle, LiveCable, LooseCable, type Rope } from './LiveCable';
@@ -180,7 +181,7 @@ export function NodeCanvas() {
     const startConnecting = useCanvasStore((s) => s.startConnecting);
     const stopConnecting = useCanvasStore((s) => s.stopConnecting);
     const ghostMode = useCanvasStore((s) => s.ghostMode);
-    const far = useCanvasStore((s) => s.flight !== null || isFar(s.zoom));
+    const tiled = useCanvasStore((s) => s.tiled);
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
@@ -991,29 +992,24 @@ export function NodeCanvas() {
         const content = contentRef.current!;
         const put = ({ pan, zoom, flight }: { pan: Position; zoom: number; flight: Flight | null }) => {
             content.style.transform = css({ ...pan, k: zoom });
-            const tiles = isFar(zoom);
-            // In flight nothing changes with the way but once, half way: all cards painted anew with each step would be all there is to see of it.
-            const far = farness(flight ? (tiles ? flight.far : flight.near) : zoom);
+            // In flight the cables change only once, half way.
+            const far = farness(!flight ? zoom : isFar(zoom) ? flight.far : flight.near);
             if (far) content.dataset.far = `${far}`;
             else delete content.dataset.far;
-            content.toggleAttribute('data-tiles', tiles || flight !== null);
             content.toggleAttribute('data-flying', flight !== null);
-            content.toggleAttribute('data-arriving', !tiles && flight !== null);
-            restCards(tiles || flight !== null);
-        };
-        const opening = (flight: Flight | null, now: boolean) => {
-            for (const id of flight?.ids ?? []) content.querySelector(`[data-canvas-node-root="${CSS.escape(id)}"]`)?.toggleAttribute('data-opening', now);
         };
         put(useCanvasStore.getState());
         const off = useCanvasStore.subscribe((state, before) => {
-            if (state.flight !== before.flight) {
-                opening(before.flight, false);
-                opening(state.flight, true);
-            }
             if (state.pan !== before.pan || state.zoom !== before.zoom || state.flight !== before.flight) put(state);
         });
-        return () => { off(); restCards(false); };
+        return off;
     }, []);
+    const turning = useRef<ReturnType<typeof turnCards> | null>(null);
+    useLayoutEffect(() => {
+        turning.current = turnCards(nodesLayerRef.current!);
+        return () => turning.current!.stop();
+    }, []);
+    useLayoutEffect(() => turning.current!.meet(), [nodes]);
 
     useEffect(() => feelPresses(), []);
     // Cables that many cards let go of on their way are new ones where they arrive: they hang there before they are seen again.
@@ -1595,7 +1591,7 @@ export function NodeCanvas() {
                         {AddonAsks && <AddonAsks />}
                         <MoveTag />
                     </div>
-                    {far && <FarCards nodes={nodes} />}
+                    {tiled && <FarCards nodes={nodes} />}
 
                     {/* Collaboration presence overlay (U23): remote peer cursors +
                         selection rings. Renders nothing when not in a session. */}
