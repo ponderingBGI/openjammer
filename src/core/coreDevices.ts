@@ -127,7 +127,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
 
     const setHere = (here: readonly string[]) => useDevices.setState({ here: [...new Set(here)] });
 
-    const arrive = async (port: string) => {
+    const arrive = async (port: string, byKey = false) => {
         if (arrived.has(port) || coming.has(port) || session.status !== 'live') return;
         if (midiNodes(session).some(({ name }) => nameMatches(name, port))) return;
         const held = new Map<number, number[]>();
@@ -146,7 +146,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const known = new Map(midiNodes(session)
                 .filter((one) => one.name && splitStoreId(one.id).holder === null)
                 .map((one) => [one.id, { face: faceFor(useDevices.getState(), one.name), gone: !here.some((other) => nameMatches(one.name, other)) }]));
-            const made = arriveLines(model, overlay, name, face, chosen, reserved, known);
+            const made = arriveLines(model, overlay, name, face, chosen, reserved, known, byKey);
             node = made?.node ?? null;
             // What stands between two cables has no place, and no card.
             const placed = new Set(made?.lines.flatMap((line) => /^layout node (\S+) place /.exec(line)?.[1] ?? []));
@@ -471,7 +471,10 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
                 // A pad the song before gave a button presses it here too, also with the touch that brings its device; not while a button is held for it.
                 const does = padsBefore(port);
                 const word = !arrived.has(port) && pressed(heard) && !heldButton() && [...does].find(([, source]) => hears(readSource(source)!, heard))?.[0];
-                if (!arrived.has(port) && !(heard.what === 'note' && heard.raw === 0)) void arrive(port);
+                const key = heard.what === 'note' && heard.raw > 0;
+                // Taken away, it stays away until it is played: a key is there to be heard, a brush past a knob is not.
+                if (key && !coming.has(port)) arrived.delete(port);
+                if (!arrived.has(port) && (key || heard.what !== 'note')) void arrive(port, key);
                 if (word) press(word, does);
                 const held = coming.get(port);
                 if (held && !word && heard.what === 'note') {

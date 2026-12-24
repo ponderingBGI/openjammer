@@ -72,6 +72,8 @@ const VIDEO_KINDS: ReadonlySet<string> = new Set(['video.in', 'video.out']);
 const TRACK_KIND = 'timeline.track';
 import { faceInputs, groupDials } from '../../core/faceInputs';
 import { useCoreLive } from '../../core/coreLiveStore';
+import { NOTE_OUTPUTS } from '../../core/keysModes';
+import { usePlayedForNobody } from '../../core/useHeldKeys';
 import { focusEditor, isPluginParam, PLUGIN_OWN, toggleEditor, useCorePlugins } from '../../core/corePlugins';
 
 interface NodeWrapperProps {
@@ -194,6 +196,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const hasConnection = useCallback((portId: string) => {
         return connectedPorts.has(portId);
     }, [connectedPorts]);
+
+    /** A keyboard is played and no cable takes it anywhere: its socket shows why nothing is heard. */
+    const forNobody = usePlayedForNobody(node.id, (coreKindId === 'midi.in' || coreKindId === 'keys.in') && !NOTE_OUTPUTS.some(hasConnection));
 
     // At rest a card shows one socket for each place a cable goes; a cable of several wires ends in one of them.
     const { tucked, goesIn } = useMemo(() => {
@@ -432,6 +437,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             'data-node-id': node.id,
             'data-port-id': port.id,
             'data-port-type': port.type,
+            'data-port-unheard': (forNobody && port.id === 'notes') || undefined,
             onMouseDown: (e: React.MouseEvent) => handlePortMouseDown(port.id, e),
             onMouseUp: (e: React.MouseEvent) => handlePortMouseUp(port.id, e),
             onMouseEnter: () => handlePortMouseEnter(port.id),

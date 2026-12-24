@@ -782,6 +782,9 @@ const holds = (arr: Arrangement, track: ArrangementTrack, kind: Source['kind']):
 /** Whether all there is on a track is sound. */
 const onlySounds = (arr: Arrangement, track: ArrangementTrack): boolean => holds(arr, track, 'audio') && !holds(arr, track, 'midi');
 
+/** Whether the track node `id` plays the voice it was given here ({@link voiceLines}): nobody asked for that one, so it goes with its track. */
+const hasOwnVoice = (patch: CoreDoc, id: string): boolean => patch.wires.get(`${id}-voice.notes`) === `${id}.notes`;
+
 /** The patch ops that give the track node `id` a voice to play its notes, and that voice a strip. */
 function voiceLines(patch: CoreDoc, id: string, track: ArrangementTrack, taken: Set<string>): string[] {
     const voice = freeId(patch, `${id}-voice`, taken);
@@ -1740,7 +1743,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const stay = new Set(arr.tracks.map((track) => track.id ?? track.ref));
         const left = (before?.tracks ?? []).filter((track) => !stay.has(trackOf(track)));
         const gone = left.map((track) => songId(trackOf(track), names));
-        const withTheirs = left.filter((track) => track.voice).map((track) => songId(trackOf(track), names));
+        const withTheirs = left.filter((track) => track.voice || hasOwnVoice(session.patch, songId(trackOf(track), names))).map((track) => songId(trackOf(track), names));
         // The effects that clips alone go through are where the clips are, behind the mix of the track.
         const alongside = before && before.tracks !== arr.tracks ? effectsAlong(before, arr) : undefined;
         const goAlong = () => {
