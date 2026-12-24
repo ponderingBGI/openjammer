@@ -69,6 +69,8 @@ export interface KindPort {
     step?: number;
     /** An output that gives no value but a movement: the input it goes into is moved around what that is set to. */
     offset?: boolean;
+    /** For a number input: what is wired into it turns the input that the kind's `offset` output goes to. */
+    own?: boolean;
     formats?: string[];
     as?: string;
     /**

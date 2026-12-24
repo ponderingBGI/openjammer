@@ -241,7 +241,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
 }
 
 /** How many notes an instrument that is not recorded sounds at once, where its README says. */
-const VOICES: Readonly<Record<string, number>> = { 'audio.poly': 8, 'audio.voice': 16, 'audio.sampler': 16, 'audio.string': 16 };
+const VOICES: Readonly<Record<string, number>> = { 'audio.poly': 8, 'audio.voice': 16, 'audio.synth': 16, 'audio.sampler': 16, 'audio.string': 16 };
 
 /** An instrument kind: the notes it sounds, from whatever plays into it. */
 export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; kind?: string }) {
@@ -588,6 +588,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'midi.in':
             return <PlayPanel node={node} kind={kind} socket={socket} />;
         case 'audio.poly':
+        case 'audio.synth':
         case 'audio.string':
             return <div className="core-voice"><SoundPicture node={node} kind={kind} /><VoicesPanel node={node} kind={kind} /></div>;
         case 'audio.organ':
@@ -623,6 +624,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <VideoOutPanel node={node} sockets={sockets} />;
         case 'audio.gain':
         case 'audio.isolator':
+        case 'audio.tune':
         case 'audio.filter':
         case 'audio.eq':
         case 'audio.pitch':
