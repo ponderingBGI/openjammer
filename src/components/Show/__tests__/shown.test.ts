@@ -46,6 +46,17 @@ describe('what the hand shows', () => {
         expect(shownOn(document.body, AT)).toBeNull();
     });
 
+    it('pulls what a key does onto the nearest that does nothing, and leaves Escape alone', () => {
+        stand(`<div class="keyboard-picture">
+            <button id="it" class="keyboard-picture__key does" data-key="l" data-box="90 50 20 20"></button>
+            <button class="keyboard-picture__key does" data-key="k" data-box="140 50 20 20"></button>
+            <button class="keyboard-picture__key" data-key=";" data-box="190 50 20 20"></button>
+            <button id="esc" class="keyboard-picture__key does" data-key="Escape" data-box="0 0 20 20"></button>
+        </div>`);
+        expect(shows('#it')).toMatchObject([{ says: 'shownKey', at: { x: 100, y: 60 }, to: { x: 200, y: 60 } }]);
+        expect(shows('#esc')).toEqual([]);
+    });
+
     it('shows a card going into the room it fills, then moved by its head', () => {
         stand('<div class="node-canvas" data-box="0 0 1000 800"><div data-canvas-node-root="a"><div class="oj-node" data-box="60 40 200 120"><div class="oj-node__header" data-box="60 40 200 30"></div><p id="it"></p></div></div></div>');
         const [inside, move] = shows('#it');

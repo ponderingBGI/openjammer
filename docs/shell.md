@@ -425,6 +425,10 @@ version. `settingsOpen.ts` opens them, at a part when one is asked for by its na
 - **The shortcuts are the computer's keyboard, drawn** (`KeyboardPicture.tsx`). Keys that do something stand up from it.
   Hold `Ctrl`, `Alt` or `Shift`, on it or for real, and others do. Point at one and the field under it says what it does;
   press it and its shortcuts stand below, each with a keycap that takes other keys. The field finds the rest by name.
+- **A shortcut is pulled from key to key.** What the key does comes off it, with its name, and goes onto the key where it
+  is let go, with `Ctrl`, `Alt` or `Shift` held there if one likes. Whatever was there gets the key that became free
+  (`setBinding`), and flies over to it (`keyFlight.ts`). Nothing asks first: `Ctrl+Z` in there takes it back, a reset of
+  all of them too. `Escape` always leads out, so it stays where it is, and so do the letters that lay down notes.
 - **A warning is said while it matters**: that another output pauses the sound shows on screen while the song plays, and
   in the hint of the row always.
 

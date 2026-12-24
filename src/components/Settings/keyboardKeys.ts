@@ -4,7 +4,7 @@
  */
 
 import { capOf } from '../../core/keyCaps';
-import { keybindingActions, UNBOUND_KEY, type KeybindingAction, type KeyCombo } from '../../store/keybindingsStore';
+import { keybindingActions, PLAYED, UNBOUND_KEY, type KeybindingAction, type KeyCombo } from '../../store/keybindingsStore';
 
 export type Held = 'ctrl' | 'alt' | 'shift';
 export type Layer = Readonly<Record<Held, boolean>>;
@@ -42,12 +42,13 @@ export const nameOf = (drawn: DrawnKey, caps?: Readonly<Record<string, string>>)
 
 const isHeld = (combo: KeyCombo, held: Held) => (held === 'ctrl' ? Boolean(combo.ctrl || combo.meta) : Boolean(combo[held]));
 
+/** The drawn key that a shortcut is on. `?` is written with Shift, so it is said by what it writes and not by the key under it. */
+export const keyOf = (combo: KeyCombo): string => (combo.key === '?' ? '/' : combo.key.toLowerCase());
+
 /** Whether a shortcut is on this key while these are held. */
 export function isOn(combo: KeyCombo | undefined, key: string, held: Layer): boolean {
     if (!combo || combo.key === UNBOUND_KEY) return false;
-    // `?` is written with Shift, so it is said by what it writes and not by the key under it.
-    const named = combo.key === '?' ? '/' : combo.key.toLowerCase();
-    return named === key.toLowerCase() && isHeld(combo, 'ctrl') === held.ctrl && isHeld(combo, 'alt') === held.alt && isHeld(combo, 'shift') === held.shift;
+    return keyOf(combo) === key.toLowerCase() && isHeld(combo, 'ctrl') === held.ctrl && isHeld(combo, 'alt') === held.alt && isHeld(combo, 'shift') === held.shift;
 }
 
 /** A key that was picked, and what was held with it. */
@@ -60,8 +61,11 @@ export interface Picked {
 export const isPicked = (picked: Picked | null, key: string, held: Layer): boolean =>
     picked !== null && picked.key.toLowerCase() === key.toLowerCase() && picked.held.ctrl === held.ctrl && picked.held.alt === held.alt && picked.held.shift === held.shift;
 
-/** The letters that lay down notes step by step in a clip: they are played, as an instrument is, and are no shortcuts. */
-const PLAYED = 'Step Entry';
+/** The shortcut that this key is with these held, and nothing for one that is no shortcut: Escape always leads out, and what Shift makes of a sign is another one on every keyboard. */
+export function comboOn(key: string, held: Layer): KeyCombo | null {
+    if (key === 'Escape' || (held.shift && key.length === 1 && key !== ' ' && key.toLowerCase() === key.toUpperCase())) return null;
+    return { key, ...(held.ctrl && { ctrl: true }), ...(held.alt && { alt: true }), ...(held.shift && { shift: true }) };
+}
 
 /** Everything a key does while these are held: the same key may do one thing on a card and another in a clip. */
 export const actionsOn = (key: string, held: Layer, bindingOf: (id: string) => KeyCombo | undefined): KeybindingAction[] =>

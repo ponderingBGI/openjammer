@@ -22,7 +22,7 @@ export interface Box {
 
 export interface Shown {
     /** Its name in `HINTS`, for the card in the corner. */
-    says: 'shownWire' | 'shownTurn' | 'shownMove' | 'shownInside' | 'shownAdd' | 'shownPlay' | 'shownSwitch' | 'shownLevel' | 'shownRepeat' | 'shownJump' | 'shownRoom' | 'shownDock' | 'shownCount' | 'shownOut' | 'shownShake' | 'shownLay';
+    says: 'shownWire' | 'shownTurn' | 'shownMove' | 'shownInside' | 'shownAdd' | 'shownPlay' | 'shownSwitch' | 'shownLevel' | 'shownRepeat' | 'shownJump' | 'shownRoom' | 'shownDock' | 'shownCount' | 'shownOut' | 'shownShake' | 'shownLay' | 'shownKey';
     /** The key that does it, and on what it is drawn. */
     key?: { cap: string; on: Box };
     /** Where the hand presses, unless it is only a key. */
@@ -253,6 +253,14 @@ const THINGS: ReadonlyArray<readonly [selector: string, shows: (element: HTMLEle
     ['.oj-transport__click', (element) => {
         const at = middle(boxOf(element));
         return [{ says: 'shownCount', at, to: { x: at.x - 24, y: at.y } }];
+    }],
+    // Onto a key that does nothing yet, where there is one near.
+    ['.keyboard-picture__key.does:not([data-key="Escape"])', (element) => {
+        const at = middle(boxOf(element));
+        const others = [...element.parentElement!.querySelectorAll<HTMLElement>('[data-key]:not([data-key="Escape"])')].filter((one) => one !== element);
+        const goal = others.map((one) => ({ to: middle(boxOf(one)), taken: one.matches('.does') ? 1e4 : 0 })).filter(({ to }) => far(at, to) > PULL / 2)
+            .sort((a, b) => a.taken + far(at, a.to) - b.taken - far(at, b.to))[0];
+        return goal ? [{ says: 'shownKey', at, to: goal.to, carries: element }] : [];
     }],
     ['button, input, select, textarea, a', () => []],
     ['[data-canvas-node-root]', (element, pointer) => [...keys(element, null), ...card(element, pointer)]],

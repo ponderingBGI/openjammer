@@ -57,6 +57,7 @@ export const HINTS = {
     shownRoom: { hint: 'Hold, then pull: room in the song' },
     shownDock: { hint: 'Timeline' },
     shownCount: { hint: 'Pull it back: count in' },
+    shownKey: { hint: 'Pull it onto another key' },
 
     // ── The dock below the canvas ───────────────────────────────────────────
     dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
@@ -260,6 +261,7 @@ export const HINTS = {
     // Rust for nodes the assistant writes in Rust: the assistant's message while it waits, and the Settings row (`CoreRustRow.tsx`).
     rustInstalling: { hint: 'Installing Rust', explain: 'The assistant waits for it, then writes its node.' },
     setRust: { hint: 'Rust compiler', explain: 'For nodes the assistant writes in Rust. It lives in the app’s own folder.' },
+    keysReset: { hint: 'All shortcuts as they came', explain: 'Ctrl+Z here brings yours back.' },
     setRustUnfenced: { hint: 'Not fenced in', explain: 'On this computer the Rust compiler runs with your rights. Allow only nodes you trust.' },
     setRustInstall: { hint: 'Install Rust', explain: 'About 700 MB, from rust-lang.org.' },
     setRustCancel: { hint: 'Cancel', explain: 'Stops the install and removes what it fetched.' },
