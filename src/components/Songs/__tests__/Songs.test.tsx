@@ -34,6 +34,7 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -142,6 +143,7 @@ describe('the songs', () => {
             const spot = (item: HTMLElement) => [...item.parentElement!.children].filter((one) => !one.matches('.songs__set')).indexOf(item);
             const said = { offsetLeft: (item: HTMLElement) => (item.matches('.songs__all > li') ? spot(item) * 220 : 0), offsetWidth: () => 200, offsetHeight: () => 100, offsetTop: () => 0 };
             for (const [name, get] of Object.entries(said)) vi.spyOn(HTMLElement.prototype, name as 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) { return get(this); });
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
             let now = 1000;
             vi.spyOn(performance, 'now').mockImplementation(() => now);
             const point = (on: Element | Window, type: string, x: number, after = 300) => {
@@ -170,8 +172,13 @@ describe('the songs', () => {
             for (const x of [160, 90, 160, 90, 160]) for (const part of [0.5, 1]) point(window, 'pointermove', 100 + (x - 100) * part, 40);
             expect(order()).toEqual(['Night drive', 'Rain']);
             expect(lying()).toEqual(['Night drive', 'Rain', 'Harbour']);
-            point(window, 'pointerup', 160);
-            expect(order()).toEqual(['Night drive', 'Rain']);
+            // At once over another place, where the hand rests and says nothing more.
+            point(window, 'pointermove', 310, 100);
+            expect(lying()).toEqual(['Night drive', 'Rain', 'Harbour']);
+            for (let i = 0; i < 5; i++) act(() => { now += 100; vi.advanceTimersByTime(100); });
+            expect(lying()).toEqual(['Night drive', 'Harbour', 'Rain']);
+            point(window, 'pointerup', 310);
+            expect(order()).toEqual(['Night drive', 'Harbour', 'Rain']);
         });
     });
 
