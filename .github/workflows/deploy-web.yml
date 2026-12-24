@@ -23,12 +23,19 @@ name: Deploy web
 #
 # Runs after CI passed on a push to main (production) or canari (preview),
 # or by hand (preview, unless `production` is ticked on main).
+#
+# canari is merged into more often than Vercel's free plan has deployments (100
+# in 24 hours), so its site goes up at most every half hour, always with the
+# newest commit whose CI passed (scripts/ci/web-due.sh). The schedule brings up
+# what waited for the half hour, and tries again after a refusal.
 
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main, canari]
+  schedule:
+    - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
     inputs:
       production:
@@ -51,14 +58,25 @@ jobs:
   ready:
     name: Ready to deploy?
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
     outputs:
       deploy: ${{ steps.check.outputs.deploy }}
       sha: ${{ steps.check.outputs.sha }}
       production: ${{ steps.check.outputs.production }}
+      canari: ${{ steps.check.outputs.canari }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
       - id: check
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           # Only whether it is set, never its value.
           HAS_TOKEN: ${{ secrets.VERCEL_TOKEN != '' }}
           HAS_IDS: ${{ (vars.VERCEL_ORG_ID != '' || secrets.VERCEL_ORG_ID != '') && (vars.VERCEL_PROJECT_ID != '' || secrets.VERCEL_PROJECT_ID != '') }}
@@ -95,14 +113,24 @@ jobs:
             branch="$RUN_BRANCH"
             sha="$RUN_SHA"
             production=$([ "$branch" = "main" ] && echo true || echo false)
+          elif [ "$EVENT" = "schedule" ]; then
+            branch=canari
+            production=false
           else
             branch="$REF_NAME"
             sha="$SHA"
             # The branch main, never a tag of the same name.
             production=$([ "$REF" = "refs/heads/main" ] && [ "$WANT_PRODUCTION" = "true" ] && echo true || echo false)
           fi
+          if [ "$branch" = canari ] && [ "$EVENT" != workflow_dispatch ]; then
+            due="$(scripts/ci/web-due.sh)"
+            read -r answer rest <<< "$due"
+            [ "$answer" = due ] || skip "$rest"
+            sha="$rest"
+          fi
           echo "deploy=true" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "canari=$([ "$branch" = canari ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "production=$production" >> "$GITHUB_OUTPUT"
           echo "Deploying $branch at $sha (production: $production)."
 
@@ -112,6 +140,9 @@ jobs:
     if: needs.ready.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      deployments: write
     env:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID || secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID || secrets.VERCEL_PROJECT_ID }}
@@ -182,11 +213,35 @@ jobs:
             echo "### Deploy web skipped: $SHA is not main's head ($head)" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Deploy prebuilt
+        id: up
         if: steps.fresh.outputs.current == 'true'
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
+          CANARI: ${{ needs.ready.outputs.canari }}
         run: |
-          url="$(bunx "$VERCEL_CLI" deploy --prebuilt $PROD)"
+          said="$RUNNER_TEMP/vercel.txt"
+          if ! url="$(bunx "$VERCEL_CLI" deploy --prebuilt $PROD 2> "$said")"; then
+            cat "$said" >&2
+            # The day's deployments are used up: canari's next round tries again.
+            if [ "$CANARI" = true ] && grep -q api-deployments-free-per-day "$said"; then
+              echo "::warning title=Not deployed::Vercel takes no more deployments today. The schedule tries again."
+              exit 0
+            fi
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Deployed: $url"
           echo "Deployed: $url" >> "$GITHUB_STEP_SUMMARY"
+      # What scripts/ci/web-due.sh goes by.
+      - name: Note what is deployed
+        if: needs.ready.outputs.canari == 'true' && steps.up.outputs.url != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.ready.outputs.sha }}
+          URL: ${{ steps.up.outputs.url }}
+        run: |
+          id="$(jq -n --arg ref "$SHA" '{ref: $ref, environment: "canari-web", auto_merge: false, required_contexts: [], production_environment: false}' \
+            | gh api "repos/$REPO/deployments" --input - --jq .id)"
+          gh api "repos/$REPO/deployments/$id/statuses" -f state=success -f environment_url="$URL" --silent
