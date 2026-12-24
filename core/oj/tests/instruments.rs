@@ -1146,6 +1146,45 @@ fn a_soundfont_loop_shorter_than_a_step_keeps_sounding_and_reads_only_its_frames
 }
 
 #[test]
+fn a_soundfont_adds_no_tones_to_a_high_one_between_its_samples() {
+    // 5 kHz at 32 kHz, 32 frames to 5 turns, a fifth up and round its loop
+    // some thousand times. What is not the tone itself was put there.
+    let scratch = Scratch::new("sf2pure");
+    let turn = std::f64::consts::TAU * 5.0 / 32.0;
+    let tone = FontSample {
+        frames: (0..320)
+            .map(|i| ((turn * i as f64).sin() * 16_000.0) as i16)
+            .collect(),
+        rate: 32_000,
+        root: 60,
+        looped: (160, 192),
+    };
+    let font = scratch.0.join("tone.sf2");
+    std::fs::write(
+        &font,
+        soundfont(&[tone], &[(0, 0, vec![], vec![vec![(54, 1), (53, 0)]])]),
+    )
+    .unwrap();
+    let (l, _) =
+        sides(&scratch.render(&soundfont_patch("", "key=67"), &[(&font, "sf.font")], "1.1"));
+    let held = &l[4_800..52_800];
+    let step = std::f64::consts::TAU * 5_000.0 * 2f64.powf(7.0 / 12.0) / 48_000.0;
+    let (mut sine, mut cosine) = (0.0f64, 0.0f64);
+    for (i, s) in held.iter().enumerate() {
+        sine += *s as f64 * (step * i as f64).sin() * 2.0 / held.len() as f64;
+        cosine += *s as f64 * (step * i as f64).cos() * 2.0 / held.len() as f64;
+    }
+    let rest = held.iter().enumerate().map(|(i, s)| {
+        let at = step * i as f64;
+        (*s as f64 - sine * at.sin() - cosine * at.cos()).powi(2)
+    });
+    let rest = (rest.sum::<f64>() / held.len() as f64).sqrt();
+    let tone = (sine.hypot(cosine) / 2f64.sqrt()).max(1.0e-9);
+    let under = 20.0 * (rest / tone).log10();
+    assert!(under < -45.0, "the rest is {under:.1} dB from the tone");
+}
+
+#[test]
 fn a_soundfont_that_is_missing_cut_or_wrong_is_silence() {
     let scratch = Scratch::new("sf2bad");
     let good = test_font();
