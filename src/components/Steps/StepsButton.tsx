@@ -25,7 +25,7 @@ export function StepsButton() {
     const some = useSteps((s) => s.turn >= 0 && s.keeper !== null && s.keeper.recipe.steps.some((step) => !step.quiet));
     const open = useSteps((s) => s.open);
     const { toggle, show } = useSteps.getState();
-    useEffect(() => (there ? registerAll([byName('show', 'History', ['versions', 'steps', 'earlier version', 'go back in time', 'restore', 'backup', 'what did I delete'], show)]) : undefined), [there, show]);
+    useEffect(() => (there ? registerAll([byName('show', 'History', ['versions', 'steps', 'earlier version', 'go back', 'go back in time', 'restore', 'backup', 'what did I delete'], show)]) : undefined), [there, show]);
     if (!there) return null;
     return <IconButton label="History" hint={HINTS.steps} icon={<ClockGlyph />} disabled={!some} aria-expanded={open} onClick={toggle} />;
 }

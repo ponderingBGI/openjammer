@@ -120,7 +120,7 @@ impl Session {
                 .collect()),
             ["own", "load"] => Ok(self.own_load(body.unwrap_or_default())),
             _ => Err(vec![
-                "expected: inside <kind> [<change>], own or own load".to_string(),
+                "expected: inside <kind> [<change>], own or own load".to_string()
             ]),
         }
     }

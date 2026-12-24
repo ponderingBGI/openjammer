@@ -10,7 +10,7 @@ const GAP = 4;
 /** After a rest of this long, in milliseconds, the line says when it goes on. */
 const REST = 10 * 60_000;
 /** About how wide a letter of the words above the line is. */
-const LETTER = 6.6;
+const LETTER = 7.4;
 
 export interface Spot {
     /** 0: what the project began as. */
