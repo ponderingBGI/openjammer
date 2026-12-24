@@ -63,6 +63,10 @@ pub(crate) struct Flat {
     pub(crate) ins: BTreeMap<Port, Vec<PortRef>>,
     outs: BTreeMap<Port, PortRef>,
     pub(crate) made: Vec<Made>,
+    /// The lowest and highest of the dial that an input inside is wired
+    /// through, for each wire that goes through one: the outermost, which is
+    /// the one in sight. The input itself may go further or have no ends.
+    pub(crate) ways: BTreeMap<Port, (f32, f32)>,
 }
 
 fn replace(
@@ -138,6 +142,9 @@ fn replace(
             flat.ins
                 .insert((node.id.clone(), port.name.clone()), targets);
         }
+        let ways = sub.ways.into_iter();
+        flat.ways
+            .extend(ways.map(|((id, port), way)| ((format!("{}/{id}", node.id), port), way)));
         let mut outs = BTreeMap::new();
         for port in &spec.outs {
             if let Some(source) = port.inner.first() {
@@ -161,7 +168,17 @@ fn replace(
     for wire in &patch.wires {
         let from = flat.outs.get(&key(&wire.from)).unwrap_or(&wire.from);
         let to = match flat.ins.get(&key(&wire.to)) {
-            Some(targets) => targets.clone(),
+            Some(targets) => {
+                let spec = patch
+                    .node(&wire.to.node)
+                    .and_then(|node| kinds.get(&node.kind));
+                let port = spec.and_then(|s| s.ins.iter().find(|p| p.name == wire.to.port));
+                if let Some(port) = port.filter(|port| port.flow == Flow::Value) {
+                    let way = (port.min, port.max);
+                    flat.ways.extend(targets.iter().map(|to| (key(to), way)));
+                }
+                targets.clone()
+            }
             None => vec![wire.to.clone()],
         };
         let wires = to.into_iter().map(|to| Wire {

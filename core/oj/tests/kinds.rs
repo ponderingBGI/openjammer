@@ -778,6 +778,51 @@ fn a_sway_moves_an_input_around_what_it_is_set_to() {
 }
 
 #[test]
+fn a_dial_of_a_kind_made_of_a_patch_is_swayed_along_its_own_way() {
+    let scratch = Scratch::new("sway-inside");
+    let kind = |id: &str, manifest: &str, patch: &str| {
+        let dir = scratch.0.join("kinds").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in [
+            ("kind.oj", manifest),
+            ("patch.oj", patch),
+            ("README.md", "A test kind.\n"),
+        ] {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+    };
+    // The inputs behind these dials have no ends.
+    kind(
+        "test.turned",
+        "kind test.turned\nin a value default=1 min=0 max=4 -> sum.a\nin x value default=1 min=0.05 max=20 -> times.a\n\
+         out a value <- sum.value\nout x value <- times.value\n",
+        "node sum ctl.add\nnode times ctl.multiply b=1\n",
+    );
+    // And this one leads to the first through a shorter dial.
+    kind(
+        "test.deeper",
+        "kind test.deeper\nin a value default=1 min=0 max=2 -> in.a\nout a value <- in.a\n",
+        "node in test.turned\n",
+    );
+    let read = |by: f32, a: f32| {
+        scratch.probe(&format!(
+            "node by test.step at=0 low={by} high={by}\nnode sway ctl.sway depth=0.5\nnode t test.turned a={a}\n\
+             node d test.deeper a={a}\nnode look ctl.probe\nwire by.value -> sway.by\nwire sway.move -> t.a\n\
+             wire sway.move -> t.x\nwire sway.move -> d.a\nwire t.a -> look.a\nwire t.x -> look.b\nwire d.a -> look.c\n"
+        ))
+    };
+    assert_eq!(read(0.0, 0.5)[..3], [0.5, 1.0, 0.5]);
+    let [straight, ratio, deeper, _] = read(1.0, 0.5);
+    // Half of the way from 0 to 4, and of the one from 0 to 2.
+    assert_eq!((straight, deeper), (2.5, 1.5));
+    // Half of the doublings from 0.05 to 20.
+    assert!((ratio - 20.0).abs() < 1e-3, "{ratio}");
+    // Not past the ends of the dial in sight.
+    let [straight, _, deeper, _] = read(1.0, 1.75);
+    assert_eq!((straight, deeper), (3.75, 2.0));
+}
+
+#[test]
 fn a_level_moves_from_low_to_high_with_how_loud_a_sound_is() {
     let scratch = Scratch::new("level");
     let patch = "node none test.dc v=0\nnode soft test.dc v=0.25\nnode loud test.dc v=1\nnode wild test.wild\n\

@@ -195,6 +195,26 @@ impl Program {
             }
         }
     }
+
+    /// Have what moves an input inside a kind go the way of the dial it is
+    /// wired to, and not the one of the input behind it.
+    fn go_the_way_of(&mut self, dials: &BTreeMap<crate::inline::Port, (f32, f32)>, kinds: &Kinds) {
+        let ticks = self.ticks.iter_mut().flat_map(|tick| &mut tick.steps);
+        for step in self.steps.iter_mut().chain(&mut self.main).chain(ticks) {
+            if step.ins.iter().all(|input| input.offset.is_none()) {
+                continue;
+            }
+            let Some(kind) = kinds.get(&self.kinds[step.kind as usize]) else {
+                continue;
+            };
+            for (input, port) in step.ins.iter_mut().zip(&kind.ins) {
+                let dial = (self.nodes[step.node as usize].clone(), port.name.clone());
+                if let (Some(offset), Some((min, max))) = (&mut input.offset, dials.get(&dial)) {
+                    *offset = Offset::new(offset.slot, *min, *max);
+                }
+            }
+        }
+    }
 }
 
 /// Check `patch` against `kinds` and build its schedules.
@@ -224,6 +244,7 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // was replaced, and the wire goes to the output inside.
         let flat = crate::inline::flatten(patch, kinds)?;
         let mut program = scheduled(&flat.patch, kinds, &flat.made)?;
+        program.go_the_way_of(&flat.ways, kinds);
         for ((node, port), to) in flat.ins {
             program.reaches.insert(format!("{node}.{port}"), to);
         }

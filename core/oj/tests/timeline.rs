@@ -2703,6 +2703,29 @@ fn a_lane_of_an_input_of_a_group_moves_every_input_inside_it_leads_to() {
 }
 
 #[test]
+fn a_lane_of_an_input_of_a_group_sets_what_something_moves_it_around() {
+    let scratch = Scratch::new("lane-group-sway");
+    let path = grouped(&scratch);
+    let one = steady(&path, 1.0);
+    // The movement stands still at a tenth of the way of `loud`, which ends at 4.
+    let patch = std::fs::read_to_string(&path).unwrap();
+    scratch.write(
+        "p.oj",
+        &format!("{patch}node m ctl.scale value=1 high=0.5\nnode sway ctl.sway depth=0.2\nwire m.value -> sway.by\nwire sway.move -> g.loud\n"),
+    );
+    let render = |lane: &str| {
+        scratch.write("p.oj.song", &grouped_song(&one, lane));
+        let done = oj::render(&oj::load(&path, &[]).unwrap(), 0.25, RATE).unwrap();
+        assert!(done.notes.is_empty(), "{:?}", done.notes);
+        done.samples[10_000]
+    };
+    let close = |got: f32, loud: f32| assert!((got - loud * loud).abs() < 1e-5, "{got}");
+    close(render(""), 0.8);
+    let lane = "node lane automation track=\"b\" target=\"g.loud\" points=\"0:0.25\"\n";
+    close(render(lane), 0.65);
+}
+
+#[test]
 fn a_lane_of_a_group_taken_away_while_it_plays_gives_its_inputs_back() {
     let scratch = Scratch::new("lane-group-gone");
     let path = grouped(&scratch);

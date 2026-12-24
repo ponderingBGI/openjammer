@@ -15,6 +15,8 @@ pub struct Offset {
     /// The value slot that says by how much, from -1 to 1.
     pub slot: Slot,
     way: Way,
+    /// The ends of that way, which it is not moved past.
+    ends: (f32, f32),
 }
 
 /// The whole way of an input, from its lowest to its highest.
@@ -38,7 +40,11 @@ impl Offset {
         } else {
             Way::Added(max - min)
         };
-        Offset { slot, way }
+        Offset {
+            slot,
+            way,
+            ends: (min, max),
+        }
     }
 
     /// Where an input set to `own` is with this much of an offset.
@@ -49,10 +55,11 @@ impl Offset {
             return own;
         }
         let by = by.clamp(-1.0, 1.0);
-        match self.way {
+        let at = match self.way {
             Way::Added(all) => own + by * all,
             Way::Doublings(all) => own * exp2((by * all) as f64) as f32,
-        }
+        };
+        at.clamp(self.ends.0, self.ends.1)
     }
 }
 
@@ -111,7 +118,8 @@ mod tests {
         for by in [0.0, -0.0, f32::NAN] {
             assert_eq!(moved(20.0, 20_000.0, 440.1, by), 440.1);
         }
-        // Never further than all of the way.
+        // Never further than all of the way, and not past its ends.
+        assert_eq!(moved(0.0, 1.0, 0.75, 0.5), 1.0);
         assert_eq!(moved(0.0, 1.0, 0.0, f32::INFINITY), 1.0);
     }
 }
