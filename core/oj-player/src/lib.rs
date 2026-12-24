@@ -165,7 +165,7 @@ impl Players {
     /// The songs players name that are not here, nor failed.
     pub fn wanted(&self) -> BTreeSet<Key> {
         let named = self.decks.values().filter_map(Deck::names);
-        named.filter(|key| self.lacks(key)).collect()
+        oj_core::order::gathered(named.filter(|key| self.lacks(key)))
     }
 
     /// Whether nothing of this song came, nor that it cannot be played.
