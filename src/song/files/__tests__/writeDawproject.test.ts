@@ -5,6 +5,7 @@ import { outputStageRefs } from '../../automation';
 import { swellAt } from '../../envelope';
 import { tickToSeconds } from '../../time';
 import type { Arrangement, ArrangementTrack, Source } from '../../types';
+import { zipSet } from '../../../utils/fileSet';
 import { readDawproject } from '../readDawproject';
 import { writeDawproject, type SongFiles } from '../writeDawproject';
 
@@ -43,8 +44,8 @@ const SONG: Arrangement = {
 };
 const files = { sounds: new Map([['kick', WAV]]), version: '1' };
 
-const read = (song: Arrangement, more: SongFiles<Uint8Array> = files) =>
-    readDawproject(zipSync(Object.fromEntries(writeDawproject(song, more).map((one) => [one.path, 'words' in one ? strToU8(one.words) : one.sound]))));
+const read = async (song: Arrangement, more: SongFiles<Uint8Array> = files) =>
+    readDawproject(await zipSet(new Blob([zipSync(Object.fromEntries(writeDawproject(song, more).map((one) => [one.path, 'words' in one ? strToU8(one.words) : one.sound])))])));
 
 describe('a song as a DAWproject', () => {
     it('comes back as it went', async () => {
@@ -62,7 +63,7 @@ describe('a song as a DAWproject', () => {
             { startTick: 0, lengthTick: 1920, name: 'Low', gain: 0.5, fadeIn: 240, fadeOut: 480, plays: { sound: 'audio/Kick loop.wav', start: 0.5 } },
             { startTick: BAR, lengthTick: BAR * 2, name: 'Kick/loop.wav', round: 960, plays: { sound: 'audio/Kick loop.wav', start: 0 } },
         ]);
-        expect(back.sounds.get('audio/Kick loop.wav')).toEqual(WAV);
+        expect(await back.sounds.get('audio/Kick loop.wav')!.read()).toEqual(WAV);
     });
 
     it('keeps the lines of level and place within a fifth of a decibel', async () => {

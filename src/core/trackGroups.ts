@@ -65,15 +65,16 @@ export function groupLines(model: Pick<CoreModel, 'patch' | 'layout' | 'kinds'>,
     // What is a track's alone is asked of the patch as it was: one after the other they leave an effect they share.
     const ends = new Map(moves.map(({ node }) => [node, wholeAt(model, node)]));
     /** Where a group that leads nowhere yet goes: where the first of its tracks went. */
-    const leads = new Map<string, string | undefined>();
+    const leads = new Map<string, string>();
     for (const { node, into } of moves) {
         const there = goesFrom(patch, node, ends.get(node)!);
         if (into !== undefined ? there.every((socket) => socket === `${into}.sound`) && there.length : !there.some((socket) => ledIntoGroup(patch, socket))) continue;
         const home = there.find((socket) => !(into !== undefined && socket === `${into}.sound`));
         // Out of a group a sound goes where the group's mix does, before what stands there for all in it.
-        const group = splitRef(home!)[0];
-        const target = into !== undefined ? `${into}.sound` : goesFrom(patch, group, levelsOf(patch, group).map((level) => `${level}.audio`))[0];
-        if (into !== undefined && !leads.has(into)) leads.set(into, home);
+        const behind = (group: string) => goesFrom(patch, group, levelsOf(patch, group).map((level) => `${level}.audio`))[0];
+        const target = into !== undefined ? `${into}.sound` : behind(splitRef(home!)[0]);
+        // A track whose sound goes nowhere yet does not say where the group goes: the next one may.
+        if (into !== undefined && home !== undefined && !leads.has(into)) leads.set(into, home);
         const outs = ownOuts(patch, node);
         for (const out of outs) if (patch.wires.has(`${out}.audio`)) say(ownMixLines(patch, `${out}.audio`, name));
         for (const from of outs.length ? levelsOf(patch, node).map((level) => `${level}.audio`) : ends.get(node)!) {
@@ -87,11 +88,15 @@ export function groupLines(model: Pick<CoreModel, 'patch' | 'layout' | 'kinds'>,
             say([`del ${out}`, ...(model.layout.nodes.has(out) ? [`layout del ${out}`] : [])]);
         }
     }
+    const wanted = new Map(moves.map(({ node, into }) => [node, into]));
     for (const [group, home] of leads) {
-        if (patch.nodes.get(group)?.kind !== TRACK_KIND || hears(patch, `${group}.audio`).length || home === undefined) continue;
+        if (patch.nodes.get(group)?.kind !== TRACK_KIND || hears(patch, `${group}.audio`).length) continue;
+        // One made inside another goes there, and that one takes its place, in its turn here.
+        const around = wanted.get(group);
+        if (around !== undefined && !leads.has(around)) leads.set(around, home);
         const mix = mixLines(patch, group, `${group}.audio`, new Set());
         say(mix.lines);
-        say(wireLines(patch, model.kinds, mix.after, home, name));
+        say(wireLines(patch, model.kinds, mix.after, around !== undefined ? `${around}.sound` : home, name));
     }
     return lines;
 }
