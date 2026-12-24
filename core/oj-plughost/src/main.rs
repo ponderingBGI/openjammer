@@ -7,7 +7,7 @@
 //! engine, so that when it crashes or hangs only this process goes, and the
 //! engine plays on with the node stopped.
 //!
-//! Three ways to start it:
+//! Four ways to start it:
 //!
 //! - `oj-plughost formats` prints the formats this build hosts, by their
 //!   slugs and split by spaces (`clap vst3`), so that a scan looks only for
@@ -16,6 +16,9 @@
 //!   it, one line per plugin and one per parameter, then `end`. A scan starts
 //!   one of these per file, so a file that crashes on loading takes only its
 //!   own probe down.
+//! - `oj-plughost sounds <file>` prints the sounds its plugins say they have,
+//!   one line each, or `none` when they can say nothing of it, then `end`: it
+//!   reads every one of them, thousands for some.
 //! - `oj-plughost serve` hosts plugins for an engine. Requests come on
 //!   standard input and answers go to standard output, one line each with
 //!   tab-separated fields; bytes follow a line that says how many. Audio and
@@ -29,6 +32,7 @@
 //! | `state-set <n> <length>`, the bytes and a new line | `ok <n>` or `failed <n> <reason>` |
 //! | `close <n>` | `closed <n>` |
 //! | `editor-open <n> <title> <place>` | none: `editor <n> open` or `editor <n> failed <reason>` below; the place is `<x> <y> <width> <height>` as `place` said it, or nothing |
+//! | `sound <n> <file> <key>` | none: `sound` below; an empty file is the plugin itself, an empty key none |
 //! | `editor-close <n>` | none: `editor <n> closed` below |
 //!
 //! The host also says, between answers and whenever it happens:
@@ -39,6 +43,7 @@
 //! | `gesture <n> begin\|end <index>` | a person took hold of a control in the editor, or let go |
 //! | `editor <n> open\|closed` | the editor's window is open now, or closed: asked for, or by the person |
 //! | `editor <n> failed <reason>` | the editor did not open |
+//! | `sound <n> loaded`, `sound <n> failed <reason>` | the plugin took the sound it was asked to, or did not |
 //! | `place <n> <place>` | where the editor's window is, once it stands still there |
 //! | `value <n> <index> <value> new\|same` | the plugin set its parameters itself with no change told, as when it loads a preset: what each is now, and whether that is new since they were last told, or since it was given a state |
 //! | `changed <n>` | the plugin said its state changed: a preset, a sample |
@@ -80,9 +85,10 @@ fn main() {
             0
         }
         ["probe", file] => probe(Path::new(file), &mut answers()),
+        ["sounds", file] => sounds(Path::new(file), &mut answers()),
         ["serve"] => serve(),
         _ => {
-            eprintln!("usage: oj-plughost formats | oj-plughost probe <file> | oj-plughost serve");
+            eprintln!("usage: oj-plughost formats | probe <file> | sounds <file> | serve");
             2
         }
     };
@@ -214,6 +220,36 @@ fn probe(file: &Path, answers: &mut dyn Write) -> i32 {
         .and_then(|()| answers.flush())
     {
         Ok(()) => 0,
+        Err(_) => 1,
+    }
+}
+
+/// Print every sound the plugins in a file say they have: the plugin's id, the
+/// sound's file and its key (empty for none), its name and its words.
+fn sounds(file: &Path, answers: &mut dyn Write) -> i32 {
+    let mut out = String::new();
+    let (last, code) = match oj_hosting::sounds(file) {
+        Ok(None) => ("none\nend\n".to_string(), 0),
+        Ok(Some(found)) => {
+            for s in &found {
+                let at = s.file.as_deref().map(Path::to_string_lossy);
+                let fields = [
+                    s.uid.as_str(),
+                    at.as_deref().unwrap_or_default(),
+                    s.key.as_deref().unwrap_or_default(),
+                    &s.name,
+                    &s.words.join(" "),
+                ];
+                out.push_str(&format!("sound\t{}\n", fields.map(field).join("\t")));
+            }
+            ("end\n".to_string(), 0)
+        }
+        Err(e) => (format!("failed\t{}\n", field(&e.to_string())), 1),
+    };
+    out.push_str(&last);
+    let said = answers.write_all(out.as_bytes());
+    match said.and_then(|()| answers.flush()) {
+        Ok(()) => code,
         Err(_) => 1,
     }
 }
@@ -635,6 +671,18 @@ fn answer(
                 instance.main.editor_close();
             }
             format!("editor\t{n}\tclosed\n").into_bytes()
+        }
+        ["sound", n, file, key] => {
+            let given = |text: &str| (!text.is_empty()).then(|| text.to_string());
+            let (file, key) = (given(file), given(key));
+            let loaded = match instances.get(&number(n)) {
+                Some(i) => (i.main).load_sound(file.as_deref().map(Path::new), key.as_deref()),
+                None => Err("no such instance".to_string()),
+            };
+            match loaded {
+                Ok(()) => format!("sound\t{n}\tloaded\n").into_bytes(),
+                Err(why) => format!("sound\t{n}\tfailed\t{}\n", field(&why)).into_bytes(),
+            }
         }
         ["close", n] => {
             if let Some(instance) = instances.remove(&number(n)) {

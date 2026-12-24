@@ -18,6 +18,7 @@ import { songClock, useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
+import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
@@ -75,7 +76,7 @@ export function songCommands(): Action[] {
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(true);
-        }, { aka: ['click track', 'metronome on', 'click on'], enabled: () => !song().clickEnabled }),
+        }, { aka: ['click track', 'metronome on', 'click on', 'count in'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
@@ -88,7 +89,7 @@ export function songCommands(): Action[] {
             aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
             enabled: () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false,
         }),
-        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
+        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up', 'play slower', 'play faster'] }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
         ...[1, 2, 4, 8].map((bars) => command(`heard.bars${bars}`, bars === 1 ? 'Keep the last bar' : `Keep the last ${bars} bars`, () => void coreParts()?.keepLast(bars), { aka: [`loop ${bars === 1 ? 'that bar' : `the last ${bars} bars`}`], keywords: ['loop', 'heard', 'resample', 'skip back'] })),
@@ -136,6 +137,11 @@ export function songCommands(): Action[] {
         ...(['in', 'out'] as const).map((edge) =>
             command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),
         command('clip.mute', 'Mute clip', muteSelection, { aka: ['silence'], enabled: clipsChosen }),
+        // By what other programs call it too.
+        ...SHARED.map((one) => {
+            const what = one.name.toLowerCase();
+            return command(`track.share.${what}`, `${one.name} for all`, () => share(one), { aka: [`shared ${what}`, `${what} send`, `${what} bus`], keywords: ['send', 'aux', 'return', 'bus'], enabled: () => Boolean(song().arrangement?.tracks.length) });
+        }),
     ];
 }
 
@@ -154,7 +160,7 @@ export function trackCommands(tracks: Arrangement['tracks']): Action[] {
         };
         return [
             command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute'] : ['silence'] }),
-            command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone'] }),
+            ...(track.shared ? [] : [command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone'] })]),
             ...([['Turn up', LOUDER_DB, 'louder'], ['Turn down', -LOUDER_DB, 'quieter']] as const).map(([does, by, word]) =>
                 command(`track.${word}.${trackId}`, `${does} ${track.name}`, on((trackId) => turnUp(trackId, by)), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`, `${by > 0 ? 'more' : 'less'} ${track.name}`] })),
             command(`track.remove.${trackId}`, `Remove track ${track.name}`, on((trackId) => song().apply(removeTracks(song().arrangement!, [trackId]))), { aka: ['delete track', `delete track ${track.name}`, `delete ${track.name} track`] }),

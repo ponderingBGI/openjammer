@@ -90,7 +90,6 @@ export function holdMarked({ song, marked, end, copy, from, xOf, tickAt, trackAt
 export function pullMarkedLevel({ song, marked, gain, height, from, drag, pulling }: Pick<Hold, 'song' | 'marked' | 'from' | 'drag'> & { gain: number; height: number; pulling: (on: boolean) => void }): void {
     const store = useArrangementStore.getState();
     const context = useEditingContextStore.getState();
-    const mint = sameIds();
     let gesture: number | null = null;
     // Escape takes the hand off the line, and leaves what is marked.
     context.beginSelectionOp('arrangement');
@@ -107,7 +106,7 @@ export function pullMarkedLevel({ song, marked, gain, height, from, drag, pullin
         const next = gainAt(place, height, at.fine);
         if (next === now) return;
         now = next;
-        store.previewGesture(now === gain ? [] : levelled(song, marked, (own) => movedInDb(own, gain, now), mint()));
+        store.previewGesture(now === gain ? [] : levelled(song, marked, (own) => movedInDb(own, gain, now)));
     }, (kept) => {
         pulling(false);
         if (gesture !== null && kept && now !== gain) store.commitGesture(gesture); else if (gesture !== null) store.abortGesture();

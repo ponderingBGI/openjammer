@@ -31,9 +31,12 @@ type Mint = (prefix: string) => string;
 type Loop = Location & { endTick: number };
 
 const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
+/** The tracks of the song itself: a finished song beside it, to compare with, stays as it is. */
+const ownOf = (tracks: readonly ArrangementTrack[]) => tracks.filter((track) => !track.aside);
 
 /** What is not heard: a track that is muted, in a group that is, or beside one that is soloed, and a clip that is muted. */
-export function silentIn({ tracks }: Pick<Arrangement, 'tracks'>): ReadonlySet<string> {
+export function silentIn(song: Pick<Arrangement, 'tracks'>): ReadonlySet<string> {
+    const tracks = ownOf(song.tracks);
     const muted = new Set(tracks.filter((track) => track.mute).map(idOf));
     const soloed = tracks.filter((track) => track.solo).map(idOf);
     const alone = new Set(soloed.flatMap((id) => [id, ...groupsOf(tracks, id), ...membersOf(tracks, id).map(idOf)]));
@@ -178,12 +181,12 @@ function trailsOf(rounds: readonly HeardRound[], loop: Loop): Trail[] {
 
 /** Which tracks are switched on or off when the gaps say it: the ones that were heard are on, the others stay silent. */
 function switched(arrangement: Arrangement, rounds: readonly HeardRound[]): Verb[] {
-    const all = arrangement.tracks.map(idOf);
+    const all = ownOf(arrangement.tracks).map(idOf);
     const states = rounds.flatMap(({ silent }) => silent.map(({ who }) => all.filter((id) => who.has(id)).join('\n')));
     if (new Set(states).size < 2) return [];
     const heard = new Set(rounds.flatMap(({ silent }) => silent.flatMap(({ who }) => all.filter((id) => !who.has(id)))));
     for (const id of [...heard]) for (const group of groupsOf(arrangement.tracks, id)) heard.add(group);
-    return arrangement.tracks.flatMap((track): Verb[] => {
+    return ownOf(arrangement.tracks).flatMap((track): Verb[] => {
         const trackId = idOf(track);
         const mute = !heard.has(trackId);
         return [
@@ -198,7 +201,7 @@ export function unrolled(arrangement: Arrangement, loop: Loop, rounds: readonly 
     if (rounds.length < 2) return [];
     const long = loop.endTick - loop.startTick;
     const by = (rounds.length - 1) * long;
-    const ids = arrangement.tracks.map(idOf);
+    const ids = ownOf(arrangement.tracks).map(idOf);
     const sources = new Sources(arrangement.sources ?? {}, mint);
     const clips = ids.flatMap((trackId) => laid(trackId, rounds, loop, sources, mint).map((clip): Verb => ({ kind: 'addClip', trackId, clip })));
     // The lines are laid whole, further down.

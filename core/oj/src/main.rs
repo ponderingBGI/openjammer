@@ -17,7 +17,7 @@ oj: run Openjammer patches
                                          the converters put on wires
   oj render <patch> [--seconds N | --song] [--tail N|auto] [--out FILE] [--rate HZ]
            [--bits 16|24|32f] [--format wav|flac] [--values FILE.csv] [--pictures DIR]
-           [--input-file FILE.wav] [--takes DIR]
+           [--input-file FILE.wav] [--takes DIR] [--only TRACK]
                                        run a patch on the offline clock; --song
                                          plays until the transport reaches the
                                          end of the song's last clip, and --tail
@@ -25,6 +25,8 @@ oj: run Openjammer patches
                                          quiet); --out writes a WAV of 32-bit
                                          floats unless --bits and --format say
                                          otherwise (16 bits are dithered);
+                                         --only plays one track of the song
+                                         alone, without the master;
                                          --values writes what its ctl.probe
                                          nodes read; --input-file is what
                                          audio.in hears; --takes keeps what
@@ -326,6 +328,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--song" => args.render.push(("length", "song".into())),
             "--tail" => args.render.push(("tail", value("--tail")?)),
+            "--only" => args.render.push(("only", value("--only")?)),
             "--bits" => args.render.push(("bits", value("--bits")?)),
             "--format" => args.render.push(("format", value("--format")?)),
             "--json" => args.json = true,
@@ -1075,6 +1078,7 @@ fn plugins_scan(args: &Args) -> Outcome {
     };
     oj::background::give_way();
     let scanned = oj::plugins::scan(&dirs, &index, &host).map_err(|e| vec![e])?;
+    oj::plugins::read_sounds(&index, &host, &scanned.kinds).map_err(|e| vec![e.to_string()])?;
     for (id, plugin) in &scanned.kinds {
         println!(
             "{id:<40} {}{}",

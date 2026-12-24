@@ -5,6 +5,7 @@ import { evaluateAutomation } from '../automation';
 import { partOfLine, replaceInLine } from '../lines';
 import { normalizeArrangement } from '../normalize';
 import { pasteCutBuffer } from '../ops';
+import { levelAt } from '../../components/Arrangement/clipShape';
 import { again, carried, isSilenced, lanesDown, levelled, silenced, type Stretch } from '../stretch';
 import type { Arrangement, AutomationLane, AutomationPoint } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
@@ -101,17 +102,27 @@ describe('a marked part silenced', () => {
 describe('the level of a marked part', () => {
     it('is only that of what is marked, and each clip keeps its distance', () => {
         const part = stretch(1, 5, 'a', 'c');
-        const [quiet, once] = [levelled(song(), part, (gain) => gain / 2, mint), after(song(), [{ kind: 'setClipGain', clipId: 'first', gain: 0.5 }])];
-        const gains = (arr: Arrangement, id: string) => arr.tracks.find((track) => track.id === id)!.clips.map((one) => [one.startTick / BEAT, one.gain ?? 1]).sort();
-        expect(gains(after(song(), quiet), 'a')).toEqual([[0, 1], [1, 0.5], [5, 1]]);
-        expect(gains(after(once, levelled(once, part, (gain) => gain / 2, mint)), 'c')).toEqual([[1, 0.25], [4, 0.5], [5, 1]]);
+        const once = after(song(), [{ kind: 'setClipGain', clipId: 'first', gain: 0.5 }]);
+        const quieter = (arr: Arrangement) => after(arr, levelled(arr, part, (gain) => gain / 2));
+        /** How loud each clip is on some beats of the song. */
+        const loud = (arr: Arrangement, id: string, ...beats: number[]) => arr.tracks.find((track) => track.id === id)!.clips
+            .flatMap((one) => beats.filter((beat) => beat * BEAT >= one.startTick && beat * BEAT < one.startTick + one.lengthTick).map((beat) => Number(levelAt(one, beat * BEAT - one.startTick).toFixed(4))));
+        const quiet = quieter(song());
+        expect(quiet.tracks[0]!.clips).toHaveLength(1);
+        // On each edge a beat is as loud as it should be from its start.
+        expect(loud(quiet, 'a', 0, 0.9, 1, 3, 4.9, 5, 7)).toEqual([1, 1, 0.5, 0.5, 0.5, 1, 1]);
+        expect(loud(quieter(once), 'c', 1, 1.5, 4, 4.9, 5, 5.5)).toEqual([0.25, 0.25, 0.5, 0.5, 1, 1]);
+        // Pulled again it is the same few points, and pulled back there are none.
+        const [line, again] = [quiet, quieter(quiet)].map((arr) => arr.tracks[0]!.clips[0]!.envelope!);
+        expect(again!.map(({ tick }) => tick)).toEqual(line!.map(({ tick }) => tick));
+        expect(after(quiet, levelled(quiet, part, () => 1)).tracks[0]!.clips[0]).not.toHaveProperty('envelope');
     });
 
     it('leaves a locked clip, and says nothing of 0 dB', () => {
         const locked = after(song(), [{ kind: 'setClipLocked', clipId: 'long', locked: true }]);
-        expect(levelled(locked, stretch(0, 8, 'a'), () => 0.5, mint).some(({ kind }) => kind === 'setClipGain')).toBe(false);
-        const loud = after(song(), levelled(song(), stretch(0, 8, 'a'), () => 0.5, mint));
-        expect(after(loud, levelled(loud, stretch(0, 8, 'a'), () => 1, mint)).tracks[0]!.clips[0]).not.toHaveProperty('gain');
+        expect(levelled(locked, stretch(0, 8, 'a'), () => 0.5)).toEqual([]);
+        const loud = after(song(), levelled(song(), stretch(0, 8, 'a'), () => 0.5));
+        expect(after(loud, levelled(loud, stretch(0, 8, 'a'), () => 1)).tracks[0]!.clips[0]).not.toHaveProperty('gain');
     });
 });
 

@@ -102,7 +102,7 @@ impl Format {
 }
 
 /// Everything a render is asked for.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// How long it runs before its tail.
     pub length: Length,
@@ -114,6 +114,9 @@ pub struct Settings {
     pub bits: Bits,
     /// The file.
     pub format: Format,
+    /// The one track of the song that is heard, by its id, and without the
+    /// master; none for all of it.
+    pub only: Option<String>,
 }
 
 impl Settings {
@@ -126,6 +129,7 @@ impl Settings {
             rate,
             bits: Bits::Float32,
             format: Format::Wav,
+            only: None,
         }
     }
 
@@ -151,6 +155,7 @@ impl Settings {
             }
             "bits" => self.bits = Bits::parse(value)?,
             "format" => self.format = Format::parse(value)?,
+            "only" => self.only = Some(value.to_string()),
             _ => return Err(format!("unknown setting '{key}'")),
         }
         Ok(())
@@ -188,11 +193,13 @@ impl Settings {
             Tail::Seconds(s) => format!("{s}"),
             Tail::Auto => "auto".into(),
         };
+        let only = self.only.as_ref().map(|track| format!(" only={track}"));
         format!(
-            "render {length} tail={tail} rate={} bits={} format={}",
+            "render {length} tail={tail} rate={} bits={} format={}{}",
             self.rate,
             self.bits.word(),
-            self.format.word()
+            self.format.word(),
+            only.unwrap_or_default()
         )
     }
 }
@@ -369,6 +376,8 @@ mod tests {
         assert!(s.take("tail", "nan").is_err());
         assert!(s.take("rate", "100").is_err());
         assert!(s.take("out", "x").unwrap_err().contains("unknown"));
+        s.take("only", "bass").unwrap();
+        assert!(s.request().ends_with("format=flac only=bass"));
         s.take("bits", "32f").unwrap();
         assert!(s.check().unwrap_err().contains("FLAC"));
     }

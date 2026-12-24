@@ -61,7 +61,7 @@
 }
 .arrangement-lane__resize:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* The seam between the header column and the field is the width grip. */
+/* The seam between the header column and the field is the width grip. It lies on the headers: what begins in the first bar has its edge to itself. */
 .arrangement-header-resize {
     position: absolute;
     top: var(--arrangement-ruler-height);

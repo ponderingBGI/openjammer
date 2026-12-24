@@ -4,7 +4,7 @@ import { chosenInSong } from '../../song/chosen';
 import { chosenClips, stepBehind } from '../../song/editingActions';
 import { emptySong } from '../../song/emptySong';
 import { shownNotes } from '../../song/playInk';
-import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes } from '../../song/ops';
+import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes, withRoom } from '../../song/ops';
 import { SHUFFLE, swingIn } from '../../song/feel';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { timebase } from '../../song/time';
@@ -14,10 +14,15 @@ import { songTransportAudition, useArrangementStore } from '../../store/arrangem
 import { gridTicks, useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { findKey, invertChord, nextChord, readKey, type Key } from '../../music/key';
+import { PLAYED_BY_HAND } from '../../core/liveFaces';
+import { CORE_KIND_KEY } from '../../core/nodeKeys';
+import { useGraphStore } from '../../store/graphStore';
 import { shouldAutoDetectDrums } from './geometry';
 
 /** Whether a clip's rows are those of a kit: its instrument, its names and its notes tell. */
 export function playsDrums(arrangement: Arrangement, track: ArrangementTrack, notes: readonly ArrangementNote[]): boolean {
+    const card = useGraphStore.getState().nodes.get(track.ref);
+    if (PLAYED_BY_HAND.has(String(card?.data[CORE_KIND_KEY]))) return true;
     const instrument = arrangement.graph.nodes.find((node) => node.ref === track.ref)?.data?.instrumentId;
     const instrumentId = typeof instrument === 'string' ? instrument : undefined;
     return shouldAutoDetectDrums(notes, {
@@ -117,7 +122,9 @@ export function noteDuplicateStep({ notes, cell }: NotesInHand): number {
 /** Another of the chosen notes, right behind them. */
 export function duplicateNotes(): void {
     const hand = notesInHand();
-    if (hand?.notes.length) applyAndChoose(copyNotes(hand.arrangement, hand.noteIds, noteDuplicateStep(hand), 0, useArrangementStore.getState().mintId));
+    if (!hand?.notes.length) return;
+    const made = copyNotes(hand.arrangement, hand.noteIds, noteDuplicateStep(hand), 0, useArrangementStore.getState().mintId);
+    applyAndChoose({ ...made, verbs: withRoom(hand.arrangement, made.verbs, hand.clip.id!) });
 }
 
 export function removeNotes(noteIds: readonly string[]): void {

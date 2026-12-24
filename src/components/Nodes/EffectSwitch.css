@@ -1,0 +1,27 @@
+/* Like the plugin's window, beside the name; seen while the card is under the
+   pointer or chosen, and for as long as the effect is off. */
+.effect-switch.oj-icon-btn {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    /* No taller than the name: an effect's header is as high as any. */
+    margin: -6px 0 -6px 4px;
+    opacity: 0;
+    transition: opacity var(--motion-fast), background var(--motion-fast);
+}
+
+.oj-node:is(:hover, .is-selected, :focus-within) .effect-switch,
+.effect-switch[aria-pressed='false'] {
+    opacity: 1;
+}
+
+.effect-switch.oj-icon-btn[aria-pressed='false'] {
+    background: var(--bg-tertiary);
+    color: var(--text-muted);
+}
+
+/* An effect that is off is there and does nothing: its picture steps back. */
+.oj-node:has(.effect-switch[aria-pressed='false']) :is(.oj-node__title, .oj-node__content > :not(.oj-node__ports)) {
+    opacity: 0.4;
+    filter: grayscale(1);
+}

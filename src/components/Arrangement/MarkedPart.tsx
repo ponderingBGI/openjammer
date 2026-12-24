@@ -1,3 +1,4 @@
+import { swellAt } from '../../song/envelope';
 import { formatBarBeat, timebase } from '../../song/time';
 import { clipName } from '../../song/clipName';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
@@ -39,13 +40,15 @@ export function MarkedPart({ arrangement, track, pxPerTick, laneHeight, shares, 
         if (!source || clip.locked || width < LEAST_LINE_PX) return [];
         const { top, height, strip, levelled } = clipStands(clip, clipName(clip, source, trackName) ?? (faulted ? trackName : undefined), laneHeight, pxPerTick, shares.get(clip.id));
         const room = height - strip;
-        return levelled ? [{ from, width, room, gain: clip.gain, top: top + strip + room * (1 - gainHeight(clip.gain)) }] : [];
+        // Where the line bends it stands as it does in the middle of the part.
+        const gain = (clip.gain ?? 1) * swellAt(clip.envelope, from + width / pxPerTick / 2 - clip.startTick);
+        return levelled ? [{ from, width, room, gain, top: top + strip + room * (1 - gainHeight(gain)) }] : [];
     });
     return (
         <div className="arrangement-marked" data-marked={`${range.fromTick}-${range.toTick}`} role="group" aria-label={`${formatBarBeat(tb, range.fromTick)} to ${formatBarBeat(tb, range.toTick)}`} style={{ left: range.fromTick * pxPerTick, width: (range.toTick - range.fromTick) * pxPerTick }}>
             <span className="arrangement-marked__hold" />
             {lines.map(({ from, width, room, gain, top }) => (
-                <LevelLine key={from} className="arrangement-marked__level" gain={gain} data-gain={gain ?? 1} data-height={room} style={{ top, left: (from - range.fromTick) * pxPerTick + 10, width: width - 20 }} />
+                <LevelLine key={from} className="arrangement-marked__level" gain={gain} data-gain={gain} data-height={room} style={{ top, left: (from - range.fromTick) * pxPerTick + 10, width: width - 20 }} />
             ))}
             <span className="arrangement-marked__end is-left" data-end="start" />
             <span className="arrangement-marked__end is-right" data-end="end" />

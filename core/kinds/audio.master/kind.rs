@@ -2,15 +2,17 @@
 /// `kind.oj`. The limiter sees a peak this long before it is heard.
 const BEHIND: usize = 64;
 /// How many samples ahead of the one it looks at the peak between two is read.
-const AHEAD: usize = 4;
+const AHEAD: usize = 12;
 /// Over how many frames the limiter goes down for a peak.
 const REACH: usize = BEHIND - AHEAD + 1;
 /// Room for what is behind, a power of two.
 const RING: usize = 128;
 
-/// What lies half way between two samples, from the four on each side of it,
-/// the nearest first: a windowed sinc.
-const BETWEEN: [f32; 4] = [0.6174, -0.1592, 0.0526, -0.0108];
+/// What lies half way between two samples, from the twelve on each side of it,
+/// the nearest first: a windowed sinc, long enough for a cymbal.
+const BETWEEN: [f32; AHEAD] = [
+    0.6387, -0.2093, 0.1214, -0.0823, 0.0597, -0.0446, 0.0337, -0.0255, 0.0191, -0.014, 0.01, -0.0068,
+];
 
 /// The loudest sample taken; a louder one is held at this.
 const LOUDEST: f32 = 1.0e6;
@@ -18,6 +20,8 @@ const LOUDEST: f32 = 1.0e6;
 const DOUBLE: f32 = 6.020_6;
 /// How long the way from one sound to the other takes, in seconds.
 const OVER: f32 = 0.01;
+/// After so long without a sound beside, in seconds, the song is heard again.
+const GONE: f32 = 0.5;
 
 /// The steps of a tally: from -70 LUFS up, four to a decibel.
 const STEPS: usize = 320;
@@ -50,6 +54,10 @@ pub struct State {
     /// The gain, as it glides, in times.
     gain: f32,
     tallies: [Tally; 2],
+    /// The loudest sample of the other so far: it is made no louder than fits.
+    tallest: f32,
+    /// How many frames the one beside the song has been silent.
+    still: f32,
     /// Which of the two is heard: 0 the song, 1 the one beside it.
     over: f32,
     /// How many times louder the other is made, and whether that is known.
@@ -91,6 +99,7 @@ pub fn process(state: &mut State, p: &Ports) {
         state.gain = turned;
         (state.asked, state.held) = ([1.0; RING], [1.0; RING]);
         state.even = 1.0;
+        state.still = f32::MAX;
     }
     let comparing = p.value(IN_COMPARE) >= 0.5;
     let sides = p.channels(IN_AUDIO).min(2);
@@ -116,7 +125,13 @@ pub fn process(state: &mut State, p: &Ports) {
         }
         for side in 0..others {
             state.other[side][at] = clean(p.input_channel(IN_AGAINST, side)[n]);
+            state.tallest = state.tallest.max(abs(state.other[side][at]));
         }
+        if state.even > 1.0 && state.even * state.tallest > 1.0 {
+            state.even = (1.0 / state.tallest).max(1.0);
+        }
+        let sounds = state.other[..others].iter().any(|line| line[at] != 0.0);
+        state.still = if sounds { 0.0 } else { state.still + 1.0 };
 
         // The largest of the sample looked at and what lies on both sides of it.
         let looked = back_by(at, AHEAD);
@@ -174,7 +189,8 @@ pub fn process(state: &mut State, p: &Ports) {
                 }
             }
         }
-        let to = if comparing { 1.0 } else { 0.0 };
+        // Past the end of the one beside, or with none, the song is not taken away.
+        let to = if comparing && state.still < GONE * p.sample_rate { 1.0 } else { 0.0 };
         state.over += (to - state.over).clamp(-pace, pace);
         for side in 0..sides {
             let other = if sides == 1 { 0.5 * (other[0] + other[1]) } else { other[side] };

@@ -23,10 +23,12 @@ mod read;
 mod reading;
 mod song;
 mod stretch;
+mod warp;
 
-pub use find::{Finder, Found};
+pub use find::{attacks, Finder, Found};
 pub use reading::{find, Reading};
 pub use song::{Grid, Head, Key, Song, PART};
+pub use warp::{Stretcher, Warp};
 
 use deck::{Act, Deck, Turn};
 use oj_core::{Event, Io, Step, EVENTS_PER_BLOCK};
@@ -172,7 +174,7 @@ impl Players {
     }
 
     /// Its next part. Parts of a song let go of meanwhile are left out.
-    pub fn part(&mut self, key: &Key, part: std::sync::Arc<[f32]>) {
+    pub fn part(&mut self, key: &Key, part: std::sync::Arc<Vec<f32>>) {
         if let Some(song) = self.songs.get_mut(key) {
             song.add(part);
         }

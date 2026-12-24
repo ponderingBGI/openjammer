@@ -13,12 +13,14 @@ import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { NameField } from '../Nodes/NameField';
 import { carryLane, type Pull } from './carryLane';
+import { CompareButton } from './CompareButton';
 import { fold } from './groupLanes';
 import { useSongValue } from '../Nodes/useSongValue';
 import { holdLevel, placeOfDb, placeOfGain, sayDb, sayPan, setLevel } from './laneLevel';
+import { holdSend, placeOfSend, setSend, useSending } from './sending';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
-import { trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
+import { trackTint, trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
 
 const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
 
@@ -43,7 +45,8 @@ function choose(event: ReactPointerEvent, arrangement: Arrangement, trackId: str
  * colour. The colour reaches as far as the track is loud, and what it plays
  * runs along inside it. Pull the header sideways for its level, up or down for
  * its place, or onto another to go together with it. Mute, solo and where it stands between left and right come when
- * the hand does, and stay while they are on; the rest is in the ring of tools
+ * the hand does, and stay while they are on. While the lane of an effect that tracks share is chosen, the
+ * colour is that lane's, and reaches as far as how much of the track goes there (`sending.ts`); the rest is in the ring of tools
  * (`laneTools.tsx`). The strip on its edge is pressed for another colour.
  */
 export function TrackHeader({ track, arrangement, laneHeight, blank = false, silent = track.mute === true, folded, children }: {
@@ -82,8 +85,14 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
     const resolveSwatch = useCallback(() => setSwatchHex(trackTintHex(track, headerRef.current)), [track]);
 
     const bound = blank || trackIsBound(arrangement, track);
-    const mixes = bound && !blank;
+    // What stands beside the song is as loud as the song: the master sees to it.
+    const mixes = bound && !blank && !track.aside;
     const recordKind = trackRecordKind(arrangement, track);
+    /** While the lane of an effect that tracks share is chosen, how much of this one goes there. */
+    const sending = useSending(trackId);
+    const lid = sending && mixes
+        ? { db: sending.db, at: placeOfSend(sending.db), most: 0, rest: TRACK_GAIN_MIN_DB, says: `${name} to ${sending.to.name}`, hint: HINTS.laneSend, set: (db: number) => { if (!sending.driven) setSend(trackId, idOf(sending.to), db); } }
+        : { db: gainDb, at: mixes ? placeOfDb(gainDb) : 0, most: TRACK_GAIN_MAX_DB, rest: 0, says: `${name} level`, hint: HINTS.laneLevel, set: (db: number) => setLevel(trackId, db) };
 
     const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
         if (blank) {
@@ -94,13 +103,16 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
         }
         // One of several that are chosen: they stay so while the hand is on them, to go along.
         const among = !event.ctrlKey && !event.metaKey && !event.shiftKey && useEditingContextStore.getState().viewports.arrangement.selection.trackIds.includes(trackId);
-        if (!among) choose(event, arrangement, trackId);
+        // A pull that says how much goes to the chosen effect leaves that one chosen: a press is known by its end.
+        const waits = sending !== null && event.button === 0 && !(event.target as HTMLElement).closest('button, input, [role="slider"]');
+        if (!among && !waits) choose(event, arrangement, trackId);
         if (event.button !== 0 || (event.target as HTMLElement).closest('button, input, [role="slider"]')) return;
         const { currentTarget: header, pointerId, clientX: startX, clientY: startY } = event;
         let pull: Pull | null = null;
         const end = (kept: boolean) => {
             cleanup();
             if (pull) pull.end(kept);
+            else if (kept && waits) choose(event, arrangement, trackId);
             else if (kept && among) useEditingContextStore.getState().setSelection('arrangement', { trackIds: [trackId] });
             setTurned(null);
         };
@@ -112,7 +124,9 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
                     if (dy >= dx) pull = carryLane(header, pointerId, trackId, startY);
                     else if (mixes) {
                         try { header.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ }
-                        pull = holdLevel(trackId, faderRef.current!.getBoundingClientRect().width || 1, native.clientX);
+                        const width = faderRef.current!.getBoundingClientRect().width || 1;
+                        if (sending?.driven) return;
+                        pull = sending ? holdSend(trackId, idOf(sending.to), width, native.clientX) : holdLevel(trackId, width, native.clientX);
                         setTurned('level');
                     }
                 }
@@ -140,23 +154,23 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
     return (
         <div
             ref={headerRef}
-            className={`arrangement-track__header${laneHeight < 56 ? ' is-short' : ''}${blank ? ' is-blank' : ''}${silent ? ' is-silent' : ''}${folded === undefined ? '' : ' is-group'}${turned ? ` is-turned is-turned-${turned}` : ''}`}
+            className={`arrangement-track__header${laneHeight < 56 ? ' is-short' : ''}${blank ? ' is-blank' : ''}${silent ? ' is-silent' : ''}${folded === undefined ? '' : ' is-group'}${track.aside ? ' is-aside' : ''}${turned ? ` is-turned is-turned-${turned}` : ''}${sending && mixes ? ' is-sending' : ''}`}
             onPointerDown={onPointerDown}
         >
-            <div ref={faderRef} className="arrangement-track__fader" style={{ '--level': mixes ? placeOfDb(gainDb) : 0 } as CSSProperties}>
+            <div ref={faderRef} className="arrangement-track__fader" style={{ '--level': lid.at, ...(sending && mixes ? { '--track-tint': trackTint(sending.to) } : {}) } as CSSProperties}>
                 {mixes && <input
-                    type="range" className="arrangement-track__volume" aria-label={`${name} level`} aria-valuetext={sayDb(gainDb)}
-                    min={TRACK_GAIN_MIN_DB} max={TRACK_GAIN_MAX_DB} step={0.5} value={gainDb}
+                    type="range" className="arrangement-track__volume" aria-label={lid.says} aria-valuetext={sayDb(lid.db)}
+                    min={TRACK_GAIN_MIN_DB} max={lid.most} step={0.5} value={lid.db}
                     onKeyDown={(event) => {
                         const way = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key];
                         if (!way) return;
                         event.preventDefault();
-                        setLevel(trackId, Math.max(TRACK_GAIN_MIN_DB, Math.min(TRACK_GAIN_MAX_DB, gainDb + way * (event.shiftKey ? 3 : 0.5))));
+                        lid.set(Math.max(TRACK_GAIN_MIN_DB, Math.min(lid.most, lid.db + way * (event.shiftKey ? 3 : 0.5))));
                     }}
-                    onChange={(event) => setLevel(trackId, Number(event.target.value))}
+                    onChange={(event) => lid.set(Number(event.target.value))}
                 />}
                 <span ref={soundRef} className="arrangement-track__sound" aria-hidden="true" />
-                {mixes && <Hint {...HINTS.laneLevel}><span className="arrangement-track__lid" onDoubleClick={() => setLevel(trackId, 0)} /></Hint>}
+                {mixes && <Hint {...lid.hint}><span className="arrangement-track__lid" onDoubleClick={() => lid.set(lid.rest)} /></Hint>}
             </div>
             <span className="arrangement-track__stripe">
                 {!blank && <input type="color" aria-label={`Colour for ${name}`} value={swatchHex} onPointerDown={resolveSwatch} onFocus={resolveSwatch} onChange={(event) => useArrangementStore.getState().apply({ kind: 'setTrackColor', trackId, color: event.target.value })} />}
@@ -166,13 +180,14 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
                 <span className="arrangement-track__name" onDoubleClick={() => { if (!blank) setNaming(true); }}>
                     {naming ? <NameField name={name} onName={(next) => { setNaming(false); void renameTrack(trackId, next); }} onLeave={() => setNaming(false)} /> : name}
                 </span>
-                {mixes && <output className="arrangement-track__value" aria-hidden="true">{turned === 'pan' ? sayPan(pan) : sayDb(gainDb)}</output>}
+                {mixes && <output className="arrangement-track__value" aria-hidden="true">{turned === 'pan' ? sayPan(pan) : sayDb(lid.db)}</output>}
             </span>
             {!blank && <div className="arrangement-track__controls">
-                {bound ? (
+                {track.aside ? <CompareButton /> : bound ? (
                     <>
                         <LaneButton tone="mute" aria-label={`Mute ${name}`} aria-pressed={track.mute === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })}>M</LaneButton>
-                        <LaneButton tone="solo" aria-label={`Solo ${name}`} aria-pressed={track.solo === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })}>S</LaneButton>
+                        {/* Alone, there would be nothing to hear of what tracks share. */}
+                        {!track.shared && <LaneButton tone="solo" aria-label={`Solo ${name}`} aria-pressed={track.solo === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })}>S</LaneButton>}
                         <Knob className={`arrangement-track__pan${pan ? ' is-on' : ''}`} label={`${name} pan`} title="Left and right" size={22} min={-1} max={1} step={0.05} defaultValue={0} value={pan} format={sayPan} onChange={turnPan} onCommit={leavePan} />
                     </>
                 ) : (
