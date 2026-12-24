@@ -1278,6 +1278,27 @@ fn a_clip_that_follows_the_tempo_waits_for_all_of_a_sound_that_comes_in_pieces()
 }
 
 #[test]
+fn a_clip_at_the_tempo_it_was_made_at_is_heard_while_its_sound_still_comes() {
+    // A take just recorded: it follows the song's tempo, which is still its own.
+    let whole = tone(10);
+    let mut run = following(Vec::new(), "at=960 len=7680", settings(120.0));
+    let hash = [0xef; 32];
+    let first = whole[..200_000].iter().copied();
+    run.conductor.more_sound(&hash, 0, first);
+    run.play(60_000, 64);
+    let rest = whole[200_000..].iter().copied();
+    run.conductor.more_sound(&hash, 200_000, rest);
+    let attacks = oj_player::attacks(RATE as u32, 1, &whole);
+    assert!(run.conductor.end_sound(&hash, attacks));
+    run.play(60_000, 64);
+    let left: Vec<f32> = run.sound.iter().map(|s| s.0).collect();
+    let most = (left[24_000..].iter().zip(&whole))
+        .map(|(heard, made)| (heard - made).abs())
+        .fold(0.0, f32::max);
+    assert!(most < 1e-4, "{most}");
+}
+
+#[test]
 fn a_clip_that_follows_the_tempo_ends_with_its_sound_and_does_not_click() {
     // Two seconds at 120 BPM are four beats, and at 90 a third longer.
     let mut run = following(tone(2), "at=0 len=7680 gain=0.5", settings(90.0));
