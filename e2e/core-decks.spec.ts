@@ -85,6 +85,8 @@ test('a tempo set by hand stays at every Play, and the song on the Decks follows
     const stops = async () => {
         await page.keyboard.press('Space');
         await expect(deck).toHaveAttribute('data-player-state', 'ready');
+        // The beat with it: Space began a song of its own here, and the next Play waited for its phrase.
+        await expect.poll(async () => (await askEngine(page, 'transport')).join()).toMatch(/ (paused|stopped) /);
     };
     // The first song of a set in which nobody chose a tempo brings its own.
     await plays(100);
