@@ -6,7 +6,7 @@
  * sideways and fills the canvas.
  */
 
-import { canvasCovered, useCanvasStore } from '../../store/canvasStore';
+import { canvasCovered, MIN_ZOOM, useCanvasStore } from '../../store/canvasStore';
 import { prefersReducedMotion } from '../../motion/spring';
 import { whenLetGo } from './pressed';
 
@@ -69,7 +69,7 @@ function closeTo(card: HTMLElement): View {
     const covered = canvasCovered();
     const box = card.getBoundingClientRect();
     const [width, height] = [canvasRect.width - 2 * CLEAR, canvasRect.height - covered.top - covered.bottom - 2 * CLEAR];
-    const near = Math.min(NEAREST, (width * zoom) / box.width, (height * zoom) / box.height);
+    const near = Math.max(MIN_ZOOM, Math.min(NEAREST, (width * zoom) / box.width, (height * zoom) / box.height));
     return {
         zoom: near,
         pan: {
@@ -129,11 +129,13 @@ function spread(): void {
 function follow(nodeId: string | null, view: (card: HTMLElement, from: View) => View): void {
     stay();
     cancelAnimationFrame(frame);
-    const start = performance.now();
+    // By the frames' own clock: on a busy computer the first one is stamped before this is called.
+    let start: number | null = null;
     const during = prefersReducedMotion() ? 0 : UNFOLDING_MS;
     let from = viewNow();
     const step = (now: number) => {
         frame = 0;
+        start ??= now;
         const canvas = useCanvasStore.getState();
         // A hand has moved the canvas since: it stays where it was put.
         if (mine && (canvas.pan !== mine.pan || canvas.zoom !== mine.zoom)) {

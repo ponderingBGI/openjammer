@@ -69,7 +69,7 @@ interface CanvasStore {
     fitToNodes: (bounds: NodeBounds, viewportWidth: number, viewportHeight: number) => void;
 }
 
-const MIN_ZOOM = 0.25;
+export const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
 const DEFAULT_ZOOM = 1;
 
