@@ -27,6 +27,7 @@
 //! that plays on the default, is opened again with the same settings: the
 //! engine makes a new ring for it and starts it once the ring is full.
 
+use crate::cover::Cover;
 use oj_wire::first;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -284,6 +285,7 @@ pub struct Feed {
     /// The level while the card fades out, and how much it falls a frame.
     gain: f32,
     step: f32,
+    cover: Cover,
 }
 
 impl Feed {
@@ -293,27 +295,16 @@ impl Feed {
     }
 
     /// Fill a buffer of the device with what is ready, and the rest with
-    /// silence. This is the whole of the callback: it takes no lock, makes
-    /// no memory and waits for nothing.
-    pub fn fill<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T, silence: T) {
+    /// what covers a gap. This is the whole of the callback: it takes no
+    /// lock, makes no memory and waits for nothing.
+    pub fn fill<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T) {
         if self.stats.fade.load(Ordering::Acquire) {
-            self.fade(out, convert, silence);
+            self.fade(out, convert);
             return;
         }
         let channels = self.channels;
         let want = out.len() - out.len() % channels;
-        let ready = self.ring.slots().min(want);
-        let ready = ready - ready % channels;
-        if let Ok(chunk) = self.ring.read_chunk(ready) {
-            let (first, second) = chunk.as_slices();
-            for (to, from) in out.iter_mut().zip(first.iter().chain(second)) {
-                *to = convert(*from);
-            }
-            chunk.commit_all();
-        }
-        for to in &mut out[ready..] {
-            *to = silence;
-        }
+        let ready = self.give(out, |s, _| convert(s));
         let stats = &self.stats;
         stats
             .played
@@ -322,10 +313,9 @@ impl Feed {
             let missing = ((want - ready) / channels) as u64;
             stats.underruns.fetch_add(1, Ordering::Relaxed);
             stats.silent.fetch_add(missing, Ordering::Relaxed);
-            self.gap = if ready > 0 {
-                missing
-            } else {
-                self.gap + missing
+            self.gap = match ready {
+                0 => self.gap + missing,
+                _ => missing,
             };
             stats.longest.fetch_max(self.gap, Ordering::Relaxed);
         } else {
@@ -340,39 +330,59 @@ impl Feed {
         }
     }
 
-    /// The card is being let go: play what is ready, falling to silence
-    /// frame by frame, and then silence. What runs short meanwhile is not
-    /// an underrun: the card stops.
-    fn fade<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T, silence: T) {
-        if self.stats.faded.load(Ordering::Acquire) {
-            self.stats.played_out.store(true, Ordering::Release);
-        }
+    /// Count `frames` more that the card stood still for: they belong to
+    /// the gap that is filled next.
+    pub fn was_silent(&mut self, frames: u64) {
+        self.stats.silent.fetch_add(frames, Ordering::Relaxed);
+        self.gap += frames;
+    }
+
+    /// Put what the ring holds on `out`, and what covers a gap after it.
+    /// `convert` is told which sample it is given. Gives how many samples
+    /// came from the ring: whole frames.
+    fn give<T>(&mut self, out: &mut [T], mut convert: impl FnMut(f32, usize) -> T) -> usize {
         let channels = self.channels;
-        let want = out.len() - out.len() % channels;
-        let ready = if self.gain > 0.0 {
-            let ready = self.ring.slots().min(want);
-            ready - ready % channels
-        } else {
-            0
-        };
+        let ready = self.ring.slots().min(out.len());
+        let ready = ready - ready % channels;
+        let cover = &mut self.cover;
         if let Ok(chunk) = self.ring.read_chunk(ready) {
             let (first, second) = chunk.as_slices();
             for (n, (to, from)) in out.iter_mut().zip(first.iter().chain(second)).enumerate() {
-                *to = convert(*from * self.gain);
-                if (n + 1) % channels == 0 {
-                    self.gain = (self.gain - self.step).max(0.0);
-                }
+                *to = convert(cover.sample(n % channels, Some(*from)), n);
             }
             chunk.commit_all();
         }
-        for to in &mut out[ready..] {
-            *to = silence;
+        if ready < out.len() {
+            cover.begin();
         }
+        for (n, to) in out[ready..].iter_mut().enumerate() {
+            *to = convert(cover.sample(n % channels, None), ready + n);
+        }
+        ready
+    }
+
+    /// The card is being let go: play what is ready, falling to silence
+    /// frame by frame, and then silence. What runs short meanwhile is not
+    /// an underrun: the card stops.
+    fn fade<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T) {
+        if self.stats.faded.load(Ordering::Acquire) {
+            self.stats.played_out.store(true, Ordering::Release);
+            out.fill(convert(0.0));
+            return;
+        }
+        let (channels, step) = (self.channels, self.step);
+        let mut gain = self.gain;
+        let ready = self.give(out, |s, n| {
+            let faded = convert(s * gain);
+            if (n + 1) % channels == 0 {
+                gain = (gain - step).max(0.0);
+            }
+            faded
+        });
+        self.gain = gain;
         self.stats
             .played
             .fetch_add((ready / channels) as u64, Ordering::Relaxed);
-        // What the ring did not hold is silence already.
-        self.gain = if ready < want { 0.0 } else { self.gain };
         if self.gain == 0.0 {
             self.stats.faded.store(true, Ordering::Release);
         }
@@ -406,12 +416,60 @@ pub trait Sink: Send {
     fn lost(&mut self) -> bool {
         false
     }
+    /// The first of the two outputs that are played on, from 0.
+    fn first(&self) -> usize {
+        0
+    }
+    /// More of what the `audio` line says of it: fields after a space.
+    fn says(&self) -> String {
+        String::new()
+    }
+    /// The card's other face, when the thread that makes the sound plays it
+    /// itself rather than a callback.
+    fn by_hand(&mut self) -> Option<&mut dyn ByHand> {
+        None
+    }
+}
+
+/// Waits until a card wants sound, for as long as it is told at most.
+pub type Bell = Box<dyn FnMut(Duration) + Send>;
+
+/// A card with no callback (`direct.rs`): the thread that makes the sound
+/// waits for its bell, takes what it heard, makes one turn and gives it.
+pub trait ByHand {
+    /// Frames of one turn, at most a block.
+    fn turn(&self) -> usize;
+    /// What wakes the thread, while the card plays.
+    fn bell(&self) -> Option<Bell>;
+    /// Whether it wants a turn now, and until when.
+    fn ready(&mut self) -> Option<Instant>;
+    /// The turn it heard.
+    fn take(&mut self, block: &mut crate::input::Block);
+    /// Play the turn that is on the ring.
+    fn give(&mut self);
+    /// How long the thread waited for its turn at the engine before this
+    /// one: a request was being answered.
+    fn waited(&mut self, waited: Duration);
+    /// What it hears, by name, if it can.
+    fn input(&self) -> Option<(&str, Format)>;
+    /// Hear with it too, or no more. It starts again for that.
+    fn hear(&mut self, on: bool) -> Result<(), String>;
 }
 
 /// Open the device `settings` names. The null device runs at the rate asked
 /// for, or at `rate` when none was; a sound card at the rate asked for, or
 /// at its own.
 pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
+    open_either(settings, rate, true)
+}
+
+/// [`open`] for a device beside the one the patch plays on: it always has a
+/// callback of its own.
+pub fn open_beside(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
+    open_either(settings, rate, false)
+}
+
+fn open_either(settings: &Settings, rate: u32, by_hand: bool) -> Result<Box<dyn Sink>, String> {
     let latency = settings.latency_ms;
     if !(LATENCY_RANGE.0..=LATENCY_RANGE.1).contains(&latency) {
         return Err(format!(
@@ -460,7 +518,7 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
             null: Null::new(Format::new(settings.rate.unwrap_or(rate), 2, latency), None),
             started: None,
         })),
-        name => card::open(name, settings),
+        name => card::open(name, settings, by_hand),
     }
 }
 
@@ -493,6 +551,28 @@ pub(crate) type Asked<T> = mpsc::Receiver<Result<T, String>>;
 /// this many that the sound system did not answer.
 pub(crate) fn patience(unanswered: u32) -> Duration {
     (ANSWERS_WITHIN * 2).saturating_mul(1 << unanswered.min(4))
+}
+
+/// The cards of the computer as the kernel lists them now, for
+/// [`cards_change`]; nothing on a system that does not.
+fn cards_now() -> String {
+    std::fs::read_to_string("/proc/asound/cards").unwrap_or_default()
+}
+
+/// Wait until the kernel lists other cards than it did, for no longer than
+/// `patience`: `true` when it does.
+fn cards_change(was: &str, patience: Duration) -> bool {
+    if was.is_empty() {
+        return false;
+    }
+    let since = Instant::now();
+    while since.elapsed() < patience {
+        if cards_now() != was {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
 }
 
 /// What was asked of the sound system, once it answers.
@@ -622,6 +702,40 @@ impl Device {
             rates.join(",")
         )
     }
+}
+
+/// A card and the first of the two outputs of it that a name means, from 0:
+/// `M4 (USB) 3+4` is the outputs 3 and 4 of `M4 (USB)`, and a card's own name
+/// is its first two.
+pub fn pair(name: &str) -> (&str, usize) {
+    let of = || {
+        let (card, pair) = name.rsplit_once(' ')?;
+        let (left, right) = pair.split_once('+')?;
+        let (left, right): (usize, usize) = (left.parse().ok()?, right.parse().ok()?);
+        (left >= 3 && right == left + 1).then_some((card, left - 1))
+    };
+    of().unwrap_or((name, 0))
+}
+
+/// What two outputs of a card are called ([`pair`]).
+#[cfg_attr(not(feature = "cpal"), allow(dead_code))]
+pub(crate) fn name_of_pair(card: &str, first: usize) -> String {
+    match first {
+        0 => card.to_string(),
+        _ => format!("{card} {}+{}", first + 1, first + 2),
+    }
+}
+
+/// Up to how many outputs of a card are offered two by two.
+#[cfg_attr(not(feature = "cpal"), allow(dead_code))]
+const MOST_PAIRED: u16 = 32;
+
+/// The names of a card's outputs after the first two.
+#[cfg_attr(not(feature = "cpal"), allow(dead_code))]
+fn pairs(name: &str, channels: u16) -> impl Iterator<Item = String> + '_ {
+    (3..channels.min(MOST_PAIRED))
+        .step_by(2)
+        .map(move |left| format!("{name} {left}+{}", left + 1))
 }
 
 /// Which device `wanted` names, of each its name in the list and the sound
@@ -757,16 +871,25 @@ pub fn unquote(name: &str) -> String {
 /// device hears the mean of left and right. Channels after the second are
 /// silent. Every sample goes through [`clip`].
 pub fn lay_out(from: &[f32], patch: usize, to: &mut [f32], device: usize) {
+    to.fill(0.0);
+    lay_out_at(from, patch, to, device, 0);
+}
+
+/// [`lay_out`] on two outputs of the device, `first` and the next, leaving
+/// the others as they are.
+pub fn lay_out_at(from: &[f32], patch: usize, to: &mut [f32], device: usize, first: usize) {
     let patch = patch.max(1);
-    for (into, frame) in to.chunks_exact_mut(device).zip(from.chunks_exact(patch)) {
+    let frames = to
+        .chunks_exact_mut(device)
+        .map(|frame| &mut frame[first.min(device - 1)..]);
+    for (into, frame) in frames.zip(from.chunks_exact(patch)) {
         let left = frame[0];
         let right = frame.get(1).copied().unwrap_or(left);
         match into {
             [only] => *only = clip((left + right) * 0.5),
-            [l, r, rest @ ..] => {
+            [l, r, ..] => {
                 *l = clip(left);
                 *r = clip(right);
-                rest.fill(0.0);
             }
             [] => {}
         }
@@ -786,6 +909,15 @@ pub struct Sound {
     settings: Settings,
     /// A block laid out for the device, made once.
     block: Vec<f32>,
+    /// Frames made at a time: a block, or the turn of a card with no
+    /// callback, `by_hand`.
+    turn: usize,
+    by_hand: bool,
+    /// Whether such a card is to hear too.
+    hearing: bool,
+    /// What the thread that makes the sound is to wait for from now on, when
+    /// that changed.
+    bell: Option<Option<Bell>>,
     /// The underruns and the frames of silence already said.
     said: (u64, u64),
     said_at: Option<Instant>,
@@ -860,6 +992,9 @@ pub const QUIET_AFTER: Duration = Duration::from_secs(2);
 /// no sound before it counts as stopped and is opened again. One that never
 /// asked since it was started is given three times as long.
 const STALLED: u32 = 4;
+/// How long a look for a device that is not there waits for a card to be
+/// plugged in, and between two looks.
+const LOOK_WAITS: Duration = Duration::from_secs(1);
 /// How often a card that plays is looked at for that.
 const STALL_LOOK: Duration = Duration::from_millis(250);
 /// The longest the engine waits for the old card to play out what it holds
@@ -935,7 +1070,13 @@ impl Sound {
         let format = sink.format();
         let stats = Arc::new(Stats::default());
         let (ring, feed) = ring(format, &stats);
+        let mut sink = sink;
+        let turn = sink.by_hand().map(|card| card.turn());
         Sound {
+            turn: turn.unwrap_or(crate::BLOCK),
+            by_hand: turn.is_some(),
+            hearing: false,
+            bell: None,
             ring,
             feed: Some(feed),
             stats,
@@ -1019,7 +1160,18 @@ impl Sound {
             self.stats.fade.store(true, Ordering::Release);
             let until = Instant::now() + PLAY_OUT;
             while !self.stats.played_out.load(Ordering::Acquire) && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(1));
+                let Some(card) = self.sink.by_hand() else {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                };
+                // Nobody else plays it meanwhile.
+                match card.ready() {
+                    Some(_) => {
+                        card.take(&mut crate::input::Block::default());
+                        card.give();
+                    }
+                    None => std::thread::sleep(Duration::from_micros(100)),
+                }
             }
         }
         let halted = self.sink.halt();
@@ -1103,11 +1255,95 @@ impl Sound {
             return Ok(());
         };
         self.began = self.stats.called_at.load(Ordering::Acquire);
+        if let Some(card) = self.sink.by_hand() {
+            self.hearing = self.hearing && card.hear(true).is_ok();
+        }
         let started = self.sink.start(feed);
         if started.is_err() {
             self.renew();
         }
+        self.wake_by();
         started
+    }
+
+    fn wake_by(&mut self) {
+        self.bell = Some(self.sink.by_hand().and_then(|card| card.bell()));
+    }
+
+    /// What the thread that makes the sound is to wait for from now on, when
+    /// that changed: a bell, or to be woken by the callback.
+    pub fn take_bell(&mut self) -> Option<Option<Bell>> {
+        self.bell.take()
+    }
+
+    /// What the card hears itself, by name, when it can and is `wanted`: by
+    /// that name, or with no name asked for.
+    pub fn hears(&mut self, wanted: Option<&str>) -> Option<(String, Format)> {
+        let (name, format) = self.sink.by_hand()?.input()?;
+        let is = wanted.is_none_or(|wanted| wanted == "default" || wanted == name);
+        is.then(|| (name.to_string(), format))
+    }
+
+    /// Hear with the card that plays, or no more.
+    pub fn hear(&mut self, on: bool) -> Result<(), String> {
+        let Some(card) = self.sink.by_hand() else {
+            self.hearing = false;
+            return Ok(());
+        };
+        let heard = card.hear(on);
+        self.hearing = on && heard.is_ok();
+        if !self.waiting() {
+            self.wake_by();
+        }
+        heard
+    }
+
+    /// Take the turn the card heard. Nothing while it does not hear, or a
+    /// stand-in plays in its place.
+    pub fn take_heard(&mut self, block: &mut crate::input::Block) -> bool {
+        let hears = self.hearing && !self.waiting();
+        let card = self.sink.by_hand().filter(|_| hears);
+        card.map(|card| card.take(block)).is_some()
+    }
+
+    /// Play the turn just put on the ring, on a card with no callback.
+    pub fn give(&mut self) {
+        if self.by_hand && !self.waiting() {
+            if let Some(card) = self.sink.by_hand() {
+                card.give();
+            }
+        }
+    }
+
+    /// Say how long the thread that makes the sound waited for the engine.
+    pub fn waited(&mut self, waited: Duration) {
+        if let Some(card) = self.sink.by_hand() {
+            card.waited(waited);
+        }
+    }
+
+    /// Whether the device wants another turn, how many frames that is, and
+    /// until when, for a card that says.
+    pub fn wants(&mut self) -> Option<(usize, Option<Instant>)> {
+        if !self.by_hand || self.waiting() {
+            return self.room().then_some((self.turn, None));
+        }
+        let until = self.sink.by_hand()?.ready()?;
+        Some((self.turn, Some(until)))
+    }
+
+    /// Frames of one turn.
+    pub fn turn(&self) -> usize {
+        self.turn
+    }
+
+    /// How many frames past what is heard now the engine makes: what lies on
+    /// the ring, and nothing for a card with none.
+    pub fn lead(&self) -> usize {
+        match self.by_hand {
+            true => 0,
+            false => self.format.ahead,
+        }
     }
 
     /// A new ring for the device, which waits to start until the engine
@@ -1116,6 +1352,8 @@ impl Sound {
     fn renew(&mut self) {
         let (ring, feed) = ring(self.format, &self.stats);
         (self.ring, self.feed) = (ring, Some(feed));
+        let turn = self.sink.by_hand().map(|card| card.turn());
+        (self.turn, self.by_hand) = (turn.unwrap_or(crate::BLOCK), turn.is_some());
         self.stood.1 = 0;
         let played = self.stats.played.load(Ordering::Relaxed);
         self.skipped = self.pushed.saturating_sub(played);
@@ -1146,13 +1384,30 @@ impl Sound {
                 let _ = old.stop();
             }
             // At the rate of the patch, or else the device's own.
-            let mut wanted = settings;
-            wanted.rate = Some(rate);
-            let sink = open(&wanted, rate).or_else(|e| {
-                wanted.rate = None;
-                open(&wanted, rate).map_err(|_| e)
-            })?;
-            tried(sink)
+            let look = || {
+                let mut wanted = settings.clone();
+                wanted.rate = Some(rate);
+                let sink = open(&wanted, rate).or_else(|e| {
+                    wanted.rate = None;
+                    open(&wanted, rate).map_err(|_| e)
+                })?;
+                tried(sink)
+            };
+            let cards = cards_now();
+            let mut found = look();
+            // One plugged in while this waits is played on at once, and not
+            // at the next look: a loose cable costs as little as it can. The
+            // system lists a card a moment before it can be opened.
+            if found.is_err() && cards_change(&cards, LOOK_WAITS) {
+                let since = Instant::now();
+                while found.is_err() && since.elapsed() < LOOK_WAITS {
+                    found = look();
+                    if found.is_err() {
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                }
+            }
+            found
         });
         self.look = Some((asked, Instant::now()));
     }
@@ -1201,7 +1456,7 @@ impl Sound {
 
     /// Whether the ring has room for one more block.
     pub fn room(&self) -> bool {
-        self.ring.slots() >= self.block.len()
+        self.ring.slots() >= self.turn * self.format.channels
     }
 
     /// Put one block of `frames` frames on the ring: `from` as the patch
@@ -1209,12 +1464,28 @@ impl Sound {
     /// nothing, and that is a block of silence. Call it only when there is
     /// [`Sound::room`].
     pub fn push(&mut self, from: &[f32], channels: usize, frames: usize) {
+        self.push_all(from, channels, frames, std::iter::empty());
+    }
+
+    /// [`Sound::push`], with what other outputs of the same card play: the
+    /// first of each two, from 0, and their sound, laid out as `from` is.
+    pub fn push_all<'a>(
+        &mut self,
+        from: &[f32],
+        channels: usize,
+        frames: usize,
+        others: impl Iterator<Item = (usize, &'a [f32])>,
+    ) {
         let frames = frames.min(crate::BLOCK);
         let block = &mut self.block[..frames * self.format.channels];
         block.fill(0.0);
         let to = if self.muted { 0.0 } else { 1.0 };
         if self.level > 0.0 || to > 0.0 {
-            lay_out(from, channels, block, self.format.channels);
+            let device = self.format.channels;
+            lay_out_at(from, channels, block, device, self.sink.first());
+            for (first, bus) in others.filter(|(first, _)| first + 1 < device) {
+                lay_out_at(bus, channels, block, device, first);
+            }
         }
         if self.level != 1.0 || to != 1.0 {
             let step = (to - self.level) / frames as f32;
@@ -1303,7 +1574,9 @@ impl Sound {
             .map(|p| format!("problem the sound device: {p}"))
             .collect();
         let stalled = self.stalled();
-        if stalled || self.looked_at.elapsed() >= Duration::from_secs(1) {
+        // A card played directly says so itself.
+        let gone = !self.pending && self.sink.by_hand().is_some() && self.sink.lost();
+        if stalled || gone || self.looked_at.elapsed() >= Duration::from_secs(1) {
             self.looked_at = Instant::now();
             if !self.pending && (stalled || self.sink.lost()) {
                 let how = match stalled {
@@ -1334,7 +1607,12 @@ impl Sound {
             .as_ref()
             .and_then(|(asked, _)| asked.try_recv().ok());
         if let Some(found) = found {
-            (self.look, self.unanswered) = (None, 0);
+            let look = self.look.take();
+            // It waited for a card to be plugged in: the next look does too.
+            if look.is_some_and(|(_, since)| since.elapsed() >= LOOK_WAITS) {
+                self.looked_at -= LOOK_WAITS;
+            }
+            self.unanswered = 0;
             match found {
                 Ok(sink) if sink.format().rate != self.format.rate => self.other_rate = true,
                 Ok(sink) => {
@@ -1398,7 +1676,7 @@ impl Sound {
         format!(
             "audio device={:?} rate={} channels={} period={} ahead={} latency_ms={:.1} \
              asked_ms={:.1} played={played} underruns={underruns} silent={silent} longest={longest} \
-             held_ms={:.1} muted={}",
+             held_ms={:.1} muted={} direct={}{}",
             self.sink.name(),
             f.rate,
             f.channels,
@@ -1408,6 +1686,8 @@ impl Sound {
             self.settings.latency_ms,
             self.held.as_secs_f64() * 1000.0,
             if self.muted { "yes" } else { "no" },
+            if self.by_hand { "yes" } else { "no" },
+            self.sink.says(),
         )
     }
 
@@ -1438,6 +1718,7 @@ pub fn ring_of(format: Format, frames: usize, stats: &Arc<Stats>) -> (rtrb::Prod
         gap: 0,
         gain: 1.0,
         step: (1.0 / fade) as f32,
+        cover: Cover::new(format.channels, format.rate as f32),
     };
     (ring, feed)
 }
@@ -1623,7 +1904,7 @@ impl Sink for Null {
                     if let Some(wait) = next.checked_duration_since(Instant::now()) {
                         std::thread::sleep(wait);
                     }
-                    feed.fill(&mut buffer, |s| s, 0.0);
+                    feed.fill(&mut buffer, |s| s);
                     if keep && kept.len() < most {
                         kept.extend_from_slice(&buffer);
                     }
@@ -1683,6 +1964,7 @@ pub(crate) mod card {
 
     struct Card {
         name: String,
+        first: usize,
         device: cpal::Device,
         config: StreamConfig,
         sample_format: SampleFormat,
@@ -1871,6 +2153,14 @@ pub(crate) mod card {
                 false => device.default_output_config(),
                 true => device.default_input_config(),
             };
+            // The converting entry of a card takes any number of channels: the
+            // card itself says how many outputs it has.
+            #[cfg(target_os = "linux")]
+            let has = (!input).then(|| crate::direct::alsa_card::outputs(&alsa_id(&device)));
+            #[cfg(target_os = "linux")]
+            let has = has.flatten();
+            #[cfg(not(target_os = "linux"))]
+            let has: Option<u16> = None;
             let own = match own {
                 Ok(own) => (own.channels(), own.sample_rate()),
                 // A card that something plays on cannot be asked, and is still there.
@@ -1896,13 +2186,24 @@ pub(crate) mod card {
                 }),
             }
             .unwrap_or_else(|_| vec![(own.1, own.1)]);
-            all.push(super::Device {
+            let channels = has.unwrap_or(own.0);
+            let card = super::Device {
                 default: default == Some(at),
                 name,
                 channels: own.0,
                 rate: own.1,
                 ranges,
-            });
+            };
+            let more = (!input).then(|| super::pairs(&card.name, channels));
+            let more: Vec<super::Device> = (more.into_iter().flatten())
+                .map(|name| super::Device {
+                    default: false,
+                    name,
+                    ..card.clone()
+                })
+                .collect();
+            all.push(card);
+            all.extend(more);
         }
         all
     }
@@ -2001,7 +2302,11 @@ pub(crate) mod card {
         (least <= most).then_some((least, most))
     }
 
-    pub fn open(name: Option<&str>, settings: &Settings) -> Result<Box<dyn Sink>, String> {
+    pub fn open(
+        name: Option<&str>,
+        settings: &Settings,
+        by_hand: bool,
+    ) -> Result<Box<dyn Sink>, String> {
         // ALSA prints what it tried on the way to every answer: a card that
         // is away would fill the log, asked for each second. What matters
         // comes back as the error.
@@ -2009,6 +2314,7 @@ pub(crate) mod card {
         let _ = alsa::Output::local_error_handler();
         let host = cpal::default_host();
         let follows_default = matches!(name, None | Some("default"));
+        let name_asked = name;
         let (name, device) = match name {
             None | Some("default") => {
                 let device = host
@@ -2028,11 +2334,31 @@ pub(crate) mod card {
                 let all = host
                     .output_devices()
                     .map_err(|e| format!("the sound system: {e}"))?;
-                find(named(all, false), wanted).ok_or_else(|| {
+                find(named(all, false), super::pair(wanted).0).ok_or_else(|| {
                     format!("there is no sound device '{wanted}' (oj devices lists them)")
                 })?
             }
         };
+        let first = name_asked.map_or(0, |name| super::pair(name).1);
+        // A card asked for by its name is played directly.
+        #[cfg(target_os = "linux")]
+        if by_hand && !follows_default {
+            let id = alsa_id(&device);
+            let inputs = host.input_devices().ok();
+            let input = inputs.and_then(|all| {
+                let same = |(_, device): &(String, cpal::Device)| alsa_id(device) == id;
+                named(all, true).into_iter().find(same)
+            });
+            let input = input.map(|(name, _)| name);
+            let (rate, latency) = (settings.rate, settings.latency_ms);
+            let asked = (name.as_str(), first);
+            let opened = crate::direct::alsa_card::open(&id, asked, input, rate, latency);
+            if let Some(opened) = opened {
+                return opened;
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = by_hand;
         let default = device
             .default_output_config()
             .map_err(|e| format!("{name}: {e}"))?;
@@ -2046,9 +2372,12 @@ pub(crate) mod card {
             .iter()
             .filter(|r| r.min_sample_rate() <= rate && rate <= r.max_sample_rate())
             .filter(|r| usable(r.sample_format()))
+            .filter(|r| first == 0 || usize::from(r.channels()) >= first + 2)
             .max_by_key(|r| {
                 (
                     r.channels() == default.channels(),
+                    // No more than it takes to reach the outputs asked for.
+                    std::cmp::Reverse(if first == 0 { 0 } else { r.channels() }),
                     r.sample_format() == SampleFormat::F32,
                     r.channels() >= 2,
                 )
@@ -2076,7 +2405,8 @@ pub(crate) mod card {
         // default that changed while it opened is noticed.
         let default = follows_default.then(|| Followed::watch(&device, false));
         Ok(Box::new(Card {
-            name,
+            name: super::name_of_pair(&name, first),
+            first,
             device,
             config: StreamConfig {
                 channels: best.channels(),
@@ -2103,11 +2433,7 @@ pub(crate) mod card {
                 config,
                 move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
                     first::come_first(first::Carries::Card);
-                    feed.fill(
-                        data,
-                        <T as cpal::Sample>::from_sample,
-                        <T as cpal::Sample>::EQUILIBRIUM,
-                    )
+                    feed.fill(data, <T as cpal::Sample>::from_sample)
                 },
                 // On cpal's error thread, not the device's clock.
                 move |e| {
@@ -2128,6 +2454,10 @@ pub(crate) mod card {
 
         fn format(&self) -> Format {
             self.format
+        }
+
+        fn first(&self) -> usize {
+            self.first
         }
 
         fn start(&mut self, feed: Feed) -> Result<(), String> {
@@ -2181,7 +2511,7 @@ mod card {
         Vec::new()
     }
 
-    pub fn open(_: Option<&str>, _: &Settings) -> Result<Box<dyn Sink>, String> {
+    pub fn open(_: Option<&str>, _: &Settings, _: bool) -> Result<Box<dyn Sink>, String> {
         Err(
             "this oj was built without sound cards: build it with `cargo build --release \
              --features cpal` (on Linux that needs the ALSA headers, libasound2-dev), or play \
@@ -2398,7 +2728,7 @@ mod tests {
         sound.push(&tone, 2, crate::BLOCK);
         let mut feed = sound.feed.take().unwrap();
         let mut out = vec![1.0; crate::BLOCK * 2];
-        feed.fill(&mut out, |s| s, 0.0);
+        feed.fill(&mut out, |s| s);
         assert!(
             out[0] < 0.05 && (out[out.len() - 1] - 0.5).abs() < 1e-6,
             "{out:?}"
@@ -2416,13 +2746,13 @@ mod tests {
         }
         stats.fade.store(true, Ordering::Release);
         let mut out = vec![1.0f32; 512 * 2];
-        feed.fill(&mut out, |s| s, 0.0);
+        feed.fill(&mut out, |s| s);
         let fade = (FADE_SECONDS * 48_000.0) as usize;
         assert!((out[0] - 0.5).abs() < 0.01, "{}", out[0]);
         assert!(out[2 * (fade / 2)] > 0.1 && out[2 * (fade / 2)] < 0.4);
         assert!(out[2 * fade + 2..].iter().all(|s| *s == 0.0));
         assert!(stats.faded.load(Ordering::Acquire));
-        feed.fill(&mut out, |s| s, 0.0);
+        feed.fill(&mut out, |s| s);
         assert!(out.iter().all(|s| *s == 0.0));
         assert_eq!(stats.underruns.load(Ordering::Relaxed), 0);
         // A new ring plays again.
@@ -2668,6 +2998,24 @@ mod tests {
     }
 
     #[test]
+    fn two_outputs_of_a_card_are_named_and_played_alone() {
+        assert_eq!(pair("M4 (USB)"), ("M4 (USB)", 0));
+        assert_eq!(pair("M4 (USB) 3+4"), ("M4 (USB)", 2));
+        assert_eq!(pair("Desk 1+1"), ("Desk 1+1", 0), "a name of its own");
+        let all: Vec<String> = pairs("Desk", 8).collect();
+        assert_eq!(all, ["Desk 3+4", "Desk 5+6", "Desk 7+8"]);
+        assert_eq!(pairs("Desk", 2).count() + pairs("Desk", 3).count(), 0);
+        for name in &all {
+            let (card, first) = pair(name);
+            assert_eq!(&name_of_pair(card, first), name);
+        }
+        let mut to = [0.0; 8];
+        lay_out(&[0.1, 0.2, 0.3, 0.4], 2, &mut to, 4);
+        lay_out_at(&[0.5, 0.6, 0.7, 0.8], 2, &mut to, 4, 2);
+        assert_eq!(to, [0.1, 0.2, 0.5, 0.6, 0.3, 0.4, 0.7, 0.8]);
+    }
+
+    #[test]
     fn mono_is_heard_on_both_sides_and_stereo_is_mixed_for_one_speaker() {
         let mut stereo = [9.0; 8];
         lay_out(&[0.1, 0.2], 1, &mut stereo[..4], 2);
@@ -2681,18 +3029,50 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_ring_plays_silence_and_counts_it_without_waiting() {
+    fn a_gap_falls_and_rises_without_a_click_whatever_plays() {
+        let format = Format::new(48_000, 2, 40.0);
+        let stats = Arc::new(Stats::default());
+        let (mut ring, mut feed) = ring(format, &stats);
+        let mut at = 0;
+        let mut played = Vec::new();
+        // Gaps of a few frames and of many, one just after another too.
+        for (sound, gap) in [(700, 30), (20, 5), (900, 1000), (700, 0)] {
+            for _ in 0..sound {
+                let turn = (at as f32 * 440.0 / 48_000.0).fract();
+                let tone = 1.0 - (turn * 4.0 - 2.0).abs(); // a triangle
+                ring.push(tone * 0.5).unwrap();
+                ring.push(tone * -0.5).unwrap();
+                at += 1;
+            }
+            let mut out = vec![9.0f32; (sound + gap) * 2];
+            feed.fill(&mut out, |s| s);
+            played.extend(out);
+        }
+        for side in 0..2 {
+            let one: Vec<f32> = played.iter().skip(side).step_by(2).copied().collect();
+            let steps = one.windows(2).map(|w| (w[1] - w[0]).abs());
+            // The tone itself moves by 0.018 a frame.
+            let most = steps.fold(0.0, f32::max);
+            assert!(most < 0.06, "{most}");
+        }
+        assert!(played[2 * 2400..2 * 2500].iter().all(|s| *s == 0.0));
+        assert_eq!(stats.underruns.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn an_empty_ring_is_covered_and_counted_without_waiting() {
         let mut sound = Sound::new(Box::new(Null::new(Format::new(48_000, 2, 10.0), None)));
         let mut feed = sound.feed.take().unwrap();
         let block: Vec<f32> = (0..crate::BLOCK).map(|i| i as f32 / 1000.0).collect();
         sound.push(&block, 1, crate::BLOCK);
         let mut out = vec![1.0; 2 * 100];
-        feed.fill(&mut out, |s| s, 0.0);
+        feed.fill(&mut out, |s| s);
         assert_eq!(out[0], 0.0);
         assert_eq!(out[2 * 63 + 1], 0.063);
-        assert!(out[2 * 64..].iter().all(|s| *s == 0.0));
+        // The last sound again, backwards and falling.
+        assert!((out[2 * 64] - 0.063).abs() < 1e-6 && out[2 * 99] < 0.03);
         assert_eq!(sound.counts(), [64, 1, 36, 36]);
-        feed.fill(&mut out, |s| s, 0.0);
+        feed.fill(&mut out, |s| s);
         assert_eq!(sound.counts(), [64, 2, 136, 136], "a gap runs on");
         let lines = sound.news();
         assert_eq!(lines, ["underrun 2 2.8"]);
@@ -2700,7 +3080,7 @@ mod tests {
         for _ in 0..3 {
             sound.push(&block, 1, crate::BLOCK);
         }
-        feed.fill(&mut out, |s| s, 0.0);
+        feed.fill(&mut out, |s| s);
         assert_eq!(sound.counts()[1], 2, "a full buffer is no underrun");
     }
 

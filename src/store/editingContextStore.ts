@@ -157,6 +157,12 @@ interface EditingContextState {
     gridUnit: GridUnit;
     editMode: EditMode;
     drawVelocity: number;
+    /** How long the next note is, in ticks: as long as the last one that was touched. `null` for a square of the grid. */
+    drawLength: number | null;
+    /** Inside a clip the notes of the other tracks show through. */
+    ghostNotes: boolean;
+    /** Notes go up and down by the steps of the song's key, and new ones land on them. */
+    stayInKey: boolean;
     stepEntry: StepEntryState;
     enteredTrackId: string | null;
     enteredClipId: string | null;
@@ -195,6 +201,9 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     gridUnit: 'adaptive',
     editMode: 'slide',
     drawVelocity: 96,
+    drawLength: null,
+    ghostNotes: true,
+    stayInKey: false,
     stepEntry: { trackId: null, positionTick: 0, length: '1/16', velocity: 96, channel: 1, octave: 4, pitch: 60 },
     enteredTrackId: null,
     enteredClipId: null,

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
-import { newFromExample } from './helpers/newFromExample';
+import { openTestPatch } from './helpers/newFromExample';
 import { openCard } from './helpers/openCard';
 import { touchPage } from './journeys/coreSupport';
 import { keyboardOn } from './helpers/keyboardOn';
@@ -60,7 +60,7 @@ const WOBBLE = ['lfo', 'sweep', 'osc', 'lp', 'out'];
 async function openWobble(page: Page) {
     await page.goto('/?core=web');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
-    await newFromExample(page, 'Wobble');
+    await openTestPatch(page, 'wobble');
     for (const id of WOBBLE) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
 }
 

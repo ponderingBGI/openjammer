@@ -37,6 +37,8 @@ test('one button records, closes the loop, lays over it and plays it again; a ri
     // The first press also wakes the page's sound.
     await press.click();
     await state(page, '2');
+    // Long enough that the layer laid over it below ends with the second press, not by coming round.
+    await page.waitForTimeout(2000);
     await press.click();
     await state(page, '3');
     await expect(layer(1)).toBeVisible();

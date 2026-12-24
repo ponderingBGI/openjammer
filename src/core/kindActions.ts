@@ -12,6 +12,7 @@
 import type { Action, ActionCtx } from '../store/commandRegistry';
 import { REPLACED_KINDS } from './corePictures';
 import { JOINT_KINDS } from './joins';
+import { isInstrument } from './keyboardInHand';
 import { wordsForKind } from './kindWords';
 import { kindTitle } from './projection';
 import type { Kind } from './protocol';
@@ -83,6 +84,7 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
             group,
             keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
             aka: wordsForKind(kind.id),
+            plays: isInstrument(kind),
             targets: ['global', 'canvasPoint', 'selection'],
             surfaces: on(kind) && kind.addon !== 'core' && kind.id !== TRACK ? ['palette', 'menu'] : ['palette'],
             run: (ctx) => add(kind.id, ctx),

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { newFromExample } from './helpers/newFromExample';
+import { openTestPatch } from './helpers/newFromExample';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { touchPage } from './journeys/coreSupport';
@@ -368,7 +368,7 @@ test('a project made from the sampler example plays its samples, and keeps them'
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
     await opened(page);
-    await newFromExample(page, 'Sampler');
+    await openTestPatch(page, 'sampler');
     await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
     await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => missingNow(page)).toEqual([]);
@@ -413,7 +413,7 @@ test('@journey J5 offline on the page engine: the installed page plays, keeps ed
     expect(await levelOf(page)).toBe('0');
 
     // An example's samples come from the worker too.
-    await newFromExample(page, 'Sampler');
+    await openTestPatch(page, 'sampler');
     await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
     await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => missingNow(page)).toEqual([]);

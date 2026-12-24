@@ -12,6 +12,10 @@ import { makeRoomFor } from '../Canvas/cardRoom';
 import { asideOf } from '../Canvas/stepAside';
 import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
+import { faceParamsOf, fitting, landings } from './landing';
+import { useNodeRefusal } from './nodeControls';
+import { useBundleDrag } from '../Canvas/bundleDrag';
+import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { announce } from '../../a11y/announce';
 // The schematic faceplate stylesheets, in ONE explicit order.
 //
@@ -29,7 +33,6 @@ import './SpeakerNode.css';
 import './PortPanelNode.css';
 import './ContainerNode.css';
 import './MathNode.css';
-import './LibraryNode.css';
 import './SamplerNode.css';
 import { MultiplierNode } from './MultiplierNode';
 import { SpeakerNode } from './SpeakerNode';
@@ -37,6 +40,7 @@ import { OutputPanelNode } from './OutputPanelNode';
 import { InputPanelNode } from './InputPanelNode';
 import { ContainerNode } from './ContainerNode';
 import { MathNode } from './MathNode';
+import { releaseChromeFocus } from '../Shell/chromeFocus';
 import { CardTitle } from './CardTitle';
 import { useCardLane } from '../Arrangement/cardLanes';
 import { AutoParamPanel } from '../params/AutoParamPanel';
@@ -50,7 +54,7 @@ import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
 import { portWords, refWords } from '../../core/portWords';
 import { panelShows } from '../../core/liveFaces';
-import { restSockets } from '../../core/restSockets';
+import { restSockets, sidePort } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
@@ -66,7 +70,7 @@ const VIDEO_KINDS: ReadonlySet<string> = new Set(['video.in', 'video.out']);
 const TRACK_KIND = 'timeline.track';
 import { faceInputs, groupDials } from '../../core/faceInputs';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
+import { focusEditor, isPluginParam, PLUGIN_OWN, toggleEditor, useCorePlugins } from '../../core/corePlugins';
 
 interface NodeWrapperProps {
     node: GraphNode;
@@ -118,13 +122,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     const isConnecting = useCanvasStore((s) => s.isConnecting);
     const connectingFrom = useCanvasStore((s) => s.connectingFrom);
-    const isHoveredWithConnections = useCanvasStore((s) => s.isConnecting && s.hoverTarget?.nodeId === node.id);
+    // Where on this card the pointer is while it is over it: a socket, or the card ('').
+    const over = useCanvasStore((s) => (s.hoverTarget?.nodeId === node.id ? s.hoverTarget.portId ?? '' : null));
+    const isRefusing = useNodeRefusal(node.id);
     const setHoverTarget = useCanvasStore((s) => s.setHoverTarget);
     const setCanvasDragging = useCanvasStore((s) => s.setDragging);
 
     const openedByHand = useCanvasStore((s) => s.openNodeId === node.id);
-    // A cable held over a card opens it, so it can be put exactly where it should go.
-    const [cableOver, setCableOver] = useState(false);
     // Letting go of a card closes it, and the canvas slides along either way.
     useEffect(() => {
         if (openedByHand && !isSelected) useCanvasStore.getState().setOpenNode(null);
@@ -134,7 +138,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         makeRoomFor(node.id);
         return () => makeRoomFor(null);
     }, [openedByHand, node.id]);
-    const isOpen = (openedByHand && isSelected) || (cableOver && isConnecting) || ALWAYS_OPEN.has(node.type);
     // Highlighted while the AI agent's live run has just added this node.
     const isAgentPending = useIsAgentPending(node.id);
     const lane = useCardLane(node.id);
@@ -146,8 +149,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // A hosted plugin on the core: how its host runs, as the engine last said.
     const hosted = coreKind?.plugin;
     const corePlugin = useCoreLive((s) => (hosted ? s.plugins[node.id] : undefined));
-    const pinnedOnFace = useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
-    const droppedOffFace = useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
+    // What is on a plugin's face changes with these (`faceParamsOf`).
+    useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
+    useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
     // The device a `midi.in` hears: its card is named after it and draws its controls.
     const heardName = coreKindId === 'midi.in' ? (node.data as { name?: unknown }).name : undefined;
     const device = useFace(typeof heardName === 'string' ? heardName : '');
@@ -156,25 +160,20 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.
     const inputOfUse = useCallback((input: string) => inputShown(coreKind?.id, input, coreKind), [coreKind]);
 
-    // Count incoming connections (for dynamic port display)
-    const incomingConnectionCount = useMemo(() => {
-        if (!isConnecting || !connectingFrom) return 0;
-        return connectingFrom.length;
-    }, [isConnecting, connectingFrom]);
+    // The cable in the hand: which sockets here could take it, and the ones it goes into if it is let go now.
+    const fit = useMemo(() => (isConnecting && connectingFrom ? fitting(node) : null), [isConnecting, connectingFrom, node]);
+    const bundleAims = useBundleDrag((s) => (s.over?.node === node.id ? s.over.sockets : undefined));
+    const aims = isConnecting && over !== null ? landings(node, over || undefined).flatMap(({ to }) => to ?? []) : bundleAims ?? [];
+    const aimedAt = aims.join(' ');
+    // A cable that has a choice of dials opens the card it is held over. One of sound or notes is shown its socket.
+    const isOpen = (openedByHand && isSelected) || (over !== null && Boolean(fit?.opens)) || ALWAYS_OPEN.has(node.type);
 
-    // Hover handlers for connection drop targeting
     const handleNodeMouseEnter = useCallback(() => {
-        if (isConnecting) {
-            setCableOver(true);
-            setHoverTarget(node.id);
-        }
+        if (isConnecting) setHoverTarget(node.id);
     }, [isConnecting, setHoverTarget, node.id]);
 
     const handleNodeMouseLeave = useCallback(() => {
-        setCableOver(false);
-        if (isConnecting) {
-            setHoverTarget(null);
-        }
+        if (isConnecting) setHoverTarget(null);
     }, [isConnecting, setHoverTarget]);
 
     // Precompute connected ports Set for O(1) lookup instead of O(n) per port check
@@ -203,19 +202,28 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const [ins, outs] = (['in', 'out'] as const).map((side) => {
             const kindPorts = new Map(coreKind?.[side].map((port) => [port.name, port]));
             const ports = node.ports.filter((port) => port.direction === (side === 'in' ? 'input' : 'output'));
-            return restSockets(side, ports.map(({ id }) => ({ id, value: kindPorts.get(id)?.flow === 'value', picture: kindPorts.get(id)?.type === 'picture' })), ends[side]);
+            return restSockets(side, ports.map(({ id }) => sidePort(id, kindPorts.get(corePortName(id)))), ends[side]);
         }) as [ReturnType<typeof restSockets>, ReturnType<typeof restSockets>];
         return {
             tucked: (portId: string) => !ins.shown.has(portId) && !outs.shown.has(portId),
             goesIn: (portId: string) => ins.goesIn.get(portId) ?? outs.goesIn.get(portId),
         };
     }, [connections, coreKind, node.id, node.ports]);
-    const rest = useMemo(() => ({ open: isOpen, tucked, goesIn }), [isOpen, tucked, goesIn]);
+    const rest = useMemo(() => {
+        const aimed = new Set(aimedAt ? aimedAt.split(' ') : []);
+        // Under a cable the sockets that speak what it carries come out too, each where it stays.
+        const offered = over !== null ? fit?.well : undefined;
+        return { open: isOpen, tucked, goesIn, aimed: (id: string) => aimed.has(id), offered: (id: string) => aimed.has(id) || Boolean(offered?.has(id)) };
+    }, [isOpen, tucked, goesIn, aimedAt, over, fit]);
 
     // A press that did not move the card opens it, and closes it again. What is on the card keeps its own press.
     const moved = useRef(false);
     const handleCardClick = useCallback((e: React.MouseEvent) => {
         e.stopPropagation();
+        // A button pressed with the mouse gives the keys back: Record, then Space, plays the song.
+        // One of a row to choose from keeps them: the arrows go on from it.
+        const pressed = document.activeElement;
+        if (pressed instanceof HTMLButtonElement && !pressed.hasAttribute('role')) releaseChromeFocus(e);
         if (moved.current || e.shiftKey) return;
         if ((e.target as Element).closest('button, input, select, textarea, a, label, [role="slider"], [role="button"], [data-port-id], [contenteditable]')) return;
         if (!useGraphStore.getState().selectedNodeIds.has(node.id)) selectNode(node.id);
@@ -323,20 +331,25 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // one does: a drop that silently does nothing is indistinguishable from a
     // broken mouse (HA-07), and a cable that MOVES without a word breaks the
     // model the cables teach (UX-INV Q5's other half).
-    const handlePortMouseUp = useCallback((portId: string, e: React.MouseEvent) => {
-        e.stopPropagation();
+    const land = useCallback((portId: string | undefined, e: React.MouseEvent) => {
         if (!useCanvasStore.getState().isConnecting) return;
         const result = completeConnectionAt(node, portId);
         if (result.ok) {
+            // On a socket the release is the socket's alone. A cable armed there by a click stays in the hand.
+            if (portId) e.stopPropagation();
             announce(result.announcement ?? '');
             return;
         }
-        // The button is already up, so this gesture is over either way — drop the
-        // cable rather than leaving one following a cursor nobody is pressing.
-        // (The keyboard route deliberately keeps it: nothing was released.)
-        useCanvasStore.getState().stopConnecting();
+        // The canvas hears the release next, and lets the cable spring back.
         announce(result.reason);
+        const from = useCanvasStore.getState().connectingFrom;
+        if (!from?.every((end) => end.nodeId === node.id)) useUIFeedbackStore.getState().flashNode(node.id, 'cable');
     }, [node]);
+    const handlePortMouseUp = land;
+    const handleCardMouseUp = useCallback((e: React.MouseEvent) => {
+        // A socket answered for itself.
+        if (!(e.target as Element).closest('[data-port-id]')) land(undefined, e);
+    }, [land]);
 
     // Handle port hover for connection targeting and 'A' key selection
     const handlePortMouseEnter = useCallback((portId: string) => {
@@ -348,9 +361,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     }, [node.id, node.ports, setHoverTarget]);
 
     const handlePortMouseLeave = useCallback(() => {
-        // Clear port hover (only clear when leaving port, not just when connecting)
-        setHoverTarget(null);
-    }, [setHoverTarget]);
+        // Off the socket, a cable is still over the card.
+        setHoverTarget(isConnecting ? node.id : null);
+    }, [isConnecting, node.id, setHoverTarget]);
 
     // Common props for schematic nodes - memoized to prevent unnecessary re-renders
     const schematicProps = useMemo(() => ({
@@ -365,8 +378,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         handleNodeMouseLeave,
         isSelected,
         isDragging,
-        isHoveredWithConnections,
-        incomingConnectionCount,
+        isHoveredWithConnections: aimedAt !== '',
         style: {
             left: node.position.x,
             top: node.position.y
@@ -383,8 +395,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         handleNodeMouseLeave,
         isSelected,
         isDragging,
-        isHoveredWithConnections,
-        incomingConnectionCount
+        aimedAt,
     ]);
 
     /** What makes a socket the canvas's: what it carries, whether a cable is in it, and the gestures. */
@@ -421,9 +432,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const sourceShown = sourceOpen && coreKind?.written === true;
     // A plugin's sockets are those of the parameters on its face, and its sound
     // and notes; the plumbing (`state`, `ramp`, `more`) only once it is wired.
-    const faceParams = hosted && coreKind
-        ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace, droppedOffFace)
-        : null;
+    const faceParams = faceParamsOf(node, coreKind);
     const groupFace = useMemo(
         () => (node.type === 'container' && coreKind && coreBinding ? groupDials(coreKind, coreBinding.session, ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>) : null),
         [node, coreKind, coreBinding],
@@ -440,7 +449,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     if (isSchematic) {
         const nodeRoot = (child: ReactNode) => (
             <NodeRestContext value={rest}><SocketContext value={socketAt}>
-                <div data-canvas-node-root={node.id} style={{ display: 'contents' }} onClick={handleCardClick}>{child}</div>
+                <div data-canvas-node-root={node.id} style={{ display: 'contents' }} onClick={handleCardClick} onMouseUp={handleCardMouseUp}>{child}</div>
             </SocketContext></NodeRestContext>
         );
         switch (node.type) {
@@ -459,26 +468,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     }
 
     // Standard nodes with wrapper
-    // A wire that carries a picture: a hidden input opens for it only when it takes a picture. A Picture card's
-    // words and numbers, or a Photo's file, could not, and opening them grew the card under the cable.
-    const pictureWire = isConnecting && Boolean(coreKind) && Boolean(connectingFrom?.length) && connectingFrom!.every((from) => {
-        const nodes = useGraphStore.getState().nodes;
-        const source = nodes.get(from.nodeId);
-        const kindOf = (id: string | null | undefined) => (id ? (nodes.get(id)?.data as Record<string, unknown> | undefined)?.[CORE_KIND_KEY] : undefined);
-        // Inside a group, its Inputs panel gives what the group's port takes: that port's type, in the group's kind.
-        if (source?.type === 'input-panel') {
-            const group = kindOf(source.parentId);
-            return typeof group === 'string' && coreBinding?.session.kinds.get(group)?.in.find((port) => port.name === from.portId)?.type === 'picture';
-        }
-        const kind = kindOf(from.nodeId);
-        return typeof kind === 'string' && coreBinding?.session.kinds.get(kind)?.out.find((port) => port.name === from.portId)?.type === 'picture';
-    });
     const onFace = (portId: string) => {
-        // A wired input always shows, and every input while a wire is dragged, so one can be wired before it is of use.
-        if (hasConnection(portId)) return true;
+        // A wired input always shows, and so does one that takes the cable in the hand, so it can be wired before it is of use.
+        if (hasConnection(portId) || rest.aimed(portId)) return true;
         if (isMorphPlace(coreKind?.id, portId)) return false;
-        const takesIt = !pictureWire || coreKind?.in.find((port) => port.name === portId)?.type === 'picture';
-        if ((!isConnecting || !takesIt) && !inputOfUse(portId)) return false;
+        if (!fit?.all.has(portId) && !inputOfUse(portId)) return false;
         if (!faceParams || !coreKind) return true;
         const port = coreKind.in.find((p) => p.name === portId);
         if (!port) return true;
@@ -497,16 +491,17 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // The words' socket sits at the field's left edge: the field says the input, wired or typed, once.
     const onField = (portId: string) => pictureGenerator !== null && (portId === pictureGenerator.prompt?.name || pictureGenerator.files.some((port) => port.name === portId));
     const inputPorts = node.ports.filter(p => p.direction === 'input' && !drawn.has(p.id) && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
+    // Notes are what an instrument is wired by first.
+    const takesNotes = (id: string) => coreKind?.in.find((port) => port.name === id)?.type === 'note';
+    inputPorts.sort((a, b) => Number(takesNotes(b.id)) - Number(takesNotes(a.id)));
     const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo) || Boolean(video) || (Boolean(soundTrack) && portId === 'audio');
-    // An output a kind shows only once wired (a `keys.in`'s rows) shows too while a wire from an input is in
-    // hand, since it could end there; a wire from an output could not, so it does not grow the card.
-    const wireFromInput = isConnecting && Boolean(connectingFrom?.length) && connectingFrom!.every((from) =>
-        useGraphStore.getState().nodes.get(from.nodeId)?.ports.find((port) => port.id === from.portId)?.direction === 'input');
     // What a device's own controls send starts at the control, on its drawing (`DeviceFace.tsx`).
     const onDevice = (portId: string) => isMappedOutput(coreKind?.id, portId) || (drawnOutputs.has(portId) && coreKind?.id === 'midi.in');
-    // A fader between two moods has one free output to end on, not sixteen.
+    // A fader between two moods has one free output to start from, not sixteen.
     const freeOutput = coreKind?.id === MORPH_KIND ? node.ports.find((port) => isMorphPlace(MORPH_KIND, port.id) && port.direction === 'output' && !hasConnection(port.id))?.id : undefined;
-    const outputOnFace = (portId: string) => (isMorphPlace(coreKind?.id, portId) ? wireFromInput && portId === freeOutput : wireFromInput) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
+    const startsHere = (portId: string) => fit?.all.has(portId) && (!isMorphPlace(coreKind?.id, portId) || portId === freeOutput || rest.aimed(portId));
+    // One that shows only once wired (a `keys.in`'s rows) shows too while a cable that could start there is in the hand.
+    const outputOnFace = (portId: string) => startsHere(portId) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
     // An output of such a fader is called what the dial it turns is, once each has a socket of its own.
     const turnedBy = coreKind?.id === MORPH_KIND ? new Map([...connections.values()].flatMap((conn) => (conn.sourceNodeId === node.id ? [[conn.sourcePortId, portWords(conn.targetPortId)] as const] : []))) : undefined;
@@ -658,6 +653,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             'data-port-id': portId,
             'data-port-type': port?.type,
             'data-port-connected': hasConnection(portId) || undefined,
+            'data-port-aimed': rest.aimed(portId) || undefined,
             onMouseUp: (e: React.MouseEvent) => handlePortMouseUp(portId, e),
             onMouseEnter: () => handlePortMouseEnter(portId),
             onMouseLeave: handlePortMouseLeave,
@@ -675,8 +671,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         // GATED port (declared but not engine-wired yet): render it visibly inert
         // — dimmed, a "why" tooltip, and NO pointer handlers — so a player can't
         // start/land a connection that would silently do nothing. It stays in the
-        // DOM so it lights up the instant its routing lands; canConnect already
-        // rejects it as a belt-and-braces guard.
+        // DOM so it lights up the instant its routing lands; `landing.ts`
+        // refuses it as a belt-and-braces guard.
         if (port.disabled) {
             return (
                 <PortRow
@@ -729,12 +725,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 void focusEditor(node.id);
             } : undefined}
             onClick={handleCardClick}
+            onMouseUp={handleCardMouseUp}
             onMouseEnter={handleNodeMouseEnter}
             onMouseLeave={handleNodeMouseLeave}
         >
             <NodeShell
                 title={headerTitleNode}
-                className={device?.look ? 'is-device' : undefined}
+                className={[device?.look && 'is-device', isRefusing && 'deletion-attempted', aimedAt && 'hover-connecting'].filter(Boolean).join(' ') || undefined}
                 data-lane={lane.tint ? (lane.chosen ? 'chosen' : 'open') : undefined}
                 style={lane.tint ? { '--track-tint': lane.tint } as React.CSSProperties : undefined}
                 headerAction={<>

@@ -23,15 +23,21 @@ its number (`2` to `9`) or a press on that number on the card, and only in the r
 `Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
 touch, and that number is one.
 
+**Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
+the desktop app (`src-tauri/src/core_engine/starters.rs`): Beat, Loop station and Lofi, each a patch in
+`core/examples` with its layout beside it, Lofi with its song too. Each waits for Play, opens whole and
+in sight, and has a keyboard to play over it.
+
 ## A card at rest
 
 `packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`,
 `src/components/Canvas/stepAside.ts`.
 
-A card shows its name, its face and the sockets in use, and the one for notes or sound also with
-nothing in it (`restSockets.ts`). One click opens it in place: every socket,
-the rarely turned dials, the numbers. A cable coming near opens the sockets it could land in, and so
-does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
+A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
+the rarely turned dials, the numbers. The socket a cable would most likely go to is there with nothing
+in it too: the notes of an instrument, first of all, else the sound or the picture (`restSockets.ts`).
+A cable held over a card brings out the sockets that speak what it carries, each where it stays; one that has a
+choice of dials opens the card, and so does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
 the transport and the dock, steps back for one that is taller than the window, and goes back to
 where it was as it closes.
 
@@ -173,6 +179,24 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
 
+## The library
+
+`src/components/Library/`, `src/core/coreLibrary.ts` (what is on it), `src/core/audition.ts` (hearing it).
+
+A shelf of the sounds the project keeps, at the right edge between the top bar and the dock, never over the
+dock. `Ctrl+B` or View > Library opens it; `Escape`, its × or the same key closes it.
+
+- **It is picked by ear.** A press on a sound plays it, a second one stops it, `Up` and `Down` walk along and
+  play each. The page plays it by itself, as loud as the speaker is set: the patch, its undo and what plays
+  are not touched. `Space` stays the song's Play, and the letters stay notes.
+- **`Enter` or a drag puts it to use**: a card of its own, wired to be heard, or into the sample, the sampler,
+  the pad or the track it is let go on. The drum kit makes its own sounds and takes none.
+- **A name and its tags are one field.** Double click or `F2`, and type `Kick #drums`. Tags are chips over the
+  list once there are any.
+- **`Delete` takes a sound off the shelf**, not out of the project; undo brings it back. One that is in use
+  says where and stays.
+- **Files, a folder or a zip let go anywhere on it are kept**, and `+` chooses files.
+
 ## The top corners
 
 `src/components/Shell/Topbar.tsx`. No band; the canvas runs underneath and takes the pointer
@@ -230,13 +254,21 @@ cardinality, so grabbing a connected output starts a **new** cable and every cab
 leaving it stays — one voice can feed the speaker and the looper at once. An **input** is
 where a cable is taken in hand, so grabbing a connected input **picks its cable up** (of several,
 the one under the pointer; by keyboard, the last one plugged in): drop it on another
-input and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
+input, or anywhere on another card, and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
 drop it on an output and the cable's *source* changes instead. Dropping onto an occupied
 input adds up where it takes sound or notes, and replaces what was there where it takes a value
 or a picture ([bundled-cables.md](bundled-cables.md)) — a settled cable's 14px hit path goes inert for the duration of a drag,
 so the drop always lands on the port underneath rather than on the wire drawn over it. A card
 cannot be wired to itself, on either route: the executor compiles an acyclic schedule, so the
 rule lives in `addConnection` where both the pointer and the keyboard read it.
+
+**A cable can be let go anywhere on a card.** It goes into the socket that fits what it carries, and
+that is seen before: the end of the cable jumps into it and its ring is drawn strong. A socket under
+the pointer that takes it comes first. Else it is a free one before one that is taken, then the one of
+the same name, one the card shows, a dial for how much before one that chooses, and the first
+(`fitIn` in `src/core/cables.ts`). Pulled from an input, it finds the output in the same way. Notes set
+a dial only when they are let go on its very socket. Where nothing fits, the card's edge flashes and
+the cable springs back. The hover, the pointer and the keyboard all ask `Nodes/landing.ts`.
 
 A cable that is picked up hangs from its output in the hand. Let go on open paper, away from its
 socket, it is out: its loose end runs back into the output, and one `Ctrl+Z` plugs it in again. A
