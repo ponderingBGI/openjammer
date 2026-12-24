@@ -43,6 +43,17 @@ export function shareBox(laneHeight: number, { row, of }: Share = ALONE): { top:
     return { top: LANE_EDGE + at(row), height: Math.max(1, at(row + 1) - at(row) - 2) };
 }
 
+/** The least a clip is for a line across it that says how loud it is. */
+const LEVEL_ROOM = { width: 40, height: 24 };
+
+/** A clip in its lane, in pixels: its box, the strip its name stands in, if it says one, and whether there is room for the line of its level. */
+export function clipStands({ startTick, lengthTick }: Pick<ArrangementClip, 'startTick' | 'lengthTick'>, name: string | undefined, laneHeight: number, pxPerTick: number, share?: Share) {
+    const { left, width } = clipGeometry(startTick, lengthTick, 0, pxPerTick);
+    const { top, height } = shareBox(laneHeight, share);
+    const strip = name !== undefined && width >= 36 && height + 2 * LANE_EDGE >= NAMED_LANE ? CLIP_NAME_HEIGHT : 0;
+    return { left, width, top, height, strip, levelled: width >= LEVEL_ROOM.width && height - strip >= LEVEL_ROOM.height };
+}
+
 type Sound = Pick<ArrangementClip, 'id' | 'startTick' | 'lengthTick' | 'layerIndex'>;
 
 /** How much two sounds may lie over each other and still be one after the other: a beat, or half of the shorter one. */

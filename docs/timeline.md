@@ -342,6 +342,12 @@ shows what each tool would make of it.
   all that sounds it is a part of the song, and the song opens up for it: marks and what comes behind
   go along. Marked in some tracks it takes the place of what they play there, so that they stay in
   time with the others.
+- **Its level is its own.** The line of a clip's level is drawn anew in what is marked
+  (`MarkedPart.tsx`): pulled up or down, only that part gets louder or quieter, all that is marked by
+  as much. Two presses on it bring it back to 0 dB.
+- **The arrows move it** by the grid (`Shift` finer, `Alt` by a bar) and from track to track. What it
+  only passes over is there again when it has passed, as under a hand (`nudgeChosen`,
+  `moveChosenDown`). Clips that are chosen go from track to track together, or not at all.
 - **It keeps its silence and its place.** What is copied begins where the stretch does, not at its
   first clip, and an empty track between two others stays between them.
 - **The lines of its dials come along**, and beside the stretch each line goes as it did

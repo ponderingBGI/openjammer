@@ -6,7 +6,7 @@ import { tracksLike } from '../../core/trackLike';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { timebase } from '../../song/time';
-import { dbToGain, gainAt, gainHeight, gainToDb } from './clipShape';
+import { gainAt, gainHeight, movedInDb } from './clipShape';
 import { scrollAtEdge } from './edgeScroll';
 import { isGroup } from '../../song/groups';
 import { pointAt } from '../../song/pointed';
@@ -86,10 +86,9 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const gain = gainAt(level.place, levelHeight, event.shiftKey);
         if (gain === level.gain) return;
         level.gain = gain;
-        const by = gainToDb(gain) - gainToDb(level.from);
         const chosen = g.previewBase.tracks.flatMap((track) => track.clips).filter((item) => item.id && !item.locked && g.selectedIds.includes(item.id));
         useArrangementStore.getState().previewGesture(chosen.map((item) => {
-            const its = item.id === clip.id || gain === 0 ? gain : dbToGain(gainToDb(item.gain) + (Number.isFinite(by) ? by : gainToDb(gain)));
+            const its = item.id === clip.id ? gain : movedInDb(item.gain, level.from, gain);
             return { kind: 'setClipGain', clipId: item.id!, gain: its === 1 ? undefined : its };
         }));
     };
