@@ -12,6 +12,7 @@ import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { NameField } from '../Nodes/NameField';
+import { nameTrack, useNaming } from '../Nodes/naming';
 import { carryLane, type Pull } from './carryLane';
 import { CompareButton } from './CompareButton';
 import { fold } from './groupLanes';
@@ -68,7 +69,7 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
     const pan = track.pan ?? 0;
     const armed = useArrangementStore((state) => state.armedTrackIds.includes(trackId));
     const isRecording = useArrangementStore((state) => state.isRecording);
-    const [naming, setNaming] = useState(false);
+    const naming = useNaming((state) => state.trackId === trackId);
     /** What the hand turns: its value stands beside the name meanwhile. */
     const [turned, setTurned] = useState<'level' | 'pan' | null>(null);
     const headerRef = useRef<HTMLDivElement>(null);
@@ -177,8 +178,8 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
             </span>
             {folded !== undefined && <Hint {...(folded > 0.5 ? HINTS.groupOpen : HINTS.groupFold)}><button type="button" className="arrangement-track__fold" aria-expanded={folded <= 0.5} aria-label={`${folded > 0.5 ? 'Open' : 'Fold'} ${name}`} onClick={() => fold(trackId)}><IconChevronRight size={16} style={{ transform: `rotate(${90 * (1 - folded)}deg)` }} /></button></Hint>}
             <span className="arrangement-track__title">
-                <span className="arrangement-track__name" onDoubleClick={() => { if (!blank) setNaming(true); }}>
-                    {naming ? <NameField name={name} onName={(next) => { setNaming(false); void renameTrack(trackId, next); }} onLeave={() => setNaming(false)} /> : name}
+                <span className="arrangement-track__name" onDoubleClick={() => { if (!blank) nameTrack(trackId); }}>
+                    {naming ? <NameField name={name} onName={(next) => { nameTrack(null); void renameTrack(trackId, next); }} onLeave={() => nameTrack(null)} /> : name}
                 </span>
                 {mixes && <output className="arrangement-track__value" aria-hidden="true">{turned === 'pan' ? sayPan(pan) : sayDb(lid.db)}</output>}
             </span>

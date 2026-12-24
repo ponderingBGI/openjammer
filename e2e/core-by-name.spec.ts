@@ -327,3 +327,29 @@ test('what is recorded goes into the track of the instrument the keyboard plays,
     await expect(page.getByRole('button', { name: /^Disarm/ })).toHaveCount(1);
     await byName(page, 'stop');
 });
+
+test('the notes just played open in the piano roll, their track is renamed and nothing stays chosen, by name', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    for (const key of ['KeyZ', 'KeyV']) await page.keyboard.press(key, { delay: 180 });
+    await page.keyboard.press('Escape');
+    await byName(page, 'piano roll');
+    const track = page.locator('.arrangement-track').first();
+    await expect(track).toHaveClass(/is-open/);
+    await page.keyboard.press('Escape');
+    await expect(track).not.toHaveClass(/is-open/);
+
+    await track.locator('.arrangement-track__name').click();
+    await byName(page, 'rename track', 'rename');
+    await page.keyboard.type('Verse lead');
+    await page.keyboard.press('Enter');
+    await expect(track.locator('.arrangement-track__name')).toHaveText('Verse lead');
+
+    await expect(track).toHaveClass(/is-selected/);
+    await byName(page, 'deselect');
+    await expect(track).not.toHaveClass(/is-selected/);
+    await byName(page, 'hide timeline');
+    await expect(track).toBeHidden();
+    await byName(page, 'mixer', 'timeline');
+    await expect(track).toBeVisible();
+});
