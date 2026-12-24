@@ -299,6 +299,44 @@ React render later. The drag's readout is kept whole inside it.
 A transport or recording failure is said on the transport and in a live region, never in a dialog
 or a banner that pushes the ruler away (`TimelineNotices.tsx`).
 
+## The level stands behind the effects
+
+As on every mixing desk (`src/core/faderLast.ts`). A track that shares its speaker with others has its
+pan and level on its own sound, behind the effects that sound goes through alone: the level turns what
+is heard and not how hard it goes into them, and a mute takes their tails with it. Each edit of the
+cables moves the mix along, in the same step of undo. Where the sound goes two ways, to a speaker and
+to an echo beside it, the mix stands before the two, and turns both. A song made before keeps the
+place its mix has until its effects are changed.
+
+## Groups
+
+A group is a track that others go `into` (`src/song/groups.ts`). Their sound goes through it, so it
+has one level, one place between left and right, and the effects that stand on it. There is no
+other thing to learn: a group is a folder, a bus and a fader at once.
+
+- **Hold a track on the middle of another** (`carryLane.ts`), as two icons are on a phone, and the two
+  go together: into the group it is held on, or a new one of the two. A hand that only passes by puts
+  the track above or below as ever. Let go among the lanes of a group it is in that group, and let go
+  outside of them it is out again. A group is carried with all in it, and goes into another.
+- **`Ctrl+G`** puts the chosen tracks together, or those of the chosen clips, and `Ctrl+Shift+G` takes
+  a group apart. Both are in the ring on a head too. A group with nothing left in it goes. Deleted, it
+  takes all in it along; undo brings them back.
+- **It folds into one lane** (`groupLanes.ts`): `E`, the arrow on its head or a double-click on its
+  lane, and its tracks glide up under it. Its lane shows all of them small, folded or not. How far a
+  group is folded is the view's, not the song's.
+- **A stretch of time over a group's lane is a stretch of all in it**, so a part of the song is cut,
+  moved or doubled at once.
+- **Its colour runs down the edge of its tracks**, which stand in by a step.
+- **Mute and solo** go through: a muted group is silent with all in it, a soloed track is heard
+  through its group.
+- **In the patch** (`src/core/trackGroups.ts`) a group is a `timeline.track` whose `sound` takes the
+  ends of its tracks' strips, added up, and whose own strip stands on its `audio`. An effect on the
+  group stands between the two. The canvas does not show it: the cables run on as if it were not
+  there. The first track's way to the speaker becomes the group's. Taken apart, its tracks stay in
+  the effects it had; one that leaves it goes where the group goes, without them.
+- **An effect on a lane**: with the head of a lane chosen, what is added from the field (`Ctrl+K`, or up
+  in the ring) goes on that track, behind what is on it already. On a group it is for all in it.
+
 ## The song document and playback
 
 `Arrangement` in `src/song/types.ts` is the persisted source of truth. MIDI and audio

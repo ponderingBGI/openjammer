@@ -31,7 +31,8 @@ import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { isKey, leastWord, portWords } from './portWords';
-import { backstage, isSoundTrack, stripsAfter, throughCables, trackHearing, TRACK_KIND } from './backstage';
+import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
+import { mixesOf, wayTo } from './faderLast';
 import { jointsOf, tidyLines, wireLines } from './joins';
 import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
@@ -957,8 +958,8 @@ export function connectLines(model: CoreModel, from: string, to: string, reserve
 /** Remove nodes (and their places) and wires. Wires of removed nodes go with them. */
 export function deleteLines(model: CoreModel, nodeIds: Iterable<string>, inputs: Iterable<string> = []): string[] {
     const gone = new Set([...nodeIds].filter((id) => model.patch.nodes.has(id)));
-    // The pan and level of a track's mix have no card: they go with the instrument they were for.
-    for (const id of gone) for (const strip of stripsAfter(model.patch, id)) gone.add(strip);
+    // The pan and level of a track's mix have no card: they go with the instrument they were for, and the effects between.
+    for (const mix of mixesOf(model.patch)) if (wayTo(model.patch, model.kinds, mix).every((id) => gone.has(id))) gone.add(mix.pan).add(mix.gain);
     const lines: string[] = [];
     for (const to of inputs) {
         if (!model.patch.wires.has(to)) continue;

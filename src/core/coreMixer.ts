@@ -33,6 +33,7 @@
  */
 
 import { songId, type SongNames } from './coreSongNotes';
+import { mixesOf, wayTo } from './faderLast';
 import { playedBy } from './passes';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from '../song/types';
@@ -279,17 +280,9 @@ export function stripLines(patch: CoreDoc, node: string, taken: Set<string> = ne
     return carried === undefined ? { lines } : { lines, carried };
 }
 
-/** Whether the sound from `start` already goes through a strip of `node`'s own before a bus: into an `audio.pan` its `pan` drives. */
+/** Whether the sound from `start` already goes through a strip of `node`'s own before a bus, behind its effects. */
 function busStripped(patch: CoreDoc, node: string, start: string, kinds?: ReadonlyMap<string, Kind>): boolean {
-    for (const [to, from] of patch.wires) {
-        if (splitRef(from)[0] !== start || !carriesSound(patch, from, kinds)) continue;
-        const [target, port] = splitRef(to);
-        if (port === 'audio' && patch.nodes.get(target)?.kind === STRIP_PAN_KIND && patch.wires.get(`${target}.pan`) === `${node}.pan`) {
-            const after = [...patch.wires].find(([, source]) => source === `${target}.audio`);
-            if (after && patch.wires.get(`${splitRef(after[0])[0]}.gain`) === `${node}.level`) return true;
-        }
-    }
-    return false;
+    return mixesOf(patch, node).some((mix) => wayTo(patch, kinds ?? new Map(), mix).includes(start));
 }
 
 /**
