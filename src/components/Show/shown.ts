@@ -22,7 +22,7 @@ export interface Box {
 
 export interface Shown {
     /** Its name in `HINTS`, for the card in the corner. */
-    says: 'shownWire' | 'shownTurn' | 'shownMove' | 'shownInside' | 'shownAdd' | 'shownPlay' | 'shownSwitch' | 'shownLevel' | 'shownRepeat' | 'shownJump' | 'shownRoom' | 'shownDock' | 'shownOut' | 'shownShake' | 'shownLay';
+    says: 'shownWire' | 'shownTurn' | 'shownMove' | 'shownInside' | 'shownAdd' | 'shownPlay' | 'shownSwitch' | 'shownLevel' | 'shownRepeat' | 'shownJump' | 'shownRoom' | 'shownDock' | 'shownCount' | 'shownOut' | 'shownShake' | 'shownLay';
     /** The key that does it, and on what it is drawn. */
     key?: { cap: string; on: Box };
     /** Where the hand presses, unless it is only a key. */
@@ -249,6 +249,11 @@ const THINGS: ReadonlyArray<readonly [selector: string, shows: (element: HTMLEle
     ['.oj-dock-edge__grip', dock],
     ['[data-core-key]', (element) => keys(element.closest<HTMLElement>('[data-canvas-node-root]')!, element)],
     ['[data-cable]', pullOut],
+    // To the left, as what comes before the song is.
+    ['.oj-transport__click', (element) => {
+        const at = middle(boxOf(element));
+        return [{ says: 'shownCount', at, to: { x: at.x - 24, y: at.y } }];
+    }],
     ['button, input, select, textarea, a', () => []],
     ['[data-canvas-node-root]', (element, pointer) => [...keys(element, null), ...card(element, pointer)]],
     ['.node-canvas', (_, pointer) => [{ says: 'shownAdd', at: pointer, press: 'twice', brings: pointer }]],

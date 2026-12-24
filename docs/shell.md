@@ -619,7 +619,7 @@ way up. It shows only what is **true**:
 | Record | a track is armed, or a take runs | What is played is heard with Play, without it ([timeline.md](timeline.md)). |
 | `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
 | Loop | the song has a loop | |
-| Click | there is a song | Hold or right-click for the count-in. |
+| Metronome | there is a song | Its rod swings with the beat that is heard. Pulled back, it counts one or two bars in: the further it leans, the more. |
 | Tempo | with `bar.beat` | Drag `Δx/3` per BPM, `Shift` fine, `Alt` coarse, clamped 20–300, ONE `setTempo` on release. |
 
 **One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they

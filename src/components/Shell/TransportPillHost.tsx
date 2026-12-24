@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useMemo, useRef } from 'react';
-import { TransportPill, type TransportHints } from '@openjammer/oj-ui';
+import { swingRod, TransportPill, type TransportHints } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 
 /** The pill's hover and explain words, from the one place they live. */
@@ -28,7 +28,7 @@ const TRANSPORT_WORDS: TransportHints = {
 import { transportAwaitingEngine, useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { tickToBarBeat, timebase } from '../../song/time';
+import { inMeterAt, tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { loopFromSelection } from '../../song/editingActions';
 import { useInk } from '../../song/ink';
@@ -131,6 +131,21 @@ export function TransportPillHost() {
         }
         return registerTimelineFrameWriter(write);
     }, [arrangement, isPlaying, playheadTick]);
+
+    // The metronome's rod swings with the beat that is heard.
+    const rodRef = useRef<SVGGElement>(null);
+    const ticking = isPlaying && clickEnabled && arrangement !== null;
+    useEffect(() => {
+        if (!ticking || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const rod = rodRef.current;
+        const stop = registerTimelineFrameWriter(() => {
+            const { arrangement: song, currentTick } = useArrangementStore.getState();
+            if (!song) return;
+            const tick = currentTick();
+            swingRod(rod, tick / inMeterAt(timebase(song), tick).ticksPerBeat);
+        });
+        return () => { stop(); swingRod(rod, null); };
+    }, [ticking]);
 
     /**
      * THE PANIC PATH.
@@ -302,6 +317,7 @@ export function TransportPillHost() {
                         ? {
                               on: clickEnabled,
                               countInBars,
+                              rodRef,
                               onToggle: () => useArrangementStore.getState().setClick(!clickEnabled),
                               onCountIn: (bars) => useArrangementStore.getState().setCountIn(bars),
                           }

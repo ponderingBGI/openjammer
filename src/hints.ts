@@ -56,6 +56,7 @@ export const HINTS = {
     shownJump: { hint: 'Play from here' },
     shownRoom: { hint: 'Hold, then pull: room in the song' },
     shownDock: { hint: 'Timeline' },
+    shownCount: { hint: 'Pull it back: count in' },
 
     // ── The dock below the canvas ───────────────────────────────────────────
     dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
@@ -64,7 +65,7 @@ export const HINTS = {
     transportPlay: { hint: 'Play', explain: 'Starts and stops the transport. Hold it and hit a pad, and that pad presses it from then on.' },
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
     transportLoop: { hint: 'Loop', keys: 'L', explain: 'Plays what you just played over and over, or the chosen clips, or the whole song.' },
-    transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
+    transportClick: { hint: 'Click', explain: 'The metronome. Pull it back to count one or two bars in before the song.' },
     transportTempo: { hint: 'Tempo', explain: 'Drag sideways to change it, click to type, or tap T in time.' },
     transportLink: { hint: 'Play in time with other programs', explain: 'Shares tempo, beat, play and stop with every program on this network that has Ableton Link on, such as Live.' },
     transportLeads: { hint: 'Play to its clock', explain: 'Its tempo is the song\'s, and its start and stop play and stop the song. Press again to have it play to the song instead.' },

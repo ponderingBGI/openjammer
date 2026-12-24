@@ -161,6 +161,25 @@ test('the timeline is pulled as the hand shows it, and nothing is shown once exp
     await expect(page.locator('.oj-shown')).toHaveCount(0);
 });
 
+test('the metronome is pulled back as the hand shows it, and its rod swings with the song', async ({ page }) => {
+    await explaining(page, true);
+    const click = page.getByRole('button', { name: /^Metronome/ });
+    await doAsShown(page, await middle(page, '.oj-transport__click'), 'shownCount');
+    await expect(click).toHaveAccessibleName('Metronome, 1 bar count-in');
+    await expect(click).toHaveAttribute('aria-pressed', 'false');
+
+    await click.click();
+    await expect(click).toHaveAttribute('aria-pressed', 'true');
+    const rod = () => page.locator('.oj-transport__rod').evaluate((element) => (element as SVGGElement).style.rotate);
+    expect(await rod()).toBe('');
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    // Seen on both sides of the middle.
+    const sides = new Set<number>();
+    await expect.poll(async () => { sides.add(Math.sign(parseFloat(await rod()) || 0)); return sides.has(1) && sides.has(-1); }, { intervals: [70], timeout: 9_000 }).toBe(true);
+    await page.getByRole('button', { name: /^(Pause|Stop)/ }).first().click();
+    await expect.poll(rod).toBe('');
+});
+
 test('an effect is laid on a cable, and shaken out of it, as the hand shows it', async ({ page }) => {
     await explaining(page);
     const cables = async () => (await wires(page)).filter((wire) => wire.includes('.audio')).sort();
