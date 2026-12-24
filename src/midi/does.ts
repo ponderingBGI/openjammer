@@ -2,7 +2,7 @@
  * What the pads and buttons of a device press on the screen: `play=107
  * loop=n40@10`, kept in the `does` of its `midi.in`. Each entry is a word the
  * app knows ({@link PRESSES}, `src/core/presses.ts`), where it needs one with
- * what it is about (`section.chorus`), and what is heard, as in a `map`. The
+ * what it is about, as the song's node is called (`section.chorus`, `mute.lead_5fdark`), and what is heard, as in a `map`. The
  * engine reads it too, so that such a pad plays no note. Pure: no store, no
  * engine.
  */
@@ -37,7 +37,7 @@ export const ownDoes = (device: string | undefined): string => (device && OWN[de
 /** Read a `does` as the engine does: what is not understood is left out. */
 export function readDoes(text: string): Map<string, string> {
     return new Map(text.split(/[\s,;]+/).flatMap((entry) => {
-        const [, word, source] = /^([a-z]+(?:\.[\w-]+)?)=(.+)$/.exec(entry) ?? [];
+        const [, word, source] = /^([a-z]+(?:\.[\w.-]+)?)=(.+)$/.exec(entry) ?? [];
         return word && source && readSource(source) ? [[word, source] as const] : [];
     }));
 }

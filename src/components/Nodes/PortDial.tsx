@@ -71,7 +71,8 @@ export function PortDial({ node, port, from, value, children }: PortDialProps) {
     const { turn, ...dialled } = useDialled(node, port, from, value);
     const swing = useSwing(node, port, dialled.value);
     const hold = (event: PointerEvent) => {
-        if (!(event.target as Element).closest('[data-port-id]')) holdDial(node, port);
+        if ((event.target as Element).closest('[data-port-id]')) return;
+        if (holdDial(node, port, event.currentTarget as Element)) event.stopPropagation();
     };
     /** A cable over the dial is over its socket, where it fits, and off it over the card again. */
     const aim = (event: MouseEvent, on: boolean) => {

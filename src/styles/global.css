@@ -156,6 +156,30 @@ textarea:focus {
     outline: none;
 }
 
+/* "MIDI learn": all that a control can be given, and what waits for one now. */
+[data-learning] :is([data-press]:not(.oj-shown__play), [data-dial] > *, [data-bead]) {
+    outline: 1px dashed var(--accent-primary);
+    outline-offset: 3px;
+    cursor: pointer;
+}
+
+/* The buttons lie side by side. */
+[data-learning] [data-press]:not(.oj-shown__play) { outline-offset: 0; }
+
+[data-learning] :is([data-press][data-waits], [data-dial][data-waits] > *, [data-bead][data-waits], svg[data-waits]) {
+    outline: 2px solid var(--accent-primary);
+    animation: oj-waits 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes oj-waits {
+    to { outline-color: color-mix(in oklab, var(--accent-primary) 30%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-learning] [data-waits],
+    [data-learning] [data-waits] > * { animation: none; }
+}
+
 /* A message rides on the dock. With the song up to the top it stands at its foot, where the tracks end. */
 .oj-toasts {
     --toast-right: var(--space-md);
