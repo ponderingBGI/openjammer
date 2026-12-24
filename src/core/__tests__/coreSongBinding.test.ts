@@ -606,6 +606,36 @@ describe('the arrangement following a core session', () => {
         expect(now.playheadTick).toBe(1920);
     });
 
+    it('goes where someone else moved the song right after its own seek, and plays from there', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const store = useArrangementStore.getState();
+        const said = (beat: number) => session.emit('transport', 'clock', `clock paused position=${beat} bar=1 beat=1 bpm=120 meter=4/4 loop=off count=0 map=none frame=0`);
+        said(0);
+        vi.useFakeTimers();
+        try {
+            store.seek(1920);
+            session.transports.at(-1)!.answer({ ok: true, lines: [], reasons: [] });
+            await vi.advanceTimersByTimeAsync(400);
+            // It has said nothing since: the playhead stays where it was put.
+            expect(useArrangementStore.getState()).toMatchObject({ playheadTick: 1920, transportPending: 'seek' });
+
+            store.seek(960);
+            session.transports.at(-1)!.answer({ ok: true, lines: [], reasons: [] });
+            await vi.advanceTimersByTimeAsync(10);
+            said(3);
+            await vi.advanceTimersByTimeAsync(400);
+            expect(useArrangementStore.getState()).toMatchObject({ playheadTick: 2880, transportPending: null, transportError: null });
+        } finally {
+            vi.useRealTimers();
+        }
+        store.play();
+        await flush();
+        expect(session.transports.at(-1)!.words).toBe('seek 3');
+    });
+
     it('plays a song whose patch has no transport yet: it is made then, at its tempo, and is no card', async () => {
         const session = new HeldSession();
         session.patch = docFromLines(['node t audio.poly']);
