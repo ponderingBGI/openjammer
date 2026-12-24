@@ -139,12 +139,9 @@ describe('BlobDesk', () => {
         expect((await d.answer(`fetch ${hash}`, context))!.text).toBe([...blobLines(hash, b), 'ok'].join('\n'));
         expect((await d.answer(`fetch ${hash}`, { patch: '', lacking: [] }))!.text).toMatch(/names no blob/);
         expect((await d.answer(`fetch ${absent}`, context))!.text).toMatch(/not here/);
-        // A sound for the song: the bytes the project holds go to the engine, which reads them.
+        // A sound for the song that is not one of the project's.
         expect((await d.answer('song sound x', context))!.text).toMatch(/not a hash/);
         expect((await d.answer(`song sound ${absent}`, context))!.text).toMatch(/no blob .* is kept/);
-        const sound = (await d.answer(`song sound ${hash}`, context))!;
-        expect(sound.give).toEqual({ hash, bytes: b });
-        expect(sound.ask).toBe(`song sound ${hash}`);
         expect(await d.answer('song', context)).toBeNull();
     });
 

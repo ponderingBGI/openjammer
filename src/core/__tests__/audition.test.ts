@@ -3,6 +3,7 @@ import { useGraphStore } from '../../store/graphStore';
 import type { GraphNode } from '../../engine/types';
 import type { CoreSession } from '../CoreSession';
 import { hear, hearFile, heardOf, hearFrom, setPageSound, speakerLevel, stopHearing, useHearing } from '../audition';
+import { fetchBlob } from '../coreSamples';
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
@@ -131,5 +132,19 @@ describe('hearing a file', () => {
         expect(await hearFile('f/a.wav', true, () => Promise.reject(why)).catch((error: unknown) => error)).toBe(why);
         expect(useHearing.getState().id).toBeNull();
         expect(await hearFile('f/b.wav', true, async () => new File([Uint8Array.of(0)], 'b.wav'))).toBe(false);
+    });
+
+    it('reads a file the page keeps from the page: the thread that makes the sound is not asked', async () => {
+        const request = vi.fn();
+        const session = { request } as unknown as CoreSession;
+        const bytes = new Uint8Array([1, 2, 3]);
+        setPageSound({ context: {} as AudioContext, bytes: async (hash) => (hash === 'here' ? bytes : null) });
+        expect(await fetchBlob(session, 'here')).toBe(bytes);
+        expect(await fetchBlob(session, 'gone')).toBeNull();
+        expect(request).not.toHaveBeenCalled();
+        setPageSound(null);
+        request.mockResolvedValue({ ok: false, lines: [], reasons: [] });
+        await fetchBlob(session, 'here');
+        expect(request).toHaveBeenCalledWith('fetch here');
     });
 });
