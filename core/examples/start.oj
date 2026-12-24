@@ -1,9 +1,9 @@
 # Where a new project starts: keys into a synth into the speakers.
 # Press 2 to switch the keys on, and the letters of the computer play it.
 node keys  keys.in
-node synth audio.poly release=0.4
+node synth instrument.synth
 node out   audio.out
 wire keys.notes   -> synth.notes
 wire keys.bend    -> synth.bend
-wire keys.sustain -> synth.sustain
+wire keys.sustain -> synth.pedal
 wire synth.audio  -> out.audio

@@ -582,11 +582,11 @@ test('a dial held while a knob moves takes that knob, off the dial it turned bef
     const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { model(): { patch: { wires: Map<string, string> } } } }).__ojCore.model().patch.wires].filter(([, from]) => from.startsWith('keys.k1') || from.startsWith('keys.k3')).map(([to, from]) => `${from} -> ${to}`));
     await expect.poll(wires).toEqual(['keys.k1 -> synth.attack']);
     await openCard(page, 'synth');
-    const box = (await node(page, 'synth').getByRole('slider', { name: 'Range' }).boundingBox())!;
+    const box = (await node(page, 'synth').getByRole('slider', { name: 'Room' }).boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     for (const value of [10, 20, 30, 40, 50]) await send([0xb0, 74, value]);
-    await expect.poll(wires).toEqual(['keys.k1 -> synth.range']);
+    await expect.poll(wires).toEqual(['keys.k1 -> synth.room']);
     await page.mouse.up();
     await page.keyboard.press('Control+z');
     await expect.poll(wires).toEqual(['keys.k1 -> synth.attack']);

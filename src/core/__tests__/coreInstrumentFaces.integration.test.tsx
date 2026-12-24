@@ -1,10 +1,10 @@
 /**
- * The Sampler, voice picker, Recorder and Microphone cards against a real
+ * The Sampler, the picker, Recorder and Microphone cards against a real
  * engine: `oj serve` on a patch where a step line plays an `audio.sampler`
  * and an `audio.voice`, and an `audio.in` (hearing a noise file through
  * `--input-file`) feeds an `audio.recorder`, on the null device. Each card is
  * rendered as the canvas renders it and used as a person would: a WAV chosen
- * on the Sampler's slot makes the sampler sound, a family picked in the voice
+ * on the Sampler's slot makes the sampler sound, an instrument picked in the
  * picker lands in the patch file, Record and Stop leave a take beside the
  * patch and on the card, and the Microphone's meter reads what the input
  * hears. What is heard is read by a second client from `audio.envelope`
@@ -39,7 +39,7 @@ const PATCH = [
     'node beat ctl.pulse rate=8',
     'node steps note.steps s1=60 s2=64 s3=67 s4=72 velocity=0.9',
     'node smp audio.sampler attack=0 decay=0 sustain=1 release=0.05 level=1',
-    'node v audio.voice',
+    'node v audio.voice family=9 release=0.03 level=0.6',
     'node senv audio.envelope release=0.02',
     'node mic audio.in',
     'node rec audio.recorder',
@@ -146,15 +146,21 @@ describe.skipIf(SKIP)('the instrument cards on a served patch', () => {
         await act(binding.idle);
     }, 60_000);
 
-    it('puts the family picked in the voice picker into the patch, as one undo step', async () => {
+    it('makes the voice the recording that is picked, its cable kept, as one undo step', async () => {
         render(<CoreLivePanel kind="audio.voice" node={node('v')} />);
         fireEvent.click(screen.getByRole('button', { name: /^v plays / }));
-        fireEvent.click(screen.getByRole('menuitem', { name: /^Reed/ }));
-        await until('family in the patch', () => setIn('v', 'family') === '10');
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Glockenspiel' }));
+        // As the engine tells it to every page.
+        const voice = () => other.patch.nodes.get('v')!;
+        await until('the recording in the patch', () => voice().kind === 'instrument.glockenspiel' && voice().sets.has('transpose'));
+        // Seconds of release are no part of a recording's, and its octaves come with it.
+        expect([...voice().sets]).toEqual([['level', '0.6'], ['transpose', '24']]);
+        expect(other.patch.wires.get('v.notes')).toBe('steps.notes');
         await act(binding.idle);
         await act(async () => useHistoryStore.getState().undo());
         await act(binding.idle);
-        await until('undone', () => setIn('v', 'family') === undefined);
+        await until('undone', () => voice().kind === 'audio.voice' && voice().sets.size === 3);
+        expect(Object.fromEntries(voice().sets)).toEqual({ family: '9', release: '0.03', level: '0.6' });
     }, 60_000);
 
     it('reads the input on the Microphone card', async () => {

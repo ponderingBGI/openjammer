@@ -1,0 +1,34 @@
+# Where the sounds come from
+
+Written by `make/kinds.py` from the credit inside each file. [make/README.md](make/README.md) says where to get the recordings and how to build the files again.
+
+| File | Played by | Size | Recordings and licence |
+|---|---|---|---|
+| `3f9e463713fdf02bd271dbab85fd21e50cec915df2f105d5a2b5149e8c314c92` | [`instrument.piano`](../kinds/instrument.piano/README.md) | 17.3 MB | Salamander Grand Piano V3 by Alexander Holm, CC BY 3.0, https://creativecommons.org/licenses/by/3.0/ Changed: fewer layers, cut, looped, evened out. |
+| `5578a54c077e0061992771bdc780ad4defad3e46aa2423f597c129f721c4b850` | [`instrument.electric-grand`](../kinds/instrument.electric-grand/README.md) | 4.4 MB | Yamaha CP80 by Greg Sullivan, CC BY 3.0, https://creativecommons.org/licenses/by/3.0/ Changed: cut, looped, evened out. |
+| `b4da83d3e24087a694f4785caeef68c2163086dc5ef8edaffb96c274621249b7` | [`instrument.electric-piano`](../kinds/instrument.electric-piano/README.md) | 1.5 MB | Wurlitzer EP200 by Greg Sullivan, CC BY 3.0, https://creativecommons.org/licenses/by/3.0/ Changed: cut, looped, evened out. |
+| `770e006e18c852c0bee9998a11a5de36315a6ce02e98a565065f23503d5e418a` | [`instrument.harpsichord`](../kinds/instrument.harpsichord/README.md) | 2.5 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `345f6c0cce82f3df11a1ae0ad768c6077b8a30180ac0c42190c815cc0f92e410` | [`instrument.pipe-organ`](../kinds/instrument.pipe-organ/README.md) | 2.5 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `a6d396ebd944a5766ef5357b3f548b8a703bd0ae4f1e920de698ca99c30daeaf` | [`instrument.harmonica`](../kinds/instrument.harmonica/README.md) | 0.6 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `55c343c0354d3dc5b6243b56166f225ff4a51e7027d00213be66ed7fe880fb25` | [`instrument.bass`](../kinds/instrument.bass/README.md) | 4.3 MB | Growlybass by Karoryfer Samples (D. Smolken), CC0. Changed: cut, looped, evened out. |
+| `83c968dc8e3e5fb2f2939c74783f99b03426dc536879cb1422fc6af61d7d278c` | [`instrument.double-bass`](../kinds/instrument.double-bass/README.md) | 4.4 MB | Meatbass by Karoryfer Samples (D. Smolken), CC0. Changed: cut, looped, evened out. |
+| `e376e7a208abe31cfee62e67bc942bf24a610640b0617d610e741f9991db6518` | [`instrument.guitar`](../kinds/instrument.guitar/README.md) | 6.4 MB | Emilyguitar by Karoryfer Samples (D. Smolken), CC0. Changed: cut, looped, evened out. |
+| `c40c8e4fb4c4e455a757144fda4aa437ce1801cf8431a8e98ded7968f1201482` | [`instrument.acoustic-guitar`](../kinds/instrument.acoustic-guitar/README.md) | 6.1 MB | Shinyguitar by Karoryfer Samples (D. Smolken), CC0. Changed: cut, looped, evened out. |
+| `47eae286d1ba79bf28582006825516f9687b47d33cc296ce032717235e16cc55` | [`instrument.nylon-guitar`](../kinds/instrument.nylon-guitar/README.md) | 2.0 MB | Spanish Classical Guitar, FreePats project, CC0. Changed: cut, looped, evened out. |
+| `991381f12d37e6cdca5d8f28fa9f1fc8f34cf283fc94404513abd15147014e62` | [`instrument.strings`](../kinds/instrument.strings/README.md) | 6.0 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `ced60cc3c7fbd501e4001b3024f0b6d5165b10cf11d0acc27c8aa333b5f02bbd` | [`instrument.pizzicato`](../kinds/instrument.pizzicato/README.md) | 3.6 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `cedf8bd19b0a89ce88bd78fb2e284337e3bd9b3f27f185c137410517dc7e4c9d` | [`instrument.violin`](../kinds/instrument.violin/README.md) | 1.4 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `d16b6d34dc6b8c591f20383b48400cb94a84f2c911602da09a9eb60af7c7dccc` | [`instrument.brass`](../kinds/instrument.brass/README.md) | 2.7 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `bf35fe149e6c6d941bd8ffe682953af875d4064870f7419f6d8144529df55073` | [`instrument.trumpet`](../kinds/instrument.trumpet/README.md) | 1.0 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `d9a9ee18779170d4d594e4a800e2607273a2af4595d522ef8ecf2af19c15c3f7` | [`instrument.french-horn`](../kinds/instrument.french-horn/README.md) | 1.4 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `e15d804304e9c68346a3344db01f29b5ca4a9123c1d5f89a21fdbca15d33be49` | [`instrument.flute`](../kinds/instrument.flute/README.md) | 0.9 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `a4e2dd4eb6372ad3d03c767e3328bcd0290f42c02eee5efd3c41e2d87a837cd4` | [`instrument.oboe`](../kinds/instrument.oboe/README.md) | 1.5 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `942361af4ee8a1ad71a1509fb37ed88b9b267b9e15f4364a0480807cd6c5c808` | [`instrument.clarinet`](../kinds/instrument.clarinet/README.md) | 2.8 MB | VSCO 2 Community Edition by Versilian Studios, CC0. Changed: cut, looped, evened out. |
+| `bf6a4fc439745fe433ef9a3d6bceb81bc220fb8f29219f613490e31912fba631` | [`instrument.saxophone`](../kinds/instrument.saxophone/README.md) | 1.6 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `1c05e160016c52c4f4c015d3aa3be6f33f62797a03207ee429bafe6ca9f7c834` | [`instrument.harp`](../kinds/instrument.harp/README.md) | 1.7 MB | Concert Harp, FreePats project, CC0. Changed: cut, looped, evened out. |
+| `e566975c19f7a4e6966886ebd8140a3b287926a606ca2026d84e8b37e4fe5ff1` | [`instrument.vibraphone`](../kinds/instrument.vibraphone/README.md) | 2.4 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `d5bd8034acbf9a6831d431396a40207fe8f09e29fc7b39fcbb5e956b766b748c` | [`instrument.marimba`](../kinds/instrument.marimba/README.md) | 2.1 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `89bde102f25b9edca4d07b2c0be9d6b2d19ff84635244a8051fd34d19fa54f5b` | [`instrument.glockenspiel`](../kinds/instrument.glockenspiel/README.md) | 1.6 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `75daf0d7876478840a6715f0912b6d9ba633886dcc760b3469b7314ce86bda58` | [`instrument.tubular-bells`](../kinds/instrument.tubular-bells/README.md) | 2.5 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `434a731ddd256a1992bb72e01018e722bccde583303149a1c394673b436b37fa` | [`instrument.kalimba`](../kinds/instrument.kalimba/README.md) | 1.0 MB | Versilian Community Sample Library, CC0. Changed: cut, looped, evened out. |
+| `0911f7199e2511e2ccea6719e434adc7c094bce369d195391dfd2d9e05622252` | [`instrument.drums`](../kinds/instrument.drums/README.md) | 10.8 MB | Virtuosity Drums by Versilian Studios and Karoryfer Samples, CC0; claps from the Versilian Community Sample Library, CC0. Changed: microphones mixed, cut, evened out. |

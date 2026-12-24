@@ -1,0 +1,5 @@
+# An acoustic guitar with steel strings, in a room.
+node player audio.multisample sound=blob:c40c8e4fb4c4e455a757144fda4aa437ce1801cf8431a8e98ded7968f1201482:steel
+node space  audio.reverb size=0.4 damping=0.55
+
+wire player.audio -> space.audio

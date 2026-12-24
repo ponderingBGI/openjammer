@@ -12,8 +12,10 @@ import { useHistoryStore } from '../store/historyStore';
 import { splitStoreId } from './coreGroups';
 import { songId } from './coreSongNotes';
 import { useCoreRuntime } from './coreRuntime';
-import { VOICE_FAMILIES, voiceFamilyOf } from './liveFaces';
+import { instrumentName } from './coreInstruments';
+import { CORE_KIND_KEY } from './nodeKeys';
 import { chosenName } from './projection';
+import type { Choice } from './recorded';
 import { splitRef } from './protocol';
 
 /** Each instrument on the canvas that a track's notes go to, with the track's node. */
@@ -28,10 +30,10 @@ function playerOf(node: GraphNode) {
     return players.length === 1 ? tracks().find((track) => track.node === players[0]!.track && track.name === nodeName(node)) : undefined;
 }
 
-/** `sets`: what the card holds from then on, in the same step. */
-async function call({ card, track }: { card?: string; track?: string }, name: string, sets?: Readonly<Record<string, number>>): Promise<void> {
+/** `as`: what the card plays from then on, in the same step. */
+async function call({ card, track }: { card?: string; track?: string }, name: string, as?: Choice): Promise<void> {
     const binding = useCoreRuntime.getState().binding;
-    const edit = card && binding ? await binding.rename(card, name, !track, sets) : undefined;
+    const edit = card && binding ? await binding.rename(card, name, !track, as) : undefined;
     if (edit && !edit.ok) return;
     if (track) {
         const history = useHistoryStore.getState();
@@ -62,19 +64,22 @@ export async function renameTrack(trackId: string, name: string): Promise<void> 
 }
 
 /**
- * Have the voice `nodeId` play the family `family`. A card that is called like
- * what it plays goes on being called so, and with it the one track that plays
- * it. Resolves once it does.
+ * Have the instrument `nodeId` be another: a kind, and what is set on it. Its
+ * place and its cables stay. A card that is called like what it plays goes on
+ * being called so, and with it the one track that plays it. One step of undo;
+ * resolves once it does.
  */
-export async function playVoice(nodeId: string, family: number): Promise<void> {
-    const graph = useGraphStore.getState();
-    const node = graph.nodes.get(nodeId);
-    if (!node) return;
-    const label = VOICE_FAMILIES[voiceFamilyOf(Number((node.data as { family?: unknown }).family ?? 0))];
+export async function playInstrument(nodeId: string, choice: Choice): Promise<void> {
+    const node = useGraphStore.getState().nodes.get(nodeId);
+    const binding = useCoreRuntime.getState().binding;
+    if (!node || !binding) return;
+    const { family } = node.data as { family?: number };
+    const kind = String(node.data[CORE_KIND_KEY]);
     const player = playerOf(node);
-    const kinds = useCoreRuntime.getState().binding?.session.kinds;
-    // One that has no name is called by what it plays anyway.
-    const named = node.named || (kinds && chosenName(kinds, kinds.get('audio.voice'), splitStoreId(nodeId).local));
-    if (nodeName(node) === label && (named || player)) await call({ card: nodeId, track: player?.id }, VOICE_FAMILIES[family]!, { family });
-    else graph.updateNodeData(nodeId, { family });
+    const { kinds } = binding.session;
+    // One that has no name is called by what it plays anyway, unless its id reads as one.
+    const { local } = splitStoreId(nodeId);
+    const named = node.named || [kind, choice.kind].some((one) => chosenName(kinds, kinds.get(one), local));
+    if (nodeName(node) === instrumentName(kind, family) && (named || player)) await call({ card: nodeId, track: player?.id }, choice.name, choice);
+    else await binding.become(nodeId, choice);
 }

@@ -1,0 +1,26 @@
+/**
+ * The sounds of shipped instruments this page is fetching, for the cards to
+ * say so. Set by the engine in the page (`webCore.ts`); empty with an engine
+ * on the computer, which has its sounds beside it. No imports beyond the
+ * store, as `webProjectStore.ts`.
+ */
+
+import { create } from 'zustand';
+
+/** `loading`: on its way. `failed`: it could not be fetched, and is tried again. */
+export type SoundComing = 'loading' | 'failed';
+
+interface SoundsComing {
+    /** By hash: only sounds the patch wants and does not have yet. */
+    coming: Readonly<Record<string, SoundComing>>;
+    /** The hashes each shipped instrument plays, by the id of its kind. */
+    ofKind: Readonly<Record<string, readonly string[]>>;
+}
+
+export const useSoundsComing = create<SoundsComing>(() => ({ coming: {}, ofKind: {} }));
+
+/** What a node waits for, by its kind and the hashes its own inputs name: `failed` when one of them could not be fetched, null when it has them all. */
+export function soundComing({ coming, ofKind }: SoundsComing, kind: string, own: readonly string[] = []): SoundComing | null {
+    const waits = [...(ofKind[kind] ?? []), ...own].map((hash) => coming[hash]);
+    return waits.includes('failed') ? 'failed' : waits.includes('loading') ? 'loading' : null;
+}

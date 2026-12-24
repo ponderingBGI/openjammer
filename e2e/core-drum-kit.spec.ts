@@ -33,11 +33,11 @@ async function brightest(page: Page, name: string, act: () => Promise<void>): Pr
     return seen.evaluate(({ most }) => most);
 }
 
-async function withKit(page: Page, ...lines: string[]): Promise<void> {
+async function withKit(page: Page, kind: string, ...lines: string[]): Promise<void> {
     await page.goto('/');
     await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
     expect(await page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines).then(({ ok }) => ok), [
-        'node kit audio.drums', 'unwire out.audio', 'wire kit.audio -> out.audio', 'layout node kit place x=420 y=330', ...lines,
+        `node kit ${kind}`, 'unwire out.audio', 'wire kit.audio -> out.audio', 'layout node kit place x=420 y=330', ...lines,
     ])).toBe(true);
     await expect(card(page, 'kit')).toBeVisible();
     await showCanvas(page);
@@ -49,8 +49,9 @@ const middle = async (page: Page, name: string) => {
     return [box.x + box.width / 2, box.y + box.height / 2] as const;
 };
 
-test('a drum that is hit sounds, with no keyboard wired to it, and the card stays where it is', async ({ page }) => {
-    await withKit(page);
+for (const kind of ['instrument.drums', 'audio.drums']) test(`a drum of ${kind} that is hit sounds, with no keyboard wired to it, and the card stays where it is`, async ({ page }) => {
+    await withKit(page, kind);
+    await expect(card(page, 'kit').locator('[data-sound]')).toHaveCount(0, { timeout: 30_000 });
     const before = (await card(page, 'kit').boundingBox())!;
     const [x, y] = await middle(page, 'Crash');
     await page.mouse.move(x, y);
@@ -67,7 +68,7 @@ test('a drum that is hit sounds, with no keyboard wired to it, and the card stay
 });
 
 test('what is hit is kept in the timeline without Record, and the song plays it on the same drums', async ({ page }) => {
-    await withKit(page, 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.sustain');
+    await withKit(page, 'instrument.drums', 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.pedal');
     for (const name of ['Kick', 'Snare', 'Kick']) {
         await page.mouse.move(...(await middle(page, name)));
         await page.mouse.down();
@@ -85,7 +86,7 @@ test('what is hit is kept in the timeline without Record, and the song plays it 
 });
 
 test('the buttons of a looper work in the page: Record begins a take', async ({ page }) => {
-    await withKit(page, 'node loop audio.looper', 'layout node loop place x=40 y=330');
+    await withKit(page, 'instrument.drums', 'node loop audio.looper', 'layout node loop place x=40 y=330');
     await expect(card(page, 'loop').getByText('Empty')).toBeVisible();
     await card(page, 'loop').getByRole('button', { name: /record/i }).first().click();
     await expect(card(page, 'loop').getByText('Recording', { exact: true })).toBeVisible();
