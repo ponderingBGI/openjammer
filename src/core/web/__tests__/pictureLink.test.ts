@@ -77,7 +77,7 @@ describe('PictureLink.give', () => {
 });
 
 describe('PictureLink.giveSound', () => {
-    const sound = (bytes: number): DecodedSound => ({ rate: 48000, channels: 1, samples: new Float32Array(bytes / 4) });
+    const sound = (bytes: number): DecodedSound => ({ rate: 48000, channels: 1, samples: new Float32Array(bytes / 4), attacks: new Uint32Array(0) });
 
     it('gives a sound of the song at once until the page sounds, and then a piece a block, after the blobs', () => {
         const { link: to, asked } = link();

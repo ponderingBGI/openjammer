@@ -106,8 +106,8 @@ impl Stage {
         match rest {
             ["part"] => {
                 let samples = body.as_chunks::<4>().0.iter();
-                let part = samples.map(|b| f32::from_le_bytes(*b)).collect();
-                self.players.part(&key, part);
+                let part: Vec<f32> = samples.map(|b| f32::from_le_bytes(*b)).collect();
+                self.players.part(&key, part.into());
             }
             ["end", bpm, first] => {
                 let (Ok(bpm), Ok(first)) = (bpm.parse(), first.parse()) else {

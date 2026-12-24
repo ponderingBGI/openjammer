@@ -1,0 +1,6 @@
+kind audio.switch
+in  audio stream formats=1,2
+in  on    value default=1 min=0 max=1 choices=off,on
+in  was   value default=-1 min=-1 max=1
+out audio stream formats=as:audio
+out past  stream formats=as:audio

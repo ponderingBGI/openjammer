@@ -40,6 +40,12 @@
       "flow": "value",
       "type": "text",
       "default": ""
+    },
+    {
+      "name": "does",
+      "flow": "value",
+      "type": "text",
+      "default": ""
     }
   ],
   "out": [

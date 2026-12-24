@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findKey, inKey, invertChord, keyName, nextChord, readKey, stepInKey, stepsBetween, toKey, type Key } from '../key';
+import { findKey, inKey, chordFrom, invertChord, keyName, nextChord, readKey, stepInKey, stepsBetween, toKey, type Key } from '../key';
 
 const C: Key = { root: 0, mode: 'major' };
 const Am: Key = { root: 9, mode: 'minor' };
@@ -13,6 +13,21 @@ describe('the key of a song', () => {
         expect(findKey(played(48, 51, 55, 44, 48, 51, 46, 50, 53, 48))).toEqual(Cm);
         expect(findKey(played(48, 60, 55, 67))).toBeNull();
         expect(findKey([])).toBeNull();
+    });
+
+    it('is one its chords are in, whichever of them is heard most', () => {
+        const song = (...triads: string[]) => {
+            const roots: Record<string, number> = { C: 48, D: 50, E: 52, F: 53, G: 55, A: 57, B: 59 };
+            const key = findKey(triads.flatMap((name) => { const root = roots[name[0]!]!; return played(root - 12, root, root + (name.endsWith('m') ? 3 : 4), root + 7); }))!;
+            return keyName(key);
+        };
+        expect(['C major', 'A minor']).toContain(song('Am', 'G', 'F', 'G'));
+        expect(['C major', 'A minor']).toContain(song('Am', 'F', 'C', 'G'));
+        expect(['C major', 'A minor']).toContain(song('G', 'F', 'C', 'G'));
+        expect(['G major', 'E minor']).toContain(song('Em', 'C', 'G', 'D'));
+        expect(song('C', 'G', 'Am', 'F', 'C')).toBe('C major');
+        expect(song('Am', 'Dm', 'E', 'Am')).toBe('A minor');
+        expect(song('D', 'A', 'Bm', 'G', 'D')).toBe('D major');
     });
 
     it('goes to words and back', () => {
@@ -68,5 +83,18 @@ describe('a chord on a note', () => {
         }
         expect(seen).toEqual([[60, 64, 67], [64, 67, 72], [67, 72, 76], [60, 64, 67]]);
         expect(invertChord([60], C).size).toBe(0);
+    });
+});
+
+describe('a chord from another note', () => {
+    const minor = { root: 9, mode: 'minor' } as const;
+    it('stays in the key by its steps, turned over or not', () => {
+        expect(chordFrom([57, 60, 64], 55, minor)).toEqual([55, 59, 62]);
+        expect(chordFrom([60, 64, 69], 59, minor)).toEqual([59, 62, 67]);
+    });
+    it('keeps its shape outside the key, without one, and at the top of the keys', () => {
+        expect(chordFrom([57, 60, 64], 56, minor)).toEqual([56, 59, 63]);
+        expect(chordFrom([57, 61, 64], 55, null)).toEqual([55, 59, 62]);
+        expect(chordFrom([57, 60, 64], 124, minor)).toEqual([124, 127]);
     });
 });

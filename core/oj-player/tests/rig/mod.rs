@@ -55,8 +55,9 @@ pub struct Rig {
 }
 
 /// A song in the parts a host gives it in.
-pub fn parts(samples: &[f32], channels: usize) -> impl Iterator<Item = Arc<[f32]>> + '_ {
-    samples.chunks(PART * channels).map(Arc::from)
+pub fn parts(samples: &[f32], channels: usize) -> impl Iterator<Item = Arc<Vec<f32>>> + '_ {
+    let parts = samples.chunks(PART * channels);
+    parts.map(|part| Arc::new(part.to_vec()))
 }
 
 impl Rig {

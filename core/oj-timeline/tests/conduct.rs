@@ -802,6 +802,7 @@ fn sound_run(clip: &str, rate: f32, settings: Settings) -> Run {
         samples: samples.into(),
         channels: 2,
         rate,
+        attacks: Vec::new(),
     };
     run.conductor.give_sound([0xcd; 32], sound);
     assert!(run.conductor.sounds_wanted().is_empty());
@@ -1116,6 +1117,7 @@ fn flat_run(clip: &str, more: &str, settings: Settings) -> Run {
         samples: samples.into(),
         channels: 2,
         rate: RATE as f32,
+        attacks: Vec::new(),
     };
     run.conductor.give_sound([0xef; 32], sound);
     run
@@ -1132,6 +1134,7 @@ fn an_audio_clip_with_a_round_plays_its_sound_from_its_start_on_the_frame_of_eac
         samples: samples.into(),
         channels: 1,
         rate: RATE as f32,
+        attacks: Vec::new(),
     };
     run.conductor.give_sound([0xef; 32], sound);
     run.play(96_000, 64);
@@ -1154,6 +1157,125 @@ fn an_audio_clip_with_a_round_plays_its_sound_from_its_start_on_the_frame_of_eac
     }
     assert_eq!(left[83_999], 24_099.0);
     assert_eq!(left[84_000 + SETTLED], 0.0);
+}
+
+/// A clip of a mono sound made at 120 BPM that follows the song's tempo.
+fn following(samples: Vec<f32>, clip: &str, settings: Settings) -> Run {
+    let hash = "ef".repeat(32);
+    let text = format!(
+        "node t track\nnode a audio sound=blob:{hash}:one.wav bpm=120\nnode c clip track=\"t\" source=\"a\" {clip}"
+    );
+    let mut run = Run::new(&text, settings);
+    let sound = Sound {
+        attacks: oj_player::attacks(RATE as u32, 1, &samples),
+        samples: samples.into(),
+        channels: 1,
+        rate: RATE as f32,
+    };
+    run.conductor.give_sound([0xef; 32], sound);
+    run
+}
+
+/// A tone of 440 Hz, `seconds` long.
+fn tone(seconds: usize) -> Vec<f32> {
+    let turn = 440.0 * std::f32::consts::TAU / RATE as f32;
+    let frames = 0..seconds * RATE as usize;
+    frames.map(|n| libm::sinf(n as f32 * turn)).collect()
+}
+
+/// How often what is heard rises through 0, a second.
+fn pitch(sound: &[(f32, f32)]) -> f64 {
+    let rises = sound.windows(2).filter(|w| w[0].0 < 0.0 && w[1].0 >= 0.0);
+    rises.count() as f64 * RATE / sound.len() as f64
+}
+
+#[test]
+fn a_clip_that_follows_the_tempo_is_its_sound_as_it_was_made_at_the_sounds_own() {
+    let samples = tone(6);
+    let mut run = following(samples.clone(), "at=960 len=3840", settings(120.0));
+    run.play(120_000, 64);
+    let left: Vec<f32> = run.sound.iter().map(|s| s.0).collect();
+    assert!(left[..24_000].iter().all(|s| *s == 0.0));
+    assert_eq!(left[24_000..119_000], samples[..95_000]);
+}
+
+#[test]
+fn a_clip_that_follows_the_tempo_keeps_its_key_and_its_beats() {
+    // A click on each beat of 120 BPM, heard at others.
+    let click = |n: usize| match n % 24_000 {
+        at @ 0..400 => libm::sinf(at as f32 * 0.4) * (1.0 - at as f32 / 400.0),
+        _ => 0.0,
+    };
+    let clicks: Vec<f32> = (0..24_000 * 12).map(click).collect();
+    for bpm in [90.0, 105.0, 130.0, 160.0] {
+        let mut run = following(tone(10), "at=0 len=7680", settings(bpm));
+        run.play(140_000, 64);
+        let heard = pitch(&run.sound[4_800..124_800]);
+        assert!((heard - 440.0).abs() < 1.5, "{bpm}: {heard} Hz");
+
+        let mut run = following(clicks.clone(), "at=0 len=7680", settings(bpm));
+        run.play(140_000, 64);
+        let beat = 60.0 / bpm as f64 * RATE;
+        for n in 1..4 {
+            let due = (n as f64 * beat) as usize;
+            let loud = |s: &(f32, f32)| s.0.abs() > 0.2;
+            let near = &run.sound[due - 2_400..due + 2_400];
+            let at = near.iter().position(loud).expect("a click near its beat");
+            let off = at as i64 - 2_400;
+            assert!(off.abs() < 240, "{bpm}: beat {n} is {off} frames off");
+        }
+    }
+}
+
+#[test]
+fn a_clip_that_follows_the_tempo_waits_for_all_of_a_sound_that_comes_in_pieces() {
+    let whole = tone(10);
+    let mut run = following(Vec::new(), "at=0 len=7680", settings(90.0));
+    let hash = [0xef; 32];
+    for (at, piece) in whole.chunks(200_000).enumerate() {
+        run.play(4_800, 64);
+        assert!(run.sound.iter().all(|s| *s == (0.0, 0.0)), "piece {at}");
+        let given = run
+            .conductor
+            .more_sound(&hash, at * 200_000, piece.iter().copied());
+        assert_eq!(given, Some(at * 200_000 + piece.len()));
+    }
+    let attacks = oj_player::attacks(RATE as u32, 1, &whole);
+    assert!(run.conductor.end_sound(&hash, attacks));
+    assert!(!run.conductor.end_sound(&[1; 32], Vec::new()), "not played");
+    let before = run.sound.len();
+    run.play(100_000, 64);
+    let heard = pitch(&run.sound[before + 4_800..before + 90_000]);
+    assert!((heard - 440.0).abs() < 1.5, "{heard} Hz");
+}
+
+#[test]
+fn a_clip_that_follows_the_tempo_ends_with_its_sound_and_does_not_click() {
+    // Two seconds at 120 BPM are four beats, and at 90 a third longer.
+    let mut run = following(tone(2), "at=0 len=7680 gain=0.5", settings(90.0));
+    run.play(160_000, 64);
+    let over = 128_000;
+    assert!(run.sound[over - 2_000..over]
+        .iter()
+        .any(|s| s.0.abs() > 0.4));
+    assert!(run.sound[over + SETTLED..].iter().all(|s| s.0 == 0.0));
+    let step = |w: &[(f32, f32)]| (w[1].0 - w[0].0).abs();
+    let most = run.sound.windows(2).map(step).fold(0.0, f32::max);
+    // The tone itself moves by 0.029 a frame at the most.
+    assert!(most < 0.04, "{most}");
+}
+
+#[test]
+fn a_clip_follows_a_tempo_that_changes_and_takes_no_step() {
+    let mut run = following(tone(12), "at=0 len=15360", settings(120.0));
+    let map = "tempo 0 120; tempo 2 120 -> 80; tempo 6 80; tempo 8 140";
+    run.settings.map = Some(Blob::from(map.as_bytes()));
+    run.play(280_000, 64);
+    let heard = pitch(&run.sound[4_800..244_800]);
+    assert!((heard - 440.0).abs() < 1.5, "{heard} Hz");
+    let step = |w: &[(f32, f32)]| (w[1].0 - w[0].0).abs();
+    let most = run.sound.windows(2).map(step).fold(0.0, f32::max);
+    assert!(most < 0.08, "{most}");
 }
 
 fn close(a: f32, b: f32) -> bool {
@@ -1189,6 +1311,44 @@ fn an_audio_clip_plays_at_its_gain_through_its_fades_on_their_frames() {
     let mut other = flat_run(clip, "", settings(120.0));
     other.play(96_000, 37);
     assert_eq!(run.sound, other.sound);
+}
+
+#[test]
+fn a_clips_gain_follows_the_line_drawn_in_it_whatever_the_blocks() {
+    // At 120 BPM a tick is 25 frames. From half up to all over the second
+    // beat of the clip, down at once to a quarter, and so to its end.
+    let line = "gain_points=\"960:0.125 1920:1 1920:0.25\"";
+    let clip = format!("at=960 len=3840 gain=0.5 {line}");
+    let mut run = flat_run(&clip, "", settings(120.0));
+    run.play(130_000, 64);
+    let left: Vec<f32> = run.sound.iter().map(|s| s.0).collect();
+    assert!(left[24_000..48_000].iter().all(|s| close(*s, 0.5 * 0.125)));
+    // The cube root goes straight from a half to one: as the line is drawn.
+    let root = |x: f32| 0.5 * x * x * x;
+    assert!(close(left[60_000], root(0.75)), "{}", left[60_000]);
+    assert!(close(left[71_999], root(1.0 - 0.5 / 24_000.0)));
+    assert!((left[72_000 + SETTLED] - 0.125).abs() < 1e-6);
+    // Nowhere but at the step, which settles, does it jump.
+    let jump = |at: &[f32]| (at.windows(2)).fold(0.0, |most: f32, w| most.max((w[1] - w[0]).abs()));
+    assert!(jump(&left[24_001..72_001]) < 1e-4);
+    assert!(jump(&left[72_000..119_000]) < 0.01);
+    for block in [37, 512] {
+        let mut other = flat_run(&clip, "", settings(120.0));
+        other.play(130_000, block);
+        let apart = |(a, b): (&(f32, f32), &(f32, f32))| (a.0 - b.0).abs();
+        let most = (run.sound.iter().zip(&other.sound)).map(apart);
+        assert!(most.fold(0.0, f32::max) < 1e-6, "blocks of {block}");
+    }
+    // A loop follows it over all of its rounds, and so does a clip that
+    // follows the tempo.
+    let clip = format!("at=0 len=3840 round=480 {line}");
+    let mut run = flat_run(&clip, "", settings(120.0));
+    run.play(72_000, 64);
+    assert!((run.sound[42_000].0 - 0.875f32.powi(3)).abs() < 1e-4);
+    let clip = "at=0 len=3840 gain_points=\"0:0 1920:1\"";
+    let mut run = following(vec![1.0; 200_000], clip, settings(90.0));
+    run.play(64_000, 64);
+    assert!((run.sound[32_000].0 - 0.125).abs() < 0.01);
 }
 
 #[test]
@@ -1342,6 +1502,22 @@ fn a_clip_of_notes_is_heard_at_its_gain_from_its_first_note_on() {
 }
 
 /// A song with one track `t`, given a gain of 0.5, and one lane of it.
+#[test]
+fn a_held_note_swells_along_the_line_of_its_clip() {
+    let song = "node song song ppq=960\nnode t track\nnode s midi\n\
+        node n note of=\"s\" at=0 len=3840\n\
+        node c clip track=\"t\" source=\"s\" at=0 len=3840 gain=2 gain_points=\"0:0 1920:1 3840:4\"";
+    let mut run = Run::new(song, settings(120.0));
+    run.play(24_000, 64);
+    // Half way up to the second point, by the cube root.
+    let gain = run.conductor.mix("t").gain;
+    assert!((gain - 2.0 * 0.125).abs() < 0.01, "{gain}");
+    // Never more than four times, the clip's own gain and all.
+    run.play(96_000, 64);
+    let gain = run.conductor.mix("t").gain;
+    assert!(gain <= 4.0 && gain > 3.9, "{gain}");
+}
+
 fn lane(target: &str, interp: &str, state: &str, points: &str) -> String {
     format!(
         "node t track gain=0.5\nnode a automation track=\"t\" target=\"{target}\" interp=\"{interp}\" state=\"{state}\" points=\"{points}\"\n"
@@ -1570,6 +1746,7 @@ fn wave_run(clips: &str, settings: Settings) -> Run {
             .into(),
         channels: 1,
         rate: RATE as f32,
+        attacks: Vec::new(),
     };
     run.conductor.give_sound([0xef; 32], sound);
     run
@@ -1651,6 +1828,7 @@ fn a_loop_is_laid_out_in_the_song_under_the_playhead_and_nobody_hears_it() {
                 .into(),
             channels: 1,
             rate: RATE as f32,
+            attacks: Vec::new(),
         };
         run.conductor.give_sound([0xef; 32], sound);
         run.play(at, 64);

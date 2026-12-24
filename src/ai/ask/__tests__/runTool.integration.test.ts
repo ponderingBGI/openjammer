@@ -362,7 +362,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         // The person's own edit before it stays in the history: starting the song does not clear it.
         await edit('set osc.level 0.4');
         expect(history().entries.map((e) => e.label)).toEqual(['Ask']);
-        // What the core's song does not hold is refused before anything changes.
+        // What cannot be done is refused before anything changes.
         const envelope = await tool('edit_song', { verbs: [{ kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'x', envelope: [] }] }] });
         expect(envelope.ok).toBe(false);
         expect(useArrangementStore.getState().arrangement).toBeNull();
@@ -460,6 +460,16 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(tuned).toMatchObject({ ok: true, text: 'Done.' });
         expect((await edit('node loose audio.sine')).text).toContain('Not heard, since it reaches no audio.out: loose');
         expect((await tool('look', { what: 'node', of: 'tuner' })).text).toMatch(/^tuner makes no sound, it reads key \S+, cents \S+\./);
+    });
+
+    it('presses a button of a card, and says what the card reads after it', async () => {
+        await edit('node hum audio.sine freq=110', 'node pedal audio.looper', 'wire hum.audio -> pedal.audio');
+        expect((await edit('set pedal.record 1')).text).toContain('`transport` with do "press"');
+        expect(await tool('transport', { do: 'press', input: 'pedal.record' })).toMatchObject({ ok: true, text: expect.stringMatching(/^Pressed pedal\.record\. pedal reads state [12],/) });
+        expect((await tool('look', { what: 'node', of: 'pedal' })).text).toMatch(/"reads":\{"state":"[12]"/);
+        expect((await tool('transport', { do: 'press', input: 'pedal.wet' })).text).toMatch(/^press: wet is no button of pedal, which has press, record/);
+        expect((await tool('transport', { do: 'press', input: 'nobody.record' })).text).toBe('press: there is no node nobody.');
+        await edit('del pedal', 'del hum');
     });
 
     it('wires what a new track of any name gives, in the order it was asked', async () => {

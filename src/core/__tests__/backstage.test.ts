@@ -290,8 +290,8 @@ describe('a second instrument the keys play', () => {
         const sooner = instrumentLines(patch, docFromLines([]), [{ node: 'low', name: 'Low end', voice: 'audio.voice' }], KINDS);
         const [x, y] = place(sooner, 'low-end');
         const after = patchAfter(patch, sooner);
-        expect(place(soundCardLines(after, docFromLines([]), ['take'], KINDS), 'take'), 'knowing nothing of it').toEqual([x, y]);
-        const lines = soundCardLines(after, docFromLines([]), ['take'], KINDS, new Map(), sooner);
+        expect(place(soundCardLines(after, docFromLines([]), [{ node: 'take' }], KINDS), 'take'), 'knowing nothing of it').toEqual([x, y]);
+        const lines = soundCardLines(after, docFromLines([]), [{ node: 'take' }], KINDS, sooner);
         expect(place(lines, 'take')[1]).toBeGreaterThan(y + 200);
         // What has been given its place already is not placed again.
         expect(lines.filter((line) => line.startsWith('layout '))).toHaveLength(1);
