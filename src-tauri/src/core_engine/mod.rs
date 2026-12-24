@@ -1402,6 +1402,41 @@ pub async fn core_plugin_files(app: tauri::AppHandle) -> Result<Vec<(String, Str
     .map_err(|e| e.to_string())?
 }
 
+/// The plugins this app installed ([`plugin::ours`]).
+#[tauri::command]
+pub async fn core_plugins_installed(app: tauri::AppHandle) -> Result<Vec<plugin::Ours>, String> {
+    let (files, env) = installs_with(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        plugin::ours(&allow::Oj {
+            program: &files.oj,
+            env: &env,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Take one of them out, after the person said yes in the system's dialog
+/// ([`plugin::remove`]). False after a no.
+#[tauri::command]
+pub async fn core_remove_plugin(app: tauri::AppHandle, file: String) -> Result<bool, String> {
+    let (files, env) = installs_with(&app)?;
+    let songs = app.state::<CoreState>().recent();
+    let ask = NativeAsk {
+        yes: "Take out",
+        ..NativeAsk::allow(&app)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        plugin::remove(&oj, &file, &songs, &ask, allow::QUICKEST_YES)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Fetch a plugin of that list and install it, after the person said yes in
 /// the system's dialog ([`fetch_plugin::get`]). The page names only the
 /// plugin. How far it is, is told as [`fetch_plugin::EVENT`].

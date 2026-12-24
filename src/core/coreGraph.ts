@@ -54,6 +54,7 @@ import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
 import { tauriBridge } from './desktopBridge';
 import { fetchPlugin, knownFor, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
+import { readOurs, takeOut, takeOutActions, useOursPlugins } from './oursPlugins';
 import { bringOwn, ownPluginActions, ownPlugins, pluginFiles, type PluginFile } from './ownPlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachPluginSounds } from './pluginSounds';
@@ -631,6 +632,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registered.push(registerAll([...groupActions(), ...inputActions()]));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
         if (!app) return;
+        registered.push(registerAll(takeOutActions(useOursPlugins.getState().ours, session.kinds, (one, name) => void takeOut(app, one, name))));
         const { offered } = useMorePlugins.getState();
         const own = ownPlugins(files, session.kinds.values(), useAddons.getState().addons);
         registered.push(registerAll(ownPluginActions(own, offered, (plugin, ctx) => void bringOwn(binding, plugin, ctx))));
@@ -833,8 +835,16 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         // A card is called like the sound it plays, and the shelf is where that is named.
         useLibraryStore.subscribe((now, before) => { if (now.items !== before.items) schedule(); }),
         useCorePlugins.subscribe((now, before) => {
-            if (now.scan.result !== before.scan.result) registerKinds();
+            if (now.scan.result === before.scan.result) return;
+            registerKinds();
+            // One was installed or taken out.
+            if (app) void Promise.all([pluginFiles(app), readOurs(app)]).then(([there]) => {
+                if (detached) return;
+                files = there;
+                registerKinds();
+            });
         }),
+        useOursPlugins.subscribe(() => registerKinds()),
         attachCorePlugins(session),
         attachPluginSounds(session),
         attachPluginEdits(session, {
@@ -1894,7 +1904,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registerKinds();
         schedule();
     }
-    if (app) void Promise.all([offeredPlugins(app), pluginFiles(app)]).then(([offered, there]) => {
+    if (app) void Promise.all([offeredPlugins(app), pluginFiles(app), readOurs(app)]).then(([offered, there]) => {
         if (detached) return;
         useMorePlugins.setState({ offered });
         files = there;

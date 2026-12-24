@@ -73,7 +73,8 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
 /**
  * One "Add <kind>" action per kind, grouped by prefix and sorted within a group
  * by name. `add` runs with the surface's context (the clicked canvas point).
- * One that another replaced is not offered.
+ * One that another replaced is not offered, nor a plugin that is not here: a
+ * song knows it still, and another card of it would be silent too.
  * A kind of an add-on that is not on (`on`) is found by searching and is in no
  * menu: choosing it adds it. So are the parts every patch is made of, which
  * come with the app: few people look for a gain. `known` has more words for a
@@ -82,7 +83,7 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
  */
 export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx, ready?: Ready) => void, on: (kind: Kind) => boolean = () => true, known: (plugin: KindPlugin) => Pick<Action, 'keywords' | 'goodFor'> | undefined = () => undefined): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
-    const sorted = [...kinds].filter(({ id }) => id !== TRACK && id !== WHEELS && !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !OLDER_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
+    const sorted = [...kinds].filter(({ id, plugin }) => plugin?.installed !== false && id !== TRACK && id !== WHEELS && !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !OLDER_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     const plain = sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
         // Every instrument has the same inputs: their names find what is made for them.

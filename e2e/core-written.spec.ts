@@ -69,7 +69,7 @@ test('a written node: Allow asks the app, its source is edited in place, and a v
         w.__asked = [];
         const invoke = async (command: string, args?: Record<string, unknown>) => {
             // Asked once as the page starts, whatever is done here.
-            if (command === 'core_plugin_list' || command === 'core_plugin_files') return [];
+            if (command === 'core_plugin_list' || command === 'core_plugin_files' || command === 'core_plugins_installed') return [];
             w.__asked.push({ command, args });
             if (command === 'core_allow_written') return 'yes';
             if (command === 'core_write_kind') return w.__ojWriteKind(String(args?.kind), String(args?.ports), String(args?.source)).then(() => null);

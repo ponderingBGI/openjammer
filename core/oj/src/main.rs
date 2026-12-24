@@ -167,12 +167,19 @@ oj: run Openjammer patches
   oj plugins files [--dir DIR ...] [--json]
                                        say which files a scan would load, and
                                          load none
-  oj plugins install <file> [--replace] [--show] [--json]
+  oj plugins install <file> [--replace] [--with DIR] [--in NAME]
+                     [--show] [--json]
                                        put a plugin in your own folder of its
                                          format, once it loaded in a process of
                                          its own, and say its kinds; --replace
                                          also in place of another version, --show
-                                         only says where it goes and what is there
+                                         only says where it goes and what is there;
+                                         --with names a folder that came with it,
+                                         --in what they came in
+  oj plugins installed [--json]        list the plugins put there so
+  oj plugins remove <file> [--json]    take one of them out again, and the folder
+                                         that came with it when nothing was
+                                         saved in it; no other plugin
   oj plugins                           list the plugins found, as kinds
   oj plugins keep <patch>              keep the manifests of the plugins a patch
                                          uses in <patch>.plugins, so that it opens
@@ -212,6 +219,10 @@ struct Args {
     takes: Option<PathBuf>,
     /// `oj make --pins FILE`: the pins to hold its kinds to.
     pins: Option<PathBuf>,
+    /// `oj plugins install --with DIR`: the folder that came with it.
+    with: Option<PathBuf>,
+    /// `oj plugins install --in NAME`: what it came in.
+    came_in: String,
     seconds: f32,
     /// What `oj render` is asked for beyond `--seconds` and `--rate`, as
     /// `(setting, value)` in the words of a served patch's `render`.
@@ -253,6 +264,8 @@ fn parse_args() -> Result<Args, String> {
         pictures: None,
         takes: None,
         pins: None,
+        with: None,
+        came_in: String::new(),
         seconds: 2.0,
         render: Vec::new(),
         rate: 48_000,
@@ -302,6 +315,8 @@ fn parse_args() -> Result<Args, String> {
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
             "--takes" => args.takes = Some(value("--takes")?.into()),
             "--pins" => args.pins = Some(value("--pins")?.into()),
+            "--with" => args.with = Some(value("--with")?.into()),
+            "--in" => args.came_in = value("--in")?,
             "--tcp" => args.tcp = Some(value("--tcp")?),
             "--ws" => args.ws = Some(value("--ws")?),
             "--listen" => {
@@ -498,6 +513,8 @@ fn main() -> ExitCode {
         ["plugins", "scan"] => plugins_scan(&args),
         ["plugins", "install", file] => plugins_install(Path::new(file), &args),
         ["plugins", "files"] => plugins_files(&args),
+        ["plugins", "installed"] => plugins_installed(&args),
+        ["plugins", "remove", file] => plugins_remove(file, &args),
         ["plugins"] => list_plugins(),
         ["plugins", "keep", patch] => plugins_keep(Path::new(patch), &args),
         ["bench"] => bench(1000, &args),
@@ -1149,6 +1166,36 @@ fn plugins_files(args: &Args) -> Outcome {
     Ok(())
 }
 
+/// List the plugins that were installed from here, each with its kinds.
+fn plugins_installed(args: &Args) -> Outcome {
+    use oj_core::json::quote;
+    let all = oj::install::installed();
+    if args.json {
+        let all = all.iter().map(|one| {
+            let kinds: Vec<String> = one.kinds.iter().map(|k| quote(k)).collect();
+            let file = quote(&one.file.display().to_string());
+            let (kinds, came_in) = (kinds.join(","), quote(&one.came_in));
+            format!("{{\"file\":{file},\"kinds\":[{kinds}],\"in\":{came_in}}}")
+        });
+        println!("[{}]", all.collect::<Vec<_>>().join(","));
+        return Ok(());
+    }
+    for one in all {
+        println!("{}: {}", one.file.display(), one.kinds.join(" "));
+    }
+    Ok(())
+}
+
+/// Take out a plugin that was installed from here.
+fn plugins_remove(file: &str, args: &Args) -> Outcome {
+    oj::install::remove(Path::new(file)).map_err(|e| vec![e])?;
+    match args.json {
+        true => println!("{}", oj_core::json::quote(file)),
+        false => println!("{file}: taken out"),
+    }
+    Ok(())
+}
+
 /// Install a plugin, or say where it would go.
 fn plugins_install(file: &Path, args: &Args) -> Outcome {
     use oj_core::json::quote;
@@ -1156,7 +1203,11 @@ fn plugins_install(file: &Path, args: &Args) -> Outcome {
     let plugin = oj::install::look(file, &host).map_err(|e| vec![e])?;
     let kinds = match args.show {
         true => None,
-        false => Some(oj::install::install(&plugin, &host, args.replace).map_err(|e| vec![e])?),
+        false => {
+            let with = args.with.as_deref();
+            let kinds = oj::install::install(&plugin, &host, args.replace, with, &args.came_in);
+            Some(kinds.map_err(|e| vec![e])?)
+        }
     };
     let to = plugin.to.display().to_string();
     if args.json {

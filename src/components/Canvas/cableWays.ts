@@ -45,6 +45,8 @@ const BEND = 24;
 /** The most cards that are looked at for one cable: those nearest to it. */
 const MOST = 24;
 const LOOKS = 24;
+/** Cards of one row are measured a hair apart while the canvas moves: nearer than this is the same place. */
+const HAIR = 0.01;
 
 /** The heights a level part of a way may have. */
 interface Level { key: string; points: [CablePoint, CablePoint]; low: number; high: number; from: number; to: number }
@@ -66,7 +68,7 @@ function hangsBehind(start: CablePoint, end: CablePoint, cards: readonly CardBox
 function shortest(start: CablePoint, end: CablePoint, cards: readonly CardBox[]): CablePoint[] | null {
     const walls = cards.map((card) => ({ left: card.x - CLEAR, right: card.x + card.width + CLEAR, top: card.y - CLEAR, bottom: card.y + card.height + CLEAR }));
     /** Whether all of this is free; right at the edge of a wall is. */
-    const free = (left: number, right: number, one: number, other: number) => !walls.some((wall) => wall.left < right && wall.right > left && wall.top < Math.max(one, other) - 0.01 && wall.bottom > Math.min(one, other) + 0.01);
+    const free = (left: number, right: number, one: number, other: number) => !walls.some((wall) => wall.left < right && wall.right > left && wall.top < Math.max(one, other) - HAIR && wall.bottom > Math.min(one, other) + HAIR);
     const cuts = [...new Set([start.x, end.x, ...walls.flatMap(({ left, right }) => [left, right]).filter((x) => x > start.x && x < end.x)])].sort((a, b) => a - b);
     const heights = [...new Set([start.y, end.y, ...walls.flatMap(({ top, bottom }) => [top, bottom])])].sort((a, b) => a - b);
     const last = cuts.length - 1;
@@ -135,7 +137,7 @@ function loopBack(start: CablePoint, end: CablePoint, own: readonly [CardBox, Ca
     const [mine, its] = [walls[0]!, walls[1]!];
     // No room between its own two cards, as while one is carried past the other: around both would be a long way for a short cable.
     if (mine.left < its.right && its.left < mine.right && mine.top < its.bottom && its.top < mine.bottom) return null;
-    const free = (a: CablePoint, b: CablePoint, but?: number) => !walls.some((wall, i) => i !== but && wall.left < Math.max(a.x, b.x) - 0.01 && wall.right > Math.min(a.x, b.x) + 0.01 && wall.top < Math.max(a.y, b.y) - 0.01 && wall.bottom > Math.min(a.y, b.y) + 0.01);
+    const free = (a: CablePoint, b: CablePoint, but?: number) => !walls.some((wall, i) => i !== but && wall.left < Math.max(a.x, b.x) - HAIR && wall.right > Math.min(a.x, b.x) + HAIR && wall.top < Math.max(a.y, b.y) - HAIR && wall.bottom > Math.min(a.y, b.y) + HAIR);
     /** Beside its own card, or past another that stands there too; the nearest first. */
     const [outs, ins] = [
         [...new Set(cards.map((card) => card.x + card.width + PAST))].filter((x) => x >= own[0].x + own[0].width + PAST).sort((a, b) => a - b),
@@ -208,11 +210,11 @@ export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string,
             // Its sockets stand where they are.
             if (a.y !== b.y || i === 1 || i === way.length - 1) continue;
             const over = near.filter((card) => card.x - CLEAR < Math.max(a.x, b.x) && card.x + card.width + CLEAR > Math.min(a.x, b.x));
-            if (over.length) levels.push({
-                key, points: found.back ? [b, a] : [a, b], from: way[found.back ? i + 1 : i - 2]!.y, to: way[found.back ? i - 2 : i + 1]!.y,
-                low: Math.max(-Infinity, ...over.flatMap((card) => (card.y + card.height + CLEAR <= a.y ? [card.y + card.height + CLEAR] : []))),
-                high: Math.min(Infinity, ...over.flatMap((card) => (card.y - CLEAR >= a.y ? [card.y - CLEAR] : []))),
-            });
+            const low = Math.max(-Infinity, ...over.map((card) => card.y + card.height + CLEAR).filter((bottom) => bottom <= a.y + HAIR));
+            const high = Math.min(Infinity, ...over.map((card) => card.y - CLEAR).filter((top) => top >= a.y - HAIR));
+            // With nothing on either side there is no gap to share.
+            if (low === -Infinity && high === Infinity) continue;
+            levels.push({ key, points: found.back ? [b, a] : [a, b], from: way[found.back ? i + 1 : i - 2]!.y, to: way[found.back ? i - 2 : i + 1]!.y, low, high });
         }
         ways.set(key, way.slice(1, -1));
     }

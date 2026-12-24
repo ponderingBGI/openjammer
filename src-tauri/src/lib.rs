@@ -221,6 +221,8 @@ pub fn run() {
             core_engine::core_install_plugins,
             core_engine::core_plugin_list,
             core_engine::core_plugin_files,
+            core_engine::core_plugins_installed,
+            core_engine::core_remove_plugin,
             core_engine::core_fetch_plugin,
             core_engine::core_fetch_plugin_stop,
             core_engine::core_write_kind,

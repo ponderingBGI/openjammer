@@ -102,6 +102,7 @@ impl Scratch {
             .env("OJ_STORE", "")
             .env("OJ_BLOBS", "")
             .env("OJ_PLUGINS", self.0.join("index"))
+            .env("OJ_INSTALLED", self.0.join("installed"))
             .env("OJ_PLUGHOST", &built().0)
             .env_remove("OJ_TRUST")
             .env_remove("CLAP_PATH")
@@ -352,6 +353,129 @@ fn installing_a_plugin_tries_it_first_and_replaces_only_when_told() {
     let text = s.write("notes.txt", "no plugin");
     let (ok, said) = s.oj_with(&["plugins", "install", &text], &env);
     assert!(!ok && said.contains("no plugin"), "{said}");
+}
+
+#[test]
+fn only_what_was_installed_from_here_is_taken_out_and_the_last_takes_its_sounds() {
+    let s = Scratch::new("remove");
+    let own = s.0.join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(s.0.join("sounds")).unwrap();
+    s.write("sounds/pad.wav", "");
+    let env = [("OJ_CLAP_DIRS", own.to_str().unwrap())];
+    let oj = |args: &[&str]| s.oj_with(&[&["plugins"], args].concat(), &env);
+    let from = s.path("clap/oj-test.clap");
+    let twin = s.path("twin.clap");
+    std::fs::copy(&from, &twin).unwrap();
+    let mine = s.path("own/mine.clap");
+    std::fs::copy(&from, &mine).unwrap();
+    let sounds = s.path("sounds");
+    for plugin in [&from, &twin] {
+        let (ok, said) = oj(&["install", plugin, "--with", &sounds, "--in", "Twins"]);
+        assert!(ok, "{said}");
+    }
+    // The person's own, and the same one installed over it, are not listed.
+    let (ok, said) = oj(&["install", &{
+        std::fs::create_dir_all(s.0.join("again")).unwrap();
+        std::fs::copy(&from, s.0.join("again/mine.clap")).unwrap();
+        s.path("again/mine.clap")
+    }]);
+    assert!(ok, "{said}");
+    let (_, listed) = oj(&["installed", "--json"]);
+    assert!(listed.contains("oj-test.clap") && listed.contains("twin.clap"));
+    assert_eq!(listed.matches("\"in\":\"Twins\"").count(), 2);
+    assert!(listed.contains("\"clap.org.openjammer.") && !listed.contains("mine.clap"));
+    let (ok, said) = oj(&["remove", &mine]);
+    assert!(!ok && said.contains("not installed from here"), "{said}");
+    assert!(Path::new(&mine).exists());
+
+    let (ok, said) = oj(&["remove", &s.path("own/oj-test.clap")]);
+    assert!(ok, "{said}");
+    assert!(!own.join("oj-test.clap").exists());
+    assert!(Path::new(&sounds).exists(), "the other one has them still");
+    // What the person saved in there keeps the folder.
+    let kept = std::fs::read(s.0.join("installed")).unwrap();
+    let saved = s.write("sounds/own.wav", "");
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    let file = std::fs::File::options().append(true).open(&saved).unwrap();
+    file.set_modified(long_ago).unwrap();
+    let (ok, said) = oj(&["remove", &s.path("own/twin.clap")]);
+    assert!(ok, "{said}");
+    assert!(Path::new(&saved).exists());
+    std::fs::remove_file(&saved).unwrap();
+    std::fs::copy(&twin, own.join("twin.clap")).unwrap();
+    std::fs::write(s.0.join("installed"), kept).unwrap();
+    let (ok, said) = oj(&["remove", &s.path("own/twin.clap")]);
+    assert!(ok, "{said}");
+    assert!(!Path::new(&sounds).exists());
+    let left: Vec<_> = (std::fs::read_dir(&own).unwrap().flatten())
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(left, ["mine.clap"]);
+
+    // Nor is it lost when the plugin is renewed after it was saved.
+    std::fs::create_dir_all(&sounds).unwrap();
+    let (ok, said) = oj(&["install", &twin, "--with", &sounds]);
+    assert!(ok, "{said}");
+    let saved = s.write("sounds/own.wav", "");
+    let newer = [std::fs::read(&twin).unwrap(), vec![0]].concat();
+    std::fs::write(&twin, newer).unwrap();
+    let (ok, said) = oj(&["install", &twin, "--replace"]);
+    assert!(ok, "{said}");
+    let (ok, said) = oj(&["remove", &s.path("own/twin.clap")]);
+    assert!(ok, "{said}");
+    assert!(Path::new(&saved).exists());
+
+    // One that its maker's installer replaced since is the person's.
+    let (ok, said) = oj(&["install", &twin]);
+    assert!(ok, "{said}");
+    s.write("own/twin.clap", "a newer one");
+    let (ok, said) = oj(&["remove", &s.path("own/twin.clap")]);
+    assert!(!ok && said.contains("changed since"), "{said}");
+    assert!(own.join("twin.clap").exists());
+    assert_eq!(oj(&["installed", "--json"]).1.trim(), "[]");
+    std::fs::remove_file(own.join("twin.clap")).unwrap();
+    std::fs::write(&twin, std::fs::read(&from).unwrap()).unwrap();
+
+    // The person's own needs the sounds then, whatever else came with them,
+    // also when it is replaced from here.
+    for again in [false, true] {
+        for plugin in [&from, &twin] {
+            let (ok, said) = oj(&["install", plugin, "--with", &sounds]);
+            assert!(ok, "{said}");
+        }
+        s.write("own/twin.clap", "a newer one");
+        let (ok, said) = match again {
+            false => oj(&["remove", &s.path("own/twin.clap")]),
+            true => oj(&["install", &twin, "--replace"]),
+        };
+        assert_eq!(ok, again, "{said}");
+        let (ok, said) = oj(&["remove", &s.path("own/oj-test.clap")]);
+        assert!(ok, "{said}");
+        assert!(Path::new(&sounds).exists());
+        std::fs::remove_file(own.join("twin.clap")).unwrap();
+    }
+
+    // Two at once are both in the list.
+    std::thread::scope(|all| {
+        for plugin in [&from, &twin] {
+            all.spawn(|| assert!(oj(&["install", plugin]).0));
+        }
+    });
+    let (_, listed) = oj(&["installed", "--json"]);
+    assert!(
+        listed.contains("oj-test.clap") && listed.contains("twin.clap"),
+        "{listed}"
+    );
+
+    // A line that names no full path is another place in another folder.
+    let named = s.path("own/twin.clap");
+    let hash = std::fs::read_to_string(s.0.join("installed")).unwrap();
+    let hash = hash.split('\t').next().unwrap();
+    s.write("installed", &format!("{hash}\t{named}\t\tsounds\t\n"));
+    assert_eq!(oj(&["installed", "--json"]).1.trim(), "[]");
+    let (ok, _) = oj(&["remove", &named]);
+    assert!(!ok && Path::new(&named).exists());
 }
 
 #[cfg(not(target_os = "macos"))]
