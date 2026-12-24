@@ -24,6 +24,8 @@ const SettingsPanel = lazy(() =>
 // the first time it is opened: a page that never opens it never downloads it.
 const ComfyInside = lazy(() => import('./components/ComfyInside/ComfyInside'));
 const Words = lazy(() => import('./components/Words/Words'));
+/** All the songs, one step back from the open one. */
+const Songs = lazy(() => import('./components/Songs/Songs'));
 const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
 // The timeline is a chunk of its own too, but rendered from the first frame:
 // React asks for it right after first paint. Until then the dock shows its bare
@@ -49,6 +51,11 @@ import { followWords } from './core/wordsStay';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
+import { attachStage } from './components/Songs/deskFlight';
+import { askDesktopProjectOrSay, requestNewProject } from './components/Shell/newProjectDialog';
+import { ReportHosts } from './components/Dialogs/ReportHosts';
+import { focusSurface } from './utils/focusSurface';
+import { inDesktopCore } from './core/coreSwitch';
 import { keysNow, setKeysMode } from './core/coreKeys';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
@@ -132,6 +139,9 @@ function App() {
   // So does ComfyUI's page: what is not saved there is still there on the way back in.
   const [comfyOpened, setComfyOpened] = useState(false);
   if (surface === 'comfyui' && !comfyOpened) setComfyOpened(true);
+  // The songs stay until the way back into this one is done.
+  const [songsOut, setSongsOut] = useState(false);
+  if (surface === 'songs' && !songsOut) setSongsOut(true);
 
   // The words of the song stay open from one song to the next.
   useEffect(followWords, []);
@@ -179,11 +189,15 @@ function App() {
           useUiViewStore.getState().toggleDock();
           const hands = useUiViewStore.getState().surface;
           requestAnimationFrame(() => {
-            document.querySelector<HTMLElement>(`[data-surface-root="${hands}"]`)?.focus({ preventScroll: true });
+            focusSurface(hands);
           });
           return true;
         },
       },
+      ...(inDesktopCore() ? [
+        { actionId: 'file.new', run: () => { void requestNewProject(); return true; } },
+        { actionId: 'file.open', run: () => { askDesktopProjectOrSay(); return true; } },
+      ] : []),
       { actionId: 'transport.tap', guard: (event: KeyboardEvent) => !event.repeat, run: (event: KeyboardEvent) => { tapTempo(event.timeStamp); return true; } },
       { actionId: 'panel.steps', guard: (event: KeyboardEvent) => !event.repeat, run: () => { if (!useSteps.getState().keeper) return false; useSteps.getState().toggle(); return true; } },
       { actionId: 'transport.silence', run: () => { silence(); return true; } },
@@ -205,6 +219,13 @@ function App() {
 
   return (
     <>
+      {songsOut && (
+        <Suspense fallback={null}>
+          <Songs open={surface === 'songs'} onGone={() => { setSongsOut(false); focusSurface('canvas'); }} />
+        </Suspense>
+      )}
+      {/* What a song is seen and played on. From among the songs it is a sheet there, and goes on playing. */}
+      <div ref={attachStage} className="stage" inert={surface === 'songs' ? true : undefined}>
       {/* The canvas is the whole window, always. Only Studio and ComfyUI's page cover it. */}
       <div
         className="surface-layer"
@@ -214,8 +235,6 @@ function App() {
       >
         <NodeCanvas />
       </div>
-      {/* The one polite live region for player verbs (U12), portalled to the body. */}
-      <LiveAnnouncer />
 
       {/* The timeline, docked below the canvas. */}
       {(timeline || dockShown) && (
@@ -226,6 +245,19 @@ function App() {
           <DockEdge />
         </>
       )}
+
+      {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}
+      {!chromeless && <Topbar />}
+      {!chromeless && stepsOpen && !coversCanvas(surface) && (
+        <Suspense fallback={null}>
+          <StepsLine />
+        </Suspense>
+      )}
+      {/* Studio is pictures, not music: no transport there. */}
+      {showsTransport(surface, chromeless) && <TransportPillHost />}
+      </div>
+      {/* The one polite live region for player verbs (U12), portalled to the body. */}
+      <LiveAnnouncer />
 
       {studioOpened && (
         <Suspense fallback={null}>
@@ -250,18 +282,10 @@ function App() {
       )}
 
       <div className="sr-only" aria-live="polite">
-        {surface === 'studio' ? 'Studio' : surface === 'comfyui' ? 'ComfyUI' : surface === 'words' ? 'Words' : !timeline ? '' : dockOpen ? 'Timeline open' : 'Timeline closed'}
+        {surface === 'studio' ? 'Studio' : surface === 'comfyui' ? 'ComfyUI' : surface === 'words' ? 'Words' : surface === 'songs' ? 'Songs' : !timeline ? '' : dockOpen ? 'Timeline open' : 'Timeline closed'}
       </div>
 
-      {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}
-      {!chromeless && <Topbar />}
-      {!chromeless && stepsOpen && !coversCanvas(surface) && (
-        <Suspense fallback={null}>
-          <StepsLine />
-        </Suspense>
-      )}
-      {/* Studio is pictures, not music: no transport there. */}
-      {showsTransport(surface, chromeless) && <TransportPillHost />}
+      <ReportHosts />
 
       {settingsOpen && (
         <Suspense fallback={null}>

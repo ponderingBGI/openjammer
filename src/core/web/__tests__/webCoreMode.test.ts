@@ -55,7 +55,7 @@ beforeEach(() => {
     useWebProject.setState({ name: null, save: null, actions: null, oldSong: false });
     useCoreRuntime.setState({ binding: { session: { kinds: KINDS } } as unknown as CoreGraphBinding });
     reload = vi.fn();
-    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload } as Location);
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload, replace: reload } as unknown as Location);
 });
 
 afterEach(() => {

@@ -12,11 +12,11 @@
  * Into the project the app serves only when that is the default project and
  * it is still empty (a first run on the core): nothing there is replaced, and
  * the import is one step of undo. Anywhere else nothing moves under the
- * person's hands: File ▸ Import Old Song brings it in beside what is there,
+ * person's hands: "Bring in your old song" in the field brings it in beside what is there,
  * when they choose. Either way it is offered until it came in once: an import
  * the engine was lost in the middle of did not come in, and it stays offered
  * (a half-imported default project is no longer empty, so the next start
- * offers it in the File menu rather than bringing it in again by itself).
+ * offers it in the field rather than bringing it in again by itself).
  */
 
 import { logger } from '../utils/log';
@@ -66,7 +66,7 @@ async function alone<T>(run: () => Promise<T>): Promise<T | null> {
 
 /**
  * Bring the old song in by itself when the app serves its default project,
- * empty, on the core: `imported`. Else offer it in the File menu: `offered`.
+ * empty, on the core: `imported`. Else offer it in the field: `offered`.
  * `none` when there is no old song, or it came in already.
  */
 export async function carryOldSongOnDesktop(binding: CoreGraphBinding, servedPatch: string | undefined, parts: DesktopOldSongParts): Promise<'imported' | 'offered' | 'none'> {
@@ -93,13 +93,13 @@ async function carry(binding: CoreGraphBinding, servedPatch: string | undefined,
     if (!isDefault || !empty) return offer();
     // Unless the app can keep that it came in, it would come in again on every launch.
     if (!parts.canMark()) {
-        log.warn('the old song was not brought in by itself: the app cannot keep that it was (its local storage is full); File ▸ Import Old Song brings it in');
+        log.warn('the old song was not brought in by itself: the app cannot keep that it was (its local storage is full); "Bring in your old song" in the field brings it in');
         return offer();
     }
     try {
         const report = await parts.importInto(binding, song);
         if (!importLanded(binding, report)) {
-            log.warn('the old song was not all brought in: the engine went away; File ▸ Import Old Song brings it in');
+            log.warn('the old song was not all brought in: the engine went away; "Bring in your old song" in the field brings it in');
             parts.report(report, true);
             return offer();
         }
@@ -117,7 +117,7 @@ async function carry(binding: CoreGraphBinding, servedPatch: string | undefined,
 }
 
 /**
- * File ▸ Import Old Song: the old song, beside what the served patch holds, as
+ * "Bring in your old song" in the field: the old song, beside what the served patch holds, as
  * one step of undo. `null` when there is none, or one is already coming in.
  */
 export async function importOldSongOnDesktop(binding: CoreGraphBinding, parts: DesktopOldSongParts): Promise<ImportReport | null> {
@@ -183,7 +183,7 @@ export async function carryOldSongWhenLive(): Promise<void> {
         if (!oldSongWaiting()) return;
         const [{ liveBinding }, { useCoreRuntime }] = await Promise.all([import('./liveBinding'), import('./coreRuntime')]);
         const binding = await liveBinding();
-        // The engine did not come in time: File ▸ Import Old Song brings it in once it does.
+        // The engine did not come in time: "Bring in your old song" in the field brings it in once it does.
         if (!binding) {
             useDesktopOldSong.setState({ waiting: true });
             return;

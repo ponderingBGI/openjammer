@@ -17,13 +17,16 @@ import { portSocketFactory } from './portSocket';
 import type { OpenInput, SocketFactory } from '../CoreSession';
 import type { PictureSource } from '../corePictureFeed';
 import { insidesText, type Stamped } from './webLog';
-import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, stepsOf, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
+import { ProjectSaving, ProjectWriter, chooseProject, forgetThrown, isUntouched, lockProject, lookAtProject, projectFromExample, projectInUse, rememberProject, rememberedProject, spillProject, spilledProject, stepsOf, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
+import { loadNextPage, showNextPage } from '../nextPage';
 import { opfsStorage, type ProjectMeta } from './webStorage';
 import { OLD_SONG_LOCK, bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting, pageLock } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
+import { useSetList } from '../setList';
 import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
+import { useInk } from '../../song/ink';
 import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
 import { waveOf } from '../coreSongs';
@@ -126,6 +129,7 @@ function folder(): string {
 export type BeforeOpen = (kinds: () => Promise<Map<string, Kind>>) => Promise<unknown>;
 
 export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen): Promise<WebCore> {
+    showNextPage();
     const bundle: WebBundle = await loadBundle(folder(), example, undefined, corePin());
     // Copies for the engines in workers, which render (`webRender.ts`) and make pictures: the first ones go to the audio thread.
     const engineBytes = bundle.engine.slice(0);
@@ -568,7 +572,7 @@ function newName(all: readonly ProjectMeta[]): string {
     return `Song ${n}`;
 }
 
-/** Show the project, and give the File menu what it can do. Exported for its tests. */
+/** Show the project, and give the songs' sheets what they can do. Exported for its tests. */
 export function showProject(project: ProjectChoice, writers: Writers, examples: string[]): void {
     const { storage } = project;
     let meta = project.meta;
@@ -577,22 +581,37 @@ export function showProject(project: ProjectChoice, writers: Writers, examples: 
     // `commit` is asked once they are, right before the reload: false keeps this page as it is.
     const go = async (id: string, commit?: () => boolean) => {
         // The last steps are on their way to the writers yet; a page whose engine is stuck does not wait for them.
-        await Promise.race([useSteps.getState().keeper?.idle().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 2000))]);
+        const { keeper } = useSteps.getState();
+        const asLeft = await Promise.race([keeper?.idle().then(() => true, () => false), new Promise<false>((resolve) => setTimeout(resolve, 2000, false))]);
         if (!(await flushed(writers)) && ![...writers].every(([name, one]) => spillProject(name, one.unwritten()))) {
             throw new Error('the last edits could not be written, so this project stays open');
         }
         if (commit && !commit()) return;
+        // One that was only looked at leaves nothing behind. What was played in it and not kept yet counts, and a place in the set.
+        const wanted = useInk.getState().phrases.length > 0 || useSetList.getState().songs.some((song) => song.id === meta?.id);
+        if (storage && meta && keeper && asLeft && !wanted && (await isUntouched(storage, meta, keeper.recipe).catch(() => false))) await storage.throwAway(meta.id).catch(() => undefined);
         rememberProject(id);
-        window.location.reload();
+        loadNextPage();
     };
     const readOnly = () => Promise.reject(new Error('this project is open in another tab'));
+    const listed = (projects: readonly ProjectMeta[]) => projects.filter((p) => p.id !== meta?.id).map(({ id, name }) => ({ id, name }));
+    const throwAway = async (id: string, away: boolean) => {
+        if (away && (await projectInUse(id))) return readOnly();
+        await storage!.throwAway(id, away);
+        useWebProject.setState({ recent: listed(await storage!.list()), thrown: listed(await storage!.thrown()) });
+    };
     useWebProject.setState({
         name: meta?.name ?? null,
-        recent: project.recent.map((p) => ({ id: p.id, name: p.name })),
+        recent: listed(project.recent),
         actions: storage
             ? {
                   create: async () => go((await projectFromExample(storage, await loadExample(folder(), FIRST_EXAMPLE, undefined, corePin()), newName(await storage.list()))).id),
-                  open: go,
+                  // One that was thrown away and is opened after all, from the set, is one of the songs again.
+                  open: async (id, commit) => {
+                      if ((await storage.thrown()).some((one) => one.id === id)) await storage.throwAway(id, false);
+                      else if (!(await storage.list()).some((one) => one.id === id)) throw new Error('it is no longer kept here');
+                      return go(id, commit);
+                  },
                   // A tab without the project's lock writes nothing, its name included: its meta may be stale.
                   rename: async (name) => {
                       if (project.readOnly) return readOnly();
@@ -600,7 +619,11 @@ export function showProject(project: ProjectChoice, writers: Writers, examples: 
                       meta = await storage.rename(meta, name);
                       useWebProject.setState({ name: meta.name });
                   },
+                  throwAway: (id) => throwAway(id, true),
+                  bringBack: (id) => throwAway(id, false),
                   createFrom: async (name) => go((await projectFromExample(storage, await loadExample(folder(), name, undefined, corePin()))).id),
+                  look: (id) => lookAtProject(storage, id),
+                  lookAtExample: (name) => loadExample(folder(), name, undefined, corePin()),
                   importOld: async () => {
                       // One lock for every import in every tab; the projects are asked once it is held, so the
                       // project made already (by another tab, or while the person played) opens, and no second is made.
@@ -626,6 +649,11 @@ export function showProject(project: ProjectChoice, writers: Writers, examples: 
         oldSong: !!storage && oldSongWaiting(),
         examples,
     });
+    if (storage) {
+        void forgetThrown(storage)
+            .then(async () => useWebProject.setState({ thrown: listed(await storage.thrown()) }))
+            .catch((error: unknown) => console.warn('[core] what was thrown away could not be read:', error));
+    }
     // Local storage is the quick half: the projects say whether one was made of the old song already, and whether it is this one.
     // Asked under the imports' lock, so a project an import (here or in another tab) is making is read once it is kept as unopened.
     if (storage && oldSongWaiting()) {
