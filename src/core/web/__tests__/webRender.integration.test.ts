@@ -138,9 +138,12 @@ describe.skipIf(skip)('a render in a page', () => {
         ['16-bit WAV, dithered', 'render song tail=0.25 rate=44100 bits=16 format=wav', ['--tail', '0.25', '--rate', '44100', '--bits', '16', '--format', 'wav']],
         ['32-bit float WAV', 'render song tail=auto rate=48000 bits=32f format=wav', ['--tail', 'auto', '--rate', '48000', '--bits', '32f', '--format', 'wav']],
         ['24-bit FLAC', 'render song tail=0.5 rate=48000 bits=24 format=flac', ['--tail', '0.5', '--rate', '48000', '--bits', '24', '--format', 'flac']],
+        ['24-bit WAV, with a master whose sound comes late', 'render song tail=0.5 rate=48000 bits=24 format=wav', ['--tail', '0.5', '--rate', '48000', '--bits', '24', '--format', 'wav'], 'node m audio.master\nnode t ctl.transport bpm=120'],
+        ['32-bit float WAV, late and rung out', 'render song tail=auto rate=48000 bits=32f format=wav', ['--tail', 'auto', '--rate', '48000', '--bits', '32f', '--format', 'wav'], 'node m audio.master\nnode t ctl.transport bpm=120'],
         ['16-bit FLAC, its transport waiting for play', 'render song tail=0.5 rate=48000 bits=16 format=flac', ['--tail', '0.5', '--rate', '48000', '--bits', '16', '--format', 'flac'], 'node t ctl.transport bpm=120 autoplay=0'],
     ])('writes the song as %s, byte for byte the file oj render writes', async (_, request, args, transport?: string) => {
-        const PATCH = transport ? WHOLE.replace('node t ctl.transport bpm=120', transport) : WHOLE;
+        const given = transport ? WHOLE.replace('node t ctl.transport bpm=120', transport) : WHOLE;
+        const PATCH = transport?.includes('audio.master') ? given.replace('wire mix.audio -> out.audio', 'wire mix.audio -> m.audio\nwire m.audio -> out.audio') : given;
         const wav = tone();
         const hash = sha(wav);
         const blobs = { [hash]: wav };
