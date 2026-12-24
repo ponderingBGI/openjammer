@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Arrangement, ArrangementClip } from '../../song/types';
+import type { Arrangement, ArrangementClip, ArrangementTrack } from '../../song/types';
 import { deleteClips, duplicateClips, moveClips, slipClips, splitAt, trimClip } from '../../song/ops';
 import type { Verb } from '../../song/verbs';
+import { tracksLike } from '../../core/trackLike';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { timebase } from '../../song/time';
@@ -30,11 +31,21 @@ interface Gesture {
     /** The press was on the gain line. Pulled up or down it is the clip's level the hand has, pulled sideways the clip. */
     level: { from: number; place: number; y: number; gain: number } | null;
     copyTemplates?: Extract<Verb, { kind: 'addClip' }>[];
+    /** The tracks the clips get when they are let go below them all, by the track each comes from. */
+    below?: ReadonlyMap<string, ArrangementTrack>;
     cleanup?: () => void;
     finalVerbs?: Verb[];
     pointerType: string;
     previewFrame: ReturnType<typeof createRafPreview<PointerEvent>>;
 }
+
+const trackOf = (track: ArrangementTrack): string => track.id ?? track.ref;
+
+/** Whether the hand is under the last lane, where there is no track yet. */
+const isBelow = (scroll: HTMLElement | null, { clientX, clientY }: { clientX: number; clientY: number }): boolean => {
+    const lanes = scroll?.querySelector('.arrangement-lanes')?.getBoundingClientRect();
+    return Boolean(lanes && clientY > lanes.bottom && scroll!.contains(document.elementFromPoint(clientX, clientY)));
+};
 
 export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick: number, width: number, height: number, onClickSelect: (event: React.PointerEvent, phase: 'press' | 'release') => void, levelHeight = height) {
     const gesture = useRef<Gesture | null>(null);
@@ -47,6 +58,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const finalVerbs = gesture.current?.finalVerbs;
         gesture.current?.cleanup?.();
         const active = gesture.current?.active;
+        const copied = gesture.current?.copyTemplates?.flatMap(({ clip: { id } }) => id ?? []) ?? [];
         gesture.current = null;
         if (mounted.current) setDragging(null);
         useEditingContextStore.getState().setDragActive(false);
@@ -56,6 +68,8 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         if (active && commit) {
             if (finalVerbs) useArrangementStore.getState().previewGesture(finalVerbs);
             useArrangementStore.getState().commitGesture();
+            // What the hand put down is what it goes on with.
+            if (copied.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds: copied });
         }
         else useArrangementStore.getState().abortGesture();
     };
@@ -113,6 +127,15 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const under = verticalAllowed ? (document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-track-id]') as HTMLElement | null)?.dataset.trackId : trackId;
         // A group has no clips of its own: over it a clip stays where it is.
         const hoveredTrackId = under && isGroup(g.previewBase.tracks, under) ? trackId : under;
+        const below = !under && !g.edge && !g.slip && context.editMode !== 'ripple' && isBelow(g.scroll, event);
+        if (below && !g.below) {
+            const from = g.previewBase.tracks.filter((track) => track.clips.some((item) => item.id && !item.locked && g.selectedIds.includes(item.id)));
+            const made = tracksLike(g.previewBase, from, useArrangementStore.getState().mintId);
+            g.below = new Map(from.map((track, at) => [trackOf(track), made[at]!]));
+        }
+        const fresh = below ? [...g.below!.values()] : [];
+        /** Those tracks, under all there are. */
+        const added = fresh.map((track, at): Verb => ({ kind: 'addTrack', index: g.previewBase.tracks.length + at, track }));
         let rawDelta = horizontalAllowed ? Math.round(dx / pxPerTick) : 0;
         // What snaps is what the hand holds: the edge, or the clip by its start.
         const held = clip.startTick + (g.edge === 'end' ? clip.lengthTick : 0);
@@ -141,19 +164,23 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             const primaryIndex = g.previewBase.tracks.findIndex((item) => (item.id ?? item.ref) === trackId);
             const hoveredIndex = g.previewBase.tracks.findIndex((item) => (item.id ?? item.ref) === hoveredTrackId);
             const trackDelta = hoveredIndex >= 0 && primaryIndex >= 0 ? hoveredIndex - primaryIndex : 0;
-            useArrangementStore.getState().previewGesture((g.copyTemplates ?? []).map((verb) => {
+            const copies = (g.copyTemplates ?? []).map((verb) => ({ ...verb, clip: { ...verb.clip, startTick: Math.max(0, verb.clip.startTick + rawDelta) } }));
+            // What is made is made as it is let go: until then the ghost shows it.
+            g.finalVerbs = below ? [...added, ...copies.flatMap((verb) => { const own = g.below!.get(verb.trackId); return own ? [{ ...verb, trackId: trackOf(own) }] : []; })] : undefined;
+            useArrangementStore.getState().previewGesture(below ? [] : copies.map((verb) => {
                 const sourceIndex = g.previewBase.tracks.findIndex((item) => (item.id ?? item.ref) === verb.trackId);
                 const targetIndex = Math.max(0, Math.min(g.previewBase.tracks.length - 1, sourceIndex + trackDelta));
                 const target = g.previewBase.tracks[targetIndex];
-                return { ...verb, trackId: target ? (target.id ?? target.ref) : verb.trackId, clip: { ...verb.clip, startTick: Math.max(0, verb.clip.startTick + rawDelta) } };
+                return { ...verb, trackId: target ? trackOf(target) : verb.trackId };
             }));
         } else {
             const ripple = context.editMode === 'ripple';
-            const finalVerbs = moveClips(g.previewBase, g.selectedIds, rawDelta, { ripple, toTrackId: ripple ? undefined : hoveredTrackId }).verbs;
+            const moved = moveClips(g.previewBase, g.selectedIds, rawDelta, { ripple, toTrackId: ripple ? undefined : below ? trackId : hoveredTrackId }).verbs;
+            const finalVerbs = below ? [...added, ...moved.map((verb) => (verb.kind === 'moveClip' && verb.trackId ? { ...verb, trackId: trackOf(g.below!.get(verb.trackId)!) } : verb))] : moved;
             g.finalVerbs = finalVerbs;
             // Keep the dragged ClipView mounted while crossing lanes. The final
             // track reassignment is applied atomically on pointer-up.
-            useArrangementStore.getState().previewGesture(hoveredTrackId && hoveredTrackId !== trackId
+            useArrangementStore.getState().previewGesture(below || (hoveredTrackId && hoveredTrackId !== trackId)
                 ? moveClips(g.previewBase, g.selectedIds, rawDelta, { ripple, toTrackId: ripple ? undefined : trackId }).verbs
                 : finalVerbs);
         }
@@ -164,6 +191,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
                 clipId: clip.id!,
                 sourceTrackId: trackId,
                 hoveredTrackId: hoveredTrackId && hoveredTrackId !== trackId ? hoveredTrackId : '',
+                below: fresh,
                 x: event.clientX - (surfaceRect?.left ?? 0),
                 y: event.clientY - (surfaceRect?.top ?? 0),
                 width,

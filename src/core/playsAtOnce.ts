@@ -34,7 +34,7 @@ import { jointsOf, patchAfter, wiresInto } from './joins';
 import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { MORPH_KIND } from './morph';
-import { playedByHand } from './playedByHand';
+import { leavesKeys, playedByHand } from './playedByHand';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
 import { connectLines, freeId, startSets, type CoreModel } from './projection';
 import { parseOp, splitRef, type Kind } from './protocol';
@@ -230,15 +230,14 @@ function soundAt(model: CoreModel, beside: string | undefined): SoundPlace {
 }
 
 function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
-    const byHand = playedByHand(model.patch.nodes.get(id)!);
     const chosen = chosenPlayer(model, beside);
     const keyboard = chosen ?? playerOf(model);
-    const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
+    const player = !chosen && keyboard !== undefined && plays(model, keyboard) && leavesKeys(model.patch, id, keyboard) ? undefined : keyboard;
     // A sampler's pads lie on keys of their own, not on a controller's drums.
     const pads = PLAYED_BY_HAND.has(spec.id) && player === undefined ? controllerWithPads(model) : undefined;
     const notes = pads !== undefined ? [`wire ${pads}.${PADS} -> ${notesInto(model, id)}`] : player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
-    return notes.length || byHand ? [...notes, ...toSpeaker(model, id, spec)] : [];
+    return notes.length || playedByHand(model.patch.nodes.get(id)!) ? [...notes, ...toSpeaker(model, id, spec)] : [];
 }
 
 const instrumentsOf = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => isInstrument(kindOf(model, node)));

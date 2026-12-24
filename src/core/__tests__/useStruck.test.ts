@@ -5,10 +5,10 @@ import type { CoreValueHub } from '../coreValues';
 import { useStruck } from '../useStruck';
 
 /** A hub whose one listener is told what the engine says. */
-function listening(from: string | undefined, node = 'kit') {
+function listening(from: string | undefined, node = 'kit', stands?: string) {
     let tell: ((said: string | undefined) => void) | undefined;
     let ref: string | undefined;
-    const hub = { subscribe: (of: string, listener: typeof tell) => { ref = of; tell = listener; return () => { tell = undefined; }; } };
+    const hub = { listening: () => stands !== undefined, get: () => stands, subscribe: (of: string, listener: typeof tell) => { ref = of; tell = listener; return () => { tell = undefined; }; } };
     act(() => { useCoreRuntime.setState({ hub: hub as unknown as CoreValueHub }); });
     const heard: [number, number][] = [];
     const hear = (key: number, velocity: number) => { heard.push([key, Math.round(velocity * 127)]); };
@@ -33,6 +33,12 @@ describe('the notes that come into a node', () => {
         expect(heard.slice(2)).toEqual([[49, 127]]);
         unmount();
         expect(isHeard()).toBe(false);
+    });
+
+    it('are heard from the first on when the output was followed already, as a cable does', () => {
+        const { say, heard } = listening('keys.notes', 'kit', '2 +36:90 +38:100');
+        say('3 42 +36:90 +38:100 +42:64');
+        expect(heard).toEqual([[42, 64]]);
     });
 
     it('come from beside it, inside a group too, and from nowhere when nothing is wired', () => {

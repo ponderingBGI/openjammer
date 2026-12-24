@@ -25,6 +25,9 @@
  *   semitone a key, each note sent with its row so the engine gives it on that
  *   row's output too. Only its rows sound (`keysModes.rowsOf`). The numbers are
  *   not notes there, so they change the mode, as they did.
+ * - **Drums.** Where all it plays is a drum kit, or sounds that are pads, a
+ *   column of letters is one drum, on each row that sounds, and the octave
+ *   changes nothing (`keysOnDrums.ts`). The numbers are no notes there either.
  * - **The pedal.** Played as rows, Space is the sustain pedal (controller 64,
  *   the node's `sustain` output): the card shows it as a key. Else Space
  *   plays and stops the song, as everywhere.
@@ -85,17 +88,21 @@ export function rowKeyForCode(code: string): { row: number; key: number } | unde
     return undefined;
 }
 
-/** What a physical key plays on the keyboard that is on, at octave shift 0: `row` 0 is a piano. Nothing with none on, and on a row that is not chosen. */
+/** What a physical key plays on the keyboard that is on: `row` 0 is a piano. Nothing with none on, and on a row that is not chosen. */
 function playedBy(code: string): { row: number; key: number } | undefined {
     const node = modeNode();
     if (!node) return undefined;
-    const rows = useCoreKeys.getState().rows.get(node);
-    if (rows) {
+    const { rows: chosen, drums, octave } = useCoreKeys.getState();
+    const rows = chosen.get(node);
+    const hit = drums.get(node);
+    if (rows || hit) {
         const on = rowKeyForCode(code);
-        return on && rows.includes(String(on.row)) ? on : undefined;
+        if (!on || (rows ? !rows.includes(String(on.row)) : code === 'KeyL')) return undefined;
+        const key = hit ? hit.keys[on.key - ROW_BASES[on.row - 1]!] : on.key + 12 * octave;
+        return key === undefined ? undefined : { row: rows ? on.row : 0, key };
     }
     const key = keyForCode(code);
-    return key === undefined ? undefined : { row: 0, key };
+    return key === undefined ? undefined : { row: 0, key: key + 12 * octave };
 }
 
 /** A shortcut as it is pressed now: a letter that is a note on the keyboard that is on needs Shift. */
@@ -108,6 +115,12 @@ export function labelForKey(key: number, octave: number): string | undefined {
     const at = key - 12 * octave;
     const code = UPPER[at - 60] ?? LOWER[at - 48];
     return code && capOf(code);
+}
+
+/** A card that is hit rather than played, and the key of the drum under each column of letters. */
+export interface OnDrums {
+    card: string;
+    keys: readonly number[];
 }
 
 interface CoreKeysState {
@@ -123,13 +136,15 @@ interface CoreKeysState {
     modes: ReadonlyMap<string, number>;
     /** The rows that sound on each `keys.in`, inside groups too; none for one played as a piano (`keysModes.rowsOf`). */
     rows: ReadonlyMap<string, string>;
+    /** What each `keys.in` hits, where that is all it plays (`keysOnDrums.ts`). */
+    drums: ReadonlyMap<string, OnDrums>;
     /** The node whose sustain pedal this page holds down (Space, or the face's Space key), or `null`. */
     pedal: string | null;
     /** How often a letter was pressed that would be a note, had a keyboard been on. */
     missed: number;
 }
 
-const NOTHING: CoreKeysState = { played: null, octave: 0, down: {}, holds: {}, modes: new Map(), rows: new Map(), pedal: null, missed: 0 };
+const NOTHING: CoreKeysState = { played: null, octave: 0, down: {}, holds: {}, modes: new Map(), rows: new Map(), drums: new Map(), pedal: null, missed: 0 };
 
 export const useCoreKeys = create<CoreKeysState>(() => NOTHING);
 
@@ -143,10 +158,10 @@ export function modeNode(): string | null {
     return nodeOfMode(useCoreKeys.getState().modes, currentKeysMode());
 }
 
-const sameMap = <V,>(a: ReadonlyMap<string, V>, b: ReadonlyMap<string, V>): boolean => {
+const sameMap = <V,>(a: ReadonlyMap<string, V>, b: ReadonlyMap<string, V>, same: (one: V, other: V) => boolean = Object.is): boolean => {
     // In order: where two share a number, the first plays it (`nodeOfMode`).
     const had = [...a];
-    return had.length === b.size && [...b].every(([id, value], i) => had[i]?.[0] === id && had[i]?.[1] === value);
+    return had.length === b.size && [...b].every(([id, value], i) => had[i]?.[0] === id && same(had[i]![1], value));
 };
 
 /** How long a keyboard that is on may be out of the patch: grouping it, or an undo, takes it out and puts it back line by line. */
@@ -168,6 +183,12 @@ export function setKeysModes(modes: ReadonlyMap<string, number>): void {
 /** Take the rows that sound on each `keys.in`, as the patch now gives them. */
 export function setKeysRows(rows: ReadonlyMap<string, string>): void {
     if (!sameMap(useCoreKeys.getState().rows, rows)) useCoreKeys.setState({ rows });
+}
+
+/** Take what each `keys.in` hits, as the patch now has it. */
+export function setKeysDrums(drums: ReadonlyMap<string, OnDrums>): void {
+    const same = (one: OnDrums, other: OnDrums) => one.card === other.card && one.keys.join() === other.keys.join();
+    if (!sameMap(useCoreKeys.getState().drums, drums, same)) useCoreKeys.setState({ drums });
 }
 
 /** Change mode. A number no keyboard holds changes nothing. */
@@ -339,6 +360,7 @@ export function installCoreKeys(
         }
         const rows = useCoreKeys.getState().rows.get(node) ?? '';
         const asRows = rows !== '';
+        const drums = useCoreKeys.getState().drums.has(node);
         // The rows have a pedal on the card; else Space is the transport's.
         if (asRows && event.code === 'Space' && !event.shiftKey) {
             take();
@@ -348,12 +370,12 @@ export function installCoreKeys(
         // The numbers that are not notes: 1 is mode 1 again; 4 and 8 lie
         // between black keys, so a slip there changes nothing. Played as
         // rows, no number is a note, and each picks its mode, as it did.
-        if (number && (asRows || keyForCode(event.code) === undefined)) {
+        if (number && (asRows || drums || keyForCode(event.code) === undefined)) {
             take();
-            if ((asRows || number[1] === '1') && !event.repeat) setKeysMode(Number(number[1]));
+            if ((asRows || drums || number[1] === '1') && !event.repeat) setKeysMode(Number(number[1]));
             return;
         }
-        if (event.code === 'Minus' || event.code === 'Equal') {
+        if (!drums && (event.code === 'Minus' || event.code === 'Equal')) {
             const octave = Math.max(-3, Math.min(3, useCoreKeys.getState().octave + (event.code === 'Equal' ? 1 : -1)));
             useCoreKeys.setState({ octave });
             event.preventDefault();
@@ -366,9 +388,10 @@ export function installCoreKeys(
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.repeat || held.has(event.code)) return;
-        const key = played.key + 12 * useCoreKeys.getState().octave;
-        held.set(event.code, { node, key, row: played.row });
-        pressKey(node, key, velocity(), played.row);
+        // A drum another finger still holds is hit again.
+        if (drums) releaseKey(node, played.key, played.row);
+        held.set(event.code, { node, ...played });
+        pressKey(node, played.key, velocity(), played.row);
     };
     const up = (event: KeyboardEvent) => {
         if (event.code === 'Space' && pedalHeldBy.has('keys')) {

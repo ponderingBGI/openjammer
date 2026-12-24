@@ -629,6 +629,11 @@ fn the_playhead_goes_along_with_the_song_a_held_edit_moves() {
     let back = at(&mut client);
     assert!((0.0..50.0).contains(&back), "{back}");
     assert!(!client.ask("transport t along into 8 8").1);
+    assert!(client.ask("transport t seek 210").1);
+    assert!(client.ask("transport t seek into 0 100 late").1);
+    std::thread::sleep(Duration::from_millis(100));
+    let round = at(&mut client);
+    assert!((10.0..50.0).contains(&round), "{round}");
     client.ask("stop");
     served.join().unwrap();
 }

@@ -60,7 +60,8 @@ import { followedNames } from './coreSongNotes';
 import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
 import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
-import { installCoreKeys, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
+import { installCoreKeys, setKeysDrums, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
+import { drumsUnder } from './keysOnDrums';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { attachDevices, controlsOf } from './coreDevices';
@@ -75,7 +76,7 @@ import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
-import { laneChosenLast } from '../song/chosen';
+import { chosenLane } from '../song/chosen';
 import { closedLines, effectOf } from './passes';
 import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
@@ -443,10 +444,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const keyboards = [...slice.nodes.values()].flatMap(({ id, pluginId }) => {
             const { holder, local } = splitStoreId(id);
             const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
-            return level ? [{ id, holder, rows: rowsOf(level, local), kept: keptMode(level.model, local) }] : [];
+            return level ? [{ id, holder, rows: rowsOf(level, local), drums: drumsUnder(level.model, local), beside: id.slice(0, -local.length), kept: keptMode(level.model, local) }] : [];
         });
         setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
         setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
+        setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
@@ -636,8 +638,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** Add it with its cables in one step; null when it has none to be given. */
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
         const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
-        // An effect goes on the track whose head was chosen last, a group too, which has no card to point at.
-        const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : laneChosenLast();
+        // An effect goes on the track that is chosen, a group too, which has no card to point at.
+        const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : chosenLane();
         const beside = lane !== undefined ? songId(lane) : pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
         const id = await addPlanned((model, claimed) => playsAtOnce(model, claimed, kind, sets, beside), holder, `Add ${kind}`, ctx?.point);
         if (id) bring(kind);

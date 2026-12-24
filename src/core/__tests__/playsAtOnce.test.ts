@@ -125,10 +125,13 @@ describe('an instrument', () => {
         expect(add('audio.string', two, 'pads')).toContain('wire pads.notes -> string.notes');
     });
 
-    it('leaves the keyboard alone when it is hit on its own card, unless the keyboard plays nothing yet or is the one chosen', () => {
-        expect(add('audio.drums')).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
-        expect(add('audio.drums', ['node keys keys.in', 'node out audio.out'])).toContain('wire keys.notes -> drums.notes');
-        expect(add('audio.drums', START, 'keys')).toContain('wire keys.notes -> drums.notes');
+    it('leaves a controller alone when it is hit on its own card, unless that plays nothing yet or is the one chosen', () => {
+        const box = (lines: string[]) => lines.map((line) => line.replace('keys.in', 'midi.in'));
+        expect(add('audio.drums', box(START))).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
+        expect(add('audio.drums', box(['node keys keys.in', 'node out audio.out']))).toContain('wire keys.notes -> drums.notes');
+        expect(add('audio.drums', box(START), 'keys')).toContain('wire keys.notes -> drums.notes');
+        // The keys of the computer go there: they hit what is in hand.
+        expect(add('audio.drums')).toEqual(['node drums audio.drums', 'unwire voice.notes', 'wire keys.notes -> drums.notes', 'wire drums.audio -> out.audio']);
         expect(add('audio.drums', ['node out audio.out'])).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
     });
 

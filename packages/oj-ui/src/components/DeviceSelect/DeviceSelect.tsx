@@ -221,13 +221,13 @@ const LIST_GAP = 8;
 /** The least height a list is cut to, in px: a few options always show. */
 const LEAST_LIST = 120;
 
-/** The box of the nearest ancestor that scrolls or clips, or the window's. */
+/** The box of the nearest ancestor that scrolls or clips, or the window's, without what its `scroll-padding` says is covered. */
 function clippingBox(from: HTMLElement): { top: number; bottom: number } {
     for (let at = from.parentElement; at; at = at.parentElement) {
-        const { overflowY } = getComputedStyle(at);
+        const { overflowY, scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(at);
         if (overflowY !== 'visible' && overflowY !== '') {
             const box = at.getBoundingClientRect();
-            return { top: box.top, bottom: box.bottom };
+            return { top: box.top + (parseFloat(scrollPaddingTop) || 0), bottom: box.bottom - (parseFloat(scrollPaddingBottom) || 0) };
         }
     }
     return { top: 0, bottom: window.innerHeight };

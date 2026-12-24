@@ -105,6 +105,24 @@ test('an opened card pushes the ones beside it out of its way, and they come bac
     await expect.poll(() => under('synth', 'room')).toBeCloseTo(atRest, 0);
 });
 
+test('what is focused beyond the edge of the canvas does not shift it under the hand', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const canvas = page.locator('.node-canvas');
+    const box = (await canvas.boundingBox())!;
+    // The paper is moved until the speaker lies half over the right edge.
+    const out = (await card(page, 'out').locator('.oj-node').first().boundingBox())!;
+    await page.mouse.move(box.x + 60, box.y + box.height / 3);
+    await page.mouse.wheel(-(box.x + box.width - out.x - out.width / 2), 0);
+    await expect.poll(async () => (await card(page, 'out').locator('.oj-node').first().boundingBox())!.x).toBeGreaterThan(out.x + 60);
+    await page.waitForTimeout(300);
+    const now = (await card(page, 'out').locator('.oj-node').first().boundingBox())!;
+    expect(now.x + now.width).toBeGreaterThan(box.x + box.width + 20);
+    await card(page, 'out').getByRole('button').last().focus();
+    await card(page, 'out').getByRole('button').last().evaluate((button) => button.scrollIntoView());
+    expect(await canvas.evaluate((element) => [element.scrollLeft, element.scrollTop])).toEqual([0, 0]);
+});
+
 test('a card laid on the edge of another slides off it, and one that lies there in the patch is shown beside it', async ({ page }) => {
     await page.goto('/?core=web');
     await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
