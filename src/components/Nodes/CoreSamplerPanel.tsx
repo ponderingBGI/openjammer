@@ -5,9 +5,10 @@
  * - **The slot is zone 1.** The same clip card the old card was
  *   (`WaveformView`: the trace, the name, the length), dragged out onto the
  *   canvas, a track or another sampler as the bytes it names, and a well for a
- *   sound file, a library row or a take dropped on it. A file goes to the
- *   engine as a blob (`loadBlob`); a library row is chosen from what the
- *   engine keeps (`blobs`) and named by its hash: nothing is copied.
+ *   sound file, a library row or a take dropped on it. "Library…" opens the
+ *   library beside the canvas, and the sound chosen there goes into the slot.
+ *   A file goes to the engine as a blob (`loadBlob`); what the project keeps
+ *   is named by its hash: nothing is copied.
  * - **ROOT** is `root1`: the key that plays the sample at its own pitch,
  *   scrolled a semitone at a time or typed, or left to the file (-1), which is
  *   what the kind reads when the file's `smpl` chunk names one.
@@ -26,21 +27,21 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { Button, Callout, Hint, IconButton, IconClose, Input, Knob, List, ListRow, Menu, MenuItem, NodeFold, ValueScrubber, WaveformView } from '@openjammer/oj-ui';
+import { Button, Callout, Hint, IconButton, IconClose, Knob, List, ListRow, NodeFold, ValueScrubber, WaveformView } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import type { GraphNode, NodeData } from '../../engine/types';
+import { nodeName } from '../../engine/registry';
 import { parseBlobRef } from '../../core/coreLive';
 import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleInfo, type SampleLoad, type SoundLetGo } from '../../core/coreSamples';
 import { asSample } from '../../core/playerSongs';
-import { fileOf, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
+import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { AS_PADS, keepOnPad, speakerFor } from '../../core/keepHeard';
 import { whenKept } from '../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { freePad, freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
-import { useLibraryStore } from '../../store/libraryStore';
 import { useGraphStore } from '../../store/graphStore';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
@@ -55,7 +56,7 @@ import './CoreSamplerPanel.css';
 const carries = (event: DragEvent) => carriesFiles(event.dataTransfer) || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
 
 /**
- * Loading into a zone: a file, a library row, or nothing (taking it out).
+ * Loading into a zone: a file, a sound of the library, or nothing (taking it out).
  * Each action on a zone takes its turn, and a file still being read when a
  * later one comes neither sets the zone nor reports: the later choice stands.
  */
@@ -103,12 +104,7 @@ function useZoneLoader(node: GraphNode, fresh: boolean) {
         ];
         if (ports.length) void binding.setInput(node.id, ports[0]!, null, 'Remove sample', Object.fromEntries(ports.slice(1).map((port) => [port, null])));
     };
-    const row = (n: number, chosen: CoreLibraryRow) => {
-        if (!binding) return;
-        const still = turn(n);
-        void loadOnNode(binding, node.id, zonePort(n), chosen).then((ok) => ok && report(n, still)(null), refused(n, still));
-    };
-    return { loads, file, take, clear, row };
+    return { loads, file, take, clear };
 }
 
 /** The roots and shapes of the samples the zones name, read from the engine's bytes once each. */
@@ -163,53 +159,20 @@ const RootValue = memo(function RootValue({ node, zone, from, label }: { node: s
     </span>;
 });
 
-/** Choose a sample the project keeps (`blobs`), by name or tag. */
-function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) => void; label: string }) {
-    const session = useCoreRuntime((state) => state.binding?.session);
-    const items = useLibraryStore((state) => state.items);
-    const [open, setOpen] = useState(false);
-    const [query, setQuery] = useState('');
-    const [list, setList] = useState<Parameters<typeof libraryRows>[0] | null>(null);
-    useEffect(() => {
-        if (!open || !session) return;
-        let alive = true;
-        void session.blobs().then((blobs) => {
-            if (!alive || !blobs) return;
-            syncCoreLibrary(blobs);
-            setList(blobs);
-        });
-        return () => {
-            alive = false;
-        };
-    }, [open, session]);
-    // Samples whose bytes are here and that a sampler reads: WAV files (what the library adds is one).
-    // The list scrolls under the wheel; the canvas does not pan.
-    const { ref: wheelRef } = useScrollCapture<HTMLDivElement>({ capture: false });
-    const rows = useMemo(
-        () => (list ? libraryRows(list, items, query).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(fileOf(row.blob))) : []),
-        [list, items, query],
-    );
-    return <div className="core-sampler__library">
-        <Button variant="ghost" className="core-sampler__library-open" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
-            {label}
-        </Button>
-        {open && <div ref={wheelRef} className="core-sampler__library-list" onKeyDown={(event) => event.stopPropagation()}>
-            <Input aria-label="Search the library" placeholder="Search the library…" value={query} autoFocus onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
-                if (event.key === 'Escape') setOpen(false);
-            }} />
-            {!list
-                ? <p className="core-sampler__note" role="status" aria-label="Loading the library">…</p>
-                : rows.length === 0
-                    ? <p className="core-sampler__note">{query ? 'No match' : 'No samples yet'}{!query && <span className="sr-only"> {HINTS.samplerNoSamples.explain}</span>}</p>
-                    : <Menu ariaLabel="Samples in the library" onEscape={() => setOpen(false)}>
-                        {rows.map((row) => <MenuItem key={row.blob.hash} label={row.item.fileName} onSelect={() => {
-                            setOpen(false);
-                            setQuery('');
-                            onChoose(row);
-                        }} />)}
-                    </Menu>}
-        </div>}
-    </div>;
+/** The library, open for this card: the sound chosen there goes into the slot, which shows that it waits. Pressed again, nothing waits. */
+function useFromLibrary(node: GraphNode, take: (sound: SoundLetGo) => void): { waits: boolean; press: () => void } {
+    const waits = useCoreLibraryPanel((state) => state.waits?.node === node.id);
+    const latest = useRef(take);
+    useEffect(() => { latest.current = take; });
+    useEffect(() => () => useCoreLibraryPanel.getState().waitedFor(node.id), [node.id]);
+    return {
+        waits,
+        press: () => {
+            const { waitFor, waitedFor } = useCoreLibraryPanel.getState();
+            if (waits) waitedFor(node.id);
+            else waitFor({ node: node.id, name: nodeName(node), take: (sound) => latest.current(sound) });
+        },
+    };
 }
 
 /** The well for zone 1: the old card's slot. */
@@ -219,6 +182,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
     const sending = useCoreLive((state) => (ref ? sentShare(state.sending[ref.hash]) : null));
     const [over, setOver] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
+    const library = useFromLibrary(node, (sound) => loader.take(1, sound));
     const load = loader.loads[1];
     const shown = info && !missing ? info.shape : null;
     const name = ref?.name || 'sample';
@@ -232,7 +196,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
     };
     return <>
         <div
-            className={`sampler-slot${over ? ' is-drop-target' : ''}${shown ? ' has-sample' : ''}`}
+            className={`sampler-slot${over || library.waits ? ' is-drop-target' : ''}${shown ? ' has-sample' : ''}`}
             onDragOver={(event) => {
                 if (from || !carries(event)) return;
                 event.preventDefault();
@@ -252,7 +216,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
                         durationLabel={`${shown.seconds.toFixed(2)} s`}
                         name={name}
                         draggable
-                        dropTarget={over}
+                        dropTarget={over || library.waits}
                         onDragStart={(event) => {
                             event.dataTransfer.setData(BLOB_DRAG_TYPE, zone.constant);
                             event.dataTransfer.effectAllowed = 'copy';
@@ -277,7 +241,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
             <RootValue node={node.id} zone={zone} from={(node.data as { coreDriven?: Record<string, string> }).coreDriven?.[rootPort(1)]} label="ROOT" />
             <span className="core-sampler__actions">
                 {ref && shown && <Button variant="ghost" onClick={() => fileRef.current?.click()} aria-label={`Replace ${name}`}>Replace…</Button>}
-                <LibraryChoice label="Library…" onChoose={(row) => loader.row(1, row)} />
+                <Button variant="ghost" aria-pressed={library.waits} onClick={library.press}>Library…</Button>
                 {ref && <IconButton variant="ghost" className="sampler-clear" label={`Remove ${name}`} title="Remove sample" onClick={() => loader.clear(1)} icon={<IconClose size={14} />} />}
             </span>
         </div>}
@@ -460,6 +424,8 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const newRoot = hit || fresh ? freePad(pads) : undefined;
     const binding = useCoreRuntime((state) => state.binding);
     const speaker = useCoreRuntime((state) => (hit || fresh) && state.binding ? speakerFor(state.binding, node.id) : null);
+    const onNew = (sound: SoundLetGo) => { if (free !== null) loader.take(free, sound, newRoot); };
+    const library = useFromLibrary(node, onNew);
     const rows = hit ? pads : shownMore;
     const zoneOf = useCallback((key: number) => zoneForKey(zones, key, transpose), [zones, transpose]);
     /** A cable into what is folded is seen where it ends, but for those that come along with the keys; a sample that is missing is asked for. */
@@ -529,7 +495,9 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
             onSound={loader.take}
             speaker={free !== null && newRoot !== undefined ? speaker : null}
             onKeep={(what) => (binding ? keepOnPad(binding, node.id, what) : Promise.resolve(false))}
-            onNew={(sound) => { if (free !== null) loader.take(free, sound, newRoot); }}
+            onNew={onNew}
+            onAsk={library.press}
+            waits={library.waits}
         />}
         {hit || fresh ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
     </div>;

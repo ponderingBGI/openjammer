@@ -21,12 +21,11 @@ import { rememberSong } from '../artists/plays';
 import { nodeName } from '../engine/registry';
 import { useGraphStore } from '../store/graphStore';
 import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore';
-import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type StoredBlob } from './coreLive';
 import { asWav, in24Bits, SOUND_FILE } from './coreSamples';
 import { keptName } from './keptName';
-import { asSample, songOf } from './playerSongs';
+import { songOf } from './playerSongs';
 import { playerReads } from './soundFiles';
 import { songName } from './songGrid';
 import { splitRef } from './protocol';
@@ -283,9 +282,4 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
         results.push({ file: file.name, hash });
     }
     return results;
-}
-
-/** Set an input that plays a sample to a row's sound, one step of undo. */
-export async function loadOnNode(binding: CoreGraphBinding, nodeId: string, port: string, row: Pick<CoreLibraryRow, 'blob' | 'item'>): Promise<boolean> {
-    return binding.setInput(nodeId, port, await asSample(binding.session, constantOf(row)), `Load ${row.item.fileName}`);
 }

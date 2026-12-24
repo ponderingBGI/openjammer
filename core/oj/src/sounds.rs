@@ -508,6 +508,7 @@ mod tests {
             from: 0.0,
             to: 1.0,
             notes: Vec::new(),
+            strips: Default::default(),
             sound: None,
         }
     }

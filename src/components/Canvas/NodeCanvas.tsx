@@ -5,7 +5,7 @@
 import { useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
 import type { Position, Connection, GraphNode } from '../../engine/types';
-import { useGraphStore, getNodeDimensions, type NodeBounds } from '../../store/graphStore';
+import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { liveBinding } from '../../core/liveBinding';
@@ -20,6 +20,7 @@ import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture'
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { useGlide } from './glide';
+import { liveAmong, restCards } from '../../motion/live';
 import { nameCard } from '../Nodes/naming';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
@@ -31,16 +32,22 @@ import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
 import { switchEffects } from '../Nodes/switchEffects';
 import { landings } from '../Nodes/landing';
-import { bundleGeometry, getHintState, Hint, type CableBundleWire } from '@openjammer/oj-ui';
+import { bundleGeometry, getHintState, Hint } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
-import { farness } from './farness';
-import { drawnSize } from './levelBounds';
+import { CableLayer } from './CableLayer';
+import { FarCards } from './FarCards';
+import { farness, isFar } from './farness';
+import { drawnSizes } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
+import { useSockets } from './sockets';
+import { WayBack } from './WayBack';
+import { css } from './camera';
+import { zoomBy } from './zoomBy';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
-import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
-import { cardsDrawn, waysAround, type CableRun, type CableWay, type WaysFound } from './cableWays';
+import { CanvasCable, LiveBundle, LiveCable, LooseCable, type Rope } from './LiveCable';
+import { waysAround, type CableRun, type WaysFound } from './cableWays';
 import type { CableFeed } from './cableSignal';
 import { stepBack } from './cardRoom';
 import { useIntoCable } from './intoCable';
@@ -100,6 +107,17 @@ function cardUnder(target: EventTarget): GraphNode | undefined {
     return id ? useGraphStore.getState().nodes.get(id) : undefined;
 }
 
+/**
+ * The cables of a level: its wires between the same two nodes are drawn as one
+ * rope (`docs/bundled-cables.md`), every other is one of its own, as all are
+ * until the core's lazy chunk is here.
+ */
+function ropesOf(wires: ReadonlyMap<string, Connection>): Rope[] {
+    const alone = (wire: Connection): Rope => ({ key: wire.id, sourceNodeId: wire.sourceNodeId, type: wire.type, wires: [wire] });
+    const found = coreParts()?.cables.cablesOf(wires.values());
+    return found ? [...found.single.map(alone), ...found.ropes] : Array.from(wires.values(), alone);
+}
+
 export function NodeCanvas() {
     const AddonAsks = coreParts()?.AddonAsks;
     const canvasRef = useRef<HTMLDivElement>(null);
@@ -148,29 +166,24 @@ export function NodeCanvas() {
     // Read high, because the canvas EDIT VERBS below need it and the collab
     // presence effect further down needs the same subscription.
     const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
-    const selectConnection = useGraphStore((s) => s.selectConnection);
     const clearSelection = useGraphStore((s) => s.clearSelection);
     const selectNodesInRect = useGraphStore((s) => s.selectNodesInRect);
 
     // Canvas store
-    const pan = useCanvasStore((s) => s.pan);
-    const zoom = useCanvasStore((s) => s.zoom);
     const isPanning = useCanvasStore((s) => s.isPanning);
     const setPanning = useCanvasStore((s) => s.setPanning);
     const setDragging = useCanvasStore((s) => s.setDragging);
     const panBy = useCanvasStore((s) => s.panBy);
-    const zoomTo = useCanvasStore((s) => s.zoomTo);
     const screenToCanvas = useCanvasStore((s) => s.screenToCanvas);
     const isConnecting = useCanvasStore((s) => s.isConnecting);
     const connectingFrom = useCanvasStore((s) => s.connectingFrom);
     const startConnecting = useCanvasStore((s) => s.startConnecting);
     const stopConnecting = useCanvasStore((s) => s.stopConnecting);
     const ghostMode = useCanvasStore((s) => s.ghostMode);
+    const far = useCanvasStore((s) => isFar(s.zoom));
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
-    const fitToNodes = useCanvasStore((s) => s.fitToNodes);
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
-    const canvasRect = useCanvasStore((s) => s.canvasRect);
     // Whether the project has been read: until then no cards does not mean that there are none.
     const [read, setRead] = useState(false);
     useEffect(() => { void liveBinding().then(() => setRead(true)); }, []);
@@ -239,6 +252,7 @@ export function NodeCanvas() {
             const screenX = portRect.left + portRect.width / 2;
             const screenY = portRect.top + portRect.height / 2;
 
+            const { pan, zoom } = useCanvasStore.getState();
             const canvasX = (screenX - canvasRect.left - pan.x) / zoom;
             const canvasY = (screenY - canvasRect.top - pan.y) / zoom;
 
@@ -250,7 +264,7 @@ export function NodeCanvas() {
         const graphNode = useGraphStore.getState().nodes.get(node.id);
         if (!graphNode) return null;
         return calculatePortPosition(graphNode, portId);
-    }, [pan, zoom]);
+    }, []);
 
     // The verbs by name, for whoever types or says them.
     useEffect(() => registerAll(canvasActions()), []);
@@ -282,9 +296,10 @@ export function NodeCanvas() {
     const ringGone = useCallback((id: number) => setRing((now) => (now?.id === id ? null : now)), []);
     /** The hand went on past the ring: the canvas is what it wanted to move. */
     const panFromRing = useCallback((at: Position) => {
-        rightClickMoved.current = true;
-        setRightClickStart(at);
-    }, []);
+        lastPanPos.current = at;
+        setDragging(true);
+        setPanning(true);
+    }, [setDragging, setPanning]);
 
     // The mouse has opened the ring already, and a finger does it by staying.
     const handleContextMenu = useCallback((e: React.MouseEvent) => e.preventDefault(), []);
@@ -307,6 +322,7 @@ export function NodeCanvas() {
             }
             setRightClickStart(at);
             rightClickMoved.current = false;
+            lastPanPos.current = at;
             return;
         }
 
@@ -381,15 +397,11 @@ export function NodeCanvas() {
 
         // Right-click drag panning
         if (rightClickStart) {
-            const dx = e.clientX - rightClickStart.x;
-            const dy = e.clientY - rightClickStart.y;
-
-            // If moved more than threshold, it's a drag (pan the canvas)
-            if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+            // Moved a little, it is a drag and no press.
+            if (!rightClickMoved.current && Math.max(Math.abs(e.clientX - rightClickStart.x), Math.abs(e.clientY - rightClickStart.y)) > 3) {
                 rightClickMoved.current = true;
                 setDragging(true);
-                panBy({ x: dx, y: dy });
-                setRightClickStart({ x: e.clientX, y: e.clientY });
+                setPanning(true);
             }
         }
 
@@ -413,16 +425,17 @@ export function NodeCanvas() {
             // Live selection - select nodes as the box changes
             const width = newBox.currentX - newBox.startX;
             const height = newBox.currentY - newBox.startY;
+            const { zoom } = useCanvasStore.getState();
             if (Math.abs(width * zoom) > 5 || Math.abs(height * zoom) > 5) {
                 selectNodesInRect({
                     x: Math.min(newBox.startX, newBox.currentX),
                     y: Math.min(newBox.startY, newBox.currentY),
                     width: Math.abs(width),
                     height: Math.abs(height)
-                }, drawnSize);
+                }, drawnSizes());
             }
         }
-    }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, connectingFrom, collabActive, publishCursor, zoom]);
+    }, [isPanning, panBy, setPanning, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, connectingFrom, collabActive, publishCursor]);
 
     // A cable that was pulled out runs back into its output; until it has, the engine may still show it wired.
     /** Where a cable was taken by its body (canvas points), not by its socket. */
@@ -431,13 +444,13 @@ export function NodeCanvas() {
     /** Pull out the cable of these wires, let go on paper `at` a place away from where it was `taken` (canvas points). Whether it is out. */
     const pullOut = useCallback((ids: readonly string[], taken: Position, at: Position): boolean => {
         const cable = useGraphStore.getState().connections.get(ids[0] ?? '');
-        if (!cable || Math.hypot(at.x - taken.x, at.y - taken.y) * zoom < BACK_IN) return false;
+        if (!cable || Math.hypot(at.x - taken.x, at.y - taken.y) * useCanvasStore.getState().zoom < BACK_IN) return false;
         const source = nodes.get(cable.sourceNodeId);
         const start = source && getPortCanvasPositionForSelection(source, cable.sourcePortId);
         if (start) setLoose({ ids: new Set(ids), start, end: at, kind: cable.type });
         unplugWires(ids);
         return true;
-    }, [nodes, getPortCanvasPositionForSelection, zoom]);
+    }, [nodes, getPortCanvasPositionForSelection]);
 
     // Handle mouse up
     const handleMouseUp = useCallback((e?: React.MouseEvent) => {
@@ -459,6 +472,7 @@ export function NodeCanvas() {
         if (selectionBox) {
             const width = selectionBox.currentX - selectionBox.startX;
             const height = selectionBox.currentY - selectionBox.startY;
+            const { zoom } = useCanvasStore.getState();
 
             // Only select if dragged more than 5 pixels
             if (Math.abs(width * zoom) > 5 || Math.abs(height * zoom) > 5) {
@@ -498,7 +512,7 @@ export function NodeCanvas() {
                     y: rect.minY,
                     width: Math.abs(width),
                     height: Math.abs(height)
-                }, drawnSize);
+                }, drawnSizes());
             }
 
             setSelectionBox(null);
@@ -532,7 +546,7 @@ export function NodeCanvas() {
                 announce(at && from && pendingDisconnect && pullOut([pendingDisconnect], from, at) ? CABLE_OUT : CABLE_RELEASED);
             });
         }
-    }, [setPanning, setDragging, selectionBox, selectNodesInRect, rightClickStart, screenToCanvas, isConnecting, stopConnecting, nodes, startConnecting, getPortCanvasPositionForSelection, zoom, pullOut]);
+    }, [setPanning, setDragging, selectionBox, selectNodesInRect, rightClickStart, screenToCanvas, isConnecting, stopConnecting, nodes, startConnecting, getPortCanvasPositionForSelection, pullOut]);
 
     // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -594,7 +608,7 @@ export function NodeCanvas() {
             // As much as the fingers moved; a notch of a wheel is one tenth.
             const factor = Math.exp(-Math.max(-10, Math.min(10, data.deltaY)) / 100);
             if (pinchThrough(factor, data.target)) return;
-            zoomTo(zoom * factor, {
+            zoomBy(factor, {
                 x: data.clientX - liveRect.left,
                 y: data.clientY - liveRect.top,
             });
@@ -604,7 +618,7 @@ export function NodeCanvas() {
         // Two-finger trackpad pan - pans in all directions (horizontal, vertical, diagonal)
         // This allows natural panning with two fingers on laptop trackpads
         panBy({ x: -data.deltaX, y: -data.deltaY });
-    }, [zoom, zoomTo, panBy, refreshCanvasRect]);
+    }, [panBy, refreshCanvasRect]);
 
     // Attach scroll capture to canvas
     const { ref: scrollCaptureRef } = useScrollCapture<HTMLDivElement>({
@@ -796,11 +810,7 @@ export function NodeCanvas() {
 
             if (actionId === 'view.zoomIn' || actionId === 'view.zoomOut') {
                 e.preventDefault();
-                const state = useCanvasStore.getState();
-                state.zoomTo(state.zoom * (actionId === 'view.zoomIn' ? 1.1 : 0.9), {
-                    x: state.canvasRect.width / 2,
-                    y: state.canvasRect.height / 2,
-                });
+                zoomBy(actionId === 'view.zoomIn' ? 1.1 : 0.9);
                 return;
             }
 
@@ -939,23 +949,21 @@ export function NodeCanvas() {
             'canvas.escape', 'canvas.tools', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
-            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
+            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup',
         ];
-        const unregister = registerBindingSet({
-            id: 'node-canvas',
-            scope: 'surface',
-            surface: 'canvas',
-            entries: [
-                ...actions.map((actionId) => ({
-                    actionId,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, actionId);
-                        return event.defaultPrevented;
-                    },
-                })),
-            ],
-        });
-        return unregister;
+        const answers = (ids: readonly string[]) => ids.map((actionId) => ({
+            actionId,
+            run: (event: KeyboardEvent) => {
+                handleKeyDown(event, actionId);
+                return event.defaultPrevented;
+            },
+        }));
+        const unregister = [
+            registerBindingSet({ id: 'node-canvas', scope: 'surface', surface: 'canvas', entries: answers(actions) }),
+            // The canvas is there beside whatever has the keys: from the timeline it is seen whole as well.
+            registerBindingSet({ id: 'node-canvas-view', scope: 'global', entries: answers(['view.zoomIn', 'view.zoomOut', 'view.resetView']) }),
+        ];
+        return () => unregister.forEach((off) => off());
         // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
     }, [toggleGhostMode, startConnecting, exitToParent, allNodes, currentViewNodeId, openRing]);
 
@@ -971,153 +979,50 @@ export function NodeCanvas() {
         publishSelection(Array.from(selectedNodeIds));
     }, [collabActive, selectedNodeIds, publishSelection]);
 
-    // Cache for port positions - invalidated when pan/zoom/nodes change
-    // This prevents expensive DOM queries on every render for every connection
-    const portPositionCache = useRef<Map<string, Position>>(new Map());
-    // Every socket element by `node:port`, read in ONE pass over the canvas and
-    // dropped with the cache. A `querySelector` per cable end scanned the whole
-    // DOM twice per wire: on a 1,000-node patch an edit spent over half a second
-    // there (measured with a CPU profile, `e2e/perf/core-values.spec.ts`).
-    const portElementIndex = useRef<Map<string, HTMLElement> | null>(null);
-    const contentRectForPorts = useRef<DOMRect | null>(null);
-    const findPortElement = useCallback((nodeId: string, portId: string): HTMLElement | null => {
-        if (!portElementIndex.current) {
-            const index = new Map<string, HTMLElement>();
-            canvasRef.current?.querySelectorAll<HTMLElement>('[data-node-id][data-port-id]').forEach((element) => {
-                const key = `${element.dataset.nodeId}:${element.dataset.portId}`;
-                // The first in document order, as `querySelector` would find.
-                if (!index.has(key)) index.set(key, element);
-            });
-            portElementIndex.current = index;
-        }
-        return portElementIndex.current.get(`${nodeId}:${portId}`) ?? null;
+    /** Where the sockets are, for the cables that end in them. */
+    const { at: getPortPosition, boxes: cardBoxes, forget: forgetSockets, again: drawAgain } = useSockets(contentRef, nodes, connections.size);
+
+    /*
+     * The canvas moves under the hand without this component: nothing is drawn
+     * again, only the level is put elsewhere. A socket is measured against its
+     * level, so where the level is on the screen changes nothing about it.
+     */
+    useLayoutEffect(() => {
+        const content = contentRef.current!;
+        const put = ({ pan, zoom }: { pan: Position; zoom: number }) => {
+            content.style.transform = css({ ...pan, k: zoom });
+            const far = farness(zoom);
+            if (far) content.dataset.far = `${far}`;
+            else delete content.dataset.far;
+            content.toggleAttribute('data-tiles', isFar(zoom));
+            restCards(isFar(zoom));
+        };
+        put(useCanvasStore.getState());
+        const off = useCanvasStore.subscribe((state, before) => {
+            if (state.pan !== before.pan || state.zoom !== before.zoom) put(state);
+        });
+        return () => { off(); restCards(false); };
     }, []);
-    const [portLayoutVersion, setPortLayoutVersion] = useState(0);
-    const lastPanZoom = useRef({ pan, zoom });
-
-    // Invalidate cache when pan/zoom changes
-    useEffect(() => {
-        if (lastPanZoom.current.pan.x !== pan.x ||
-            lastPanZoom.current.pan.y !== pan.y ||
-            lastPanZoom.current.zoom !== zoom) {
-            portPositionCache.current.clear();
-            portElementIndex.current = null;
-            contentRectForPorts.current = null;
-            lastPanZoom.current = { pan, zoom };
-        }
-    }, [pan, zoom]);
-
-    // Also invalidate cache when nodes change (positions may have changed)
-    useEffect(() => {
-        portPositionCache.current.clear();
-        portElementIndex.current = null;
-        contentRectForPorts.current = null;
-    }, [allNodes]);
-
-    const measureSockets = useCallback(() => {
-        portPositionCache.current.clear();
-        portElementIndex.current = null;
-        contentRectForPorts.current = null;
-        setPortLayoutVersion((version) => version + 1);
-    }, []);
-
-    // Connections render before nodes, so the first render pass of a mount or a
-    // node add can only use fallback math. This runs AFTER the DOM is committed
-    // but BEFORE the browser paints, so the re-render it schedules is flushed
-    // synchronously and the very first painted frame already has cables measured
-    // off the real sockets. As a rAF this was one frame late — visible as cables
-    // snapping from the card corner into the well on every add. (Design for
-    // instant: the player watches the change land, never a correction.)
-    useLayoutEffect(() => measureSockets(), [nodes, connections.size, measureSockets]);
 
     useEffect(() => feelPresses(), []);
-    useEffect(() => stepAside(measureSockets), [measureSockets]);
-
-    // Cable anchors can move without a graph mutation when a node's content or
-    // loaded font changes its measured box. Observe the rendered node roots and
-    // republish the cached layout after either event.
-    useEffect(() => {
-        const observer = new ResizeObserver(measureSockets);
-        canvasRef.current?.querySelectorAll('[data-canvas-node-root]').forEach((element) => {
-            // Schematic nodes use a display:contents marker; observe their actual,
-            // resizable visual root. NodeFrame roots are observed directly.
-            observer.observe(element.firstElementChild ?? element);
-        });
-        let cancelled = false;
-        void document.fonts?.ready.then(() => {
-            if (!cancelled) measureSockets();
-        });
-        return () => {
-            cancelled = true;
-            observer.disconnect();
-        };
-    }, [nodes, measureSockets]);
+    useEffect(() => stepAside(drawAgain), [drawAgain]);
 
     useLayoutEffect(() => attachStage({ clip: stageRef.current!, paper: paperRef.current!, world: worldRef.current! }), []);
     // The new level is in the DOM and not on screen yet: from here it is flown to.
     useLayoutEffect(() => land(), [currentViewNodeId]);
 
-    // Get port position for connection rendering
-    // Uses cached positions or DOM query for accurate positions, falls back to math calculation
-    const getPortPosition = useCallback((nodeId: string, portId: string): Position | null => {
-        const cacheKey = `${nodeId}:${portId}`;
-
-        // Check cache first
-        const cached = portPositionCache.current.get(cacheKey);
-        if (cached) {
-            return cached;
-        }
-
-        // Try DOM query for actual port position (more accurate for schematic nodes)
-        const portElement = findPortElement(nodeId, portId);
-
-        if (portElement && contentRef.current) {
-            // Read once per invalidation, with the socket index: the canvas does not move between cables.
-            contentRectForPorts.current ??= contentRef.current.getBoundingClientRect();
-            const content = contentRectForPorts.current;
-            const scale = content.width / contentRef.current.offsetWidth || zoom;
-            // Against the level as it is drawn, also while it is flown through.
-            // A cable of several wires goes into the card at one socket, and from there to the dials under it.
-            const goesIn = (portElement.dataset.goesIn && findPortElement(nodeId, portElement.dataset.goesIn)) || portElement;
-            const rect = goesIn.getBoundingClientRect();
-            const position = { x: (rect.left + rect.width / 2 - content.left) / scale, y: (rect.top + rect.height / 2 - content.top) / scale };
-            portPositionCache.current.set(cacheKey, position);
-            return position;
-        }
-
-        // Fall back to math-based calculation
-        const node = allNodes.get(nodeId);
-        if (!node) return null;
-        return calculatePortPosition(node, portId);
-    }, [allNodes, zoom, findPortElement]);
-
-    /*
-     * What a cable carries is asked of the engine only while the cable is in
-     * sight, and none of it renders: `LiveCable` draws it.
-     */
+    /** The outputs a cable of these wires carries: `LiveCable` asks the engine about them while it is in sight, and draws it. */
     const engineRuns = useCoreRuntime((s) => s.hub !== null);
-    const feedsOf = useCallback((wires: readonly Pick<Connection, 'sourceNodeId' | 'sourcePortId'>[], start: Position, end: Position): CableFeed[] | null => {
-        const margin = 80;
-        const [left, right] = [Math.min(start.x, end.x), Math.max(start.x, end.x)].map((x) => x * zoom + pan.x);
-        const [top, bottom] = [Math.min(start.y, end.y), Math.max(start.y, end.y)].map((y) => y * zoom + pan.y);
-        if (right! < -margin || bottom! < -margin || left! > canvasRect.width + margin || top! > canvasRect.height + margin) return null;
+    const feedsOf = useCallback((wires: readonly Pick<Connection, 'sourceNodeId' | 'sourcePortId'>[]): CableFeed[] => {
         const parts = engineRuns ? coreParts()?.cables : null;
         return !parts ? [] : [...new Set(wires.flatMap((wire) => parts.cableFeed(allNodes, allConnections, wire) ?? []))];
-    }, [engineRuns, allNodes, allConnections, zoom, pan, canvasRect]);
+    }, [engineRuns, allNodes, allConnections]);
 
     // The cable a hand has taken out of its input: the hand draws it.
     const unplugged = useCanvasStore((s) => s.pendingDisconnect);
 
-    /*
-     * Bundled cables (`docs/bundled-cables.md`): the wires of this
-     * level between the same two nodes are drawn as one rope. Worked out once
-     * per change of the wires, in one pass; null until the core's lazy chunk is
-     * here, when every wire is drawn on its own.
-     */
-    const cableLayout = useMemo(() => {
-        const parts = coreParts()?.cables;
-        return parts ? parts.cablesOf(connections.values()) : null;
-    }, [connections]);
+    // Worked out once per change of the wires.
+    const ropes = useMemo(() => ropesOf(connections), [connections]);
 
     const selectWires = useCallback((ids: readonly string[]) => {
         useGraphStore.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set(ids) });
@@ -1125,7 +1030,7 @@ export function NodeCanvas() {
 
     // A press on a cable: a click chooses it (its own handler); moved past a few pixels, it is picked up.
     const ropeTakenAt = useRef<Position>({ x: 0, y: 0 });
-    const pressRope = useCallback((rope: { sourceNodeId: string; type: Connection['type']; wires: readonly Connection[] }, event: React.MouseEvent, onClick?: () => void) => {
+    const pressRope = useCallback((rope: Rope, event: React.MouseEvent, onClick?: () => void) => {
         if (event.button !== 0) return;
         const parts = coreParts()?.cables;
         const ids = rope.wires.map((wire) => wire.id);
@@ -1138,7 +1043,7 @@ export function NodeCanvas() {
             const [one, another] = rope.wires;
             if (one && !another) {
                 // One wire is in hand as it is when its socket was pressed, and lands where that would.
-                const card = allNodes.get(one.targetNodeId);
+                const card = useGraphStore.getState().nodes.get(one.targetNodeId);
                 if (!card) return;
                 takenAt.current = { wire: one.id, at: screenToCanvas(from) };
                 beginConnectionFrom(card, one.targetPortId, one.id);
@@ -1154,7 +1059,7 @@ export function NodeCanvas() {
         const clicked = () => { stop(); onClick?.(); };
         window.addEventListener('mousemove', onMove, true);
         window.addEventListener('mouseup', clicked, true);
-    }, [allNodes, screenToCanvas]);
+    }, [screenToCanvas]);
 
     // The bundle in hand: a cable being moved, or one from a handle.
     const bundleInHand = useBundleDrag((s) => s.bundle);
@@ -1162,9 +1067,7 @@ export function NodeCanvas() {
     // Every card where it is drawn, but for those in a hand: cables go around them (`cableWays.ts`).
     const [waysFound] = useState<WaysFound>(() => ({ cards: '', of: new Map() }));
     const ways = useMemo(() => {
-        if (!contentRef.current) return new Map<string, CableWay>();
-        const cards = cardsDrawn(contentRef.current);
-        const run = (key: string, wires: readonly Connection[]): CableRun[] => {
+        const runs = ropes.flatMap(({ key, wires }): CableRun[] => {
             const ends = wires.flatMap((wire) => {
                 const start = getPortPosition(wire.sourceNodeId, wire.sourcePortId);
                 const end = getPortPosition(wire.targetNodeId, wire.targetPortId);
@@ -1173,12 +1076,9 @@ export function NodeCanvas() {
             if (!ends.length) return [];
             const { ropeStart, ropeEnd } = bundleGeometry(ends);
             return [{ key, start: ropeStart, end: ropeEnd, from: wires[0]!.sourceNodeId, to: wires[0]!.targetNodeId }];
-        };
-        return waysAround(cableLayout
-            ? [...cableLayout.single.flatMap((wire) => run(wire.id, [wire])), ...cableLayout.ropes.flatMap((rope) => run(rope.key, rope.wires))]
-            : [...connections.values()].flatMap((wire) => run(wire.id, [wire])), cards, waysFound, isDraggingCards ? selectedNodeIds : undefined);
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: the cards are read from the DOM
-    }, [cableLayout, connections, getPortPosition, portLayoutVersion, isDraggingCards, selectedNodeIds, waysFound]);
+        });
+        return waysAround(runs, cardBoxes(), waysFound, isDraggingCards ? selectedNodeIds : undefined);
+    }, [ropes, getPortPosition, cardBoxes, isDraggingCards, selectedNodeIds, waysFound]);
 
     // Cables that share a socket lie side by side in it, but for the one that is out of it.
     const sharedSockets = useMemo(() => {
@@ -1189,39 +1089,8 @@ export function NodeCanvas() {
             const end = getPortPosition(wire.targetNodeId, wire.targetPortId);
             return start && end ? [{ start, end }] : [];
         });
-        return shareSockets([
-            ...(cableLayout?.single ?? []).map((wire) => ({ key: wire.id, wires: ends([wire]), past: ways.get(wire.id)?.at(-1) })),
-            ...(cableLayout?.ropes ?? []).map((rope) => ({ key: rope.key, wires: ends(rope.wires), past: ways.get(rope.key)?.at(-1) })),
-        ]);
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [cableLayout, getPortPosition, portLayoutVersion, bundleInHand, loose, unplugged, ways]);
-
-    const renderConnection = useCallback((conn: Connection) => {
-        if (conn.id === unplugged || loose?.ids.has(conn.id)) return null;
-        const startPos = getPortPosition(conn.sourceNodeId, conn.sourcePortId);
-        const socket = getPortPosition(conn.targetNodeId, conn.targetPortId);
-
-        if (!startPos || !socket) return null;
-        const endPos = endIn(sharedSockets, conn.id, socket);
-
-        const isSelected = selectedConnectionIds.has(conn.id);
-
-        return (
-            <LiveCable
-                key={conn.id}
-                start={startPos}
-                end={endPos}
-                way={ways.get(conn.id)}
-                feeds={feedsOf([conn], startPos, endPos)}
-                kind={conn.type}
-                selected={isSelected}
-                onSelect={() => selectConnection(conn.id)}
-                onTake={(event) => pressRope({ sourceNodeId: conn.sourceNodeId, type: conn.type, wires: [conn] }, event)}
-                data-wire={conn.id}
-            />
-        );
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, feedsOf, sharedSockets, ways, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, portLayoutVersion]);
+        return shareSockets(ropes.map(({ key, wires }) => ({ key, wires: ends(wires), past: ways.get(key)?.at(-1) })));
+    }, [ropes, getPortPosition, bundleInHand, loose, unplugged, ways]);
 
     /*
      * Where the wires of a rope all end in one socket, as on a card at rest,
@@ -1242,14 +1111,14 @@ export function NodeCanvas() {
             beginConnectionFrom(node, portId, nearest);
             return;
         }
-        const rope = cableLayout?.ropes.find((one) => (!nearest || one.key === nearest) && one.wires.some((wire) => wire.targetNodeId === nodeId && wire.targetPortId === portId));
+        const rope = ropes.find((one) => one.wires.length > 1 && (!nearest || one.key === nearest) && one.wires.some((wire) => wire.targetNodeId === nodeId && wire.targetPortId === portId));
         if (!rope || !coreParts()?.cables.movable(rope.wires.map((wire) => wire.id))) return;
         const here = (wire: Connection) => {
             const end = getPortPosition(wire.targetNodeId, wire.targetPortId);
             return socket && end && Math.hypot(end.x - socket.x, end.y - socket.y) < 1;
         };
         if (rope.wires.every(here)) pressRope(rope, event, () => beginConnectionFrom(node, portId));
-    }, [allNodes, allConnections, cableLayout, sharedSockets, getPortPosition, screenToCanvas, pressRope]);
+    }, [allNodes, allConnections, ropes, sharedSockets, getPortPosition, screenToCanvas, pressRope]);
 
     // A bundle in hand follows the pointer; let go on a node, it is wired there as one edit.
     useEffect(() => {
@@ -1312,36 +1181,6 @@ export function NodeCanvas() {
     // A canvas that goes away puts down what it held.
     useEffect(() => () => useBundleDrag.getState().clear(), []);
 
-    const renderRope = useCallback((rope: { key: string; sourceNodeId: string; type: Connection['type']; wires: Connection[] }) => {
-        // In a hand, or on its way back into its output, it is not here.
-        if (rope.wires.some((wire) => bundleInHand?.wires.includes(wire.id) || loose?.ids.has(wire.id))) return null;
-        const wires: CableBundleWire[] = [];
-        for (const conn of rope.wires) {
-            const start = getPortPosition(conn.sourceNodeId, conn.sourcePortId);
-            const end = getPortPosition(conn.targetNodeId, conn.targetPortId);
-            if (!start || !end) continue;
-            wires.push({ id: conn.id, start, end: endIn(sharedSockets, rope.key, end) });
-        }
-        if (wires.length < 2) return wires.length ? renderConnection(rope.wires.find((conn) => conn.id === wires[0]!.id)!) : null;
-        const ids = wires.map((wire) => wire.id);
-        const chosen = ids.filter((id) => selectedConnectionIds.has(id));
-        return (
-            <LiveBundle
-                key={rope.key}
-                ropeKey={rope.key}
-                wires={wires}
-                way={ways.get(rope.key)}
-                feeds={feedsOf(rope.wires, wires[0]!.start, wires[0]!.end)}
-                kind={rope.type}
-                selectedIds={chosen}
-                onSelectAll={() => selectWires(ids)}
-                onSelectWire={selectConnection}
-                onRopeMouseDown={(event) => pressRope(rope, event)}
-            />
-        );
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [getPortPosition, feedsOf, sharedSockets, ways, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand, loose]);
-
     /*
      * Where cables lie over each other, the one nearest to the pointer is drawn
      * last, so that what lights up, what a click chooses and what a pull takes
@@ -1362,16 +1201,23 @@ export function NodeCanvas() {
         const { card, wire } = into;
         return ([[wire.sourceNodeId, wire.sourcePortId, card, into.input], [card, into.output, wire.targetNodeId, wire.targetPortId]] as const).map(([from, output, to, input]) => {
             const [start, end] = [getPortPosition(from, output), getPortPosition(to, input)];
-            return start && end && <LiveCable key={to} temp start={start} end={end} kind={wire.type} feeds={feedsOf([wire], start, end)} />;
+            return start && end && <LiveCable key={to} temp start={start} end={end} kind={wire.type} feeds={feedsOf([wire])} />;
         });
     };
     const renderCables = () => {
-        const all = cableLayout
-            ? [...cableLayout.single.map((wire) => ({ key: wire.id, drawn: renderConnection(wire) })), ...cableLayout.ropes.map((rope) => ({ key: rope.key, drawn: renderRope(rope) }))]
-            : Array.from(connections.values(), (wire) => ({ key: wire.id, drawn: renderConnection(wire) }));
+        const all = ropes.flatMap((rope) => {
+            // What is in a hand, or on its way back into its output, is not here.
+            if (rope.wires.some(({ id }) => bundleInHand?.wires.includes(id) || loose?.ids.has(id))) return [];
+            const ends = rope.wires.flatMap(({ id, sourceNodeId, sourcePortId, targetNodeId, targetPortId }) => {
+                const [start, end] = [getPortPosition(sourceNodeId, sourcePortId), getPortPosition(targetNodeId, targetPortId)];
+                return start && end && id !== unplugged ? [{ id, start, end: endIn(sharedSockets, rope.key, end) }] : [];
+            });
+            const chosen = rope.wires.flatMap(({ id }) => (selectedConnectionIds.has(id) ? [id] : []));
+            return ends.length ? [{ key: rope.key, drawn: <CanvasCable rope={rope} ends={ends} way={ways.get(rope.key)} feeds={feedsOf(rope.wires)} chosen={chosen} onSelect={selectWires} onTake={pressRope} /> }] : [];
+        });
         const top = raised === null ? -1 : all.findIndex(({ key }) => key === raised);
         if (top >= 0) all.push(...all.splice(top, 1));
-        return all.map(({ key, drawn }) => drawn && <g key={key} data-cable={key} className={into?.cable === key ? 'is-parted' : undefined}>{drawn}</g>);
+        return all.map(({ key, drawn }) => <g key={key} data-cable={key} className={into?.cable === key ? 'is-parted' : undefined}>{drawn}</g>);
     };
 
     // The bundle in hand: from its sockets (a cable being moved) or its handle, to the pointer.
@@ -1439,7 +1285,7 @@ export function NodeCanvas() {
                             kind={port?.type ?? 'control'}
                             start={startPos}
                             end={end}
-                            feeds={port?.direction === 'output' ? feedsOf([{ sourceNodeId: from.nodeId, sourcePortId: from.portId }], startPos, end) : undefined}
+                            feeds={port?.direction === 'output' ? feedsOf([{ sourceNodeId: from.nodeId, sourcePortId: from.portId }]) : undefined}
                         />
                     );
                 })}
@@ -1453,13 +1299,10 @@ export function NodeCanvas() {
     useLayoutEffect(() => {
         if (!lean) return;
         const back = tilt(lean);
-        const moved = () => {
-            portPositionCache.current.clear();
-            setPortLayoutVersion((version) => version + 1);
-        };
+        const moved = () => forgetSockets([lean.source, lean.target]);
         moved();
         return () => { back(); moved(); };
-    }, [lean]);
+    }, [lean, forgetSockets]);
     const renderReach = () => {
         const [output, input] = lean?.pairs[0] ?? [];
         const start = lean && output ? getPortPosition(lean.source, output) : null;
@@ -1467,89 +1310,8 @@ export function NodeCanvas() {
         if (!lean || !start || !end || lean.near <= 0) return null;
         const tip = { x: start.x + (end.x - start.x) * lean.near, y: start.y + (end.y - start.y) * lean.near };
         const kind = allNodes.get(lean.source)?.ports.find((port) => port.id === output)?.type ?? 'control';
-        return <LiveCable temp start={start} end={tip} kind={kind} feeds={feedsOf([{ sourceNodeId: lean.source, sourcePortId: output! }], start, tip)} />;
+        return <LiveCable temp start={start} end={tip} kind={kind} feeds={feedsOf([{ sourceNodeId: lean.source, sourcePortId: output! }])} />;
     };
-
-    // Calculate bounds for current level's nodes (not root)
-    const getCurrentLevelBounds = useCallback((): NodeBounds | null => {
-        if (nodes.size === 0) return null;
-
-        let minX = Infinity, minY = Infinity;
-        let maxX = -Infinity, maxY = -Infinity;
-
-        nodes.forEach(node => {
-            const dims = getNodeDimensions(node);
-            minX = Math.min(minX, node.position.x);
-            minY = Math.min(minY, node.position.y);
-            maxX = Math.max(maxX, node.position.x + dims.width);
-            maxY = Math.max(maxY, node.position.y + dims.height);
-        });
-
-        return {
-            x: minX,
-            y: minY,
-            width: maxX - minX,
-            height: maxY - minY,
-            centerX: (minX + maxX) / 2,
-            centerY: (minY + maxY) / 2
-        };
-    }, [nodes]);
-
-    // Visibility detection for BackToAction button
-    const nodesVisibility = useMemo(() => {
-        if (nodes.size === 0) return { visible: true, direction: null };
-
-        const bounds = getCurrentLevelBounds();
-        if (!bounds) return { visible: true, direction: null };
-
-        const viewportWidth = canvasRect.width;
-        const viewportHeight = canvasRect.height;
-
-        // Convert bounds to screen coordinates
-        const screenLeft = bounds.x * zoom + pan.x;
-        const screenTop = bounds.y * zoom + pan.y;
-        const screenRight = (bounds.x + bounds.width) * zoom + pan.x;
-        const screenBottom = (bounds.y + bounds.height) * zoom + pan.y;
-
-        // Check if any part of bounds is visible
-        const visible = !(
-            screenRight < 0 ||           // All nodes to the left
-            screenLeft > viewportWidth || // All nodes to the right
-            screenBottom < 0 ||          // All nodes above
-            screenTop > viewportHeight   // All nodes below
-        );
-
-        // Check if zoomed out too far (nodes too small to see)
-        const nodeScreenSize = Math.max(bounds.width, bounds.height) * zoom;
-        const tooSmall = nodeScreenSize < 20;
-
-        // Calculate direction to nodes
-        let direction: number | null = null;
-        if (!visible || tooSmall) {
-            const centerScreenX = bounds.centerX * zoom + pan.x;
-            const centerScreenY = bounds.centerY * zoom + pan.y;
-            const viewCenterX = viewportWidth / 2;
-            const viewCenterY = viewportHeight / 2;
-
-            direction = Math.atan2(
-                centerScreenY - viewCenterY,
-                centerScreenX - viewCenterX
-            ) * (180 / Math.PI);
-        }
-
-        return {
-            visible: visible && !tooSmall,
-            direction
-        };
-    }, [nodes.size, pan.x, pan.y, zoom, getCurrentLevelBounds, canvasRect.width, canvasRect.height]);
-
-    // Handle back to action navigation
-    const handleBackToAction = useCallback(() => {
-        const bounds = getCurrentLevelBounds();
-        if (bounds) {
-            fitToNodes(bounds, canvasRect.width, canvasRect.height);
-        }
-    }, [getCurrentLevelBounds, fitToNodes, canvasRect.width, canvasRect.height]);
 
     /* =====================================================================
      * KEYBOARD PORTS (U8 / HA-02) — one roving tab stop per card, arrows to
@@ -1575,6 +1337,7 @@ export function NodeCanvas() {
      *    keeps it true for cards that appear later.
      * ===================================================================== */
     const nodesLayerRef = useRef<HTMLDivElement>(null);
+    useEffect(() => liveAmong(nodes.size), [nodes.size]);
     /** The socket that currently holds each card's tab stop, by node id. */
     const rovingPort = useRef<Map<string, string>>(new Map());
 
@@ -1603,7 +1366,11 @@ export function NodeCanvas() {
             const wanted = chosen.get(nodeId);
             const stop = ports.find((el) => el.dataset.portId === wanted) ?? ports[0];
             chosen.set(nodeId, stop.dataset.portId as string);
-            for (const el of ports) el.tabIndex = el === stop ? 0 : -1;
+            for (const el of ports) {
+                const at = el === stop ? 0 : -1;
+                // Written only when it changes: this runs whenever anything in a card does.
+                if (el.getAttribute('tabindex') !== String(at)) el.tabIndex = at;
+            }
         }
         // Cards that went away must not keep a stale preference forever.
         for (const nodeId of Array.from(chosen.keys())) {
@@ -1772,7 +1539,7 @@ export function NodeCanvas() {
                 if (event.altKey || !(event.target as Element).matches('.node-canvas, .node-canvas-stage, .node-canvas-world, .node-canvas-content')) return;
                 openAsk({ at: screenToCanvas({ x: event.clientX, y: event.clientY }) });
             }}
-            onTransitionEnd={isConnecting || bundleInHand ? () => setPortLayoutVersion((version) => version + 1) : undefined}
+            onTransitionEnd={isConnecting || bundleInHand ? drawAgain : undefined}
             onMouseLeave={() => {
                 pointerRef.current = null;
                 handleMouseUp();
@@ -1785,7 +1552,7 @@ export function NodeCanvas() {
             }}
             onDragOver={handleDragOver}
             onDrop={handleDrop}
-            style={{ cursor: isPanning || (rightClickStart && rightClickMoved.current) ? 'grabbing' : selectionBox ? 'crosshair' : 'default' }}
+            style={{ cursor: isPanning ? 'grabbing' : selectionBox ? 'crosshair' : 'default' }}
         >
             <div ref={stageRef} className="node-canvas-stage">
                 <div ref={paperRef} className="node-canvas-grid" />
@@ -1793,22 +1560,16 @@ export function NodeCanvas() {
                 <div
                     ref={contentRef}
                     className="node-canvas-content"
-                    data-far={farness(zoom)}
-                    style={{
-                        transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
-                    }}
                 >
                     {/* Connections Layer */}
-                    <div className="connections-layer">
-                        <svg onMouseMove={raiseNearest}>
-                            {renderCables()}
-                            {renderTempConnection()}
-                            {renderBundleInHand()}
-                            {renderReach()}
-                            {renderParted()}
-                            {loose && <LooseCable key={`${[...loose.ids].join()} ${loose.end.x} ${loose.end.y}`} start={loose.start} end={loose.end} kind={loose.kind} onGone={() => setLoose(null)} />}
-                        </svg>
-                    </div>
+                    <CableLayer onMouseMove={raiseNearest}>
+                        {renderCables()}
+                        {renderTempConnection()}
+                        {renderBundleInHand()}
+                        {renderReach()}
+                        {renderParted()}
+                        {loose && <LooseCable key={`${[...loose.ids].join()} ${loose.end.x} ${loose.end.y}`} start={loose.start} end={loose.end} kind={loose.kind} onGone={() => setLoose(null)} />}
+                    </CableLayer>
 
                     {/* Nodes Layer */}
                     <div className="nodes-layer" ref={nodesLayerRef} onKeyDown={handlePortKeyDown} onMouseDownCapture={pressSocket}>
@@ -1818,6 +1579,7 @@ export function NodeCanvas() {
                         {AddonAsks && <AddonAsks />}
                         <MoveTag />
                     </div>
+                    {far && <FarCards nodes={nodes} />}
 
                     {/* Collaboration presence overlay (U23): remote peer cursors +
                         selection rings. Renders nothing when not in a session. */}
@@ -1851,17 +1613,7 @@ export function NodeCanvas() {
 
             {ring && <ToolRing key={ring.id} ring={ring} onPast={panFromRing} onGone={ringGone} />}
 
-            {/* Back to Action button - appears when nodes are not visible on any level */}
-            {nodes.size > 0 && !nodesVisibility.visible && nodesVisibility.direction !== null && (
-                <button
-                    className="back-to-action"
-                    onClick={handleBackToAction}
-                    style={{ '--arrow-rotation': `${nodesVisibility.direction}deg` } as React.CSSProperties}
-                >
-                    <span className="back-to-action-arrow">→</span>
-                    <span className="back-to-action-label">Back to nodes</span>
-                </button>
-            )}
+            {nodes.size > 0 && <WayBack nodes={nodes} />}
 
         </div>
     );

@@ -25,6 +25,10 @@ export interface SpawnBounds {
 const SEARCH_STEP = 20;
 const EDGE = 16;
 const STICKS_OUT = 60;
+/** What it costs a card joined to others to stick out of sight, for each unit: the canvas steps back a little sooner than the card goes far from them. */
+const UNSEEN = 2;
+/** What it costs one to stand where the sound would go back to the left. */
+const BACKWARDS = 800;
 /** What it costs a place that no other card is in line with: a card goes this much further to stand in a row or a column. */
 const OUT_OF_LINE = 120;
 /** Room left between two cards. */
@@ -46,15 +50,20 @@ const LEEWAY = 8;
  */
 export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[], view?: SpawnBounds, { after = -Infinity, before = Infinity }: { after?: number; before?: number } = {}): Position {
     const covered = ({ x, y }: Position, less = 0) => taken.find((other) => x < other.x + other.width + BESIDE - less && other.x < x + size.width + BESIDE - less && y < other.y + other.height + BELOW - less && other.y < y + size.height + BELOW - less);
+    const joined = after > -Infinity || before < Infinity;
     // When it fits nowhere whole, it sticks out as little as it can: to the right or below, where a patch goes on, or to the left of what it feeds.
-    // One that hears another may go all the way out beside it: the canvas steps back to show both.
-    for (const [start, end] of after > -Infinity || before < Infinity ? [[after, before], [-Infinity, Infinity]] as const : [[after, before]] as const) {
-        const most = Math.max(size.width, size.height) + (start > -Infinity ? 3 * STICKS_OUT : 0);
-        for (let out = 0; view && out < most; out += STICKS_OUT) {
+    // One that is joined to another does so rather than go far from it, all the way out beside it if need be: the canvas steps back to show both.
+    const most = Math.max(size.width, size.height) + (joined ? 3 * STICKS_OUT : 0);
+    let best: { place: Position; far: number } | null = null;
+    for (const [start, end, wrong] of joined ? [[after, before, 0], [-Infinity, Infinity, BACKWARDS]] as const : [[after, before, 0]] as const) {
+        for (let out = 0; view && out < most && wrong + out * UNSEEN < (best?.far ?? Infinity); out += STICKS_OUT) {
             const seen = nearestFree(at, size, { left: Math.max(view.left - (end < Infinity ? out : 0), start), top: view.top, right: Math.min(view.right + out, end), bottom: view.bottom + out }, taken, covered);
-            if (seen) return seen;
+            if (seen && !joined) return seen.place;
+            const far = seen ? seen.far + wrong + out * UNSEEN : Infinity;
+            if (seen && far < (best?.far ?? Infinity)) best = { place: seen.place, far };
         }
     }
+    if (best) return best.place;
     const place = { x: at.x, y: at.y };
     for (let other = covered(place); other; other = covered(place)) place.y = other.y + other.height + BELOW;
     return place;
@@ -106,13 +115,14 @@ export function nextColumn(boxes: ReadonlyMap<string, CardBox>, fed: readonly st
 
 const steps = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / SEARCH_STEP) + 1 }, (_, i) => from + i * SEARCH_STEP);
 
-function nearestFree(at: Position, size: CardSize, view: SpawnBounds, taken: readonly CardBox[], covered: (at: Position, less?: number) => unknown): Position | null {
+function nearestFree(at: Position, size: CardSize, view: SpawnBounds, taken: readonly CardBox[], covered: (at: Position, less?: number) => unknown): { place: Position; far: number } | null {
     const right = view.right - EDGE - size.width;
     const bottom = view.bottom - EDGE - size.height;
     if (right < view.left + EDGE || bottom < view.top + EDGE) return null;
     const within = (value: number, from: number, to: number) => Math.max(from, Math.min(to, value));
     const wish = { x: within(at.x, view.left + EDGE, right), y: within(at.y, view.top + EDGE, bottom) };
-    if (!covered(wish)) return wish;
+    const farFrom = ({ x, y }: Position) => Math.max(x - at.x, (at.x - x) * 2) + Math.abs(y - at.y);
+    if (!covered(wish)) return { place: wish, far: farFrom(wish) };
     let best: Position | null = null;
     let least = Infinity;
     // The columns and rows that are there too, right under each card, and the wished ones.
@@ -120,13 +130,13 @@ function nearestFree(at: Position, size: CardSize, view: SpawnBounds, taken: rea
     const [across, down] = [[wish.x, ...columns, ...steps(view.left + EDGE, right)].filter((x) => x >= view.left + EDGE && x <= right), [wish.y, ...rows, ...taken.map(({ y, height }) => y + height + BELOW), ...steps(view.top + EDGE, bottom)].filter((y) => y >= view.top + EDGE && y <= bottom)];
     for (const x of across) {
         for (const y of down) {
-            const far = Math.max(x - at.x, (at.x - x) * 2) + Math.abs(y - at.y) + (columns.has(x) ? 0 : OUT_OF_LINE) + (rows.has(y) ? 0 : OUT_OF_LINE);
+            const far = farFrom({ x, y }) + (columns.has(x) ? 0 : OUT_OF_LINE) + (rows.has(y) ? 0 : OUT_OF_LINE);
             if (far >= least || covered({ x, y }, columns.has(x) || rows.has(y) ? LEEWAY : 0)) continue;
             least = far;
             best = { x, y };
         }
     }
-    return best;
+    return best && { place: best, far: least };
 }
 
 /** The size of every card that is drawn now, in canvas units, by node id. */

@@ -54,6 +54,12 @@ pub fn by_hand(kind: &str, output: &str) -> bool {
     kind == "midi.in" && MAPPED.contains(&output)
 }
 
+/// Whether an output of a kind is the pitch strip or the modulation wheel of
+/// a keyboard, which is where the hand has it, whatever a song bends.
+pub fn is_strip(kind: &str, output: &str) -> bool {
+    matches!(kind, "midi.in" | "keys.in") && matches!(output, "bend" | "wheel")
+}
+
 /// What of a device a [`Mapped`] output follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Follows {
@@ -239,6 +245,9 @@ struct Turned {
     hit: f32,
     /// Whether its output showed it down in the block before.
     down: bool,
+    /// Whether the map got it in this block: what its control says here was
+    /// said before it was given this to do.
+    fresh: bool,
 }
 
 impl Turned {
@@ -455,6 +464,16 @@ impl Play {
             Play::Control(c, n, v) => format!("cc {n} {v}{}", channel(c)),
             Play::Put(i, v) => format!("put {} {v}", MAPPED[i as usize]),
             Play::Release => "off all".to_string(),
+        }
+    }
+
+    /// Whether the clients of an engine are told of it: a key, the pedal and
+    /// what a strip bends are what is played.
+    pub fn is_told(&self) -> bool {
+        match *self {
+            Play::Control(_, n, _) => matches!(n as usize, SUSTAIN | WHEEL),
+            Play::Put(..) => false,
+            _ => true,
         }
     }
 
@@ -789,6 +808,7 @@ impl Held {
                 presses: was.map_or(0, |was| was.presses),
                 hit: was.map_or(0.0, |was| was.hit),
                 down: was.is_some_and(|was| was.down),
+                fresh: was.is_none(),
             });
         }
     }
@@ -803,9 +823,10 @@ impl Held {
             if !mapped.is(moved) || !mapped.hears(c) {
                 continue;
             }
-            // A switch waits for the next press: to let go of it is none.
+            // A switch waits for the next press: to let go of it is none, and
+            // neither is the hit that put the pad on it.
             let down = pressed(moved, v);
-            if mapped.toggle && !down {
+            if mapped.toggle && (!down || slot.fresh) {
                 continue;
             }
             // A worn knob that trembles between two places is no hand.
@@ -1269,7 +1290,10 @@ impl Inbox {
                 io.set_value(*slot, held.shows(i));
             }
             for (slot, mapped) in outs.iter().skip(5).zip(&mut held.map) {
-                let moved = (mapped.as_mut()).is_some_and(|m| std::mem::take(&mut m.by_hand));
+                let moved = (mapped.as_mut()).is_some_and(|m| {
+                    m.fresh = false;
+                    std::mem::take(&mut m.by_hand)
+                });
                 if let (Slot::Value(v), true) = (*slot, moved) {
                     self.turned.push(v);
                 }
@@ -1701,10 +1725,18 @@ mod tests {
         }
     }
 
+    /// Give a map in a block of its own.
+    fn mapped_before(held: &mut Held, map: &str) {
+        held.read_map(map.as_bytes());
+        for slot in held.map.iter_mut().flatten() {
+            slot.fresh = false;
+        }
+    }
+
     /// What the first output of a map gives after each message.
     fn turned(map: &str, plays: &[Play]) -> Vec<f32> {
         let mut held = Held::default();
-        held.read_map(map.as_bytes());
+        mapped_before(&mut held, map);
         let gives = |held: &Held| {
             let first = held.map.iter().flatten().next().unwrap();
             (held.gives(first) * 1000.0).round() / 1000.0
@@ -1759,7 +1791,7 @@ mod tests {
         );
         // However softly a pad is hit it is a press, and it stays.
         let mut held = Held::default();
-        held.read_map(b"p1=n36|44@10t");
+        mapped_before(&mut held, "p1=n36|44@10t");
         let gives = |held: &Held| held.gives(held.map[24].as_ref().unwrap());
         for (key, now) in [(36, 1.0), (44, 0.0), (36, 1.0)] {
             held.turn(DRUMS, Follows::Key(key), 0.02);

@@ -16,6 +16,10 @@
  * its next block), and a face that showed it at once would otherwise never
  * hear it.
  *
+ * What a hand does on a device is no picture: {@link CoreValueHub.heed} gives each
+ * line as it comes, also while the page draws slowly or not at all, so that the
+ * song has the whole of a movement.
+ *
  * What a hand on the screen turns goes to the engine and comes back a moment
  * later, with older words before it. A dial that took one of those would turn on
  * from there, and lose what the hand did since. So {@link CoreValueHub.turned}
@@ -23,10 +27,11 @@
  * rests ({@link HAND_RESTS_MS}).
  */
 
+import { nextLive } from '../motion/live';
 import type { CoreSession } from './CoreSession';
 import { formatNumber } from './protocol';
 
-/** Schedules one call, before the next paint. Defaults to `requestAnimationFrame`. */
+/** Schedules one call, before the next paint. Defaults to the clock of what moves with the sound (`motion/live.ts`). */
 type FrameScheduler = (flush: () => void) => void;
 
 /** What the hub has done, for the cost to be measured. */
@@ -45,8 +50,10 @@ interface CoreValueStats {
 
 type Listener = (value: string | undefined) => void;
 
+const NOTHING: Listener = () => {};
+
 const defaultScheduler: FrameScheduler = (flush) => {
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => flush());
+    if (typeof requestAnimationFrame === 'function') nextLive(() => flush());
     else setTimeout(flush, 16);
 };
 
@@ -62,6 +69,8 @@ export const HAND_RESTS_MS = 300;
 
 export class CoreValueHub {
     private readonly listeners = new Map<string, Set<Listener>>();
+    /** Those of them that heed each line, by output. */
+    private readonly heeders = new Map<string, Set<Listener>>();
     private readonly changed = new Set<string>();
     private readonly leaving = new Set<string>();
     private scheduled = false;
@@ -82,6 +91,7 @@ export class CoreValueHub {
         this.off = session.on('value', (ref) => {
             this.stats.lines++;
             if (!this.listeners.has(ref) || this.inHand.has(ref)) return;
+            this.tell(this.heeders, ref);
             this.changed.add(ref);
             this.wake();
         });
@@ -100,7 +110,8 @@ export class CoreValueHub {
         clearTimeout(this.inHand.get(ref)?.rests);
         this.inHand.set(ref, { said: formatNumber(value), rests: this.rests(ref, going) });
         this.changed.delete(ref);
-        this.deliver(ref);
+        this.tell(this.heeders, ref);
+        this.tell(this.listeners, ref);
     }
 
     /** Whether something listens to an output now, so that {@link get} is what it holds. */
@@ -127,11 +138,23 @@ export class CoreValueHub {
         };
     }
 
+    /** Hear each line of an output as it comes, whatever the page draws. */
+    heed(ref: string, listener: Listener): () => void {
+        const off = this.subscribe(ref, NOTHING);
+        const set = this.heeders.get(ref) ?? new Set();
+        this.heeders.set(ref, set.add(listener));
+        return () => {
+            if (set.delete(listener) && !set.size && this.heeders.get(ref) === set) this.heeders.delete(ref);
+            off();
+        };
+    }
+
     /** Stop listening to the session. */
     detach(): void {
         this.detached = true;
         this.off();
         this.listeners.clear();
+        this.heeders.clear();
         this.changed.clear();
         for (const timer of this.retries.values()) clearTimeout(timer);
         this.retries.clear();
@@ -165,6 +188,7 @@ export class CoreValueHub {
         this.inHand.delete(ref);
         // The engine's numbers are single precision.
         if (Math.fround(Number(this.get(ref))) === Math.fround(said)) return;
+        this.tell(this.heeders, ref);
         this.changed.add(ref);
         this.wake();
     }
@@ -184,16 +208,16 @@ export class CoreValueHub {
         const started = now();
         const refs = [...this.changed];
         this.changed.clear();
-        for (const ref of refs) this.deliver(ref);
+        for (const ref of refs) this.tell(this.listeners, ref);
         const took = now() - started;
         this.stats.flushes++;
         this.stats.flushMs += took;
         this.stats.maxFlushMs = Math.max(this.stats.maxFlushMs, took);
     }
 
-    private deliver(ref: string): void {
+    private tell(who: ReadonlyMap<string, ReadonlySet<Listener>>, ref: string): void {
         const value = this.get(ref);
-        for (const listener of this.listeners.get(ref) ?? []) {
+        for (const listener of who.get(ref) ?? []) {
             this.stats.delivered++;
             try {
                 listener(value);

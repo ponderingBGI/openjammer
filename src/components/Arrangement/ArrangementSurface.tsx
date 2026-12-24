@@ -15,6 +15,7 @@ import { useSoundDrop } from './useSoundDrop';
 import { SoundGhosts } from './SoundGhosts';
 import { TrackLaneView } from './TrackLaneView';
 import { MasterButton, MasterLane } from './MasterLane';
+import { useExportPress } from '../Export/useExportPress';
 import { ShareButton } from './ShareButton';
 import { compare, useMaster } from '../../core/compare';
 import { PlayheadLayer } from './PlayheadLayer';
@@ -107,6 +108,7 @@ function leaveWithNothingChosen(): boolean {
 }
 
 export function ArrangementSurface({ active, visible = active, songNodeId }: { active: boolean; visible?: boolean; songNodeId: string | null }) {
+    const exporting = useExportPress();
     /** A song that has no track, as one all of them were taken out of, is the empty timeline again. */
     const song = useArrangementStore((state) => (state.arrangement?.tracks.length ? state.arrangement : null));
     /*
@@ -146,7 +148,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const master = useMaster();
     const tb = useMemo(() => timebase(arrangement), [arrangement]);
     const lengthTicks = arrangementLengthTicks(arrangement);
-    const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
+    const sections = useMemo(() => (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch'), [arrangement.locations]);
     const ruler = rulerHeight(sections);
     const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
@@ -344,6 +346,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             >
                 <div
                     className="arrangement-timeline-content"
+                    onMouseOver={({ currentTarget, target }) => { currentTarget.toggleAttribute('data-on-level', (target as Element).closest('.arrangement-marked__level') !== null); }}
+                    onMouseLeave={({ currentTarget }) => { currentTarget.removeAttribute('data-on-level'); }}
                     style={{ width: headerWidth + contentWidth, minHeight: `max(100%, ${ruler + lanesEnd + view.height * 0.4}px)` }}
                     onDoubleClick={(event) => {
                         if (askOnOpenGround(event)) return;
@@ -482,7 +486,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             <HandMarks />
                             {hasClips && <ShareButton />}
                             {hasClips && <MasterButton />}
-                            {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>}
+                            {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" {...exporting}><IconDownload size={15} /></button></Hint>}
                         </>}
                     />
                     <div className="arrangement-grid-anchor" style={{ transform: `translate3d(${view.left}px,${view.top}px,0)`, '--lanes-end': `${Math.max(0, lanesEnd - view.top)}px` } as CSSProperties}>

@@ -16,7 +16,7 @@ import { kindLabel } from '../../core/projection';
 import { isSource, SWITCH } from '../../core/passes';
 import { recordedOf } from '../../core/recorded';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { canPress, pressCard, takesNow, type Press } from '../../core/takePress';
+import { canPress, pressCard, takesNow, type Press, RECORDER_KIND } from '../../core/takePress';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { recordNow } from '../../song/recordNow';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -89,6 +89,22 @@ const pressed = (press: Press) => (node: GraphNode): void => {
     });
 };
 const can = (press: Press) => (node: GraphNode): boolean => canPress(press, kindOf(node), node.id);
+
+/** The recorder at the top that hears what the speaker does, for no cable goes into it. */
+const mixRecorder = () => graph().getNodesAtLevel(null).find((node) => kindOf(node) === RECORDER_KIND && node.ports.some(({ id, follows }) => id === 'audio' && follows) && !useCoreRuntime.getState().binding?.session.patch.wires.has(`${node.id}.audio`));
+/** With two speakers nobody knows which is meant. */
+export const canRecordMix = (): boolean => {
+    const recorder = mixRecorder();
+    if (speakers().length !== 1) return false;
+    return recorder ? !takesNow(RECORDER_KIND, recorder.id) : useCanvasNavigationStore.getState().currentViewNodeId === null;
+};
+/** Record all that is heard, and what joins it on the way: a set, a jam. The recorder comes by itself where there is none. */
+export async function recordMix(): Promise<void> {
+    const { binding } = useCoreRuntime.getState();
+    const id = mixRecorder()?.id ?? await binding?.addWanted(RECORDER_KIND);
+    const recorder = id ? graph().nodes.get(id) : undefined;
+    if (recorder) pressed('Record')(recorder);
+}
 
 /** The loopers and recorders in sight that take something in now. */
 export const cardsTaking = (): GraphNode[] => cardsInSight().filter((node) => takesNow(kindOf(node), node.id));
@@ -189,9 +205,9 @@ function effectAndCard(said: string): [effect: string, card: string][] {
 /**
  * What the words do with a card and another thing: "put reverb on the drums",
  * "replace synth with piano", "connect synth to looper". Only whole names are
- * meant. `adding` finds what a name adds.
+ * meant. `adding` finds what a name adds, `best` the first of what fits it: which guitar comes is no matter, that one comes is.
  */
-export function pairSaid(words: string, adding: (name: string) => Action | undefined): Action | undefined {
+export function pairSaid(words: string, adding: (name: string) => Action | undefined, best = adding): Action | undefined {
     const said = words.trim().toLowerCase().replace(/\s+/g, ' ');
     const command = (id: string, title: string, run: Action['run']): Action => ({ id: `card.${id}`, title, group: 'Canvas', aka: [said], targets: ['global'], surfaces: ['palette'], run });
     const kinds = useCoreRuntime.getState().binding?.session.kinds;
@@ -213,7 +229,7 @@ export function pairSaid(words: string, adding: (name: string) => Action | undef
 
     const [, old, fresh] = REPLACE.exec(said) ?? [];
     const card = old && cardCalled(old);
-    const instead = card && fresh ? adding(fresh) : undefined;
+    const instead = card && fresh ? adding(fresh) ?? best(fresh) : undefined;
     if (card && instead?.kind && instead.plays && instead.kind !== kindOf(card) && kinds?.get(kindOf(card))?.in.some(({ name }) => name === 'notes')) {
         const { kind } = instead;
         return command('replace', `Replace ${nodeName(card)} with ${plain(instead)}`, () => void playInstrument(card.id, recordedOf(kind) ?? { kind, name: plain(instead), sets: {} }));

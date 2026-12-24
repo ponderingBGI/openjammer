@@ -91,7 +91,7 @@ test('the letters strike the drums that are chosen, and go back to the piano wit
 });
 
 test('what is hit is kept in the timeline without Record, and the song plays it on the same drums', async ({ page }) => {
-    await withKit(page, 'instrument.drums', 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.pedal');
+    await withKit(page, 'instrument.drums', 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.wheel', 'unwire synth.pedal');
     for (const name of ['Kick', 'Snare', 'Kick']) {
         await page.mouse.move(...(await middle(page, name)));
         await page.mouse.down();

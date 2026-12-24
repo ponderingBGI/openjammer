@@ -123,7 +123,7 @@ SegmentedControl, Tabs, List, ListRow, CodeBlock, ValueScrubber, ParamRow, + 12 
 Composites: Port (kind audio/control/universal · direction · connected · active · placeholder),
 PortRow, NodeShell, NodeFrame, KeyTile, Cable, **Meter**, **TransportPill**, TimeRuler,
 LaneButton, Waveform, WaveformView, WaveformCanvas, DeviceSelect, PanelHeader,
-EditableLabel, Menu (+ MenuItem/MenuCategory/MenuSeparator).
+EditableLabel.
 
 Three components are new with the New DNA and have **no Figma master yet**: **Knob**
 (52px dial, accent tick sweeping −135°…+135°), **Meter** (six bars driven per-frame by
@@ -161,7 +161,7 @@ Two things about the **Port** master changed and are load-bearing:
   (fixed-grid placement — just drag apart), and `IconLinux` / `IconWindows` have approximated
   glyph paths to redraw.
 - ✅ **Code Connect mappings written + automated** — **53 mappings across 37 committed
-  `.figma.tsx` files** (`packages/oj-ui/src/components/**`; multi-export files like Menu/Icons hold
+  `.figma.tsx` files** (`packages/oj-ui/src/components/**`; multi-export files like Icons hold
   several), parse-validated, snippets → `@openjammer/oj-ui`. PRs validate them; merges to `canari`
   publish via `code-connect.yml`.
   ⚠️ **7 of the 44 component folders have no `.figma.tsx` yet**: `Knob`, `Meter`, `TransportPill`,

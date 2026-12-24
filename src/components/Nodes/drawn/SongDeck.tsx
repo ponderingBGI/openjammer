@@ -29,7 +29,7 @@ import { BAR, barNear, beatAt, COLUMNS, hitNear, lineBeats, PIXELS, Playhead, pu
 import { useCoreValue } from '../../../core/useCoreValue';
 import { useOnScreen } from '../../../core/useCorePicture';
 import { HINTS } from '../../../hints';
-import { everyFrame } from '../../../motion/spring';
+import { everyLiveInCard } from '../../../motion/live';
 import { useGraphStore } from '../../../store/graphStore';
 import { useLibraryStore } from '../../../store/libraryStore';
 import { EmptyCue } from '../EmptyCue';
@@ -221,7 +221,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         return !state.playing && head.current.still;
     }, [paint]);
     const go = useCallback(() => {
-        going.current ??= everyFrame((seconds) => {
+        going.current ??= everyLiveInCard((seconds) => {
             const rests = step(Math.min(0.1, seconds));
             if (rests) going.current = null;
             return rests;

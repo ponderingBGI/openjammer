@@ -9,7 +9,8 @@ import type { GraphNode } from '../../../engine/types';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { useStruck } from '../../../core/useStruck';
-import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
+import { everyLiveInCard } from '../../../motion/live';
+import { prefersReducedMotion } from '../../../motion/spring';
 import { BodyMotion, type Body, type Grip, type Touch } from './body';
 import { HEIGHT, WIDTH } from './drawing';
 import { drawShapes, type Shape } from './shapes';
@@ -30,17 +31,14 @@ export function PlayedBody({ node, body }: { node: GraphNode; body: Body }) {
     const paths = useMemo(() => shapesOf(body, new BodyMotion(body)), [body]);
     const stop = useRef<(() => void) | null>(null);
     const show = useCallback(() => {
-        stop.current ??= everyFrame((seconds) => {
+        stop.current ??= everyLiveInCard((seconds) => {
             const moving = motion.step(seconds);
             drawShapes(svgRef.current, shapesOf(body, motion));
             if (!moving) stop.current = null;
             return !moving;
         });
     }, [body, motion]);
-    useEffect(() => {
-        drawShapes(svgRef.current, shapesOf(body, motion));
-        return () => { stop.current?.(); stop.current = null; };
-    }, [body, motion]);
+    useEffect(() => drawShapes(svgRef.current, shapesOf(body, motion)), [body, motion]);
 
     const from = ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] as Record<string, string> | undefined)?.notes;
     /** The keys a hand on this card holds or has left ringing, by their tone: a string has one note at a time. */
@@ -67,6 +65,8 @@ export function PlayedBody({ node, body }: { node: GraphNode; body: Body }) {
         const held = mine.current;
         return () => { for (const tone of [...held.keys()]) ends(tone); };
     }, [ends]);
+    // Last: letting go is shown too, and nobody sees it any more.
+    useEffect(() => () => { stop.current?.(); stop.current = null; }, [body, motion]);
 
     const grip = useRef<Grip>([]);
     const [name, setName] = useState('');

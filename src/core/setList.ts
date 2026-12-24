@@ -295,10 +295,15 @@ export function comesOn(song: SetSong): Promise<boolean> {
     });
 }
 
+/** The song `by` places on in the set, from what plays. One that was pressed and still waits comes first. */
+export function besideNow(by: 1 | -1): SetSong | null {
+    const { songs, last, pressed } = useSetList.getState();
+    return pressed ?? songBeside(songs, playsNow(), last, by);
+}
+
 /** Go on in the set, or back: what the pedal, the keys and a pad do. Either calls off a song that waits. False when there is no such song. */
 export function stepSong(by: 1 | -1): boolean {
-    const { songs, last, pressed } = useSetList.getState();
-    const song = pressed ?? songBeside(songs, playsNow(), last, by);
+    const song = besideNow(by);
     if (!song) return false;
     goToSong(song);
     return true;

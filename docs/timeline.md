@@ -132,7 +132,8 @@ song keeps its own. All of it is one step of undo, and the instruments made for 
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
 in `src/core/coreSong.ts`). Each part is as loud beside the others, and as far to a side, as the file
 has it when the part begins (volume, expression and pan), and all of them are turned down together by
-the root of how many they are, so a song of ten parts is about as loud as one instrument.
+the root of how many they are, so a song of ten parts is about as loud as one instrument. Its bends
+and its modulation wheel stay with the notes.
 
 **A project of another program into the song** (`src/song/dropProject.ts`,
 `src/song/files/readDawproject.ts`). A DAWproject, the open format Bitwig Studio, Studio One and Cubase
@@ -189,7 +190,9 @@ stays as it was left. In a loop each round goes over the one before.
 
 **A dial the song moves turns by itself**, on its card and on the head of a lane. A hand on it is
 written over its line for as long as it holds on, then the line has it again. While the song stands
-still the hand moves the whole line up or down. With the wheel or the keys the hand is there until a
+still the hand moves the whole line up or down. **A choice among words** (the look of a `light.show`,
+the kit of a drum machine) is made with one press, on the beat it came a little late for, and stays
+until the line chooses again, also while the song stands still. With the wheel or the keys the hand is there until a
 moment after the last turn. Only a hand writes: what the assistant sets, an undo or a cable from
 another node does not.
 
@@ -344,6 +347,11 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **Played over a clip, it joins that clip**, so all that was heard together stays. Between
   clips it gets one of its own. A clip that is muted, locked or sound is left
   as it is and heard with the new one; a copy that shares its notes with others gets its own.
+- **Bends and vibrato stay with the notes** (`src/song/strips.ts`). Where the pitch strip and the
+  mod strip went is kept in the notes' source, so it goes wherever the clip goes. Over a clip only
+  what the hand moved is written over what was there. In the clip a bent note is drawn where it goes,
+  and one with vibrato quivers (`clipPaint.ts`). "Reverse" turns them round with the notes, unless
+  a note that stays is heard there too, and a loop that is written out has them in every round.
 - **Struck a hair early, it is not lost.** A note that comes up to 60 ms before a clip, the next round
   of a loop or the first bar of a new clip begins, and is held over that line, is the first note
   there.
@@ -373,7 +381,13 @@ the lane of the microphone, an `audio.in`.
   and the voice in the song go through one mix and the same effects. A microphone that was wired to
   nothing heard is not heard live either, since in a room with its speakers it would howl.
   **Hear yourself** on its opened card turns that on.
-- A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
+- **A microphone that hears the loudspeakers does not put the song into the song.** What it hears is
+  drawn, but Play and a loop's next round leave out a phrase that is only the song again
+  (`src/song/songAgain.ts`). It finds how the room changes the song and how late it comes back, from
+  the sound alone, and looks at what is left over: a voice, also one that sings the same line as an
+  instrument. Where that can't be told, as when the sound broke off on a busy computer, the phrase is
+  kept. A press, `Enter` and Record keep anything.
+  What is sung over the loudspeakers has the song in it; headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the
@@ -723,7 +737,8 @@ reported in the transport status and in the next `describe_arrangement` result.
   round is there and any of its notes can be taken: what is done to one is done in all, a note that
   leaves at the end comes in at the start, and what is played over it joins the round. For a fill,
   split the clip: what is cut off a loop gets notes of its own.
-- Move is Slide by default (BC-09); Ripple is explicit (BC-10). Trim and split preserve
+- Move is Slide by default (BC-09); Ripple is explicit (BC-10): what comes later on the clip's track goes
+  along in time and stays on that track, also when the clip itself is pulled to another. Trim and split preserve
   source-window meaning (BC-17/20); slip moves content under the clip (BC-19).
 - Nudge is grid-aware (BC-21). Object and range selection are exclusive (BC-23), and
   range delete/split preserve material outside the range (BC-25).
@@ -956,6 +971,12 @@ scale, the same height, the clip chosen. All of it can be turned round at any mo
   a glow, and its key goes down, from the timeline's one shared frame.
 - **The strip below** shows how hard each note was played. Draw over it to change it; with `Alt` a
   straight line from where you began.
+- **Bends and vibrato** are in the same strip: the button beside it, under the keys, goes on from how hard
+  the notes are to how far they are bent, and to how much they quiver (`BendStrip.tsx`). They are drawn
+  as a strip is pushed, a stroke at a time: a bend holds on each semitone, `Ctrl` is free of that, `Alt`
+  draws straight, the eraser lets go of the strip and a double click takes the line away. A bent note
+  has a line where it is heard (`BentNotes.tsx`). In a loop the line is there once, as the notes are, and
+  a stroke stays in the round it was begun in. A kit has no bends.
 - **Playing.** Going in takes the playhead to the clip unless it is in it already. In a clip too long
   to be seen whole it stands where one pressed, and that is the part one sees. What is played
   while the song stands still goes into the clip one is inside of ([What you play
@@ -1098,6 +1119,7 @@ one that would come out of the speaker as it is sung is not opened by it. In the
 take is what the ink heard (`docs/browser-core.md`, "Recording"): it is on the beat it was sung on,
 with the way through the sound card taken off, and a breath or a pickup before the first beat is in
 its lead, where the clip's edge finds it. All of it is kept from there to Stop, however quiet.
+Sung again over the same bars it is the next take, a layer above, as the engine makes one.
 
 ### Choosing the best take
 
@@ -1111,7 +1133,8 @@ nothing new.
   for where the chosen clips lie. A stretch stays chosen, and in place of a clip the one that is
   heard now is, so the keys go on while a loop plays and the ring is that of a clip. Chosen
   tracks go together: the microphones of one drum kit. Sounds that are heard at once become takes
-  this way, one heard after the other.
+  this way, one heard after the other. The passes of one loop go as far as the longest of them, also when the
+  last was stopped early: behind a shorter one, what was heard there before goes on.
 - **The badge** at the end of a clip says which take of how many it is. Press it (or the ring, down and left) and
   the takes lie open under the lane, the oldest first: swipe over one and it is heard there, press
   one and it is heard as far as the choice under the hand reaches. What is not heard is veiled.
@@ -1139,8 +1162,8 @@ else: as one zip in a page, into a new folder on the desktop. A track's file is 
 song, through its effects, its level and its groups, and without the master. All files begin at bar 1
 and are as long as the song's, so they line up wherever they are put, and laid on each other they are
 the song before its master. A track that is not heard, a group (its tracks have files) and a finished
-song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI file with the notes, the
-tempos, the meters and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
+song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI file with the notes and
+their bends, the tempos, the meters and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
 and any other program take the song from these.
 
 **Other program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as

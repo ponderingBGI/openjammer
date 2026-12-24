@@ -25,7 +25,7 @@ There are two ways in, and one toolbox behind both.
 | Tool | What it is for |
 | --- | --- |
 | `edit` | change the patch and write music on the timeline: lines, taken whole or refused whole |
-| `look` | read the patch, the kinds, one node (with how loud it is), how loud everything is in the mix, or the sound card and whether the letters of the computer play |
+| `look` | read the patch, the kinds, one node (with how loud it is), how loud everything is in the mix, or the sound card and whether the letters of the computer play (`keys on` in an `edit` lets them, for somebody who wants to play now) |
 | `transport` | play, stop, go to a place, set the tempo, press a button of a card (`looper.record`) and read what it says then; never one whose run costs something |
 | `devices` | the MIDI devices plugged in: what each control turns, join controls to dials, draw a device no one has drawn ([devices.md](devices.md)); a drawing is not part of undo |
 | `read_song`, `edit_song` | the clips of the timeline, by id and tick ([timeline.md](timeline.md)) |
@@ -66,6 +66,10 @@ An effect that several tracks share is one line too: `share room audio.reverb si
 makes it on a lane of its own, `share room <- lead=0.4` changes how much goes there, and
 `automate room.lead 7=0 8=0.5` lets the song do so. It is the shared lane a person makes with the button in the
 corner of the ruler ([timeline.md](timeline.md), "An effect that tracks share").
+
+`record voice 1 from 5` records from bar 5 after a bar of count-in, and with `ready` at the end the person
+presses Record. Over bars that are recorded already that makes another take on the same track; the text
+numbers the takes and says which is heard, and `take voice 1 2 3` lets the first be heard in bars 2 and 3.
 
 A track plays the `notes` input of the instrument it names. The nodes the
 timeline works with (the track itself, its pan and level, the transport) are

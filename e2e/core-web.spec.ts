@@ -882,7 +882,8 @@ test('the song and each of its tracks are one download, all files as long as the
     await quieten(page);
     await paperSketch(page);
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
-    await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
+    // Held, the button offers what else there is, and writes nothing yet.
+    await page.getByRole('button', { name: 'Export song', exact: true }).click({ delay: 700 });
     const dialog = page.getByRole('region', { name: 'Export song as' });
     await dialog.getByRole('tab', { name: 'Each track' }).click();
     const download = page.waitForEvent('download', { timeout: 60_000 });

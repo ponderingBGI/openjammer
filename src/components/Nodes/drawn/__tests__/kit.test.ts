@@ -113,4 +113,11 @@ describe('a kit that is hit', () => {
         expect(dome[1]).toBeGreaterThan(crash.y + 2);
         expect(leaning(crash, { swing: 0, at: [0, 0.8], lit: 0, edge: false, ripple: 1 }).dome).toEqual([crash.x, crash.y]);
     });
+
+    it('has settled after the long step that ends a rest, however often it was struck meanwhile', () => {
+        const motion = new KitMotion();
+        for (let hit = 0; hit < 200; hit++) motion.hit(named('Kick'), false, 1, 1);
+        motion.step(20);
+        expect(Math.abs(motion.pieces[named('Kick')]!.swing)).toBeLessThan(0.01);
+    });
 });

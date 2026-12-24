@@ -1055,6 +1055,9 @@ fn a_gate_records_while_it_is_open_and_a_take_stops_at_its_longest() {
     // the render, where it is ended.
     render("node mic audio.in\nnode rec audio.recorder gate=1\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n");
     assert_eq!(take(1), input);
+    // With no wire it records what the speaker plays, whatever its volume is.
+    render("node mic audio.in\nnode rec audio.recorder gate=1\nnode out audio.out volume=0.2\nwire mic.audio -> out.audio\n");
+    assert_eq!(take(1), input);
     // At most `seconds`: the take ends there, and a gate still open does
     // not start another.
     let said = render("node mic audio.in\nnode rec audio.recorder gate=1 seconds=0.25\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n");
@@ -2014,11 +2017,15 @@ fn hearing(scratch: &Scratch, input: &[f32], more: &[&str]) -> (String, String, 
 
 /// Wait until `done` says so, for ten seconds at most: progress of the
 /// engine's threads, which a busy computer may make late.
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+fn until(what: &str, done: impl FnMut() -> bool) {
+    until_within(10, what, done);
+}
+
+fn until_within(seconds: u64, what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(seconds),
             "timed out waiting until {what}"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -2825,6 +2832,42 @@ fn a_service_starts_without_its_card_and_plays_on_it_once_it_is_plugged_in() {
     assert!(
         !said.as_ref().is_ok_and(|l| l.starts_with("problem")),
         "{said:?}"
+    );
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_card_that_was_left_while_it_was_away_is_said_to_be_back_and_nothing_goes_back_by_itself() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("left-card");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let plug = scratch.write("plugged", "");
+    let env = [("OJ_TEST_PLUG", plug.as_str())];
+    let serving = Serving::start_with(&patch, &["--device", "null-plug"], "1", &env);
+    let audio = || oj(&["tell", &patch, "audio"]).1;
+    std::fs::remove_file(&plug).unwrap();
+    until_within(30, "the card is lost", || audio().contains("away=yes"));
+    let (ok, said) = oj(&["tell", &patch, "audio device null"]);
+    assert!(ok && !said.contains(" back="), "{said}");
+    let (heard, _tell) = client(&patch);
+    std::fs::write(&plug, "").unwrap();
+    until_within(30, "it is said to be back", || {
+        audio().contains(" back=\"null-plug\"")
+    });
+    assert!(audio().contains("device=\"null\""), "{}", audio());
+    let changed = |line: String| line == "audio changed";
+    assert!(heard.try_iter().any(changed), "clients are told");
+    // Gone again, there is nothing to go back to.
+    std::fs::remove_file(&plug).unwrap();
+    until_within(30, "it is not said any more", || {
+        !audio().contains(" back=")
+    });
+    std::fs::write(&plug, "").unwrap();
+    until_within(30, "it is back", || audio().contains(" back="));
+    let (ok, said) = oj(&["tell", &patch, "audio device null-plug"]);
+    assert!(
+        ok && said.contains("device=\"null-plug\"") && !said.contains(" back="),
+        "{said}"
     );
     serving.stop(&patch);
 }

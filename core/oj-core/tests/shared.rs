@@ -248,3 +248,38 @@ fn an_input_a_kind_lets_out_chooses_between_clocks_made_of_a_patch() {
     let program = compile(&wired, &kinds).unwrap();
     assert_eq!(reads(&program, "p/f", 0), writes(&program, "src", 0));
 }
+
+/// A tape that hears what goes into the patch's one `loud.speaker`.
+fn with_a_tape() -> Kinds {
+    let mut kinds = kinds();
+    for text in [
+        "kind loud.speaker\nin audio stream",
+        "kind tape\nin audio stream from=loud.speaker.audio\nout audio stream",
+    ] {
+        let kind = parse_kind(text).unwrap();
+        kinds.insert(kind.id.clone(), kind);
+    }
+    kinds
+}
+
+#[test]
+fn an_input_follows_what_goes_into_the_one_node_of_its_kind() {
+    let kinds = with_a_tape();
+    let patch = |more: &str| {
+        let song = "node a follower\nnode b follower\nnode out loud.speaker\nnode tape tape";
+        compile(&Patch::parse(&format!("{song}\n{more}")).unwrap(), &kinds).unwrap()
+    };
+    // What the speaker plays, whichever that is, and else what is wired.
+    let program = patch("wire b.audio -> out.audio");
+    assert_eq!(reads(&program, "tape", 0), writes(&program, "b", 0));
+    let program = patch("wire b.audio -> out.audio\nwire a.audio -> tape.audio");
+    assert_eq!(reads(&program, "tape", 0), writes(&program, "a", 0));
+    // Nothing plays, or two speakers do: it is as an unwired input.
+    let silent = reads(&patch(""), "tape", 0);
+    assert_eq!(silent, Slot::Stream(oj_core::SILENCE));
+    let two = patch("node more loud.speaker\nwire b.audio -> out.audio");
+    assert_eq!(reads(&two, "tape", 0), silent);
+    // The speaker plays the tape: it does not hear itself.
+    let itself = patch("wire tape.audio -> out.audio");
+    assert_eq!(reads(&itself, "tape", 0), silent);
+}

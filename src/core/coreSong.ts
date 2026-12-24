@@ -88,6 +88,7 @@ import { useLibraryStore } from '../store/libraryStore';
 import { asSample } from './playerSongs';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, soundOutFrom, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { STRIPS } from '../song/strips';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints, writePoints } from './coreAutomation';
 import { dbFromGain, gainFromDb, setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
@@ -181,7 +182,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
         }
         const id = nameOf(source.id);
         midi.add(source.id);
-        doc.nodes.set(id, node('midi', [['name', source.name ? quoteText(source.name) : null], ['len', int(source.lengthTick)]]));
+        doc.nodes.set(id, node('midi', [['name', source.name ? quoteText(source.name) : null], ['len', int(source.lengthTick)], ...STRIPS.map((strip): [string, string | null] => [strip, source[strip]?.length ? quoteText(writePoints(source[strip])) : null])]));
         source.notes.forEach((note, index) => {
             doc.nodes.set(nameOf(note.id ?? `${source.id}.n${index}`), node('note', [
                 ['of', quoteText(id)],
@@ -334,7 +335,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
     const sources = new Map<string, MidiSource>();
     for (const [id, n] of of('midi')) {
         const name = text(n, 'name');
-        sources.set(id, { id: idOf(id), kind: 'midi', name: name || idOf(id), notes: [], lengthTick: num(n, 'len', 3840) });
+        sources.set(id, { id: idOf(id), kind: 'midi', name: name || idOf(id), notes: [], lengthTick: num(n, 'len', 3840), ...Object.fromEntries(STRIPS.flatMap((strip) => {
+            const line = readPoints(text(n, strip));
+            return line?.length ? [[strip, line]] : [];
+        })) });
     }
     const sounds = new Map<string, AudioSource>();
     for (const [id, n] of of('audio')) {
@@ -690,14 +694,17 @@ function inputLines(patch: CoreDoc, id: string, input: string, taken: Set<string
     return [...lines, ...mix.lines, ...heard.flatMap((to) => [`unwire ${to}`, `wire ${mix.after} -> ${to}`])];
 }
 
-/** Whether a track takes the sound of the microphone `input` already. */
-const inTrack = (patch: CoreDoc, input: string): boolean => [...patch.wires].some(([to, from]) => to.endsWith('.sound') && splitRef(from)[0] === input);
+/** The track that takes the sound of the microphone `input` already. */
+const recordedBy = (patch: CoreDoc, input: string): string | undefined => [...patch.wires].flatMap(([to, from]) => (to.endsWith('.sound') && splitRef(from)[0] === input ? [splitRef(to)[0]] : []))[0];
 
 /** Why no new track can play the node `ref`, or keep what the microphone `ref` hears, or null when one can. */
 export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<string, Kind>): string | null {
     const node = patch.nodes.get(ref);
     if (!node) return `there is no node ${ref} for a track to play`;
-    if (node.kind === AUDIO_IN_KIND) return inTrack(patch, ref) ? `${ref} goes through a track already` : null;
+    if (node.kind === AUDIO_IN_KIND) {
+        const track = recordedBy(patch, ref);
+        return track === undefined ? null : `${ref} is recorded by the track ${track} already, one take over the other`;
+    }
     if (playedInstrument(patch, ref, kinds)) return null;
     return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as instrument.piano or instrument.drums`;
 }
@@ -745,7 +752,7 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             tracks.push(id);
             continue;
         }
-        if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && !inTrack(patch, track.ref) && !joined.has(track.ref)) {
+        if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && !recordedBy(patch, track.ref) && !joined.has(track.ref)) {
             joined.add(track.ref);
             const made = [`node ${id} ${TRACK_KIND}`, `wire ${transport}.beat -> ${id}.clock`];
             lines.push(...made, ...inputLines(patchAfter(patch, made), id, track.ref, taken, kinds ?? new Map()));
@@ -1275,6 +1282,9 @@ function muted(patch: CoreDoc, node: string | undefined): boolean {
     const value = node ? read(patch.nodes.get(node) ?? { kind: '', sets: new Map() }, 'mute') : undefined;
     return value?.type === 'number' && value.value >= 0.5;
 }
+
+/** The click among what is switched: no node has a dot in its name. */
+const CLICK = '.click';
 
 /** Whether the page's click is heard while playing. */
 export function clickOn(patch: CoreDoc, transport: string | null): boolean {
@@ -1946,7 +1956,23 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         return as === 'audio' ? recordCardLines(session, node, true) : armLines(session.patch, node, true);
     };
 
-    /** What the patch says of recording: the armed tracks and the click. */
+    /**
+     * What a hand switched whose edit is on its way, by the track's node or
+     * `CLICK`: until it is answered the patch still says the switch is as it
+     * was, and a second press would go by that.
+     */
+    const switching = new Map<string, { on: boolean }>();
+    const switched = (what: string, on: boolean, lines: () => string[]) => {
+        const asked = { on };
+        switching.set(what, asked);
+        patchEdit(lines, undefined, () => {
+            if (switching.get(what) !== asked) return;
+            switching.delete(what);
+            syncRecording();
+        });
+    };
+
+    /** What the patch says of recording, and what a hand just asked for: the armed tracks and the click. */
     const syncRecording = () => {
         for (const node of armWhenMade.keys()) {
             if (armQueued.has(node) || session.patch.nodes.get(node)?.kind !== TRACK_KIND) continue;
@@ -1957,8 +1983,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             });
         }
         const state = store.getState();
-        const armed = [...armedTracks(session.patch), ...[...armWhenMade.keys()].map(arrangementId)].sort();
-        const click = clickOn(session.patch, transportNode());
+        const arms = new Set([...armedTracks(session.patch), ...[...armWhenMade.keys()].map(arrangementId)]);
+        for (const [node, { on }] of switching) if (node !== CLICK) arms[on ? 'add' : 'delete'](arrangementId(node));
+        const armed = [...arms].sort();
+        const click = switching.get(CLICK)?.on ?? clickOn(session.patch, transportNode());
         const next: Partial<ReturnType<typeof store.getState>> = {};
         if (armed.join('\n') !== [...state.armedTrackIds].sort().join('\n')) next.armedTrackIds = armed;
         if (click !== state.clickEnabled) next.clickEnabled = click;
@@ -2217,7 +2245,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             // What is asked now is what counts, not an arm that waited for the node.
             armWhenMade.delete(node);
             // A track that records sound is armed for it: by its recorder or its microphone, or as asked.
-            patchEdit(() => {
+            switched(node, on, () => {
                 const audio = as === 'audio' || (as === undefined && (trackRecorder(session.patch, node) !== null || session.patch.wires.has(`${node}.sound`)));
                 return audio ? recordCardLines(session, node, on) : armLines(session.patch, node, on);
             });
@@ -2306,7 +2334,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 useArrangementStore.setState({ clickEnabled: false, transportError: 'The click follows a ctl.transport: add a track here, or a transport on the canvas.' });
                 return;
             }
-            patchEdit(() => clickLines(session.patch, node, on));
+            switched(CLICK, on, () => clickLines(session.patch, node, on));
         },
         countIn: (bars) => {
             const node = transportNode();

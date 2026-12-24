@@ -7,6 +7,7 @@ import { heardOf, partOf, roundsOf, tickInSource, windowOf, wrap } from './round
 import { replaceInLine } from './lines';
 import { withTakes } from './takes';
 import { sectionSpans } from './sections';
+import { begun } from './strips';
 import { throughOn } from './through';
 import { arrangementLengthTicks, barEnd, sourceDelta, timebase } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
@@ -207,7 +208,11 @@ export function writtenOut(arrangement: Arrangement, clip: ArrangementClip, mint
     if (!clip.round || source?.kind !== 'midi') return [];
     const rounds = roundsOf(clip);
     const notes = source.notes.flatMap((note) => heardOf(note, clip, rounds).map(({ tick, endTick }) => ({ ...note, id: mintId('note'), tick: tick - clip.startTick, durTick: endTick - tick })));
-    const own: MidiSource = { ...source, id: mintId('src:midi'), notes: notes.sort((a, b) => a.tick - b.tick), lengthTick: clip.lengthTick };
+    // What bends its notes is said for every round too.
+    const { bend, wheel, ...plain } = source;
+    const start = clip.sourceStart ?? 0;
+    const strips = begun({ bend, wheel }, ...rounds.map(({ origin, from, to }) => ({ from: start + from - origin, to: start + to - origin, at: from - clip.startTick })));
+    const own: MidiSource = { ...plain, ...strips, id: mintId('src:midi'), notes: notes.sort((a, b) => a.tick - b.tick), lengthTick: clip.lengthTick };
     return [
         { kind: 'addSource', source: own },
         { kind: 'setClipSource', clipId: clip.id!, sourceId: own.id },
@@ -390,7 +395,8 @@ export function moveClips(arrangement: Arrangement, clipIds: readonly string[], 
         const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, sourceIndex + trackDelta))];
         return { kind: 'moveClip', clipId: clip.id!, startTick: clip.startTick + clampedDelta, trackId: destination?.id };
     });
-    if (options.ripple && !options.toTrackId && clampedDelta !== 0) {
+    // What comes later goes along in time, and stays on its own track.
+    if (options.ripple && clampedDelta !== 0) {
         const moving = new Set(movable.map(({ clip }) => clip.id));
         const trackIds = [...new Set(movable.map(({ track }) => track.id!))];
         const threshold = Math.min(...movable.map(({ clip }) => clip.startTick));

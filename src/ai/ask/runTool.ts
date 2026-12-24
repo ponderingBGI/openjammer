@@ -184,7 +184,7 @@ async function change(binding: CoreGraphBinding, lines: string, place: ToolPlace
     if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
     const wired = late ? await editPatch(binding, renamed(late, new Map([...(patch.renamed ?? []), ...[...(written.tracks ?? [])].filter(([asked]) => made.has(asked))])), [], place) : null;
     if (wired && !wired.ok) return { ...patch, ok: false, changed: true, text: `All but the wires from the new track is in. ${wired.text}` };
-    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : op.op === 'chosen' ? playersIn(song, op.bars) : []));
+    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' && op.points.length ? [op.node] : op.op === 'chosen' ? playersIn(song, op.bars) : []));
     return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...(wired?.touched ?? []), ...held, ...played])], changed: true };
 }
 

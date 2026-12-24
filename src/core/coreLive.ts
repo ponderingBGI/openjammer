@@ -46,6 +46,8 @@ export interface CoreAudio {
     rolling: number;
     /** How often the card went away. Absent while it never did, or from an engine that does not say. */
     losses?: CardLosses;
+    /** The card somebody switched away from while it was gone, once it is there again. Going back is theirs to choose. */
+    back?: string;
     /** The computer's own job that was at work at the last gap. Absent when there was none, or from an engine that does not say. */
     job?: GapJob;
 }
@@ -117,6 +119,7 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         ...(number('losses') > 0
             ? { losses: { count: number('losses'), away: s.get('away') === 'yes', awayMs: number('away_ms'), lastMs: number('last_ms'), at: number('lost_at'), card: s.get('lost') ?? s.get('device')! } }
             : {}),
+        ...(s.has('back') ? { back: s.get('back')! } : {}),
         ...(s.has('job') ? { job: { name: s.get('job')!.replace(/\.timer$/, ''), gaps: number('job_gaps'), at: number('job_at') } } : {}),
     };
 }

@@ -56,6 +56,11 @@ cpal = { version = "0.18.1", optional = true }
 # MIDI controllers, behind the `midir` feature. On Linux it needs the ALSA
 # headers (libasound2-dev) to build, so it is off by default. MIT.
 midir = { version = "0.11.2", optional = true }
+# Light over the network (`light.rs`): the networks this computer is on, and
+# the one a packet for everybody leaves through, which the standard library
+# cannot choose. MIT OR BSD-3-Clause, and MIT OR Apache-2.0.
+if-addrs = "0.16"
+socket2 = "0.6"
 
 # Ends a worker with the programs it started (its process group), and asks
 # a worker to stop when the engine ends: a job that is stopped stops whole,

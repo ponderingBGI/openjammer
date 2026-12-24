@@ -21,13 +21,13 @@ import { barEnd, barStart, barToTick, meterAt, tickToBarBeat, timebase } from '.
 import type { Arrangement } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
-import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
+import { zoomBy } from '../Canvas/zoomBy';
 import { panOf, sayPan, setPan, turnUp } from '../Arrangement/laneLevel';
 import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
@@ -36,12 +36,13 @@ import { isAddonOn } from '../../core/addons';
 import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { cardsTaking, endTakes, hearOnly, muteSpeakers, openSpeaker, someSilent, speakerIs } from './cardCommands';
+import { canRecordMix, cardsTaking, endTakes, hearOnly, muteSpeakers, openSpeaker, recordMix, someSilent, speakerIs } from './cardCommands';
 import { INTERVALS, type Mode } from '../../music/scale';
 import { findKey, keyName, MODE_NAMES, type Key } from '../../music/key';
 import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
-import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, songKey, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { songKey } from '../PianoRoll/songKey';
 
 const song = () => useArrangementStore.getState();
 /** Something to loop: a song, or what was just played. */
@@ -102,11 +103,6 @@ const deselect = () => {
     useGraphStore.getState().clearSelection();
     useEditingContextStore.getState().clearSelection('arrangement');
 };
-/** A step nearer or further away, about the middle of the canvas. */
-const zoomBy = (times: number) => {
-    const { zoom, zoomTo, canvasRect } = useCanvasStore.getState();
-    zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
-};
 
 /** The song fades out, and the lines that make it are shown: there it is made longer or shorter. */
 const fadeOut = () => {
@@ -147,6 +143,10 @@ export function songCommands(): Action[] {
         command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
         command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
         command('transport.record', 'Record', () => recordNow(), { aka: ['start recording'], enabled: () => !song().isRecording }),
+        command('transport.record-mix', 'Record the mix', () => void recordMix(), {
+            aka: ['record my set', 'record the set', 'record set', 'record my mix', 'record mix', 'record everything', 'record all', 'record the jam', 'record my jam', 'record the whole song', 'record what i hear', 'record the speaker'],
+            enabled: canRecordMix,
+        }),
         command('transport.record-stop', 'Stop recording', () => {
             endTakes();
             if (song().isRecording) recordNow();
@@ -155,8 +155,17 @@ export function songCommands(): Action[] {
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(true);
-        }, { aka: ['click track', 'metronome on', 'click on', 'count in', 'count me in'], enabled: () => !song().clickEnabled }),
+        }, { aka: ['click track', 'metronome on', 'click on'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
+        command('transport.count-in', 'Count in', () => {
+            if (!song().arrangement) beginSong();
+            song().setCountIn(1);
+        }, { aka: ['count me in', 'count in one bar', 'one bar count in', 'pre roll'], enabled: () => song().countInBars !== 1 }),
+        command('transport.count-in-two', 'Count in two bars', () => {
+            if (!song().arrangement) beginSong();
+            song().setCountIn(2);
+        }, { aka: ['two bar count in', 'two bars count in'], enabled: () => song().countInBars !== 2 }),
+        command('transport.count-in-off', 'No count-in', () => song().setCountIn(0), { aka: ['count in off', 'do not count in', 'stop counting in'], enabled: () => song().countInBars > 0 }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
             loopFromSelection(now, now);
@@ -173,7 +182,7 @@ export function songCommands(): Action[] {
         command('speaker.volume', 'Master volume', openSpeaker, { aka: ['main volume', 'overall volume', 'output volume', 'volume'], enabled: () => speakerIs(true) || speakerIs(false) }),
         command('speaker.mute-all', 'Mute everything', () => muteSpeakers(true), { aka: ['mute all', 'mute the song', 'mute master', 'mute speakers', 'mute output'], enabled: () => speakerIs(false) }),
         command('song.stay', 'Stay here', () => { if (!staying()) stayHere(); }, {
-            aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
+            aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part', 'one more time', 'once more', 'again'],
             enabled: hasSections,
         }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'a bit slower', 'a bit faster', 'slower tempo', 'faster tempo', 'tempo up', 'tempo down', 'slow down', 'speed up', 'play slower', 'play faster'] }),

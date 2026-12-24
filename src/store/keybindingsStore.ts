@@ -97,21 +97,21 @@ export const keybindingActions: KeybindingAction[] = [
         category: 'View',
         // Alt is cancellable by Chromium; Ctrl/Cmd +/-/0 are reserved browser zoom.
         defaultBinding: { key: '=', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.zoomOut',
         label: 'Zoom Out',
         category: 'View',
         defaultBinding: { key: '-', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.resetView',
         label: 'Show Everything',
         category: 'View',
         defaultBinding: { key: '0', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.ghostMode',
@@ -386,20 +386,77 @@ interface KeybindingsStore {
     // Get the current binding for an action (custom or default)
     getBinding: (actionId: string) => KeyCombo | undefined;
 
-    // Set a custom binding
-    setBinding: (actionId: string, combo: KeyCombo) => void;
+    /**
+     * Gives one action, or all that are on one key, these keys. Whatever had them
+     * there takes the ones that become free, so that nothing is left without.
+     */
+    setBinding: (actionId: string | readonly string[], combo: KeyCombo) => void;
 
-    // Remove custom binding (revert to default)
+    /** Back to the keys it came with; what has those now takes its own in turn. */
     resetBinding: (actionId: string) => void;
 
     // Reset all to defaults
     resetAllBindings: () => void;
+}
 
-    // Get actions that would conflict with a proposed binding
-    getConflictingActions: (actionId: string, combo: KeyCombo) => KeybindingAction[];
+// ============================================================================
+// Whose keys are whose
+// ============================================================================
 
-    // Clear bindings that conflict with the given combo (except for the specified action)
-    clearConflictingBindings: (actionId: string, combo: KeyCombo) => void;
+type Bindings = Readonly<Record<string, KeyCombo>>;
+
+/** The keys an action has among these: its own, or the ones it came with. */
+export function bindingIn(custom: Bindings, actionId: string): KeyCombo | undefined {
+    const own = custom[actionId];
+    if (!own) return keybindingActions.find((action) => action.id === actionId)?.defaultBinding;
+    if (own.key === UNBOUND_KEY) return undefined;
+    if (typeof own.key !== 'string' || own.key === '') {
+        console.error(`Invalid keybinding for action "${actionId}": missing or empty key`);
+        return undefined;
+    }
+    return own;
+}
+
+/** The letters that lay down notes step by step in a clip: they are played, as an instrument is, and are no shortcuts. */
+export const PLAYED = 'Step Entry';
+
+const placeOf = (action: KeybindingAction | undefined) => (action?.scope === 'surface' ? action.surface : 'global');
+
+/** The actions that have these keys where this one would want them: a key may do one thing on a card and another in a clip. */
+export function alsoOn(custom: Bindings, actionId: string, combo: KeyCombo): KeybindingAction[] {
+    const target = keybindingActions.find((action) => action.id === actionId);
+    return keybindingActions.filter((action) => {
+        if (action.id === actionId || (action.category === PLAYED) !== (target?.category === PLAYED)) return false;
+        // Two different modes on one surface are never live together.
+        if (target?.mode && action.mode && target.mode !== action.mode) return false;
+        const [here, there] = [placeOf(target), placeOf(action)];
+        const binding = here === there || here === 'global' || there === 'global' ? bindingIn(custom, action.id) : undefined;
+        return binding !== undefined && keyComboEquals(binding, combo);
+    });
+}
+
+/** These bindings, with the keys given to these actions and theirs to the ones that had them. */
+function withKeys(custom: Bindings, ids: readonly string[], combo: KeyCombo): Record<string, KeyCombo> {
+    const next = { ...custom };
+    const giveUp = new Map<string, KeyCombo | undefined>();
+    for (const id of ids) {
+        for (const other of alsoOn(custom, id, combo)) {
+            if (!ids.includes(other.id) && !giveUp.has(other.id)) giveUp.set(other.id, bindingIn(custom, id));
+        }
+    }
+    for (const id of giveUp.keys()) next[id] = { key: UNBOUND_KEY };
+    for (const id of ids) next[id] = combo;
+    for (const [id, free] of giveUp) {
+        // What is at hand everywhere gives way where its keys do something else, as `T` does inside a clip.
+        const place = placeOf(keybindingActions.find((action) => action.id === id));
+        if (free && !alsoOn(next, id, free).some((action) => placeOf(action) === place)) next[id] = free;
+    }
+    // Back on the keys it came with, it is no change any more.
+    for (const id of [...ids, ...giveUp.keys()]) {
+        const came = keybindingActions.find((action) => action.id === id)?.defaultBinding;
+        if (came && keyComboEquals(came, next[id]!)) delete next[id];
+    }
+    return next;
 }
 
 // ============================================================================
@@ -464,93 +521,21 @@ export const useKeybindingsStore = create<KeybindingsStore>()(
         (set, get) => ({
             customBindings: {},
 
-            getBinding: (actionId: string) => {
-                const { customBindings } = get();
+            getBinding: (actionId: string) => bindingIn(get().customBindings, actionId),
 
-                // Check for custom binding first
-                if (customBindings[actionId]) {
-                    const binding = customBindings[actionId];
+            setBinding: (actionId, combo) => set(({ customBindings }) => ({
+                customBindings: withKeys(customBindings, typeof actionId === 'string' ? [actionId] : actionId, combo),
+            })),
 
-                    // Return undefined for explicitly unbound keys
-                    if (binding.key === UNBOUND_KEY) {
-                        return undefined;
-                    }
-
-                    // Runtime validation: ensure binding has valid key
-                    if (typeof binding.key !== 'string' || binding.key === '') {
-                        console.error(`Invalid keybinding for action "${actionId}": missing or empty key`);
-                        return undefined;
-                    }
-
-                    return binding;
-                }
-
-                // Fall back to default
-                const action = keybindingActions.find(a => a.id === actionId);
-                return action?.defaultBinding;
-            },
-
-            setBinding: (actionId: string, combo: KeyCombo) => {
-                set((state) => ({
-                    customBindings: {
-                        ...state.customBindings,
-                        [actionId]: combo,
-                    },
-                }));
-            },
-
-            resetBinding: (actionId: string) => {
-                set((state) => {
-                    const { [actionId]: _, ...rest } = state.customBindings;
-                    return { customBindings: rest };
-                });
-            },
+            resetBinding: (actionId) => set(({ customBindings }) => {
+                const came = keybindingActions.find((action) => action.id === actionId)?.defaultBinding;
+                if (came) return { customBindings: withKeys(customBindings, [actionId], came) };
+                const { [actionId]: _, ...rest } = customBindings;
+                return { customBindings: rest };
+            }),
 
             resetAllBindings: () => {
                 set({ customBindings: {} });
-            },
-
-            getConflictingActions: (actionId: string, combo: KeyCombo) => {
-                const conflicting: KeybindingAction[] = [];
-                const target = keybindingActions.find((action) => action.id === actionId);
-                const targetScope = target?.scope ?? 'global';
-
-                for (const action of keybindingActions) {
-                    // Skip the action we're setting
-                    if (action.id === actionId) continue;
-
-                    const actionScope = action.scope ?? 'global';
-                    // Two different modes on one surface are never live together.
-                    if (target?.mode && action.mode && target.mode !== action.mode) continue;
-                    const sameSurface = target?.surface === action.surface;
-                    const scopesOverlap = targetScope === 'global' || actionScope === 'global' ||
-                        (targetScope === actionScope && (targetScope !== 'surface' || sameSurface));
-                    if (!scopesOverlap) continue;
-
-                    const binding = get().getBinding(action.id);
-                    if (binding && keyComboEquals(binding, combo)) {
-                        conflicting.push(action);
-                    }
-                }
-
-                return conflicting;
-            },
-
-            clearConflictingBindings: (actionId: string, combo: KeyCombo) => {
-                const conflicts = get().getConflictingActions(actionId, combo);
-                if (conflicts.length === 0) return;
-
-                set((state) => {
-                    const newBindings = { ...state.customBindings };
-
-                    for (const conflict of conflicts) {
-                        // Mark conflicting bindings as explicitly unbound
-                        // using a sentinel value that getBinding() recognizes
-                        newBindings[conflict.id] = { key: UNBOUND_KEY };
-                    }
-
-                    return { customBindings: newBindings };
-                });
             },
         }),
         {

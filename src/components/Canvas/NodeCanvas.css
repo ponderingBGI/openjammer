@@ -55,6 +55,7 @@
 .connections-layer {
     position: absolute;
     inset: 0;
+    transform-origin: 0 0; /* As large as it is painted (`paintedAt`), and back to the patch's size. */
     pointer-events: none;
     overflow: visible;
     z-index: 1; /* Below nodes by default */
@@ -142,6 +143,8 @@
    note plays, and text as sharp at every zoom. Chromium has no need of it, and
    would draw the cards coarse when far out; only WebKit knows this property. */
 @supports (-webkit-hyphens: none) {
+    .connections-layer,
+    .far-cards,
     .nodes-layer > [data-canvas-node-root] {
         will-change: transform;
     }
@@ -286,7 +289,8 @@
 }
 
 /* The card in hand lies over its neighbours: opened, it may be larger than the room between them, and so may an open list. */
-:is([data-canvas-node-root], [data-canvas-node-root] > *):is(.is-selected, .is-open, :has(.oj-device-select__list), :has(> .oj-node:is(.is-selected, .is-open))) {
+[data-canvas-node-root]:is(.is-in-hand, :focus-within),
+[data-canvas-node-root] > :is(.is-selected, .is-open) {
     z-index: calc(var(--z-node) + 10);
 }
 
@@ -306,9 +310,16 @@
     transform-origin: 0 50%;
     transition: transform var(--motion-spring);
 }
-.node-canvas-content[data-far='1'] { --far: 1.3; --oj-cable-far: 1.2; }
-.node-canvas-content[data-far='2'] { --far: 1.8; --oj-cable-far: 1.5; }
-.node-canvas-content[data-far='3'] { --far: 2.3; --oj-cable-far: 2; }
+/* Said to what uses it, not to the whole canvas: that would work out the style of everything on every card again. */
+.node-canvas-content[data-far] .oj-node__header { --far: 2.3; }
+.node-canvas-content[data-far='1'] .oj-node__header { --far: 1.3; }
+.node-canvas-content[data-far='2'] .oj-node__header { --far: 1.8; }
+.node-canvas-content[data-far='1'] .connections-layer { --oj-cable-far: 1.2; }
+.node-canvas-content[data-far='2'] .connections-layer { --oj-cable-far: 1.5; }
+.node-canvas-content[data-far='3'] .connections-layer { --oj-cable-far: 2; }
+.node-canvas-content[data-far='4'] .connections-layer { --oj-cable-far: 3; }
+.node-canvas-content[data-far='5'] .connections-layer { --oj-cable-far: 6; }
+.node-canvas-content[data-far='6'] .connections-layer { --oj-cable-far: 10; }
 .node-canvas-content[data-far] .oj-node:not(.is-device) > .oj-node__header {
     .oj-node__title { flex: 1; min-width: 0; }
     .name-field { max-width: min(24ch, calc(100% / var(--far))); transform: scale(var(--far)); }

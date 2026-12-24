@@ -362,6 +362,32 @@ export function IconChord(props: IconProps) {
         </Icon>
     );
 }
+/** How hard notes are played: a stem for each. */
+export function IconVelocity(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M5 20v-6" />
+            <path d="M12 20V5" />
+            <path d="M19 20v-9" />
+        </Icon>
+    );
+}
+/** A note that is bent up and stays there. */
+export function IconBend(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M3 18h5c5 0 3-12 8-12h5" />
+        </Icon>
+    );
+}
+/** A note that quivers. */
+export function IconVibrato(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M3 12c1.5-6 3-6 4.5 0s3 6 4.5 0 3-6 4.5 0 3 6 4.5 0" />
+        </Icon>
+    );
+}
 /** One long note in even pieces. */
 export function IconChop(props: IconProps) {
     return (

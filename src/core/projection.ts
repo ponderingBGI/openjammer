@@ -28,6 +28,7 @@ import { MACHINE } from './machines';
 import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
+import { LAMPS } from './lamps';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
 import { isPluginParam, paramLabel, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
@@ -164,7 +165,8 @@ export function triggerInputs(kind: Kind): KindPort[] {
  * The output an input follows without a wire, as `node.port`: an input whose
  * kind says `from=<kind>.<output>`, with nothing wired or set into it, in a
  * patch with exactly one node of that kind (`core/docs/kinds.md`, "Ports"). With
- * none it is as an unwired input; with two or more it must be wired.
+ * none it is as an unwired input; with two or more it must be wired. Where the
+ * name is an input of that node, what goes into it is followed.
  */
 function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
     if (!port.from) return undefined;
@@ -281,7 +283,7 @@ export function kindParams(kind: Kind): ParamDecl[] {
 /** A category for a kind, by what it does with sound. */
 export function categoryOf(kind: Kind | undefined): NodeCategory {
     if (!kind) return 'utility';
-    if (kind.id === 'audio.out' || kind.id === 'audio.recorder' || kind.id === 'video.out') return 'output';
+    if (kind.id === 'audio.out' || kind.id === 'audio.recorder' || kind.id === 'video.out' || kind.id === LAMPS) return 'output';
     if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in' || kind.id === 'video.in') return 'input';
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.
@@ -526,7 +528,7 @@ function plainAtRest(kind: Kind, dials: number): { width: number; height: number
 }
 
 /** What a keyboard brings along beside its notes. */
-const PLAYED_ALONG = new Set(['bend', 'pedal', 'sustain']);
+const PLAYED_ALONG = new Set(['bend', 'pedal', 'sustain', 'wheel']);
 
 /** The numbers a group's card has a dial for, as far as they can be told without reading what is inside (`groupDials`). */
 const dialsOutside = (kind: Kind, wired: Readonly<Record<string, string>>): string[] =>
@@ -623,8 +625,9 @@ export function settle(model: CoreModel, auto: Map<string, Position>, hidden: Re
         if (known !== undefined) return known;
         if (seen.has(id)) return 0;
         seen.add(id);
-        const feeds = Object.values(driven.get(id) ?? {}).map((from) => splitRef(from)[0]).filter((from) => unplaced.has(from));
-        const d = feeds.length ? 1 + Math.max(...feeds.map((from) => deep(from, seen))) : 0;
+        // What is not shown, such as the level of a track, takes no column: what feeds it does.
+        const feeds = Object.values(driven.get(id) ?? {}).map((from) => splitRef(from)[0]).filter((from) => unplaced.has(from) || hidden.has(from));
+        const d = Math.max(-1, ...feeds.map((from) => deep(from, seen))) + (hidden.has(id) ? 0 : 1);
         depth.set(id, d);
         return d;
     };

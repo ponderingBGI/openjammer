@@ -61,6 +61,7 @@ import { Beside } from '../Beside/Beside';
 import { filesToCanvas } from '../Canvas/filesToCanvas';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { EmptyCue } from '../Nodes/EmptyCue';
+import { stepBackForCards } from '../../utils/stepBack';
 import { LicenceLine } from './LicenceLine';
 import { ShopLine } from './ShopLine';
 import { SoundRow } from './SoundRow';
@@ -157,6 +158,8 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const wanted = useDeferredValue(search);
     const lists = useListStore((state) => state.lists);
     const listId = useCoreLibraryPanel((state) => state.list);
+    const into = useCoreLibraryPanel((state) => state.waits?.name ?? null);
+    const card = useCoreLibraryPanel((state) => state.waits?.node ?? null);
     const openList = listId === null ? undefined : lists[listId];
     const [onlyLacking, setOnlyLacking] = useState(false);
     const ownOnes = useMemo(() => (openList ? ownSongs(all) : null), [all, openList]);
@@ -182,6 +185,8 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const at = Math.max(0, rows.findIndex(({ id }) => id === current));
     const some = useMemo(() => rows.filter(({ id }) => chosen.has(id)), [rows, chosen]);
 
+    // The card that waits for a sound stays in sight beside it.
+    useEffect(() => { if (card) stepBackForCards([card]); }, [card]);
     // It needs room: a dock pulled up over the whole canvas comes down to its usual height.
     useEffect(() => {
         const { dockOpen, dockSize, setDockSize } = useUiViewStore.getState();
@@ -292,6 +297,12 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         if (row.lacks) return void openExternal(shopsOf(row.lacks)[0]!.url);
         const used = withChosen(row);
         stopHearing();
+        const { waits, waitedFor } = useCoreLibraryPanel.getState();
+        if (waits && used.length === 1) {
+            const [one] = used as [ShelfRow];
+            waits.take(one.kept ? { constant: constantOf(one.kept) } : { name: one.name, file: () => fileOfRow(one) });
+            return waitedFor(waits.node);
+        }
         if (used.length === 1 && used[0]!.kept) {
             const level = useCanvasNavigationStore.getState().currentViewNodeId;
             void placeSound(binding, constantOf(used[0]!.kept), placeInSight({ width: 260, height: 200 }, level), level);
@@ -528,6 +539,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
                     row={row}
                     current={n === at}
                     chosen={chosen.has(row.id)}
+                    into={n === at && !row.lacks ? into : null}
                     said={refusal?.id === row.id ? refusal.words : null}
                     style={{ top: n * ROW }}
                     onPress={onPress}

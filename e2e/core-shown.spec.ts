@@ -161,6 +161,55 @@ test('the timeline is pulled as the hand shows it, and nothing is shown once exp
     await expect(page.locator('.oj-shown')).toHaveCount(0);
 });
 
+test('what a key does is pulled onto another key as the hand shows it, and Ctrl+Z takes it back', async ({ page }) => {
+    await explaining(page);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const settings = page.getByRole('region', { name: 'Settings' });
+    const own = () => page.evaluate(() => (JSON.parse(localStorage.getItem('openjammer-keybindings') ?? '{}') as { state?: { customBindings: object } }).state?.customBindings ?? {});
+    await settings.locator('[data-key="l"]').scrollIntoViewIfNeeded();
+    await doAsShown(page, await middle(page, '[data-key="l"]'), 'shownKey');
+    await expect.poll(async () => Object.keys(await own())).toEqual(['arrangement.loop']);
+    await expect(settings.locator('[data-key="l"]')).toBeDisabled();
+
+    // Onto one that is taken: the two swap.
+    await page.locator('.keyboard-picture__key.is-own').hover();
+    await page.mouse.down();
+    const tap = await middle(page, '[data-key="t"]');
+    await page.mouse.move(tap.x, tap.y, { steps: 8 });
+    await expect(settings.locator('[data-key="t"]')).toHaveClass(/is-under/);
+    await page.mouse.up();
+    await expect.poll(async () => Object.keys(await own()).sort()).toEqual(['arrangement.loop', 'transport.tap']);
+    expect(await own()).toMatchObject({ 'arrangement.loop': { key: 't' } });
+
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => Object.keys(await own())).toEqual(['arrangement.loop']);
+    await settings.getByRole('button', { name: 'Reset shortcuts' }).click();
+    await expect.poll(own).toEqual({});
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => Object.keys(await own())).toEqual(['arrangement.loop']);
+    // All of that was about the keys: the song has nothing to take back.
+    await expect(settings.getByRole('alertdialog')).toHaveCount(0);
+});
+
+test('the metronome is pulled back as the hand shows it, and its rod swings with the song', async ({ page }) => {
+    await explaining(page, true);
+    const click = page.getByRole('button', { name: /^Metronome/ });
+    await doAsShown(page, await middle(page, '.oj-transport__click'), 'shownCount');
+    await expect(click).toHaveAccessibleName('Metronome, 1 bar count-in');
+    await expect(click).toHaveAttribute('aria-pressed', 'false');
+
+    await click.click();
+    await expect(click).toHaveAttribute('aria-pressed', 'true');
+    const rod = () => page.locator('.oj-transport__rod').evaluate((element) => (element as SVGGElement).style.rotate);
+    expect(await rod()).toBe('');
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    // Seen on both sides of the middle.
+    const sides = new Set<number>();
+    await expect.poll(async () => { sides.add(Math.sign(parseFloat(await rod()) || 0)); return sides.has(1) && sides.has(-1); }, { intervals: [70], timeout: 9_000 }).toBe(true);
+    await page.getByRole('button', { name: /^(Pause|Stop)/ }).first().click();
+    await expect.poll(rod).toBe('');
+});
+
 test('an effect is laid on a cable, and shaken out of it, as the hand shows it', async ({ page }) => {
     await explaining(page);
     const cables = async () => (await wires(page)).filter((wire) => wire.includes('.audio')).sort();

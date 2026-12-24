@@ -186,7 +186,7 @@ pub(crate) fn attack(
         return None;
     }
     // Of two that are as strong the first counts.
-    let begins = begins(rate, loud, at * STEP);
+    let begins = begins(rate, loud, at * STEP, &steps[at]);
     let near = begins - last.unwrap_or(f64::MIN) < 0.03 * rate as f64;
     (!near).then(|| Attack {
         at: begins,
@@ -194,20 +194,28 @@ pub(crate) fn attack(
     })
 }
 
-/// The frame that a rise around the hop `at` begins on.
-fn begins(rate: u32, loud: &[[f32; 3]], at: usize) -> f64 {
+/// The frame that a rise around the hop `at` begins on, looked for in the
+/// band that rises the most: in the others what sounded before may still
+/// ring, and go up and down with its own waves.
+fn begins(rate: u32, loud: &[[f32; 3]], at: usize, rises: &[f32; 3]) -> f64 {
+    let band = (1..3).fold(0, |most, band| match rises[band] > rises[most] {
+        true => band,
+        false => most,
+    });
     let from = at.saturating_sub(2 * STEP);
     let hops = &loud[from..(at + 2 * STEP).min(loud.len())];
-    // In the band where it rises the most, by how loud it is and not by
-    // its power, so that the band's loudness before counts for little.
-    let level = |hop: &[f32; 3]| -> f32 { hop.iter().map(|p| libm::sqrtf(*p)).sum() };
+    // By how loud it is and not by its power, so that the band's loudness
+    // before counts for little.
+    let level = |hop: &[f32; 3]| libm::sqrtf(hop[band]);
     let mut most = 0;
     for (n, hop) in hops.iter().enumerate() {
         if level(hop) > level(&hops[most]) {
             most = n;
         }
     }
-    let floor = hops[..=most].iter().map(level).fold(f32::MAX, f32::min);
+    // Before the first of the song there was silence.
+    let silence = if at < 2 * STEP { 0.0 } else { f32::MAX };
+    let floor = hops[..=most].iter().map(level).fold(silence, f32::min);
     let line = floor + 0.15 * (level(&hops[most]) - floor);
     let first = (0..=most).rev().find(|n| level(&hops[*n]) <= line);
     let first = first.map_or(0, |n| n + 1).min(most);

@@ -30,9 +30,12 @@ import { ClipSeams } from '../Arrangement/ClipSeams';
 import { abortOwnedPointerGestures, ownPointerGesture } from '../Arrangement/pointerGestureLifetime';
 import { CLIP_NAME_HEIGHT } from '../Arrangement/geometry';
 import { chordFrom, inKey, stepInKey, stepsBetween, toKey } from '../../music/key';
-import { auditionPianoRollNote, cancelPianoRollAuditions, duplicateNotes, quantizeChosenNotes, removeNotes, songKey, toggleStepEntry } from './actions';
+import { auditionPianoRollNote, cancelPianoRollAuditions, duplicateNotes, quantizeChosenNotes, removeNotes, toggleStepEntry } from './actions';
+import { songKey } from './songKey';
 import { capture, dragEdit } from './dragEdit';
 import { boxBetween, isBlackPitch, noteForce, pitchesShown, pitchName, resizeEdge, showPitches, type Box } from './geometry';
+import { BendStrip } from './BendStrip';
+import { BentNotes } from './BentNotes';
 import { GhostNotes } from './GhostNotes';
 import { HandFrame } from './HandFrame';
 import { KeyChip } from './KeyChip';
@@ -98,6 +101,9 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const stepping = stepEntry.trackId === trackId;
     const ghostNotes = useEditingContextStore((state) => state.ghostNotes);
     const drawLength = useEditingContextStore((state) => state.drawLength);
+    const chosenStrip = useEditingContextStore((state) => state.noteStrip);
+    /** A kit is not bent. */
+    const below = drums ? 'velocity' : chosenStrip;
     const stayInKey = useEditingContextStore((state) => state.stayInKey);
     const key = useMemo(() => (drums ? null : songKey(arrangement)), [arrangement, drums]);
     /** The key that holds the hand. */
@@ -636,12 +642,18 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                         onPointerMove={(event) => { if (!event.buttons) event.currentTarget.style.cursor = tool === 'select' && resizeEdge(placeOf(event).x - item.left, item.width) ? 'ew-resize' : ''; }}
                     />
                 ))}
+                <BentNotes
+                    source={source} row={row} pxPerTick={pxPerTick} seen={{ from: (visibleStartTick - clip.startTick) * pxPerTick, to: (visibleEndTick - clip.startTick) * pxPerTick }}
+                    notes={shown.map((item) => ({ key: keyOf(item), left: item.left, width: item.width, middle: item.top + thick / 2, fromTick: clip.startTick - item.shift }))}
+                />
                 {chosen.length > 1 && tool === 'select' && !marquee && <HandFrame arrangement={arrangement} clip={clip} notes={chosen} ppq={ppq} pxPerTick={pxPerTick} thick={thick} snap={snap} drums={drums} />}
                 {stepping && <i className="piano-roll__step" style={{ left: (stepEntry.positionTick - clip.startTick) * pxPerTick, top: (pitches.hi - stepEntry.pitch) * row, width: cell * pxPerTick, height: row }} />}
                 {marquee && <i className="piano-roll__marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
             </div>
             {!clip.locked && <Hint {...HINTS.clipEnd} describe={false}><i className="piano-roll__end" onPointerDown={pullEnd} /></Hint>}
-            <VelocityStrip notes={shown.map((item) => ({ key: keyOf(item), id: item.note.id, left: item.left, velocity: item.note.vel ?? 96 }))} selected={selected} height={strip} />
+            {below === 'velocity'
+                ? <VelocityStrip notes={shown.map((item) => ({ key: keyOf(item), id: item.note.id, left: item.left, velocity: item.note.vel ?? 96 }))} selected={selected} height={strip} />
+                : <BendStrip strip={below} clip={clip} source={source} pxPerTick={pxPerTick} height={strip} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} />}
         </section>
     );
 }

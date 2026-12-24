@@ -644,6 +644,8 @@ impl Stage {
                 (recorder::KIND, _) => Target::Recorder,
                 // A page has no way to other programs.
                 ("video.out", _) => Target::Silent,
+                // Nor to lamps.
+                ("light.out", _) => Target::Silent,
                 ("video.in", _) => Target::Camera,
                 ("picture.file", _) => Target::Photo,
                 // Notes the page plays (`note`): the keys of the computer,
@@ -1113,7 +1115,14 @@ impl Stage {
             }
             Target::Track(connected) => {
                 let node = self.names[step.node as usize].as_str();
-                oj_timeline::host::run_track(&mut self.timeline, node, connected, step, io);
+                oj_timeline::host::run_track(
+                    &mut self.timeline,
+                    &self.aims,
+                    node,
+                    connected,
+                    step,
+                    io,
+                );
                 return false;
             }
             Target::Silent => {

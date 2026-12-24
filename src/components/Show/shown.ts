@@ -7,6 +7,7 @@
 
 import { cableHang, cablePath, type CablePoint } from '@openjammer/oj-ui';
 import { keysNow, modeNode, useCoreKeys } from '../../core/coreKeys';
+import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { cablesFor, inACable } from '../Canvas/intoCable';
 import { landsFrom } from '../Nodes/landing';
@@ -22,7 +23,7 @@ export interface Box {
 
 export interface Shown {
     /** Its name in `HINTS`, for the card in the corner. */
-    says: 'shownWire' | 'shownTurn' | 'shownMove' | 'shownInside' | 'shownAdd' | 'shownPlay' | 'shownSwitch' | 'shownLevel' | 'shownRepeat' | 'shownJump' | 'shownRoom' | 'shownDock' | 'shownOut' | 'shownShake' | 'shownLay';
+    says: 'shownWire' | 'shownTurn' | 'shownMove' | 'shownInside' | 'shownAdd' | 'shownPlay' | 'shownSwitch' | 'shownLevel' | 'shownRepeat' | 'shownJump' | 'shownRoom' | 'shownDock' | 'shownCount' | 'shownOut' | 'shownShake' | 'shownLay' | 'shownKey';
     /** The key that does it, and on what it is drawn. */
     key?: { cap: string; on: Box };
     /** Where the hand presses, unless it is only a key. */
@@ -97,20 +98,22 @@ function wire(socket: HTMLElement): Shown[] {
     return goal ? [{ says: 'shownWire', at, to: goal.to, way: cablePath(at, goal.to), cable: portType }] : [];
 }
 
+/** Where a cable is on the screen, so far along it. By the canvas's own measure: WebKit's `getScreenCTM` leaves out how far it is zoomed. */
+const onScreen = (line: SVGPathElement, along: number): Point => useCanvasStore.getState().canvasToScreen(line.getPointAtLength(along));
+
 /** A cable that is taken anywhere, and hangs from the hand by its output then. */
 function pullOut(cable: Element, at: Point): Shown[] {
     // Onto the free paper: let go on a card it could go in again.
     const goals = [24, -24, 0].map((aside) => ({ x: at.x + aside, y: at.y + PULL }));
     const to = goals.find(({ x, y }) => !document.elementFromPoint(x, y)?.closest('[data-canvas-node-root]')) ?? goals[0]!;
     const line = cable.querySelector<SVGPathElement>('.oj-cable__hit');
-    const screen = line?.getScreenCTM?.();
     const kind = /oj-cable--(\w+)/.exec(cable.querySelector('.oj-cable')?.getAttribute('class') ?? '')?.[1];
-    if (!line || !screen || !kind) return [{ says: 'shownOut', at, to }];
-    const [out, into] = [0, line.getTotalLength()].map((along) => line.getPointAtLength(along).matrixTransform(screen));
+    if (!line || !kind) return [{ says: 'shownOut', at, to }];
+    const [out, into] = [0, line.getTotalLength()].map((along) => onScreen(line, along));
     // One curve each, so that the one turns into the other.
-    const from = { x: out!.x, y: out!.y };
+    const from = out!;
     const hangs = (end: Point) => cablePath(from, end, { ...cableHang(from, end), along: undefined });
-    return [{ says: 'shownOut', at, to, loose: { cable: kind, plugged: hangs({ x: into!.x, y: into!.y }), taken: hangs(at), pulled: hangs(to) } }];
+    return [{ says: 'shownOut', at, to, loose: { cable: kind, plugged: hangs(into!), taken: hangs(at), pulled: hangs(to) } }];
 }
 
 /** A dial, a fader, a line: along the way it moves, and back into its range from either end. */
@@ -156,9 +159,8 @@ function effect(id: string, body: Element, at: Point): Shown[] {
     const [box, room] = [boxOf(body), paper()];
     const centre = middle(box);
     const middles = (cablesFor(node)?.cables ?? []).flatMap(({ line }) => {
-        const screen = line.getScreenCTM?.();
-        const on = screen && line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(screen);
-        return on && holds(room, on) ? [{ x: on.x, y: on.y }] : [];
+        const on = onScreen(line, line.getTotalLength() / 2);
+        return holds(room, on) ? [on] : [];
     });
     const goal = middles.sort((a, b) => far(a, centre) - far(b, centre))[0];
     // The card's middle comes to lie on it.
@@ -249,6 +251,20 @@ const THINGS: ReadonlyArray<readonly [selector: string, shows: (element: HTMLEle
     ['.oj-dock-edge__grip', dock],
     ['[data-core-key]', (element) => keys(element.closest<HTMLElement>('[data-canvas-node-root]')!, element)],
     ['[data-cable]', pullOut],
+    // To the left, as what comes before the song is.
+    ['.oj-transport__click', (element) => {
+        const at = middle(boxOf(element));
+        return [{ says: 'shownCount', at, to: { x: at.x - 24, y: at.y } }];
+    }],
+    // Onto a key that does nothing yet, where there is one near.
+    ['.keyboard-picture__key.does:not([data-key="Escape"])', (element) => {
+        const at = middle(boxOf(element));
+        const others = [...element.parentElement!.querySelectorAll<HTMLElement>('[data-key]:not([data-key="Escape"])')].filter((one) => one !== element);
+        const panel = element.closest('.oj-beside');
+        const goal = others.map((one) => ({ to: middle(boxOf(one)), taken: one.matches('.does') ? 1e4 : 0 })).filter(({ to }) => far(at, to) > PULL / 2 && (!panel || holds(boxOf(panel), to)))
+            .sort((a, b) => a.taken + far(at, a.to) - b.taken - far(at, b.to))[0];
+        return goal ? [{ says: 'shownKey', at, to: goal.to, carries: element }] : [];
+    }],
     ['button, input, select, textarea, a', () => []],
     ['[data-canvas-node-root]', (element, pointer) => [...keys(element, null), ...card(element, pointer)]],
     ['.node-canvas', (_, pointer) => [{ says: 'shownAdd', at: pointer, press: 'twice', brings: pointer }]],

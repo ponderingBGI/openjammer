@@ -6,6 +6,7 @@ mod rig;
 use oj_player::{Finder, Found};
 use rig::tune::{Song, AMEN, BREAK, HALF, HOP, HOUSE, ROCK};
 use rig::{noise, sine};
+use std::f64::consts::TAU;
 
 impl Song {
     fn found(&self) -> Found {
@@ -316,5 +317,42 @@ fn the_drawing_has_the_lows_the_mids_and_the_highs() {
             column.iter().enumerate().all(|(n, c)| n == band || *c < 12),
             "{hz}: {column:?}"
         );
+    }
+}
+
+#[test]
+fn a_hit_under_which_another_still_rings_is_put_where_it_begins() {
+    // A kick on each beat of 100 bpm and a hat between them.
+    let hat = |t: f64, hz: f64, fade: f64| 0.4 * (-t * fade).exp() * (TAU * hz * t).sin();
+    for (deep, rings, hz, fade) in [
+        (55.0, 6.0, 880.0, 40.0),
+        (55.0, 12.0, 880.0, 40.0),
+        (60.0, 25.0, 880.0, 60.0),
+        (48.0, 3.0, 880.0, 25.0),
+        (60.0, 8.0, 880.0, 90.0),
+        (90.0, 8.0, 3_000.0, 60.0),
+        (55.0, 6.0, 7_000.0, 80.0),
+    ] {
+        let samples: Vec<f32> = (0..460_800)
+            .map(|at| {
+                let (kick, off) = (at % 28_800, (at + 14_400) % 28_800);
+                let kick = kick as f64 / 48_000.0;
+                let low = 0.8 * (-kick * rings).exp() * (TAU * deep * kick).sin();
+                (low + if at < 14_400 {
+                    0.0
+                } else {
+                    hat(off as f64 / 48_000.0, hz, fade)
+                }) as f32
+            })
+            .collect();
+        let found = find(48_000, 1, &samples);
+        let off: Vec<i64> = found
+            .onsets
+            .iter()
+            .map(|onset| (*onset as i64 + 7_200) % 14_400 - 7_200)
+            .collect();
+        println!("{deep} Hz ringing {rings}, {hz} Hz {fade}: {off:?}");
+        assert_eq!(off.len(), 32);
+        assert!(off.iter().all(|off| off.abs() <= 120), "{off:?}");
     }
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { stripAt } from '../strips';
 import { heardOf, partOf, pulledTo, roundAt, roundsOf, seamNear, tickInSource, timesOf } from '../rounds';
 import { copyNotes, deleteRange, drawNotes, moveNotes, slipClips, splitAt, splitRange, trimClip, writtenOut } from '../ops';
 import { applyVerbs, type Verb } from '../verbs';
-import type { Arrangement, ArrangementClip } from '../types';
+import type { Arrangement, ArrangementClip, MidiSource } from '../types';
 
 const BAR = 3840;
 
@@ -141,5 +142,18 @@ describe('the notes of a loop', () => {
         const now = after(before, writtenOut(before, clipsOf(before)[0]!, mint));
         expect(clipsOf(now)[0]!.round).toBeUndefined();
         expect(heardIn(now)).toEqual(heardIn(before));
+    });
+
+    it('keep their bends in every round when they are written out', () => {
+        const before = song({ ...loop, into: 960 });
+        (before.sources!.s as MidiSource).bend = [{ tick: 0, value: 0 }, { tick: 1920, value: 1 }, { tick: 1921, value: 0 }];
+        const now = after(before, writtenOut(before, clipsOf(before)[0]!, mint));
+        const [was, is] = [before, now].map((arrangement) => {
+            const clip = clipsOf(arrangement)[0]!;
+            const { bend } = arrangement.sources![clip.sourceId] as MidiSource;
+            return Array.from({ length: 63 }, (_, i) => stripAt(bend, tickInSource(clip, BAR + 100 + i * 240)));
+        });
+        is!.forEach((value, i) => expect(value).toBeCloseTo(was![i]!, 2));
+        expect(Math.max(...is!.slice(50))).toBeGreaterThan(0.7);
     });
 });

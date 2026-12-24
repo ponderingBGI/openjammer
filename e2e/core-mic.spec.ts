@@ -223,4 +223,13 @@ test('a voice is recorded into its track from bar 1, with a count-in', async ({ 
     const clip = page.locator('.arrangement-clip[data-clip-id]');
     await expect(clip).toHaveCount(1, { timeout: 10_000 });
     await expect(ink).toHaveCount(0);
+    // Sung again over the same bars it is another take: the newest is heard, and the first when it is asked for.
+    const takes = () => page.evaluate(async () => (await (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ text: string }> } }).__openjammerE2E.agentTool('look', { what: 'patch' })).text.split('\n').filter((line) => /^# voice has take/.test(line)).map((line) => line.replace(/ from .*?(?=, not heard|$)/, '')));
+    expect(await edit(page, ['record voice from 1'])).toMatchObject({ ok: true });
+    await expect(ink).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(3500);
+    expect(await edit(page, ['stop'])).toMatchObject({ ok: true });
+    await expect.poll(takes, { timeout: 10_000 }).toEqual(['# voice has take 1 of 2, not heard: another take is', '# voice has take 2 of 2']);
+    expect(await edit(page, ['take voice 1'])).toMatchObject({ ok: true });
+    expect((await takes())[0]).toBe('# voice has take 1 of 2');
 });

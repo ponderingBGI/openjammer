@@ -94,6 +94,8 @@ enum Target {
     /// The host's `video.in` (true) and `video.out`: live video from a
     /// camera or another program, and to one (see [`crate::video`]).
     Video(bool),
+    /// The host's `light.out`: lamps on the network (see [`crate::light`]).
+    Light,
     /// A node whose kind trapped. It outputs silence, and in a served patch
     /// it is started again (see [`Fallen`]).
     Faulted,
@@ -954,6 +956,8 @@ pub struct Sandbox {
     file_reads: u64,
     /// The `video.in` and `video.out` nodes of a live sandbox.
     videos: crate::video::Videos,
+    /// The `light.out` nodes of a live sandbox.
+    lights: crate::light::Lights,
     /// For each job node, by its index: the inputs set to a `blob:`
     /// constant that it or a node before it reads. A job is not asked
     /// while one of them lacks its bytes (see [`Sandbox::lacks_bytes`]).
@@ -1081,6 +1085,7 @@ impl Sandbox {
             reader: None,
             file_reads: 0,
             videos: Default::default(),
+            lights: Default::default(),
             stored_before: Vec::new(),
             lacking: HashSet::new(),
             keying: HashMap::new(),
@@ -1163,6 +1168,7 @@ impl Sandbox {
                 (None, _) if id == "picture.file" => Target::File,
                 (None, _) if id == "video.in" => Target::Video(true),
                 (None, _) if id == "video.out" => Target::Video(false),
+                (None, _) if id == "light.out" => Target::Light,
                 (None, _) if id == crate::timeline::TRACK_KIND => Target::Track(false),
                 (None, _) if found.plugin.is_some() => {
                     // A plugin is native code no sandbox holds. The cautious
@@ -1363,12 +1369,16 @@ impl Sandbox {
         self.fallen.retain(|node, _| here.contains(node.as_str()));
         self.previews.retain(|node, _| here.contains(node.as_str()));
         self.files.retain(|node, _| here.contains(node.as_str()));
-        let videos: HashSet<&str> = program
-            .all_steps()
-            .filter(|step| matches!(targets[step.kind as usize], Target::Video(_)))
-            .map(|step| program.nodes[step.node as usize].as_str())
-            .collect();
+        let of = |is: fn(&Target) -> bool| -> HashSet<&str> {
+            let steps = (program.all_steps()).filter(|step| is(&targets[step.kind as usize]));
+            steps
+                .map(|step| program.nodes[step.node as usize].as_str())
+                .collect()
+        };
+        let videos = of(|target| matches!(target, Target::Video(_)));
         self.videos.retain(|node| videos.contains(node));
+        let lights = of(|target| matches!(target, Target::Light));
+        self.lights.retain(|node| lights.contains(node));
         self.lacking.retain(|node| here.contains(node.as_str()));
         self.keying.retain(|node, _| here.contains(node.as_str()));
         self.keys.retain(|node, _| here.contains(node.as_str()));
@@ -1844,7 +1854,14 @@ impl Runner for Sandbox {
             }
             Target::Track(connected) => {
                 let node = &self.node_ids[step.node as usize];
-                oj_timeline::host::run_track(&mut self.timeline, node, connected, step, io);
+                oj_timeline::host::run_track(
+                    &mut self.timeline,
+                    &self.aims,
+                    node,
+                    connected,
+                    step,
+                    io,
+                );
                 return;
             }
             Target::Worker(_) | Target::NotAllowed(_) => return self.run_job(plan, step, io),
@@ -1872,6 +1889,12 @@ impl Runner for Sandbox {
                     true => self.videos.take(node, step, io),
                     false => self.videos.send(node, step, io),
                 };
+            }
+            // A render lights no lamps.
+            Target::Light if !self.live || io.frames == 0 => return,
+            Target::Light => {
+                let node = &self.node_ids[step.node as usize];
+                return self.lights.send(node, step, io);
             }
             // It ran, or will, on the thread beside: see [`Sandbox::ticked`].
             Target::Beside(_) => return,

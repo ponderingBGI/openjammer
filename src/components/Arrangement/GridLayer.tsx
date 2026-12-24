@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useReducer, useRef } from 'react';
 import type { Location } from '../../song/types';
 import { GRID_MIN_PX, gridTicks, type GridUnit } from '../../store/editingContextStore';
 import { barsInSight, crispLineX } from '../../song/rulerMarks';
@@ -14,8 +14,14 @@ interface GridLayerProps {
     sections: Location[];
 }
 
-export function GridLayer(props: GridLayerProps) {
+export const GridLayer = memo(function GridLayer(props: GridLayerProps) {
     const ref = useRef<HTMLCanvasElement>(null);
+    // Its colours are read as it is painted.
+    const [theme, repaint] = useReducer((n: number) => n + 1, 0);
+    useEffect(() => {
+        window.addEventListener('openjammer:theme-change', repaint);
+        return () => window.removeEventListener('openjammer:theme-change', repaint);
+    }, []);
     useEffect(() => {
         const canvas = ref.current;
         if (!canvas || props.width <= 0 || props.height <= 0) return;
@@ -58,6 +64,6 @@ export function GridLayer(props: GridLayerProps) {
         for (const section of props.sections) line(section.startTick * props.pxPerTick - props.scrollLeft, styles.getPropertyValue('--timeline-section-marker'), 2);
         context.globalAlpha = 1;
         context.setLineDash([]);
-    }, [props]);
+    }, [props, theme]);
     return <canvas ref={ref} className="arrangement-grid-layer" aria-hidden="true" style={{ width: props.width, height: props.height }} />;
-}
+});
