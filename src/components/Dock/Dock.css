@@ -7,6 +7,8 @@
 :root {
     --oj-dock-rise: 0px;
     --oj-dock-height: 0px;
+    /* What it takes of the canvas at rest, the transport above it included. */
+    --oj-dock-covers: 0px;
     /* The strip a shut dock leaves at the bottom of the window. */
     --oj-dock-lip: 20px;
 }

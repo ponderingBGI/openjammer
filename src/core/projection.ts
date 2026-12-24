@@ -34,7 +34,7 @@ import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { isKey, leastWord, portWords } from './portWords';
+import { dialWords, isKey, leastWord, portWords } from './portWords';
 import { songCalled } from './coreLibrary';
 import { parseBlobRef } from './coreLive';
 import { PLAYER } from './playsAtOnce';
@@ -260,7 +260,7 @@ export function kindParams(kind: Kind): ParamDecl[] {
         // `valueText` is a plugin's own fixed text, not a format; the unit is shown after the number.
         return {
             id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)),
-            ...(kind.plugin ? {} : { shownAs: portWords(port.name) }),
+            ...(kind.plugin ? {} : { shownAs: dialWords(kind.id, port.name) }),
             ...(port.unit ? { suffix: port.unit } : {}),
             ...(port.step ? { step: port.step } : {}),
             ...(port.choices ? { choices: port.choices } : {}),

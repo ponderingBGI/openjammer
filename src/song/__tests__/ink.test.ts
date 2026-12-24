@@ -275,6 +275,50 @@ describe('what a phrase becomes in the song', () => {
         expect(verbs[1]).toMatchObject({ clip: { startTick: 0, lengthTick: BAR } });
     });
 
+    it('leaves no note behind that was struck a little before a clip ends: it is the first of the next', () => {
+        // A chord on the bar line, its lowest note 10 ms early.
+        press('keys', 57, 100, 0, rolling(BAR - 19));
+        press('keys', 60, 100, 15, rolling(BAR + 10));
+        press('keys', 64, 100, 20, rolling(BAR + 19));
+        release('keys', null, 1500);
+        const { verbs } = verbsOf(songWith(clip(0)));
+        expect(verbs.map((verb) => verb.kind)).toEqual(['addSource', 'addClip']);
+        expect(verbs[0]).toMatchObject({ source: { lengthTick: BAR, notes: [{ tick: 0, pitch: 57, durTick: 2880 - 19 }, { tick: 10, pitch: 60 }, { tick: 19, pitch: 64 }] } });
+        expect(verbs[1]).toMatchObject({ clip: { startTick: BAR, lengthTick: BAR } });
+    });
+
+    it('puts a drum struck a little early on the first beat of its bar, where more come after it', () => {
+        strike(36, 0, rolling(BAR - 38), 5);
+        strike(42, 270, rolling(BAR + 480), 5);
+        const { verbs } = verbsOf(emptySong());
+        expect(verbs[0]).toMatchObject({ source: { notes: [{ tick: 0, pitch: 36, durTick: 10 }, { tick: 480, pitch: 42 }] } });
+        expect(verbs[1]).toMatchObject({ clip: { startTick: BAR, lengthTick: BAR } });
+    });
+
+    it('leaves the last stroke of a phrase, a pick-up and a grace note where they were played', () => {
+        const at = (song: Arrangement) => verbsOf(song).verbs.flatMap((verb) => (verb.kind === 'addNote' ? [verb.note.tick] : verb.kind === 'addSource' && verb.source.kind === 'midi' ? verb.source.notes.map((note) => BAR + note.tick) : []));
+        // Short, and nothing comes after it.
+        strike(36, 0, rolling(BAR - 38), 5);
+        expect(at(songWith(clip(0)))).toEqual([BAR - 38]);
+        // A sixteenth before the line is one.
+        clear();
+        strike(60, 0, rolling(BAR - 240), 400);
+        expect(at(songWith(clip(0)))).toEqual([BAR - 240]);
+        // The same drum comes on the beat itself.
+        clear();
+        strike(36, 0, rolling(BAR - 48), 5);
+        strike(36, 25, rolling(BAR), 5);
+        expect(at(songWith(clip(0)))).toEqual([BAR - 48, BAR]);
+    });
+
+    it('begins the next round of a loop with a note struck a little early', () => {
+        // Half a bar goes round four times.
+        const loop = clip(0, { lengthTick: 2 * BAR, round: BAR / 2 });
+        strike(60, 0, rolling(BAR - 38), 500);
+        const { verbs } = verbsOf(songWith(loop));
+        expect(verbs).toMatchObject([{ kind: 'addNote', sourceId: 's', note: { tick: 0, durTick: 960 - 38, pitch: 60 } }]);
+    });
+
     it('is nothing on a track that is not there', () => {
         strike(60, 0);
         expect(phraseEdit(emptySong(), 'gone', phrases()[0]!, BAR, 500, mint)).toMatchObject({ verbs: [], rejected: expect.any(String) });

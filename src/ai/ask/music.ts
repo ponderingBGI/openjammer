@@ -253,7 +253,7 @@ export function parseMusic(line: string): MusicOp | string {
             const [first, last] = [bar(words[0]), bar(words[1])];
             if (!first || !last || first > last) return shape;
             const told = words.slice(2);
-            const from = told.findIndex((word) => /^(copy|move|del|snap|[+-]\d+|!.*)$/.test(word));
+            const from = told.findIndex((word) => /^(copy|move|del|snap|swing|loose|[+-]\d+|!.*)$/.test(word));
             const made = from < 0 ? null : chosenOf(told.slice(from));
             return !made ? shape : typeof made === 'string' ? made : { ...made, bars: { first, last, tracks: told.slice(0, from) } };
         }
@@ -281,6 +281,15 @@ function chosenOf(words: readonly string[]): ChosenOp | string | null {
         } else if (word === 'snap') {
             op.snap = numberOf(words[++i] ?? '');
             if (!(op.snap > 0 && op.snap <= 64)) return 'snap is a number of beats, like 1/4 or 1/3';
+        } else if (word === 'swing') {
+            const share = Number((words[++i] ?? '').replace(/%$/, '')) / 100;
+            const step = /^[\d./]+$/.test(words[i + 1] ?? '') ? numberOf(words[++i]!) : 0.5;
+            if (!(share > 0.5 && share <= 0.8)) return 'swing is more than 50 percent, which is straight, and at most 80: 58 is a little, 67 a shuffle';
+            if (!(step > 0 && step <= 4)) return 'what swings is a number of beats: 1/2 for eighths, 1/4 for sixteenths';
+            op.swing = { share, step };
+        } else if (word === 'loose') {
+            op.loose = Number((words[++i] ?? '').replace(/ms$/, ''));
+            if (!(op.loose > 0 && op.loose <= 60)) return 'loose is up to how many milliseconds a note is off the beat, 1 to 60: 8 is a good player';
         } else return null;
     }
     const changes = Object.keys(op).length - 1;

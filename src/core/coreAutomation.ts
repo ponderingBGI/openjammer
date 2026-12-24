@@ -26,11 +26,15 @@ import { songId, type SongNames } from './coreSongNotes';
 import type { CoreInside } from './CoreSession';
 import { isGroupKind } from './coreGroups';
 import { faceInputs, groupDials } from './faceInputs';
+import { SWAY_KIND } from './joins';
+import { inputShown } from './shownInputs';
 
 /** What a lane of the song moves, as its `target` says it. */
 type LaneTarget = 'gain' | 'pan' | `${string}.${string}`;
 
 const TRACK_KIND = 'timeline.track';
+/** What has no dials of its own for a lane: a track has its lanes, the transport the tempo, and a device is where its hand is. */
+const NO_DIALS: ReadonlySet<string> = new Set([TRACK_KIND, 'ctl.transport', 'midi.in', 'keys.in']);
 const OUTPUT_GAIN = ':output:gain';
 const OUTPUT_PAN = ':output:pan';
 
@@ -114,11 +118,19 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
     ];
 }
 
-/** Whether what is wired into an input leaves it to a lane too: a control of a device, whose hand has it while it moves (`part_hands` in `oj-timeline`), and what moves it around where it is (an output that says `as=offset`, such as that of `ctl.sway`). */
+/** Whether what is wired into an input leaves it to a lane too: a control of a device, whose hand has it while it moves (`part_hands` in `oj-timeline`), and what moves it around where it is (an output that says `as=offset`, such as that of `ctl.sway`), unless something that is no such control says where that is. As `lane_notes` in the engine has it. */
 function leftToLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ref: string): boolean {
     const [node, output] = splitRef(patch.wires.get(ref)!);
-    const kind = patch.nodes.get(node)?.kind;
-    return isMappedOutput(kind, output) || Boolean(kinds.get(kind ?? '')?.out.find((port) => port.name === output)?.offset);
+    const id = patch.nodes.get(node)?.kind;
+    if (isMappedOutput(id, output)) return true;
+    const kind = kinds.get(id ?? '');
+    if (!kind?.out.find((port) => port.name === output)?.offset) return false;
+    return kind.in.every((port) => {
+        const by = port.own ? patch.wires.get(`${node}.${port.name}`) : undefined;
+        if (by === undefined) return true;
+        const [hand, control] = splitRef(by);
+        return isMappedOutput(patch.nodes.get(hand)?.kind, control);
+    });
 }
 
 /** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
@@ -166,6 +178,22 @@ function downstream(patch: CoreDoc, node: string): string[] {
     return order;
 }
 
+/** The node ids that turn dials of `nodes` through the patch's wires, and what turns dials of theirs: a slow wave, a fader between two moods. */
+function turning(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, nodes: readonly string[]): string[] {
+    const seen = new Set(nodes);
+    const order = [...nodes];
+    for (const id of order) {
+        for (const port of kinds.get(patch.nodes.get(id)?.kind ?? '')?.in ?? []) {
+            const from = port.flow === 'value' && port.type === 'number' ? patch.wires.get(`${id}.${port.name}`) : undefined;
+            const by = from && splitRef(from)[0];
+            if (!by || seen.has(by) || NO_DIALS.has(patch.nodes.get(by)?.kind ?? '')) continue;
+            seen.add(by);
+            order.push(by);
+        }
+    }
+    return order.slice(nodes.length);
+}
+
 /** A value input of a node as a parameter a lane can move: `ref` = `node.port`, `id` = 0. */
 function inputParam(node: string, kindId: string, kind: Kind | undefined, port: string, status?: string): AddressableParam {
     const spec = kind?.in.find((p) => p.name === port);
@@ -199,7 +227,9 @@ function offered(kind: Kind, kinds: ReadonlyMap<string, Kind>, insides: Readonly
  * (dB) and pan, then every number value input of the nodes its sound reaches
  * through the patch (its instrument and what follows it), in that order, that
  * nothing or only a device's control is wired to; of a kind made of a patch (a
- * recorded instrument, a group) the dials its card shows. The target of a lane
+ * recorded instrument, a group) the dials its card shows. Then those of what
+ * turns their dials by a cable, where they say from where to where they go:
+ * the rate of a slow wave, a fader between two moods. The target of a lane
  * the track has already is listed too, wherever it is, with why it is not
  * heard when it is not. `insides` are what is inside the groups, as far as it
  * was read.
@@ -208,20 +238,25 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
     const params: AddressableParam[] = trackOutputParams(track);
     const node = songId(track.id ?? track.ref, names);
     const listed = new Set<string>();
-    for (const id of downstream(patch, node)) {
+    const reached = downstream(patch, node);
+    const offer = (id: string, turns: boolean) => {
         const n = patch.nodes.get(id);
-        if (!n || n.kind === TRACK_KIND) continue;
-        const kind = kinds.get(n.kind);
-        if (!kind) continue;
-        const offer = offered(kind, kinds, insides);
+        // What swings a dial stands on its cable, unseen: its numbers are the swing's, and no card shows them.
+        const kind = n && n.kind !== TRACK_KIND && n.kind !== SWAY_KIND ? kinds.get(n.kind) : undefined;
+        if (!kind) return;
+        const has = offered(kind, kinds, insides);
         for (const port of kind.in) {
-            if (port.flow !== 'value' || port.type !== 'number' || port.from || !offer(port)) continue;
+            if (port.flow !== 'value' || port.type !== 'number' || port.from || !has(port)) continue;
+            // Without ends of its own a number of a control may be anything: a line would hold it between two that are made up.
+            if (turns && (port.min === undefined || port.max === undefined || !inputShown(kind.id, port.name, kind))) continue;
             const ref = `${id}.${port.name}`;
             if (patch.wires.has(ref) && !leftToLane(patch, kinds, ref)) continue;
             listed.add(ref);
-            params.push(inputParam(id, n.kind, kind, port.name));
+            params.push(inputParam(id, kind.id, kind, port.name));
         }
-    }
+    };
+    for (const id of reached) offer(id, false);
+    for (const id of turning(patch, kinds, reached)) offer(id, true);
     for (const lane of track.automation ?? []) {
         const target = laneTarget(lane);
         if (!target || target === 'gain' || target === 'pan' || listed.has(target)) continue;

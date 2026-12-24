@@ -39,16 +39,14 @@ const into = (from: number, to: number, low: number, high: number) => (from < lo
 
 /**
  * The keys walked to a control of `canvas`: when it is off the screen, or under
- * the dock, the canvas pans to its card. The browser brings it into sight too, by
- * scrolling the canvas itself, and only to the right and down: that is set back.
+ * the dock, the canvas pans to its card. The browser itself does not: the canvas
+ * is clipped, so no focus can scroll it out from under the hand.
  */
 export function showFocused(canvas: HTMLElement, control: Element): void {
     if (!control.matches(':focus-visible')) return;
-    // The browser scrolls after this event, and before the next frame.
+    // A field that opens has the focus before it has its place.
     requestAnimationFrame(() => {
         if (document.activeElement !== control) return;
-        canvas.scrollLeft = 0;
-        canvas.scrollTop = 0;
         const box = canvas.getBoundingClientRect();
         const covered = canvasCovered();
         const [top, bottom] = [box.top + covered.top, box.bottom - covered.bottom];

@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 import { loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
@@ -67,6 +68,28 @@ for (const kind of ['instrument.drums', 'audio.drums']) test(`a drum of ${kind} 
     await expect.poll(() => lit(page, 'Crash'), { timeout: 10_000 }).toBe(0);
 });
 
+test('the letters strike the drums that are chosen, and go back to the piano with a press on the synth\'s lane', async ({ page }) => {
+    await withKit(page, 'instrument.drums');
+    await keyboardOn(page);
+    const letters = card(page, 'kit').locator('.key-letter');
+    const piano = card(page, 'keys').locator('.core-piano');
+    await expect(letters).toHaveCount(0);
+    await expect(piano).toContainText('Z');
+    await page.keyboard.press('z', { delay: 60 });
+    await card(page, 'kit').locator('.oj-node__header').click();
+    await expect(letters).toHaveText(['Z', 'X', 'C', 'V', 'B', 'N', 'M', ',', '.', '/']);
+    await expect(piano).not.toContainText('Z');
+    await expect(card(page, 'kit').locator('[data-sound]')).toHaveCount(0, { timeout: 30_000 });
+    // The kick is under two fingers.
+    for (const key of ['z', 'q']) expect(await brightest(page, 'Kick', () => page.keyboard.press(key, { delay: 60 }))).toBeGreaterThan(0.3);
+    expect(await brightest(page, 'Snare', () => page.keyboard.press('x', { delay: 60 }))).toBeGreaterThan(0.3);
+    await showArrangement(page);
+    await expect(page.getByTestId('ink')).toHaveCount(2);
+    await page.locator('.arrangement-track__header', { hasText: 'Synth' }).click();
+    await expect(letters).toHaveCount(0);
+    await expect(piano).toContainText('Z');
+});
+
 test('what is hit is kept in the timeline without Record, and the song plays it on the same drums', async ({ page }) => {
     await withKit(page, 'instrument.drums', 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.pedal');
     for (const name of ['Kick', 'Snare', 'Kick']) {
@@ -90,4 +113,29 @@ test('the buttons of a looper work in the page: Record begins a take', async ({ 
     await expect(card(page, 'loop').getByText('Empty')).toBeVisible();
     await card(page, 'loop').getByRole('button', { name: /record/i }).first().click();
     await expect(card(page, 'loop').getByText('Recording', { exact: true })).toBeVisible();
+});
+
+test('lanes that would wear one colour are told apart, on their cards too, and keep theirs in the song', async ({ page }) => {
+    // By their names both would be the same.
+    await withKit(page, 'instrument.drums', 'node drums instrument.synth', 'node bass instrument.synth', 'layout node drums place x=60 y=330', 'layout node bass place x=60 y=560');
+    await keyboardOn(page);
+    for (const id of ['drums', 'bass']) {
+        await card(page, id).locator('.oj-node__header').click();
+        await expect.poll(() => page.evaluate((id) => [...(window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires].some(([to, from]) => to.startsWith(`${id}.`) && from.startsWith('keys.')), id)).toBe(true);
+        await page.keyboard.press('z', { delay: 60 });
+    }
+    await showArrangement(page);
+    const tint = (of: Locator) => of.evaluate((element) => getComputedStyle(element).getPropertyValue('--track-tint'));
+    const tints = async () => [await tint(card(page, 'drums').locator('.oj-node')), await tint(card(page, 'bass').locator('.oj-node'))];
+    await expect(page.getByTestId('ink')).toHaveCount(2);
+    const waiting = await tints();
+    expect(waiting[0]).not.toBe(waiting[1]);
+    expect(waiting.every(Boolean)).toBe(true);
+    // In the order they were played, before and after there is a song.
+    const lanes = () => page.locator('.arrangement-track__header').evaluateAll((heads) => heads.map((head) => getComputedStyle(head).getPropertyValue('--track-tint')));
+    expect(await lanes()).toEqual(waiting);
+    await page.keyboard.press('Space');
+    await expect(page.locator('.arrangement-clip[data-clip-id]')).toHaveCount(2);
+    expect(await tints()).toEqual(waiting);
+    expect(await lanes()).toEqual(waiting);
 });

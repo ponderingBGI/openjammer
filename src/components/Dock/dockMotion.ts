@@ -130,7 +130,11 @@ function connect(): void {
 }
 
 /** What a dock of this height covers of the canvas, the transport above it included. */
-const cover = (rise: number): void => setCanvasCovered({ bottom: Math.max(rise, 20) + PILL });
+function cover(rise: number): void {
+    const bottom = Math.max(rise, 20) + PILL;
+    setCanvasCovered({ bottom });
+    document.documentElement.style.setProperty('--oj-dock-covers', `${Math.round(bottom)}px`);
+}
 
 function head(options?: { velocity?: number; damping?: number }): void {
     const rise = restingRise();

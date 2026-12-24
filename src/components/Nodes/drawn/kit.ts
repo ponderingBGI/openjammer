@@ -86,6 +86,14 @@ export function under(x: number, y: number): { piece: number; edge: boolean; key
     return null;
 }
 
+/** Where the letter that strikes `key` stands: in the middle of what it strikes, and beside what is no larger than the letter. */
+export function letterAt(key: number): { x: number; y: number } {
+    const { piece, edge } = pieceOf(key);
+    const { x, y, r, inner = 0 } = KIT[piece]!;
+    if (edge) return { x, y: y - (r * (1 + inner)) / 2 };
+    return { x: r < 14 ? x + r + 8 : x, y };
+}
+
 /** How a piece moves: how long one swing takes, how soon it is still, and how far a full hit sends it. */
 const SWINGS: Readonly<Record<Make, { response: number; damping: number; push: number }>> = {
     skin: { response: 0.16, damping: 0.32, push: 3.4 },
