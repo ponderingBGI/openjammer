@@ -103,3 +103,41 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     await page.keyboard.press('Alt+0');
     await expect.poll(() => page.locator('.node-canvas-content').evaluate((el) => getComputedStyle(el).transform)).toBe(here);
 });
+
+test('tidied up, a large song fits the window and is seen several times larger, and one Ctrl+Z puts every card back', async ({ page }) => {
+    await largeSong(page);
+    const wired = await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(
+        Array.from({ length: 50 }, (_, i) => 3 * i).flatMap((i) => [`wire n${i}.audio -> n${i + 1}.audio`, `wire n${i + 1}.audio -> n${i + 2}.audio`]),
+    ));
+    expect(wired.ok).toBe(true);
+    await page.mouse.move(760, 300);
+    await page.keyboard.press('Alt+0');
+    await expect.poll(() => seenWhole(page)).toBe(true);
+    const whole = await zoom(page);
+    const places = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-canvas-node-root]')].map((root) => [root.dataset.canvasNodeRoot!, root.getBoundingClientRect()] as const)
+        .map(([id, { left, top, right, bottom }]) => [id, { left, top, right, bottom }])));
+    const before = await places();
+
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox').first().fill('tidy up');
+    await expect(page.getByRole('option').first()).toHaveText('Tidy up');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => zoom(page)).toBeGreaterThan(whole * 2);
+    // They have arrived, and their cables hang between them again.
+    await expect(page.locator('.node-canvas-content[data-flock]')).toHaveCount(0);
+    await expect(page.locator('.connections-layer')).toHaveCSS('opacity', '1');
+    const foot = (await page.locator('.arrangement-surface').boundingBox())?.y ?? 912;
+    const tidy = await places();
+    for (const [id, { left, top, right, bottom }] of Object.entries(tidy)) expect([id, left >= 0, top >= 0, right <= 1512, bottom <= foot]).toEqual([id, true, true, true, true]);
+    for (let i = 0; i < 150; i += 3) {
+        expect(tidy[`n${i}`]!.right).toBeLessThan(tidy[`n${i + 1}`]!.left);
+        expect(tidy[`n${i + 1}`]!.right).toBeLessThan(tidy[`n${i + 2}`]!.left);
+    }
+
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => {
+        const back = await places();
+        return Object.entries(before).filter(([id, { left, top }]) => Math.hypot(back[id]!.left - left, back[id]!.top - top) > 4).length;
+    }).toBe(0);
+    await expect.poll(() => seenWhole(page)).toBe(true);
+});
