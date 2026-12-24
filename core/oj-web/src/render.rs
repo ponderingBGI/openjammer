@@ -41,7 +41,10 @@ impl Render {
     /// `length` frames: what comes before the sound is there is not.
     fn kept(&self, length: usize) -> &[f32] {
         let at = |frame: usize| {
-            (frame.saturating_sub(self.held_at) * self.channels).min(self.held.len())
+            let samples = frame
+                .saturating_sub(self.held_at)
+                .saturating_mul(self.channels);
+            samples.min(self.held.len())
         };
         &self.held[at(self.late)..at(length.saturating_add(self.late))]
     }
