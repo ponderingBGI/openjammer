@@ -6,6 +6,9 @@
  *   seldom on the spot: a little early, the round is played to its end; late,
  *   the song goes back by whole rounds, so that no beat is lost, and what was
  *   struck meanwhile is the beginning of the next round.
+ * - **While a loop runs** what was played over it is another layer of it. With
+ *   the timeline open each round goes into the song by itself; with the canvas
+ *   alone L puts the last round there, and the loop goes on.
  * - **While it stands** the first beat somebody plays sets the tempo: from the
  *   first stroke to L is one, two, four or more bars. With something in the
  *   song already its tempo stays, and so does the one it shares with others
@@ -24,7 +27,7 @@ import { useHistoryStore } from '../store/historyStore';
 import { laneOf, type OpenLane } from './beginSong';
 import { chosenInSongAt } from './chosen';
 import { EARLY_MS, keepPhrase, phraseEnd, phraseWindow, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
-import { loopAt, playFrom } from './playInk';
+import { lanesInSight, loopAt, playFrom, type Loop } from './playInk';
 import { DEFAULT_PPQ, timebase } from './time';
 
 /** A hand on L this late still means the beat that has just gone by, and what began there is heard at once. */
@@ -140,12 +143,14 @@ export function oneRound(notes: readonly InkNote[], length: number, perMs: numbe
 
 export interface Played { phrase: Phrase; on: string | OpenLane }
 
+/** Whether nobody has done anything with a phrase yet. */
+const fresh = ({ kept, wiped, looped, inside, keeping }: Phrase) => !kept && !wiped && !looped && !inside && !keeping;
+
 /** What was played last and is not in the song yet, with what was played on other instruments along with it; only what began by `until`. */
 export function freshlyPlayed(at: number, until = at): Played[] {
     const { phrases, looked } = useInk.getState();
     const ink = { looked, phrases: phrases.filter(({ startedAt }) => startedAt <= until) };
     const last = ink.phrases.at(-1);
-    const fresh = ({ kept, wiped, looped, inside, keeping }: Phrase) => !kept && !wiped && !looped && !inside && !keeping;
     if (!last || !fresh(last) || phraseEnd(last, at) < chosenInSongAt()) return [];
     return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((instrument) => {
         const phrase = shownPhrase(ink, instrument);
@@ -288,11 +293,52 @@ function closeFree(all: readonly Played[], at: number, said: boolean): boolean {
     return true;
 }
 
+/** What was played over `loop` in the last round of it goes into it, as one step. Whether there was something. */
+function layOver(loop: Loop, at: number): boolean {
+    const chosenAt = chosenInSongAt();
+    const { phrases, wipe } = useInk.getState();
+    const over = phrases.filter((phrase) => phrase.along && phrase.startedAt <= at && fresh(phrase) && !phrase.made && phraseEnd(phrase, at) >= chosenAt);
+    if (!over.length) return false;
+    const perMs = over[0]!.ticksPerMs;
+    const length = loop.endTick - loop.startTick;
+    // A hand on L a little late still means the whole round.
+    const since = at - length / perMs - LATE_MS;
+    const now = useArrangementStore.getState().currentTick() - (performance.now() - at) * perMs;
+    const history = useHistoryStore.getState();
+    let laid = false;
+    history.begin('Loop what was played', 'arrangement');
+    try {
+        for (const on of new Set(over.map((phrase) => phrase.on))) {
+            const mine = over.filter((phrase) => phrase.on === on && phraseEnd(phrase, at) >= since);
+            const last = mine.at(-1);
+            if (!last) continue;
+            laid = true;
+            // The lane is looked for each time: what was laid before may have brought a track.
+            if (last.take) {
+                for (const phrase of mine) void keepPhrase(phrase, laneOf(on), { at, choose: false });
+                continue;
+            }
+            // Each round is a phrase of its own: together they are one that goes round.
+            const notes = oneRound(mine.flatMap((phrase) => heldUntil(phrase, at).flatMap((note) => {
+                const tick = phrase.startTick + note.tick;
+                const passed = now + (phrase.startedAt + note.tick / perMs - at) * perMs - tick;
+                return phrase.startedAt + (note.tick + note.durTick) / perMs < since ? [] : [{ ...note, tick: tick - loop.startTick + (2 + Math.round(passed / length)) * length }];
+            })), length, perMs);
+            void keepPhrase({ ...last, startTick: loop.startTick, notes }, laneOf(on), { at, choose: false });
+            for (const phrase of mine) if (phrase !== last) wipe(phrase.id);
+        }
+    } finally {
+        history.commit();
+    }
+    return laid;
+}
+
 /** Close the loop around what was just played, with the hand on the key at `at`, or in words that were `said` then: about what had begun by that time, at any time after it. Whether there was something. */
 export function closeLoop(at = performance.now(), said?: number): boolean {
     const { isPlaying, isRecording, currentTick } = useArrangementStore.getState();
-    // What is played over a loop that runs is another layer of it.
-    if (isRecording || (isPlaying && loopAt(currentTick()))) return false;
+    if (isRecording) return false;
+    const loop = isPlaying ? loopAt(currentTick()) : undefined;
+    if (loop) return !lanesInSight() && layOver(loop, said ?? at);
     const all = freshlyPlayed(at, said);
     if (!all.length) return false;
     if (all[0]!.phrase.along) closeAlong(all, at);

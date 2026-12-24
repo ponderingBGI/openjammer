@@ -124,13 +124,13 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a microphone's mute by its button, a looper's pedals, mutes, layers and length by its tape, a
  * player's song, places, beats and loop by its wave, a sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls, a sequencer's steps by their columns, an organ's drawbars
+ * from its controls and its `does` by holding what a pad is to press, a sequencer's steps by their columns, an organ's drawbars
  * and the speed of its speaker by its picture. What a hand on a
  * keyboard does to a recorded instrument, and its transposing, are for a cable.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...portsFromCards((card) => card.panelInputs),
-    'midi.in': new Set(['device', 'cc', 'map']),
+    'midi.in': new Set(['device', 'cc', 'map', 'does']),
     ...forRecorded(new Set(['pedal', 'bend', 'transpose'])),
     'audio.organ': new Set(['pedal', 'bend', 'transpose', ...ORGAN]),
     'instrument.organ': new Set(['pedal', 'bend', 'transpose', ...ORGAN]),
@@ -189,7 +189,9 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
 
 /**
  * Inputs that a card's picture shows (`Nodes/drawn`), turned by its beads. Their
- * dials are in the fold, for the exact number.
+ * dials are in the fold, for the exact number. Those of a recorded instrument are
+ * there alone: its picture is played. A device's knobs take all of them first
+ * (`deviceEdits.ts`).
  */
 const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...portsFromCards((card) => card.pictured),

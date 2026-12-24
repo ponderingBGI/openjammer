@@ -305,6 +305,86 @@ describe('L while the song plays', () => {
         loopFromSelection(now);
         expect(loop()).toEqual([0, BAR, false]);
     });
+
+    it('with the canvas alone puts the last round of what was played over a loop into it, and turns it off when there is none', () => {
+        store().setArrangement(songWith());
+        store().play(0);
+        strike(60);
+        rollTo(100 * PER_MS, BAR);
+        loopFromSelection(now);
+        useUiViewStore.setState({ dockOpen: false });
+        const round = (...strokes: [tick: number, key: number, keys?: string][]) => {
+            let from = 0;
+            for (const [tick, key, keys] of strokes) {
+                rollTo(from, tick);
+                strike(key, 100, keys);
+                from = tick + 100 * PER_MS;
+            }
+            rollTo(from, BAR);
+        };
+        round([960, 72]);
+        round([1920, 64], [2880, 36, 'pads']);
+        // The hand is a little late: the next round has begun, with a stroke of its own.
+        rollTo(0, 240);
+        strike(65);
+        expect(notes(), 'nothing goes in by itself').toEqual([[60, 0]]);
+        expect(loopFromSelection(now)).toBe(true);
+        expect(loop()).toEqual([0, BAR, true]);
+        expect(notes().map(([pitch]) => pitch).sort()).toEqual([36, 60, 64, 65]);
+        expect(store().arrangement!.tracks.map(({ clips }) => clips.length), 'one clip, not one for each round').toEqual([1, 1]);
+        expect(useHistoryStore.getState().entries).toHaveLength(2);
+        loopFromSelection(now += 500);
+        expect(loop()).toEqual([0, BAR, false]);
+    });
+});
+
+describe('L over a loop of two bars, with the canvas alone', () => {
+    it('has the whole round in one clip though the hand began in the middle and was a little late', () => {
+        store().setArrangement(songWith());
+        store().apply([{ kind: 'setLoopRange', location: { id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 2 * BAR } }]);
+        store().setLoopEnabled(true);
+        useUiViewStore.setState({ dockOpen: false });
+        store().play(0);
+        const zero = now;
+        for (let i = 0; i < 8; i++) {
+            now = zero + (4 + i) * (960 / PER_MS);
+            at(((4 + i) % 8) * 960);
+            strike(60 + i);
+        }
+        now = zero + 12 * (960 / PER_MS) + 100;
+        at(BAR + 100 * PER_MS);
+        loopFromSelection(now);
+        expect(store().arrangement!.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 2 * BAR]]);
+        const kept = notes().sort(([a], [b]) => a! - b!);
+        expect(kept.map(([pitch]) => pitch)).toEqual([60, 61, 62, 63, 64, 65, 66, 67]);
+        kept.forEach(([, tick], i) => { expect(Math.abs(tick! - ((i + 4) % 8) * 960)).toBeLessThan(5); });
+        useHistoryStore.getState().undo();
+        expect(notes()).toEqual([]);
+        loopFromSelection(now);
+        expect(notes(), 'what was undone does not come back').toEqual([]);
+    });
+
+    it('said in words is about the round that was over by then', () => {
+        store().setArrangement(songWith());
+        store().apply([{ kind: 'setLoopRange', location: { id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 2 * BAR } }]);
+        store().setLoopEnabled(true);
+        useUiViewStore.setState({ dockOpen: false });
+        store().play(0);
+        const zero = now;
+        const strikeAt = (beatAt: number, key: number) => {
+            now = zero + beatAt * (960 / PER_MS);
+            at((beatAt % 8) * 960);
+            strike(key);
+        };
+        for (let i = 0; i < 8; i++) strikeAt(i, 60 + i);
+        const said = zero + 8 * (960 / PER_MS) - 100;
+        // The words took five beats to be understood, and the hands went on.
+        now = zero + 13 * (960 / PER_MS);
+        at(5 * 960);
+        expect(loopFromSelection(now, said)).toBe(true);
+        expect(notes().map(([pitch]) => pitch).sort()).toEqual([60, 61, 62, 63, 64, 65, 66, 67]);
+        expect(loop()).toEqual([0, 2 * BAR, true]);
+    });
 });
 
 describe('L after the first beat of all', () => {

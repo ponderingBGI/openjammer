@@ -291,7 +291,11 @@ function sequencerJoins(model: CoreModel, id: string, spec: Kind, beside: string
     return instrument === undefined ? [] : [`wire ${id}.${spec.out.find(isNotes)!.name} -> ${notesInto(model, instrument)}`];
 }
 
-const chosenPlayer = (model: CoreModel, beside: string | undefined) => (beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : undefined);
+/** The card that is chosen, where notes are what it gives: one with a sound of its own is played, and plays nothing by itself. */
+function chosenPlayer(model: CoreModel, beside: string | undefined): string | undefined {
+    const kind = beside === undefined ? undefined : kindOf(model, beside);
+    return kind?.out.some(isNotes) && !isInstrument(kind) ? beside : undefined;
+}
 
 /** The output of a player its notes come out of. */
 function notesOf(model: CoreModel, player: string | undefined): string | undefined {

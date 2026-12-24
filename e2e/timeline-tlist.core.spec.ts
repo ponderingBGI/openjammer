@@ -762,6 +762,9 @@ test.describe('W6-E2E §7 — transport (core)', () => {
             await page.keyboard.press('Space');
             await expect.poll(() => isRolling(page), { timeout: 10_000 }).toBe(true);
             await expect.poll(() => playheadDisplay(page), { timeout: 10_000 }).not.toBe(origin);
+            // While it plays, a quiet line stands where Stop goes back to.
+            const back = (await page.locator('.arrangement-origin').boundingBox())!;
+            expect(Math.abs(back.x - tickToX(metrics, 4 * metrics.ticksPerBar))).toBeLessThan(2);
             await stop();
             await expect.poll(() => isRolling(page)).toBe(false);
             await expect.poll(() => playheadDisplay(page), { timeout: 10_000 }).toBe(origin);

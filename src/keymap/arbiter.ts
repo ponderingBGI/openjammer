@@ -115,8 +115,8 @@ function runs(event: KeyboardEvent, pressed: Pressed, allSets: readonly BindingS
         const surfaceSets = allSets.filter((set) => set.scope === 'surface' && set.surface === entry.surface && (!entry.setId || set.id === entry.setId));
         if (runSets(event, pressed, surfaceSets, depth > 0 ? (binding) => binding.inherit : undefined)) return true;
     }
-    // The timeline is in sight below the canvas: the keys that are about the song answer from there too.
-    if (activeSurface === 'canvas' && useUiViewStore.getState().dockOpen) {
+    // The song goes on below the canvas, with the timeline open or not: the keys that are about it answer from there too.
+    if (activeSurface === 'canvas') {
         const timeline = allSets.filter((set) => set.scope === 'surface' && set.surface === 'arrangement');
         if (runSets(event, pressed, timeline, (binding) => binding.fromCanvas)) return true;
     }

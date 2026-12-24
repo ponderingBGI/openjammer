@@ -43,6 +43,9 @@ import { beginSong } from '../../song/beginSong';
 import { emptySong } from '../../song/emptySong';
 import { recordNow } from '../../song/recordNow';
 import { releaseChromeFocus } from './chromeFocus';
+import { useShallow } from 'zustand/react/shallow';
+import { pressedBy, useDevices } from '../../midi/deviceStore';
+import { useGraphStore } from '../../store/graphStore';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { toggleTransport } from '../../core/toggleTransport';
 import { coreParts } from '../../core/coreParts';
@@ -103,6 +106,15 @@ export function TransportPillHost() {
     const coreClock = usePillTransport(positionRef);
     const usePatchAlone = clockParts?.usePatchAlone ?? useAlone;
     const alone = usePatchAlone();
+
+    // The pad that presses a button is named with its key.
+    const devices = useDevices();
+    const cards = useGraphStore(useShallow((state) => [...state.nodes.values()].flatMap(({ data }) => ('does' in data ? [data as { name?: unknown; does?: unknown }] : []))));
+    const by = useMemo(() => pressedBy(devices, cards), [devices, cards]);
+    const words = useMemo(() => Object.fromEntries(Object.entries(TRANSPORT_WORDS).map(([part, hint]) => {
+        const keys = [hint?.keys, by[part === 'tempo' ? 'tap' : part]].filter(Boolean).join(' · ');
+        return [part, keys ? { ...hint, keys } : hint];
+    })), [by]);
 
     const attach = useFollowsDock<HTMLDivElement>();
 
@@ -269,7 +281,7 @@ export function TransportPillHost() {
         >
             <TransportPill
                 playing={holdsSound ? Boolean(coreAudio && !coreAudio.muted) : rolling}
-                hints={TRANSPORT_WORDS}
+                hints={words}
                 faultReason={faultReason}
                 onPlayToggle={toggleTransport}
                 playLabel={holdsSound ? 'Start sound' : 'Play'}
@@ -295,7 +307,7 @@ export function TransportPillHost() {
                           }
                         : undefined
                 }
-                hint={spaceHint}
+                hint={[spaceHint, by.play].filter(Boolean).join(' · ') || undefined}
             />
             {/* Empty, not absent, at rest, so the region is there before it has anything to say. */}
             <span className="oj-transport-host__reason" role="status" aria-live="polite">

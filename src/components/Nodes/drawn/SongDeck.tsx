@@ -295,7 +295,13 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const rolls = useCoreTransport(transportRolling);
     const canBring = Boolean(song) && bpm > 0 && rolls && follow && !playing && !waits;
     /** The bars that are chosen, 0 at the button; null while nothing is pulled. */
-    const [bars, setBars] = useState<number | null>(null);
+    const [bars, showBars] = useState<number | null>(null);
+    // As of the last move: a quick release comes before that move is drawn, and would play the song at once.
+    const barsNow = useRef<number | null>(null);
+    const setBars = (next: number | null) => {
+        barsNow.current = next;
+        showBars(next);
+    };
     const taken = useRef<number | null>(null);
     const bring = async (over: number) => {
         setBars(null);
@@ -317,13 +323,13 @@ export function SongDeck({ node }: { node: GraphNode }) {
         onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
             if (taken.current === null) return;
             const x = xOn(event);
-            if (bars !== null || x - taken.current > SHAKE) setBars(lengthAt((x - LINE) / AHEAD));
+            if (barsNow.current !== null || x - taken.current > SHAKE) setBars(lengthAt((x - LINE) / AHEAD));
         },
         onPointerUp: () => {
             if (taken.current === null) return;
             taken.current = null;
-            if (bars === null) void press();
-            else void bring(bars);
+            if (barsNow.current === null) void press();
+            else void bring(barsNow.current);
         },
         onPointerCancel: () => { taken.current = null; setBars(null); },
         onClick: (event: MouseEvent<HTMLButtonElement>) => {

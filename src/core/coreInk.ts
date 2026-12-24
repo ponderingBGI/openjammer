@@ -19,7 +19,7 @@ import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
 import type { CoreSession } from './CoreSession';
 import { parseNote, type CoreNote } from './coreLive';
-import { PADS, padHasJob } from './drumPads';
+import { PADS, padHasJob, padIsJoining } from './drumPads';
 import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
 import { goesIntoLoop } from './looperTakes';
 import { CORE_KIND_KEY } from './nodeKeys';
@@ -116,7 +116,7 @@ export function attachCoreInk(session: CoreSession): () => void {
             // The engine leaves the first channel unsaid.
             const channel = note.channel ?? 1;
             const drum = !hit && note.channel === DRUM_CHANNEL;
-            if (drum && note.what === 'on' && note.key !== undefined && padHasJob(useGraphStore.getState(), node, note.key)) continue;
+            if (!hit && note.what === 'on' && note.key !== undefined && (padHasJob(useGraphStore.getState(), node, note.key, channel) || padIsJoining(session))) continue;
             // Drums of their own are a performance of their own.
             const pads = drum && [...useGraphStore.getState().connections.values()].some((wire) => wire.sourceNodeId === node && wire.sourcePortId === PADS);
             if (note.what === 'on' && note.key !== undefined) {

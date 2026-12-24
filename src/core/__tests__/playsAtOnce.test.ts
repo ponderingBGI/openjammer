@@ -172,6 +172,19 @@ it('a plugin that makes notes is wired like our own: a sequencer beside the keyb
     expect(add('audio.string', beside)).toContain('wire keys.notes -> string.notes');
 });
 
+it('a synthesizer that sends notes too is played, and plays nothing until a cable says so', () => {
+    const port = (name: string, flow: string, type: string) => ({ name, flow, type });
+    const notes = port('notes', 'event', 'note');
+    KINDS.set('clap.synth', { id: 'clap.synth', in: [notes], out: [port('audio', 'stream', 'audio'), notes], plugin: { instrument: true } } as unknown as Kind);
+    const added = add('clap.synth')!;
+    expect(added).toContain('wire keys.notes -> synth.notes');
+    expect(added.filter((line) => line.includes('synth.notes ->'))).toEqual([]);
+    // Chosen, it is what an instrument is added beside, not what plays it.
+    const chosen = ['node keys keys.in', 'node synth clap.synth', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+    expect(add('audio.string', chosen, 'synth')).toContain('wire keys.notes -> string.notes');
+    expect(add('note.chord', chosen, 'synth')).toEqual(['node chord note.chord', 'wire keys.notes -> chord.notes', 'unwire synth.notes', 'wire chord.notes -> synth.notes']);
+});
+
 it('a sample, which waits to be started, goes to the speaker beside what plays', () => {
     expect(add('audio.sample', ['node out audio.out'])).toEqual(['node sample audio.sample', 'wire sample.audio -> out.audio']);
     expect(add('audio.sample', [...START, 'node out2 audio.out'])).toBeNull();
@@ -326,6 +339,10 @@ describe('a pad with a job of its own', () => {
             nodes: new Map([['m', { data: { map: 'p1=n36|44@10 p2=n37@10' } }]]),
             connections: new Map([['w', { sourceNodeId: 'm', sourcePortId: 'p1' }]]),
         } as unknown as Parameters<typeof padHasJob>[0];
-        expect([36, 44, 37, 38].map((key) => padHasJob(graph, 'm', key))).toEqual([true, true, false, false]);
+        expect([36, 44, 37, 38].map((key) => padHasJob(graph, 'm', key, 10))).toEqual([true, true, false, false]);
+        expect(padHasJob(graph, 'm', 36, 1)).toBe(false);
+        // One that presses a button on the screen, on the channel it says.
+        const presses = { nodes: new Map([['m', { data: { does: 'loop=n40@10 play=n91' } }]]), connections: new Map() } as unknown as Parameters<typeof padHasJob>[0];
+        expect([[40, 10], [40, 1], [91, 1]].map(([key, channel]) => padHasJob(presses, 'm', key!, channel!))).toEqual([true, false, true]);
     });
 });

@@ -16,6 +16,13 @@ way. The rules, in the order they win:
 
 ---
 
+## Opening
+
+Until the app has come, the page is its empty canvas in the theme's colour, with the name where the
+top bar has it (`index.html`): nothing flashes and nothing jumps. The desktop window opens in the
+same colour (`src-tauri/src/paper.rs`). The first cards show where they stay (`surfaceMemory.ts`),
+and the "+" of an empty canvas waits until the project has been read.
+
 ## The first patch
 
 `core/examples/start.oj`, opened by the page (`FIRST_EXAMPLE` in `src/core/web/webCore.ts`) and
@@ -158,7 +165,8 @@ over the paper, until a word is typed.
   `Tab` is the browser's.
 - **Whose keys answer** is `surface`: where the hands were last. Opening the dock puts them in
   the timeline, closing it puts them on the canvas, a press on either moves them there. The keys
-  about the song itself, such as `L` for its loop, answer from the canvas too while the dock is open.
+  about the song itself, such as `L` for its loop, answer from the canvas too, with the
+  dock open or away: the loop, the metronome, and the way to the start and the end.
 - **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
   once there is a song ([timeline.md](timeline.md)).
 - **What floats rides on its edge**: the transport, the Ask button and short messages. With the dock
