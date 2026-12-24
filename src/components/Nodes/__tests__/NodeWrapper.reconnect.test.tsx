@@ -176,8 +176,8 @@ describe('going inside a card', () => {
     afterEach(closePatch);
     const now = () => { const { openNodeId, roomNodeId } = useCanvasStore.getState(); return [openNodeId, roomNodeId]; };
     /** What a browser says of a second press in the same place: `detail` counts them. */
-    const press = (detail: number) => {
-        const head = document.querySelector('.oj-node__header')!;
+    const press = (detail: number, on = '.oj-node__header') => {
+        const head = document.querySelector(on)!;
         fireEvent.mouseDown(head, { button: 0, detail });
         fireEvent.mouseUp(window);
         fireEvent.click(head, { detail });
@@ -195,6 +195,18 @@ describe('going inside a card', () => {
         press(2);
         expect(now()).toEqual([null, null]);
         expect(container.querySelector('.oj-node.is-room')).toBeNull();
+    });
+
+    it('stays where it is while a double click renames it', () => {
+        render(<NodeWrapper node={shown('fx')} />);
+        press(1, '.name-field');
+        press(2, '.name-field');
+        expect(now()).toEqual([null, null]);
+        press(1);
+        press(2);
+        press(1, '.name-field');
+        press(2, '.name-field');
+        expect(now()).toEqual(['fx', 'fx']);
     });
 
     it('is folded up with the choice let go', () => {

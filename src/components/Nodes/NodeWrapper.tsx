@@ -232,11 +232,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (!useGraphStore.getState().selectedNodeIds.has(node.id)) selectNode(node.id);
         const canvas = useCanvasStore.getState();
         const inside = canvas.roomNodeId === node.id;
-        // Twice goes inside, and out again; in there one press beside a dial closes nothing.
-        if (inside) return e.detail === 2 ? void stepBack() : undefined;
+        // Twice goes inside, and out again; in there one press beside a dial closes nothing. Twice on its name renames it.
+        const twice = e.detail === 2 && !(e.target as Element).closest('.name-field');
+        if (inside) return twice ? void stepBack() : undefined;
         // The second press takes back what the first one did.
         canvas.setOpenNode(canvas.openNodeId === node.id ? null : node.id);
-        if (e.detail === 2 && !hosted) goInside(node);
+        if (twice && !hosted) goInside(node);
     }, [node, hosted, selectNode]);
 
     // Handle node header drag
