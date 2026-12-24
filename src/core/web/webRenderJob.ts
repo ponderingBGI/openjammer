@@ -89,8 +89,13 @@ export async function runRender(engine: WebEngine, job: RenderJob, post: (news: 
             continue;
         }
         const decoded = engine.decode(hash!, bytes);
-        if ('why' in decoded) engine.unplayable(hash!, decoded.why);
-        else engine.giveSound(hash!, decoded.sound);
+        if ('why' in decoded) {
+            engine.unplayable(hash!, decoded.why);
+            continue;
+        }
+        // One there is no room for is said with the file, as one that cannot be read is.
+        const given = engine.giveSound(hash!, decoded.sound);
+        if (given !== 'ok') engine.unplayable(hash!, reasons(given).join('; ') || given);
     }
 
     const started = engine.say(job.request);

@@ -207,6 +207,18 @@ describe.skipIf(skip)('a render in a page', () => {
         if (end.type === 'rendered') expect(end.notes.join(' ')).toMatch(/does not hold its bytes/);
     });
 
+    it('says a sound there is no room for, and renders the rest', async () => {
+        const { engine: module, kinds } = await bundle();
+        const wav = tone();
+        const engine = new WebEngine(module);
+        engine.giveSound = () => 'why there is no room for it\nrefused';
+        const news: RenderNews[] = [];
+        await runRender(engine, { kinds, patch: WHOLE, song: song(sha(wav)), blobs: { [sha(wav)]: wav }, request: 'render song tail=0' }, (one) => news.push(one));
+        const end = news.at(-1)!;
+        expect(end.type).toBe('rendered');
+        if (end.type === 'rendered') expect(end.notes.join(' ')).toMatch(/no room for it/);
+    });
+
     it('hands the page the file as one Blob, with progress, and stops when cancelled', async () => {
         const { engine, kinds } = await bundle();
         const wav = tone();
