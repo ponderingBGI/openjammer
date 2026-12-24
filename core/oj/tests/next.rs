@@ -20,6 +20,10 @@ const KEYS: &str = "node keys midi.in\nnode synth audio.poly release=0.05 attack
 const CLICKS: &str = "node t ctl.transport bpm=120 autoplay=0\nnode click audio.click\n\
                       node out audio.out\nwire click.audio -> out.audio\n";
 
+/// A tone that sounds by itself.
+const TONE: &str = "node tone audio.sine freq=440\nnode out audio.out\n\
+                    wire tone.audio -> out.audio\n";
+
 /// A scratch folder that is removed when the test ends.
 struct Scratch(PathBuf);
 
@@ -382,13 +386,9 @@ fn a_patch_made_ready_at_another_rate_is_made_ready_again() {
     let served = serve_here(&first, &oj::midi::Virtual::default(), &capture);
     let mut client = Client::new(&first);
     client.readies(&second);
-    client.does("audio rate 44100");
     client.told.clear();
-    let (ok, why) = client.ask("next go");
-    assert!(
-        !ok && why.iter().any(|line| line.contains("44100")),
-        "{why:?}"
-    );
+    client.does("audio rate 44100");
+    client.hears("next opens ");
     client.hears("next ready ");
     client.does("next go");
     let mut next = Client::new(&second);
@@ -398,14 +398,194 @@ fn a_patch_made_ready_at_another_rate_is_made_ready_again() {
     served.join().unwrap().unwrap();
 }
 
+/// Whether `served` ends by itself, soon.
+fn ends(served: &std::thread::JoinHandle<Result<(), Vec<String>>>) -> bool {
+    let asked = Instant::now();
+    while !served.is_finished() && asked.elapsed() < Duration::from_secs(8) {
+        wait(10);
+    }
+    served.is_finished()
+}
+
+#[test]
+fn a_patch_that_was_stopped_before_it_came_is_not_given_the_card() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("stopped");
+    let (first, second) = (scratch.write("a.oj", CLICKS), scratch.write("b.oj", CLICKS));
+    let capture = scratch.path("heard.wav");
+    let served = serve_here(&first, &oj::midi::Virtual::default(), &capture);
+    let mut client = Client::new(&first);
+    client.readies(&second);
+    // It is no patch to change from or to play on: another has the card.
+    let mut waiting = Client::new(&second);
+    let line = format!("next \"{first}\"");
+    for asked in ["next go", line.as_str(), "audio input off"] {
+        let (ok, why) = waiting.ask(asked);
+        assert!(!ok && why[0].contains("does not play yet"), "{why:?}");
+    }
+    client.does("transport play");
+    client.does("next go play at 3");
+    client.told.clear();
+    waiting.does("stop");
+    let why = client.hears("next failed ");
+    assert!(why.contains("stopped"), "{why}");
+    assert!(!client.ask("next go").0);
+    wait(1_800);
+    let said = client.does("transport").join("\n");
+    assert!(said.contains("t playing"), "past the beat: {said}");
+    // It can be made ready again, and played.
+    client.readies(&second);
+    client.does("next go play");
+    let mut next = Client::new(&second);
+    wait(300);
+    next.does("stop");
+    assert!(ends(&served));
+    served.join().unwrap().unwrap();
+}
+
+#[test]
+fn the_card_may_change_while_the_beat_of_the_next_song_comes() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("card");
+    let (first, second) = (scratch.write("a.oj", CLICKS), scratch.write("b.oj", CLICKS));
+    let capture = scratch.path("heard.wav");
+    let served = serve_here(&first, &oj::midi::Virtual::default(), &capture);
+    let mut client = Client::new(&first);
+    client.readies(&second);
+    client.does("transport play");
+    client.does("next go play at 1");
+    let mut latencies = [20, 21].into_iter().cycle();
+    let why = loop {
+        let latency = latencies.next().unwrap();
+        let (ok, why) = client.ask(&format!("audio latency {latency}"));
+        if !ok {
+            break why;
+        }
+    };
+    assert!(why.join(" ").contains("plays now"), "{why:?}");
+    let mut next = Client::new(&second);
+    assert!(next.does("audio").join(" ").contains("device=\"null\""));
+    next.does("stop");
+    assert!(ends(&served));
+    served.join().unwrap().unwrap();
+}
+
+#[test]
+fn stopping_the_patch_that_rings_out_leaves_no_hole() {
+    let _quiet = quiet::alone();
+    let scratch = Scratch::new("hole");
+    let (first, second) = (scratch.write("a.oj", KEYS), scratch.write("b.oj", TONE));
+    let devices = oj::midi::Virtual::default();
+    devices.plug("Keys");
+    let capture = scratch.path("heard.wav");
+    let served = serve_here(&first, &devices, &capture);
+    until("the keys are opened", || devices.is_open("Keys"));
+    let mut client = Client::new(&first);
+    client.readies(&second);
+    devices.send("Keys", &[0x90, 76, 100]);
+    wait(200);
+    client.does("next go");
+    let mut next = Client::new(&second);
+    // Conversations that stay open are no reason for the other to wait.
+    wait(400);
+    let asked = Instant::now();
+    client.does("stop");
+    until("the first patch ends", || {
+        !Path::new(&format!("{first}.sock")).exists()
+    });
+    assert!(asked.elapsed() < Duration::from_millis(900), "{asked:?}");
+    wait(500);
+    let said = next.does("audio").join("\n");
+    assert!(said.contains("underruns=0"), "{said}");
+    next.does("stop");
+    served.join().unwrap().unwrap();
+    let heard = left(&capture);
+    let (_, _, least, most) = stretch(&tone(&heard, 440.0));
+    assert!(least > 0.8 * most, "{least} to {most}");
+    let (_, to, _, _) = stretch(&tone(&heard, 659.26));
+    assert!(
+        to < 60,
+        "the held key ends with its patch, not in window {to}"
+    );
+}
+
+#[test]
+fn a_node_with_a_device_of_its_own_is_never_heard_on_the_card() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("routed");
+    let silent = "node t ctl.transport bpm=120 autoplay=0\n";
+    let (first, second) = (scratch.write("a.oj", silent), scratch.write("b.oj", TONE));
+    // Chosen when the patch was played by itself.
+    let routes = scratch.write("routes", &format!("out\tnull-44100\t{second}\n"));
+    let capture = scratch.path("heard.wav");
+    let mut serving = Serving::start_with(&first, &["--capture", &capture], &routes);
+    let mut client = Client::new(&first);
+    client.readies(&second);
+    // At a beat, the thread that makes the sound goes over before the service.
+    client.does("transport play");
+    client.does("next go at 0.5");
+    client.hears("next on ");
+    let mut next = Client::new(&second);
+    wait(400);
+    let said = next.does("audio").join("\n");
+    assert!(said.contains("null-44100"), "{said}");
+    // And while it rings out behind the first one again.
+    next.readies(&first);
+    next.does("next go");
+    wait(400);
+    Client::new(&first).does("stop");
+    assert!(serving.0.wait().unwrap().success());
+    let most = left(&capture)
+        .iter()
+        .fold(0.0f32, |most, s| most.max(s.abs()));
+    assert_eq!(most, 0.0);
+}
+
+#[test]
+fn a_note_for_a_patch_that_waits_is_refused_and_one_just_after_the_change_is_on_time() {
+    let _quiet = quiet::alone();
+    let scratch = Scratch::new("early");
+    let (first, second) = (scratch.write("a.oj", KEYS), scratch.write("b.oj", KEYS));
+    let capture = scratch.path("heard.wav");
+    let served = serve_here(&first, &oj::midi::Virtual::default(), &capture);
+    let mut client = Client::new(&first);
+    client.readies(&second);
+    let mut next = Client::new(&second);
+    let (ok, why) = next.ask("note keys on 69 0.8");
+    assert!(!ok && why[0].contains("does not play now"), "{why:?}");
+    // One key before the change and one right after it.
+    client.does("note keys on 76 0.8");
+    wait(300);
+    client.does("note keys off 76");
+    client.does("next go");
+    next.does("note keys on 69 0.8");
+    wait(300);
+    assert!(!client.ask("note keys on 72 0.8").0, "it rings out");
+    next.does("note keys off 69");
+    wait(300);
+    next.does("stop");
+    served.join().unwrap().unwrap();
+    let heard = left(&capture);
+    let (_, off, _, _) = stretch(&tone(&heard, 659.26));
+    let (on, to, _, _) = stretch(&tone(&heard, 440.0));
+    assert!(on <= off + 4 && on + 4 >= off, "off at {off}, on at {on}");
+    assert!((13..22).contains(&(to - on)), "{on} to {to}");
+}
+
 /// An `oj serve` that is killed when the test ends.
 struct Serving(Child);
 
 impl Serving {
     fn start(patch: &str) -> Serving {
+        Serving::start_with(patch, &[], "")
+    }
+
+    fn start_with(patch: &str, args: &[&str], routes: &str) -> Serving {
         let child = Command::new(env!("CARGO_BIN_EXE_oj"))
             .args(["serve", patch, "--device", "null"])
+            .args(args)
             .env("OJ_STORE", "")
+            .env("OJ_ROUTES", routes)
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();

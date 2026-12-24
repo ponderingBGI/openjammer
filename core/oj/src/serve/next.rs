@@ -16,6 +16,8 @@ use std::sync::atomic::AtomicBool;
 /// How long a patch waits for the engine that serves it to end: it may be
 /// the one that rings out right now.
 const TURN_PATIENCE: Duration = Duration::from_secs(90);
+/// How long the service of another patch is waited for, which has only to look.
+const HANDED_PATIENCE: Duration = Duration::from_secs(2);
 /// What a thread that serves a patch may use, as the first one has it.
 const STACK: usize = 8 << 20;
 
@@ -42,6 +44,7 @@ pub struct Wings {
 /// A patch that is ready to be played.
 pub struct Ready {
     stage: Hold<Stage>,
+    over: Arc<AtomicBool>,
     tell: Sender<Said>,
     door: String,
 }
@@ -102,8 +105,15 @@ impl Wings {
     }
 
     /// Say that it is ready, with a way to its stage and to its service.
-    pub fn is_ready(&self, stage: Hold<Stage>, tell: Sender<Said>, door: String) {
-        let ready = Ready { stage, tell, door };
+    pub fn is_ready(&self, mut stage: Hold<Stage>, tell: Sender<Said>, door: String) {
+        let over = stage.over.clone();
+        stage.leave();
+        let ready = Ready {
+            stage,
+            over,
+            tell,
+            door,
+        };
         let _ = self.back.send(Said::Next(self.number, Ok(ready)));
     }
 }
@@ -120,16 +130,31 @@ pub fn wait_for(threads: &Threads, first: Outcome) -> Outcome {
 }
 
 impl Service {
-    /// `next ...`: what plays after this patch.
-    pub fn next(&mut self, words: &[&str], rest: &str) -> Result<Vec<String>, Vec<String>> {
+    /// Refuse what only the patch that plays is asked: this one is made ready
+    /// to come next, or another came after it.
+    fn plays_now(&mut self) -> Result<(), Vec<String>> {
         if self.stage.gone {
             self.went_on();
         }
-        if let (Some((patch, door)), false) = (&self.went_to, words.is_empty()) {
+        if let Some((patch, door)) = &self.went_to {
             return Err(vec![format!("{} plays now, at {door}", patch.display())]);
         }
+        match self.wings {
+            Some(_) => Err(vec![
+                "this patch does not play yet: ask the one that does".to_string()
+            ]),
+            None => Ok(()),
+        }
+    }
+
+    /// `next ...`: what plays after this patch.
+    pub fn next(&mut self, words: &[&str], rest: &str) -> Result<Vec<String>, Vec<String>> {
+        let plays = self.plays_now();
+        if words.is_empty() {
+            return Ok(vec![self.next_line()]);
+        }
+        plays?;
         match words {
-            [] => return Ok(vec![self.next_line()]),
             ["off"] => {
                 self.stage.going = None;
                 self.next = None;
@@ -267,6 +292,7 @@ impl Service {
             Err(why) => {
                 let named = Const::Text(next.patch.display().to_string());
                 self.next = None;
+                self.stage.going = None;
                 format!("next failed {named} {}", Const::Text(why.join("; ")))
             }
         };
@@ -283,23 +309,9 @@ impl Service {
             let patch = next.patch.display();
             return Err(vec![format!("{patch} is not ready yet")]);
         };
-        let mut to = ready.stage.other();
-        let rate = to.rate;
-        to.leave();
-        if rate != self.stage.rate {
-            // The card was changed for one at another rate since.
-            let patch = next.patch.clone();
-            self.next = None;
-            self.start_next(patch)?;
-            let line = self.next_line();
-            self.tell_all(&line);
-            return Err(vec![format!(
-                "the sound is at {} Hz now: the next patch is made ready again",
-                self.stage.rate
-            )]);
-        }
         next.waits = at.is_some();
-        let going = Going::new(to, self.stage.other(), play, at);
+        let (to, over) = (ready.stage.other(), ready.over.clone());
+        let going = Going::new(to, over, self.stage.other(), play, at);
         if at.is_some() {
             self.stage.going = Some(going);
             let line = self.next_line();
@@ -307,9 +319,74 @@ impl Service {
             return Ok(Vec::new());
         }
         self.stage.going = None;
-        self.stage.go(going);
+        if !self.stage.go(going) {
+            return Err(vec!["the next patch was stopped".to_string()]);
+        }
         self.went_on();
         Ok(Vec::new())
+    }
+
+    /// Change the card or its input with `change`, which lets go of the stage
+    /// in between: the next patch does not take the card under its hands, and
+    /// at another rate it is made ready anew.
+    pub fn undisturbed(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Result<Vec<String>, Vec<String>>,
+    ) -> Result<Vec<String>, Vec<String>> {
+        self.plays_now()?;
+        let (going, rate) = (self.stage.going.take(), self.stage.rate);
+        let done = change(self);
+        if self.stage.rate == rate {
+            // One that is due by now goes with the next block.
+            if going.is_some() {
+                self.stage.going = going;
+            }
+        } else if let Some(next) = self.next.take() {
+            let patch = next.patch.clone();
+            // It lets its files go, which the other waits for.
+            drop(next);
+            match self.start_next(patch) {
+                Ok(()) => self.tell_all(&self.next_line()),
+                Err(why) => self.tell_all(&format!("problem {}", why.join("; "))),
+            }
+        }
+        done
+    }
+
+    /// The service ends before its patch was heard. When it was given the card
+    /// in this very moment it takes it, to let go of it as any other does.
+    pub fn leaves_the_wings(&mut self, rx: &Receiver<Said>) {
+        let Some(wings) = &self.wings else { return };
+        if self.stage.waits {
+            // From here on it is not given the card any more.
+            self.stage.over.store(true, Ordering::SeqCst);
+            self.stage.leave();
+            let why = vec!["it was stopped".to_string()];
+            let _ = wings.back.send(Said::Next(wings.number, Err(why)));
+            return;
+        }
+        self.stage.leave();
+        let patience = Instant::now() + HANDED_PATIENCE;
+        while self.wings.is_some() && Instant::now() < patience {
+            let held = self.held_said.pop_front();
+            let said = held.or_else(|| rx.recv_timeout(Duration::from_millis(10)).ok());
+            if let Some(Said::Go(handed)) = said {
+                self.comes_on(*handed);
+            }
+        }
+    }
+
+    /// The patch that came after this one hears it no more, and has let go of
+    /// it: what is done with the stage from here on holds up no sound.
+    pub fn leaves_the_tail(&mut self) {
+        let over = self.stage.over.clone();
+        self.stage.leave();
+        over.store(true, Ordering::SeqCst);
+        let patience = Instant::now() + HANDED_PATIENCE;
+        // The stage's own, and this one.
+        while Arc::strong_count(&over) > 2 && Instant::now() < patience {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// The next patch has the card: its service has all else that is the
@@ -340,9 +417,13 @@ impl Service {
         };
         let _ = ready.tell.send(Said::Go(Box::new(handed)));
         self.went_to = Some((next.patch.clone(), ready.door.clone()));
-        // The devices of its own nodes are the next patch's to open.
+        // The devices of its own nodes are the next patch's to open. They fade
+        // out while this one rings on.
+        let sides = self.stage.sides.quit();
         self.stage.leave();
-        self.stage.sides.end();
+        for side in sides {
+            let _ = side.join();
+        }
         let line = self.next_line();
         self.tell_all(&line);
     }

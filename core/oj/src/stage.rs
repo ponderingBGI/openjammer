@@ -85,13 +85,16 @@ pub struct Stage {
     pub tail: Option<Tail>,
     /// One that has: the service lets it go, for that takes a while.
     pub spent: Option<Tail>,
-    /// It has rung out, or nobody hears it any more.
-    pub over: bool,
+    /// It has rung out, or nobody hears it any more, or it ends. Beside the
+    /// stage, so that the sound never waits for a patch that is ending.
+    pub over: Arc<AtomicBool>,
 }
 
 /// A patch that comes after the one that plays.
 pub struct Going {
     to: Hold<Stage>,
+    /// Whether it has ended meanwhile.
+    over: Arc<AtomicBool>,
     from: Hold<Stage>,
     play: bool,
     /// The beat of the song it is due at, and where the song was last, once
@@ -103,10 +106,18 @@ pub struct Going {
 
 impl Going {
     /// `to` comes after `from`, now or once its song is at the beat `at`, and
-    /// starts its own song with `play`. Neither end is held.
-    pub fn new(to: Hold<Stage>, from: Hold<Stage>, play: bool, at: Option<f64>) -> Going {
+    /// starts its own song with `play`. Neither end is held, and `over` is
+    /// `to`'s.
+    pub fn new(
+        to: Hold<Stage>,
+        over: Arc<AtomicBool>,
+        from: Hold<Stage>,
+        play: bool,
+        at: Option<f64>,
+    ) -> Going {
         Going {
             to,
+            over,
             from,
             play,
             at,
@@ -120,6 +131,8 @@ impl Going {
 /// new notes, only the keys that are let go.
 pub struct Tail {
     stage: Hold<Stage>,
+    /// Its own: once it is set the stage is not touched any more.
+    over: Arc<AtomicBool>,
     /// In frames: how long ago it was left, since when no key is held and
     /// since when it is silent.
     age: usize,
@@ -127,10 +140,21 @@ pub struct Tail {
     quiet: usize,
 }
 
+/// How a patch that rings out went on with a block.
+#[derive(PartialEq)]
+enum Rings {
+    On,
+    /// It is silent now.
+    Out,
+    /// It ended while it was heard.
+    Cut,
+}
+
 impl Tail {
-    fn new(stage: Hold<Stage>) -> Tail {
+    fn new(stage: Hold<Stage>, over: Arc<AtomicBool>) -> Tail {
         Tail {
             stage,
+            over,
             age: 0,
             free: 0,
             quiet: 0,
@@ -138,25 +162,22 @@ impl Tail {
     }
 
     /// Nobody hears it any more.
-    pub fn end(&mut self) {
-        self.stage.over = true;
-        self.stage.leave();
+    pub fn end(self) {
+        self.over.store(true, Ordering::SeqCst);
     }
 
     /// Make a block and lay it over `into`, which has `channels` a frame.
-    /// False once it is done.
     fn ring(
         &mut self,
         frames: usize,
         until: Option<Instant>,
         into: &mut Vec<f32>,
         channels: usize,
-    ) -> bool {
-        let stage = &mut *self.stage;
-        if stage.over {
-            self.stage.leave();
-            return false;
+    ) -> Rings {
+        if self.over.load(Ordering::SeqCst) {
+            return Rings::Cut;
         }
+        let stage = &mut *self.stage;
         stage.player.sandbox.plugins.until = until;
         stage.make(frames, until);
         let rate = stage.rate as f32;
@@ -189,15 +210,20 @@ impl Tail {
             }
         }
         stage.let_go();
-        stage.over = to == 0.0 || self.quiet >= (DONE * rate) as usize;
-        let over = stage.over;
         self.stage.leave();
-        !over
+        if to > 0.0 && self.quiet < (DONE * rate) as usize {
+            return Rings::On;
+        }
+        self.over.store(true, Ordering::SeqCst);
+        Rings::Out
     }
 
     /// A key of a device was let go `after` frames from the block that is
     /// made next.
     fn hear(&mut self, after: i64, to: To, play: Play) {
+        if self.over.load(Ordering::SeqCst) {
+            return;
+        }
         let stage = &mut *self.stage;
         let frame = (stage.player.done() as i64 + after).max(0) as u64;
         if let Some(tail) = &mut stage.tail {
@@ -313,7 +339,7 @@ impl Stage {
             goes_on: None,
             tail: None,
             spent: None,
-            over: false,
+            over: Arc::default(),
         }
     }
 
@@ -339,11 +365,21 @@ impl Stage {
 
     /// Give the card, what it hears and the devices to the patch that comes
     /// after this one, between two blocks. This one's song stops, a pass that
-    /// was recorded ends, and what sounds rings out behind the other.
-    pub fn go(&mut self, going: Going) {
+    /// was recorded ends, and what sounds rings out behind the other. False,
+    /// and nothing changes, when the other has ended meanwhile.
+    pub fn go(&mut self, going: Going) -> bool {
         let Going {
-            mut to, from, play, ..
+            mut to,
+            over,
+            from,
+            play,
+            ..
         } = going;
+        // Asked before it is taken hold of, for one that ends may keep it a
+        // while, and after, for then it cannot end before it is heard.
+        if over.load(Ordering::SeqCst) || to.over.load(Ordering::SeqCst) {
+            return false;
+        }
         self.player.sandbox.timeline.record(false, None);
         self.player.sandbox.transports.ask_all(Command::Stop);
         let next = &mut *to;
@@ -353,7 +389,7 @@ impl Stage {
         next.link = self.link.take();
         next.clock = std::mem::take(&mut self.clock);
         (next.first, next.played) = (self.first, self.played);
-        next.tail = Some(Tail::new(from));
+        next.tail = Some(Tail::new(from, self.over.clone()));
         let done = next.player.done();
         if let Some(sound) = &mut next.sound {
             next.since = sound.pushed() as i64 - done as i64;
@@ -373,6 +409,7 @@ impl Stage {
         self.goes_on = sounds.then_some(to);
         (self.since, self.waits, self.gone) = (0, true, true);
         self.keep_time();
+        true
     }
 
     /// Count on by the computer's clock from what was made so far.
@@ -389,8 +426,12 @@ impl Stage {
         let sandbox = &mut self.player.sandbox;
         let rings = tail.ring(frames, until, &mut sandbox.output, sandbox.channels);
         // The service lets one go at a time: another waits, silent.
-        if !rings && self.spent.is_none() {
-            self.spent = self.tail.take();
+        if rings == Rings::On || self.spent.is_some() {
+            return;
+        }
+        self.spent = self.tail.take();
+        if let (Rings::Cut, Some(sound)) = (rings, &mut self.sound) {
+            sound.swapped();
         }
     }
 
@@ -466,10 +507,7 @@ impl Stage {
         let Some((frames, until)) = self.sound.as_mut().and_then(Sound::wants) else {
             return false;
         };
-        if self.is_due() {
-            if let Some(going) = self.going.take() {
-                self.go(going);
-            }
+        if self.is_due() && self.going.take().is_some_and(|going| self.go(going)) {
             return false;
         }
         self.player.sandbox.plugins.until = until;
@@ -523,10 +561,7 @@ impl Stage {
             self.player.sandbox.notes.rebase(skipped as u64);
         }
         while self.player.done() + BLOCK <= due {
-            if self.is_due() {
-                if let Some(going) = self.going.take() {
-                    self.go(going);
-                }
+            if self.is_due() && self.going.take().is_some_and(|going| self.go(going)) {
                 return;
             }
             self.take_midi();
@@ -545,11 +580,17 @@ impl Stage {
     /// fraction. On a device it is the frame the card plays then; without
     /// one, the frame the computer's clock says.
     pub fn heard(&self, at: Instant) -> f64 {
+        self.counted(at).max(0.0)
+    }
+
+    /// The same, and less than 0 while the patch before is still heard: the
+    /// card holds up to one ring of it as this one comes.
+    fn counted(&self, at: Instant) -> f64 {
         match &self.sound {
-            Some(sound) => (sound.heard(at) - self.since as f64).max(0.0),
+            Some(sound) => sound.heard(at) - self.since as f64,
             None => {
                 let since = at.checked_duration_since(self.started).unwrap_or_default();
-                (since.as_secs_f64() * self.rate as f64 - self.dropped as f64).max(0.0)
+                since.as_secs_f64() * self.rate as f64 - self.dropped as f64
             }
         }
     }
@@ -574,7 +615,7 @@ impl Stage {
     /// is late by the same time, so playing is steady.
     pub fn due(&self, at: Instant) -> u64 {
         let lead = self.sound.as_ref().map_or(0, Sound::lead);
-        (self.heard(at) + lead as f64).round() as u64
+        (self.counted(at) + lead as f64).round().max(0.0) as u64
     }
 
     /// Take in what the MIDI devices played and what changed among them.

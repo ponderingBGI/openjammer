@@ -711,11 +711,17 @@ impl Sides {
     /// Let every side device go and wait for each to fade out and stop:
     /// when the service ends.
     pub fn end(&mut self) {
-        let threads: Vec<_> = self.sides.iter_mut().filter_map(Side::quit).collect();
-        self.sides.clear();
-        for thread in threads {
+        for thread in self.quit() {
             let _ = thread.join();
         }
+    }
+
+    /// Let every side device go, and have the threads on which they fade out
+    /// and stop, to wait for.
+    pub fn quit(&mut self) -> Vec<std::thread::JoinHandle<()>> {
+        self.own.clear();
+        let mut sides = std::mem::take(&mut self.sides);
+        sides.iter_mut().filter_map(Side::quit).collect()
     }
 
     /// The bus of each node routed to a side device or to other outputs of the
