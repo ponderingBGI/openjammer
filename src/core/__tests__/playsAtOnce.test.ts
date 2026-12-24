@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { loadLibrary } from '../../midi/deviceStore';
 import shipped from './fixtures/kinds.json';
 import { goesOnAWire } from '../kindActions';
-import { patchAfter } from '../joins';
+import { jointsOf, patchAfter } from '../joins';
 import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce } from '../playsAtOnce';
 import { padHasJob } from '../drumPads';
 import { handLines } from '../keyboardInHand';
@@ -233,6 +233,18 @@ describe('a copy', () => {
         const model = (patch: string[]) => ({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) });
         expect(copyBehind(model(room), new Set(), 'room')).toEqual(['node reverb audio.reverb size=0.9', 'wire room.audio -> reverb.audio', 'wire reverb.audio -> out.audio', 'wire lfo.value -> reverb.mix']);
         expect(copyBehind(model(START), new Set(), 'voice')).toBeNull();
+    });
+
+    it('of an effect is moved by a wave as the original is, and each has movement of its own', () => {
+        const room = [...START.slice(0, 4), 'node room audio.reverb', 'node lfo ctl.lfo', 'node hand ctl.scale', 'node s ctl.sway rest=0.5 depth=0.4', 'wire voice.audio -> room.audio', 'wire lfo.value -> s.by', 'wire hand.value -> s.at', 'wire s.move -> room.mix', 'wire room.audio -> out.audio'];
+        const patch = docFromLines(room);
+        const after = patchAfter(patch, copyBehind({ kinds: KINDS, patch, layout: docFromLines([]) }, new Set(), 'room')!);
+        const joints = [...jointsOf(after)].filter(([id]) => after.nodes.get(id)!.kind === 'ctl.sway');
+        expect(joints.map(([, to]) => to).sort()).toEqual(['reverb.mix', 'room.mix']);
+        for (const [id] of joints) {
+            expect([after.wires.get(`${id}.by`), after.wires.get(`${id}.at`)]).toEqual(['lfo.value', 'hand.value']);
+            expect([...after.nodes.get(id)!.sets]).toEqual([['rest', '0.5'], ['depth', '0.4']]);
+        }
     });
 
     it('of what nobody hears is heard by nobody', () => {
