@@ -5,8 +5,9 @@
 
 import { captureCutBuffer } from '../store/clipboardStore';
 import { emptySelection, type ObjectSelection } from '../store/editingContextStore';
+import { levelledPart } from './envelope';
 import { insertTime, deleteRange, pasteCutBuffer, splitRange, wholeSong } from './ops';
-import { isGroup } from './groups';
+import { hearsOthers } from './groups';
 import type { Arrangement } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
@@ -29,7 +30,7 @@ export function again(song: Arrangement, stretch: Stretch, mint: Mint): Verb[] {
     const buffer = taken(song, stretch);
     if (!buffer?.stretch) return [];
     const { toTick, fromTick, trackIds } = stretch;
-    const opened = wholeSong(song, trackIds) ? insertTime(song, toTick, toTick - fromTick, song.tracks.map(idOf)).verbs : [];
+    const opened = wholeSong(song, trackIds) ? insertTime(song, toTick, toTick - fromTick).verbs : [];
     const { next } = applyVerbs(song, opened);
     return [...opened, ...pasteCutBuffer(next, buffer, { atTick: toTick, targetTrackIds: tracksFrom(song, buffer.stretch.firstTrackId), spaced: true, mint }).verbs];
 }
@@ -45,11 +46,11 @@ export function carried(song: Arrangement, stretch: Stretch, by: number, lanes: 
     return [...gone, ...pasteCutBuffer(next, buffer, { atTick: fromTick + by, targetTrackIds: song.tracks.slice(first).map(idOf), spaced: true, mint }).verbs];
 }
 
-/** The tracks the stretch would go through, `lanes` further down: none where the song has no such track, or a group stands there. */
+/** The tracks the stretch would go through, `lanes` further down: none where the song has no such track, or one that plays the sound of others stands there. */
 export function lanesDown(song: Arrangement, { trackIds }: Stretch, lanes: number): string[] | undefined {
     const order = song.tracks.map(idOf);
     const there = trackIds.map((id) => order[order.indexOf(id) + lanes]);
-    return there.every((id): id is string => id !== undefined && !isGroup(song.tracks, id)) ? there : undefined;
+    return there.every((id): id is string => id !== undefined && !hearsOthers(song.tracks, id)) ? there : undefined;
 }
 
 /** The clips that lie in the stretch, cut out at its edges. */
@@ -73,11 +74,9 @@ export function silenced(song: Arrangement, stretch: Stretch, mint: Mint): Verb[
     return [...verbs, ...clips.flatMap((clip): Verb[] => (clip.id && Boolean(clip.mute) !== mute ? [{ kind: 'setClipMute', clipId: clip.id, mute }] : []))];
 }
 
-/** What plays in the stretch, as loud as `gainOf` says of the gain each clip has now. The rest of the clip stays as it is. */
-export function levelled(song: Arrangement, stretch: Stretch, gainOf: (gain: number) => number, mint: Mint): Verb[] {
-    const { verbs, clips } = cutOut(song, stretch, mint);
-    return [...verbs, ...clips.flatMap(({ id, gain = 1, locked }): Verb[] => {
-        const next = gainOf(gain);
-        return id && !locked && next !== gain ? [{ kind: 'setClipGain', clipId: id, gain: next === 1 ? undefined : next }] : [];
-    })];
+/** What plays in the stretch, as loud as `gainOf` says of the gain it has now. The rest of each clip stays as it is, and in one piece. */
+export function levelled(song: Arrangement, { fromTick, toTick, trackIds }: Stretch, gainOf: (gain: number) => number): Verb[] {
+    return song.tracks.filter((track) => trackIds.includes(idOf(track))).flatMap((track) => track.clips)
+        .filter((clip) => clip.id && !clip.locked && clip.startTick < toTick && clip.startTick + clip.lengthTick > fromTick)
+        .flatMap((clip) => levelledPart(song, clip, fromTick, toTick, gainOf));
 }

@@ -125,7 +125,8 @@ fn apply(
 
 /// What `oj check` notes of the lanes of `song` against `patch`: a lane
 /// whose target is no number value input of the patch moves nothing, and
-/// one whose input is wired is not heard, since the wire wins.
+/// one whose input is wired is not heard, since the wire wins. So of a clip
+/// that goes `through` what is no effect of the patch, or one it has on.
 pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<String> {
     let mut notes = Vec::new();
     // A hand on a device, and what only moves an input around where it is,
@@ -169,6 +170,30 @@ pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<St
                 "note: lane {} moves {target}, which is wired: the wire wins and the lane is not heard",
                 lane.id
             ));
+        }
+    }
+    for clip in song.nodes.iter().filter(|n| n.kind == "clip") {
+        let through = clip.sets.iter().rev().find(|(port, _)| port == "through");
+        let Some((_, oj_core::Const::Text(through))) = through else {
+            continue;
+        };
+        for effect in through.split_whitespace() {
+            let node = patch.nodes.iter().find(|n| n.id == effect);
+            let set = node.and_then(|n| n.sets.iter().rev().find(|(port, _)| port == oj_core::ON));
+            let switched = node
+                .and_then(|n| kinds.get(&n.kind))
+                .is_some_and(|k| k.switched);
+            if !switched {
+                notes.push(format!(
+                    "note: clip {} goes through {effect}, which is no effect of the patch",
+                    clip.id
+                ));
+            } else if set.and_then(|(_, value)| value.number()) != Some(0.0) {
+                notes.push(format!(
+                    "note: clip {} goes through {effect}, which is on all the time: `set {effect}.on 0` leaves it to the clips",
+                    clip.id
+                ));
+            }
         }
     }
     notes

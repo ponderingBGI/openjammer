@@ -119,6 +119,19 @@ export function shiftTempos(arrangement: TempoMapArrangement, at: number, behind
     return tidyTempos([...ahead, ...room, goesOn, ...after]);
 }
 
+/** The tempos of the song in a new order: each piece has those it had, and steps to the one of the next. */
+export function moveTempos(arrangement: TempoMapArrangement, pieces: readonly { from: number; to: number; at: number }[]): SongTempo[] | undefined {
+    const { tempos } = arrangement;
+    if (!tempos) return undefined;
+    return tidyTempos(pieces.flatMap(({ from, to, at }) => {
+        const inside = tempos.filter(({ tick }) => tick > from && tick < to).map((point) => ({ ...point, tick: point.tick - from + at }));
+        const begins: SongTempo = { tick: at, bpm: tempoAt(arrangement, from), ...(tempos.filter(({ tick }) => tick <= from).at(-1)?.glide ? { glide: true } : {}) };
+        // A glide the piece ends in goes as far as it had come there.
+        const cut = (inside.at(-1) ?? begins).glide && Number.isFinite(to) ? [{ tick: to - 1 - from + at, bpm: tempoAt(arrangement, to - 1) }] : [];
+        return [begins, ...inside.filter(({ tick }) => !cut.length || tick < cut[0]!.tick), ...cut];
+    }));
+}
+
 /** Validate and defensively clone a complete authored map before publication. */
 function normalizeTempoMap(map: TempoMap): TempoMap {
     requirePositiveInteger(map.ppq, 'ppq');

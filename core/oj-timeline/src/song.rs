@@ -41,6 +41,11 @@
 //! each pass on the layer above the last, so the newest take is the one
 //! heard and the ones under it are kept.
 //!
+//! A clip that goes `through` effects of the patch, named by their ids with
+//! a space between, has them switched on while it is heard: each is a node
+//! with an input `on` ([`oj_core::KindSpec::switched`]) that the patch has
+//! off (`on=0`), so its track is heard without it everywhere else.
+//!
 //! An `automation` node is a lane: points (`at:value`, ticks and the
 //! value there) that move one value input of the patch, `target`
 //! (`node.port`), or the `gain` or `pan` of its `track`, as the playhead
@@ -55,7 +60,7 @@
 //! any manifest is.
 
 use oj_core::order::{gathered, sort_by};
-use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch};
+use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch, ON};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -80,7 +85,9 @@ in mute value default=0 min=0 max=1
 in solo value default=0 min=0 max=1
 in gain value default=1 min=0 max=4 unit=x
 in pan value default=0 min=-1 max=1
-in into value text",
+in into value text
+in aside value default=0 min=0 max=1
+in shared value default=0 min=0 max=1",
     "kind midi
 in name value text
 in len value default=3840 min=0 max=16777216 unit=ticks",
@@ -90,6 +97,7 @@ in sound value bytes
 in frames value default=0 min=0 max=1000000000
 in rate value default=48000 min=1 max=1000000
 in channels value default=1 min=1 max=2
+in bpm value default=0 min=0 max=1000
 in peaks value text",
     "kind note
 in of value text
@@ -109,10 +117,12 @@ in mute value default=0 min=0 max=1
 in name value text
 in layer value default=0 min=0 max=1000000
 in gain value default=1 min=0 max=4 unit=x
+in gain_points value text
 in fade_in value default=0 min=0 max=16777216 unit=ticks
 in fade_out value default=0 min=0 max=16777216 unit=ticks
 in fade_in_curve value text
-in fade_out_curve value text",
+in fade_out_curve value text
+in through value text",
     "kind location
 in type value text
 in at value default=0 min=0 max=16777216 unit=ticks
@@ -202,6 +212,13 @@ pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
                 }
             }
         }
+        let wrong = match parse_points(text(node, "gain_points")) {
+            Err(why) => Some(why),
+            Ok(points) => (points.iter())
+                .find(|(_, by)| !(0.0..=4.0).contains(by))
+                .map(|(at, by)| format!("the point {at}:{by} is no gain from 0 to 4")),
+        };
+        problems.extend(wrong.map(|why| format!("{}.gain_points: {why}", node.id)));
     }
     for node in song.nodes.iter().filter(|n| n.kind == "automation") {
         problems.extend(lane_problems(node));
@@ -265,6 +282,47 @@ pub struct Note {
     /// The gain of the clip it is in, from 0 to 4: what the track is
     /// played at from here until a note of another clip begins.
     pub gain: f32,
+    /// The line that gain follows along its clip: which of its track's
+    /// [`Swell`]s, for a clip that has one.
+    pub swell: Option<usize>,
+}
+
+/// The line a clip's gain follows along the clip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swell {
+    /// For each of its points its beat in the song, and the cube root of
+    /// what the clip's gain is multiplied by there. In order; at least one.
+    points: Vec<(f64, f32)>,
+}
+
+impl Swell {
+    /// The line a checked clip's `gain_points` draw, for a clip of `gain`
+    /// that begins at the tick `at`: with both, no more than four times.
+    fn of(points: &str, gain: f32, at: f64, ppq: f64) -> Option<Swell> {
+        let most = 4.0 / gain.max(1.0);
+        let points: Vec<(f64, f32)> = (parse_points(points).ok()?.into_iter())
+            .map(|(tick, by)| ((at + tick) / ppq, libm::cbrtf(by.clamp(0.0, most))))
+            .collect();
+        (!points.is_empty()).then_some(Swell { points })
+    }
+
+    /// Its points. Between two of them the cube root goes straight from one
+    /// to the other, so a line is heard to rise as evenly as it is drawn;
+    /// before the first and after the last it stays as it is there.
+    pub fn points(&self) -> &[(f64, f32)] {
+        &self.points
+    }
+
+    /// What the gain is multiplied by at `beat`.
+    pub fn gain(&self, beat: f64) -> f32 {
+        let next = self.points.partition_point(|(at, _)| *at <= beat);
+        let (from, a) = self.points[next.saturating_sub(1)];
+        let root = match self.points.get(next) {
+            Some((to, b)) if next > 0 => a + (b - a) * ((beat - from) / (to - from)) as f32,
+            _ => a,
+        };
+        root * root * root
+    }
 }
 
 /// The shape of a clip's fade, by the names the old timeline gave them.
@@ -384,6 +442,9 @@ pub struct Lane {
     /// Its points, in beats and the value there, in the order of their
     /// beats; points on the same beat in the order the song wrote them.
     pub points: Vec<(f64, f32)>,
+    /// Whether it only ever turns its target up from what the patch sets it
+    /// to: a lane made of the clips that go through an effect ([`through`]).
+    pub lifts: bool,
 }
 
 impl Lane {
@@ -503,8 +564,13 @@ pub struct Audio {
     pub from: f64,
     /// Where its clip ends, in beats: where its fade out ends.
     pub end: f64,
+    /// The beats a minute the sound was made at, for one that follows the
+    /// song's tempo and keeps its key; 0 for one that plays at its own speed.
+    pub bpm: f64,
     /// The clip's gain: 1 plays the sound as it is.
     pub gain: f32,
+    /// The line that gain follows along the clip, as a [`Note`]'s.
+    pub swell: Option<usize>,
     /// How long the clip's fade in lasts from `from`, in beats (0 for
     /// none), and its curve.
     pub fade_in: (f64, Curve),
@@ -531,7 +597,8 @@ pub fn clip_key(id: &str) -> u64 {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {
     /// Whether it is heard: not muted, and soloed when any track is, or the
-    /// group it is in is, or a track in it.
+    /// group it is in is, or a track in it. A solo leaves one that stands
+    /// beside the song (`aside`) as it is.
     pub audible: bool,
     /// Its level in the mix, from 0 to 4 (1 is as it is): what its
     /// `timeline.track` node gives on its `gain` output.
@@ -545,19 +612,96 @@ pub struct Track {
     /// The stretches of sound it plays, in the order they start. Empty
     /// when it is not heard.
     pub audio: Vec<Audio>,
+    /// The lines the gains of its clips follow, for the clips that have one.
+    pub swells: Vec<Swell>,
 }
 
-/// Whether the track `n` is soloed.
+/// Whether the track `n` is soloed. An effect that tracks share is not: alone
+/// there would be nothing to hear of it.
 fn soloed(n: &Node) -> bool {
-    number(n, "solo", 0.0) >= 0.5
+    number(n, "solo", 0.0) >= 0.5 && !shared(n)
+}
+
+/// Whether the track `n` is an effect that other tracks share, each sending a
+/// part of its sound there: soloed, a track is heard with its part of it.
+fn shared(n: &Node) -> bool {
+    number(n, "shared", 0.0) >= 0.5
+}
+
+/// Whether the track `n` stands beside the song, to compare it with: it is no
+/// part of it, plays on when another is soloed, and the song does not wait for
+/// its end.
+pub(crate) fn aside(n: &Node) -> bool {
+    number(n, "aside", 0.0) >= 0.5
+}
+
+/// Leave only the track `track` to be heard, for a file of its own: through
+/// its effects, its level, the groups it is in and what it shares with others,
+/// as in the song, and past the master, which is for all of it together. So
+/// the files of all tracks, one on the other, are the song before its master.
+pub fn only(patch: &mut Patch, song: &mut Patch, track: &str) -> Result<(), Vec<String>> {
+    if !(song.nodes.iter()).any(|n| n.kind == "track" && n.id == track) {
+        return Err(vec![format!("the song has no track '{track}'")]);
+    }
+    for n in song.nodes.iter_mut().filter(|n| n.kind == "track") {
+        n.sets.retain(|(name, _)| name != "solo");
+        if n.id == track {
+            n.sets.push(("solo".to_string(), Const::Number(1.0)));
+        }
+    }
+    let masters: BTreeSet<String> = (patch.nodes.iter_mut())
+        .filter(|n| n.kind == "audio.master")
+        .map(|n| {
+            n.sets.retain(|(name, _)| name != ON);
+            n.sets.push((ON.to_string(), Const::Number(0.0)));
+            n.id.clone()
+        })
+        .collect();
+    (patch.wires).retain(|w| w.to.port != ON || !masters.contains(&w.to.node));
+    leave_out_the_silent(patch, &Solo::of(song));
+    Ok(())
+}
+
+/// Take out of `patch` what no speaker hears once the tracks that `solo` does
+/// not let are muted, so that it is not worked out: what a track's `level` or
+/// `muted` silences gives nothing on, and what only leads there is heard nowhere. The
+/// tracks and what keeps their time stay, for the song is as long as all of them.
+fn leave_out_the_silent(patch: &mut Patch, solo: &Solo) {
+    let kind: BTreeMap<&str, &str> = (patch.nodes.iter()).map(|n| (&*n.id, &*n.kind)).collect();
+    let is = |id: &str, kinds: &[&str]| kind.get(id).is_some_and(|kind| kinds.contains(kind));
+    let silent: BTreeSet<&str> = (patch.wires.iter())
+        .filter(|w| {
+            matches!(
+                (&*w.from.port, &*w.to.port),
+                ("level", "gain" | "volume") | ("muted", "mute")
+            )
+        })
+        .filter(|w| is(&w.from.node, &[crate::TRACK_KIND]) && !solo.lets(&w.from.node))
+        .map(|w| &*w.to.node)
+        .collect();
+    let mut into: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for w in &patch.wires {
+        into.entry(&w.to.node).or_default().push(&w.from.node);
+    }
+    let ends = ["audio.out", "ctl.transport", crate::TRACK_KIND];
+    let mut to_do: Vec<&str> = kind.keys().copied().filter(|id| is(id, &ends)).collect();
+    let mut needed: BTreeSet<String> = BTreeSet::new();
+    while let Some(id) = to_do.pop() {
+        if !silent.contains(id) && needed.insert(id.to_string()) {
+            to_do.extend(into.get(id).into_iter().flatten());
+        }
+    }
+    (patch.nodes).retain(|n| needed.contains(&n.id));
+    (patch.wires).retain(|w| needed.contains(&w.from.node) && needed.contains(&w.to.node));
 }
 
 /// Which tracks the solos of a song leave to be heard.
 struct Solo<'a>(Option<BTreeSet<&'a str>>);
 
 impl<'a> Solo<'a> {
-    /// With none soloed, all. Else those that are, with all that is in them
-    /// and every group they are in, which their sound goes through.
+    /// With none soloed, all. Else those that are, with all that is in them,
+    /// and what tracks share, each with every group it is in, which its sound
+    /// goes through.
     fn of(song: &'a Patch) -> Solo<'a> {
         let tracks = || song.nodes.iter().filter(|n| n.kind == "track");
         if !tracks().any(soloed) {
@@ -566,6 +710,7 @@ impl<'a> Solo<'a> {
         let own: BTreeSet<&str> = tracks().filter(|n| soloed(n)).map(|n| &*n.id).collect();
         let into: BTreeMap<&str, &str> = tracks().map(|n| (&*n.id, text(n, "into"))).collect();
         let mut heard = own.clone();
+        let goes_along: BTreeSet<&str> = tracks().filter(|n| shared(n)).map(|n| &*n.id).collect();
         for id in into.keys() {
             // A group that would be in itself goes round once.
             let mut way = vec![*id];
@@ -575,7 +720,7 @@ impl<'a> Solo<'a> {
                 }
                 way.push(up);
             }
-            if own.contains(id) {
+            if own.contains(id) || goes_along.contains(id) {
                 heard.extend(&way);
             } else if way.iter().any(|up| own.contains(up)) {
                 heard.insert(id);
@@ -599,7 +744,8 @@ pub struct Song {
     /// The tracks, by id.
     pub tracks: BTreeMap<String, Track>,
     /// The lanes of automation, in the order of their ids. A lane whose
-    /// target is empty is left out.
+    /// target is empty is left out. After them those of the effects its
+    /// clips go through.
     pub lanes: Vec<Lane>,
 }
 
@@ -611,7 +757,7 @@ fn number(node: &Node, port: &str, default: f64) -> f64 {
     }
 }
 
-fn text<'a>(node: &'a Node, port: &str) -> &'a str {
+pub(crate) fn text<'a>(node: &'a Node, port: &str) -> &'a str {
     let set = node.sets.iter().rev().find(|(name, _)| name == port);
     match set {
         Some((_, Const::Text(text))) => text,
@@ -686,6 +832,67 @@ fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
     left
 }
 
+/// The lanes that switch on the effects that clips of `song` go `through`:
+/// one for each effect, at 1 while a clip that names it is heard and at 0
+/// while none is.
+fn through(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
+    let clips = || {
+        (song.nodes.iter())
+            .filter(|n| n.kind == "clip" && number(n, "mute", 0.0) < 0.5)
+            .map(|clip| {
+                let at = number(clip, "at", 0.0);
+                (
+                    clip,
+                    text(clip, "track"),
+                    at,
+                    at + number(clip, "len", 3840.0),
+                )
+            })
+    };
+    let heard = |id: &str| {
+        (song.nodes.iter())
+            .find(|n| n.kind == "track" && n.id == id)
+            .is_some_and(|n| number(n, "mute", 0.0) < 0.5 && (aside(n) || solo.lets(id)))
+    };
+    let layer = |clip: &Node| number(clip, "layer", 0.0);
+    /// The track an effect of clips is on, and the ticks it is heard in.
+    type On<'a> = (&'a str, Vec<(f64, f64)>);
+    let mut on: BTreeMap<&str, On> = BTreeMap::new();
+    for (clip, track, from, to) in clips().filter(|(clip, ..)| !text(clip, "through").is_empty()) {
+        let over: Vec<(f64, f64)> = clips()
+            .filter(|(other, on, ..)| *on == track && layer(other) > layer(clip))
+            .map(|(_, _, from, to)| (from, to))
+            .collect();
+        let heard = heard(track).then(|| uncovered(from, to, &over));
+        for effect in text(clip, "through").split_whitespace() {
+            let (_, spans) = on.entry(effect).or_insert((track, Vec::new()));
+            spans.extend(heard.iter().flatten().filter(|(from, to)| to > from));
+        }
+    }
+    let lane = |(effect, (track, mut spans)): (&str, On)| {
+        sort_by(&mut spans, |a, b| a.0.total_cmp(&b.0));
+        let mut points: Vec<(f64, f32)> = vec![(0.0, 0.0)];
+        for (from, to) in spans {
+            let (from, to) = (from / ppq, to / ppq);
+            match points.last_mut() {
+                // It goes on from the clip before, or lies in it.
+                Some((end, _)) if *end >= from && *end > 0.0 => *end = end.max(to),
+                _ => points.extend([(from, 1.0), (to, 0.0)]),
+            }
+        }
+        Lane {
+            id: String::new(),
+            track: track.to_string(),
+            target: Target::Input(format!("{effect}.{}", oj_core::ON)),
+            playing: true,
+            linear: false,
+            points,
+            lifts: true,
+        }
+    };
+    on.into_iter().map(lane).collect()
+}
+
 impl Default for Song {
     fn default() -> Song {
         Song {
@@ -709,8 +916,8 @@ impl Song {
     /// played from the clip's start, and one that runs past its end is cut
     /// there, as the old timeline did. A clip with a `round` plays that much
     /// of its source again and again ([`rounds`]). A clip of an audio source plays its
-    /// sound where no clip of a higher layer lies, with its gain and fades,
-    /// which run over the whole clip whatever covers part of it. A muted clip, a clip of
+    /// sound where no clip of a higher layer lies, with its gain, the line that
+    /// follows and its fades, which run over the whole clip whatever covers part of it. A muted clip, a clip of
     /// no length and a clip whose source is missing play nothing.
     pub fn from_patch(song: &Patch) -> Song {
         Song::build(song, None)
@@ -800,13 +1007,14 @@ impl Song {
             .filter(|n| n.kind == "track" && built(&n.id))
         {
             let muted = number(n, "mute", 0.0) >= 0.5;
-            let audible = !muted && solo.lets(&n.id);
+            let audible = !muted && (aside(n) || solo.lets(&n.id));
             let track = Track {
                 audible,
                 gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
                 pan: number(n, "pan", 0.0).clamp(-1.0, 1.0) as f32,
                 notes: Vec::new(),
                 audio: Vec::new(),
+                swells: Vec::new(),
             };
             tracks.insert(n.id.clone(), track);
         }
@@ -832,6 +1040,10 @@ impl Song {
             let at = number(clip, "at", 0.0);
             let start = number(clip, "start", 0.0);
             let gain = number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32;
+            let swell = Swell::of(text(clip, "gain_points"), gain, at, ppq).map(|swell| {
+                track.swells.push(swell);
+                track.swells.len() - 1
+            });
             // Where clips of a higher layer on the same track lie: this one
             // is not heard there.
             let over: Vec<(f64, f64)> = clips
@@ -844,7 +1056,10 @@ impl Song {
                     (from, from + number(other, "len", 3840.0))
                 })
                 .collect();
-            if let Some(sound) = sources.get(source).and_then(|n| blob(n, "sound")) {
+            if let Some((n, sound)) =
+                (sources.get(source)).and_then(|n| Some((n, blob(n, "sound")?)))
+            {
+                let bpm = number(n, "bpm", 0.0);
                 // A fade lasts at most as long as its clip.
                 let fade = |port: &str, curve: &str| {
                     let ticks = number(clip, port, 0.0).clamp(0.0, len);
@@ -860,7 +1075,9 @@ impl Song {
                             start: start.max(0.0),
                             from: at / ppq,
                             end: (at + len) / ppq,
+                            bpm,
                             gain,
+                            swell,
                             fade_in: fade("fade_in", "fade_in_curve"),
                             fade_out: fade("fade_out", "fade_out_curve"),
                             sound,
@@ -901,6 +1118,7 @@ impl Song {
                         key: number(note, "key", 60.0).round().clamp(0.0, 127.0) as u8,
                         velocity: (vel / 127.0) as f32,
                         gain,
+                        swell,
                     });
                 }
             }
@@ -921,10 +1139,12 @@ impl Song {
                         .into_iter()
                         .map(|(at, value)| (at / ppq, value))
                         .collect(),
+                    lifts: false,
                 })
             })
             .collect();
         sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
+        lanes.extend(through(song, &solo, ppq));
         for track in tracks.values_mut() {
             sort_by(&mut track.notes, |a, b| {
                 a.on.total_cmp(&b.on).then(a.key.cmp(&b.key))
@@ -981,6 +1201,51 @@ mod tests {
 
     fn song(text: &str) -> Song {
         Song::from_patch(&read("s", text).unwrap())
+    }
+
+    #[test]
+    fn an_effect_is_on_while_a_clip_that_goes_through_it_is_heard() {
+        let text = "node t track
+node u track
+node m midi
+node a clip track=\"t\" source=\"m\" at=0 len=960 through=\"verb\"
+node b clip track=\"t\" source=\"m\" at=960 len=960 through=\"echo verb\"
+node c clip track=\"t\" source=\"m\" at=3840 len=3840 through=\"verb\"
+node d clip track=\"t\" source=\"m\" at=4800 len=960 layer=1
+node e clip track=\"u\" source=\"m\" at=9600 len=960 through=\"echo\"";
+        let at = |song: &Song, effect: &str, beat: f64| {
+            let target = Target::Input(format!("{effect}.on"));
+            let mut lanes = song.lanes.iter().filter(|l| l.target == target);
+            let on = lanes.next().unwrap().at(beat).unwrap();
+            assert!(lanes.next().is_none());
+            on
+        };
+        let whole = song(text);
+        let heard = |song: &Song, effect: &str| -> Vec<f64> {
+            let beats = (0..12).map(f64::from);
+            beats.filter(|b| at(song, effect, *b) == 1.0).collect()
+        };
+        // One take after another, and not where a take lies over it.
+        assert_eq!(heard(&whole, "verb"), [0.0, 1.0, 4.0, 6.0, 7.0]);
+        assert_eq!(heard(&whole, "echo"), [1.0, 10.0]);
+        assert!(whole.lanes.iter().all(|l| l.lifts && l.playing));
+        // One nobody hears switches nothing on, and an effect of no clip
+        // that is heard is off.
+        assert_eq!(
+            heard(&song(&format!("{text}\nset c.mute 1")), "verb"),
+            [0.0, 1.0]
+        );
+        assert_eq!(heard(&song(&format!("{text}\nset t.mute 1")), "verb"), []);
+        assert_eq!(
+            heard(&song(&format!("{text}\nset t.solo 1")), "echo"),
+            [1.0]
+        );
+        // An edit of one track leaves what the others switch.
+        let (mut kept, one) = (whole.clone(), read("s", text).unwrap());
+        let clip = |patch: &Patch| patch.nodes.iter().find(|n| n.id == "e").unwrap().clone();
+        let two = read("s", &format!("{text}\nset e.at 0")).unwrap();
+        kept.update(&two, &[clip(&one)], &[clip(&two)]);
+        assert_eq!(kept, Song::from_patch(&two));
     }
 
     #[test]
@@ -1114,6 +1379,39 @@ node bass track";
         // One in itself, and one in a group that is not there, are as any other.
         assert_eq!(heard("\nset all.into \"drums\"\nset bass.solo 1"), ["bass"]);
         assert_eq!(heard("\nset bass.into \"gone\"\nset bass.solo 1"), ["bass"]);
+    }
+
+    #[test]
+    fn a_soloed_track_is_heard_with_what_it_shares() {
+        let heard = |lines: &str| {
+            let s = song(&format!(
+                "node t track\nnode u track\nnode room track shared=1 into=\"wet\"\nnode wet track{lines}"
+            ));
+            let on = (s.tracks.iter()).filter(|(_, track)| track.audible);
+            on.map(|(id, _)| id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(heard(""), ["room", "t", "u", "wet"]);
+        assert_eq!(heard("\nset t.solo 1"), ["room", "t", "wet"]);
+        assert_eq!(heard("\nset t.solo 1\nset room.mute 1"), ["t", "wet"]);
+        // On its own it would be silent, so its solo changes nothing.
+        assert_eq!(heard("\nset room.solo 1"), ["room", "t", "u", "wet"]);
+    }
+
+    #[test]
+    fn what_stands_beside_a_song_is_no_part_of_it() {
+        let s = song("node t track solo=1\nnode u track\nnode done track aside=1\nnode off track aside=1 mute=1");
+        let heard = |id: &str| s.tracks[id].audible;
+        assert_eq!(
+            ["t", "u", "done", "off"].map(heard),
+            [true, false, true, false]
+        );
+        // The song ends with its own last clip.
+        let clips = "node t track\nnode done track aside=1\nnode m midi\n\
+                     node a clip track=\"t\" source=\"m\" at=960 len=960\n\
+                     node b clip track=\"done\" source=\"m\" at=0 len=9600";
+        let end = |lines: &str| crate::host::end(&read("s", lines).unwrap());
+        assert_eq!(end(clips), Some(2.0));
+        assert_eq!(end(&clips.replace(" aside=1", "")), Some(10.0));
     }
 
     #[test]
@@ -1407,6 +1705,7 @@ node c automation track=\"t\"",
             playing: true,
             linear,
             points: points.to_vec(),
+            lifts: false,
         }
     }
 
@@ -1438,5 +1737,31 @@ node c automation track=\"t\"",
         assert_eq!(gain.value(3.0), Some(4.0));
         gain.target = Target::Pan;
         assert_eq!(gain.value(2.0), Some(1.0));
+    }
+
+    #[test]
+    fn a_track_by_itself_needs_nothing_of_the_others() {
+        let mut patch = Patch::parse(
+            "node t ctl.transport\nnode lead timeline.track\nnode bass timeline.track\n\
+             node l audio.poly\nnode b audio.poly\nnode room audio.reverb\nnode duck audio.duck\n\
+             node ll audio.gain\nnode bl audio.gain\nnode mix audio.mix\nnode out audio.out\n\
+             node own audio.out\nnode tape audio.recorder\n\
+             wire t.beat -> lead.beat\nwire t.beat -> bass.beat\n\
+             wire lead.notes -> l.notes\nwire bass.notes -> b.notes\n\
+             wire l.audio -> duck.audio\nwire b.audio -> duck.key\nwire duck.audio -> ll.audio\n\
+             wire b.audio -> room.audio\nwire room.audio -> bl.audio\n\
+             wire lead.level -> ll.gain\nwire bass.level -> bl.gain\n\
+             wire ll.audio -> mix.a\nwire bl.audio -> mix.b\nwire mix.audio -> out.audio\n\
+             wire b.audio -> own.audio\nwire bass.muted -> own.mute\nwire mix.audio -> tape.audio",
+        )
+        .unwrap();
+        let mut song = Patch::parse("node lead track\nnode bass track").unwrap();
+        only(&mut patch, &mut song, "lead").unwrap();
+        let left: Vec<&str> = patch.nodes.iter().map(|n| &*n.id).collect();
+        // What a sidechain listens to makes the sound too, and the song is
+        // as long as all its tracks.
+        let needed = ["t", "lead", "bass", "l", "b", "duck", "ll", "mix", "out"];
+        assert_eq!(left, needed);
+        assert!((patch.wires.iter()).all(|w| patch.node(&w.to.node).is_some()));
     }
 }

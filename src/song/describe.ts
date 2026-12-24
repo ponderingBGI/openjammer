@@ -63,7 +63,8 @@ function describeTrack(arr: Arrangement, tb: Timebase, track: ArrangementTrack, 
     const clips = track.clips
         .map((c) => {
             const notes = visibleClipNotes(arr, c);
-            const gain = c.gain === undefined ? '' : `, gain ${c.gain}`;
+            const line = c.envelope?.length ? ` times ${c.envelope.map(({ tick, gain }) => `${tick}:${Number(gain.toFixed(3))}`).join(' ')}` : '';
+            const gain = c.gain === undefined && !line ? '' : `, gain ${c.gain ?? 1}${line}`;
             const fades = c.fadeIn || c.fadeOut ? `, fades ${c.fadeIn?.lengthTick ?? 0}/${c.fadeOut?.lengthTick ?? 0}` : '';
             return `      • clip ${c.id} at ${formatBarBeat(tb, c.startTick)}, length ${c.lengthTick}${c.round ? `, repeats every ${c.round}` : ''}, source ${c.sourceId} (${notes.length} notes${gain}${fades})${describeClipNotes(notes)}`;
         })
@@ -75,7 +76,8 @@ function describeTrack(arr: Arrangement, tb: Timebase, track: ArrangementTrack, 
             return `      ~ automation ${l.id}: ${param ? `${param.label.group} · ${param.label.name}` : `${l.ref} param ${l.param}`} [${l.state ?? 'Play'}] (${l.points.length} points)`;
         })
         .join('\n');
-    return [head, `      ${body}`, clips, automation].filter((s) => s.length > 0).join('\n');
+    const what = track.aside ? ' (a finished song to compare with, no part of this one)' : track.shared ? ' (an effect the other tracks share)' : '';
+    return [head + what, `      ${body}`, clips, automation].filter((s) => s.length > 0).join('\n');
 }
 
 /**

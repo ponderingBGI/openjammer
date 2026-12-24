@@ -21,7 +21,26 @@ const FINE = 0.1;
 /** Where along the head (0 to 1) a gain or a peak lies: its cube root, so that each step sounds about as big as it looks. */
 export const placeOfGain = (gain: number) => Math.cbrt(Math.max(0, Math.min(1, gain / MOST)));
 export const placeOfDb = (db: number) => placeOfGain(gainFromDb(db));
-const dbAt = (place: number) => Math.round(dbFromGain(MOST * Math.max(0, Math.min(1, place)) ** 3) * 10) / 10;
+
+/** A head's way from silence to its right end, where the gain is `most`. */
+export const headWay = (most: number) => ({
+    placeOf: (db: number) => Math.cbrt(Math.max(0, Math.min(1, gainFromDb(db) / most))),
+    dbAt: (place: number) => Math.round(dbFromGain(most * Math.max(0, Math.min(1, place)) ** 3) * 10) / 10,
+});
+
+/** What a hand that pulls along a head of `width` px from `fromX` says on its way from `from` dB: `set` hears each new value once. */
+export function pullAlong({ placeOf, dbAt }: ReturnType<typeof headWay>, from: number, width: number, fromX: number, set: (db: number) => void): (event: PointerEvent) => void {
+    const middle = placeOf(0);
+    let [place, x, now] = [placeOf(from), fromX, from];
+    return (event) => {
+        place += ((event.clientX - x) / width) * (event.shiftKey ? FINE : 1);
+        x = event.clientX;
+        const db = !event.shiftKey && Math.abs(place - middle) * width < HOLDS_PX ? 0 : dbAt(place);
+        if (db === now) return;
+        now = db;
+        set(db);
+    };
+}
 
 /** `-6.2` as a mixer says it. */
 export const sayDb = (db: number) => (db <= TRACK_GAIN_MIN_DB ? '−∞ dB' : `${db > 0 ? '+' : db < 0 ? '−' : ''}${Math.abs(db).toFixed(1)} dB`);
@@ -77,21 +96,9 @@ export function holdLevel(trackId: string, width: number, fromX: number): { move
     const ref = inSong(trackId);
     const tracks = together(trackId);
     const from = (ref ? valueInSong(ref) : undefined) ?? tracks.find((track) => idOf(track) === trackId)?.gainDb ?? 0;
-    const middle = placeOfDb(0);
-    let place = placeOfDb(from);
-    let x = fromX;
-    let now = from;
     if (!ref) beginGesture('Adjust track gain');
     return {
-        move(event) {
-            place += ((event.clientX - x) / width) * (event.shiftKey ? FINE : 1);
-            x = event.clientX;
-            const db = !event.shiftKey && Math.abs(place - middle) * width < HOLDS_PX ? 0 : dbAt(place);
-            if (db === now) return;
-            now = db;
-            if (ref) turnInSong(ref, db);
-            else previewGesture(levelled(tracks, trackId, db));
-        },
+        move: pullAlong(headWay(MOST), from, width, fromX, (db) => (ref ? turnInSong(ref, db) : previewGesture(levelled(tracks, trackId, db)))),
         end: (kept) => (ref ? letGo(kept) : kept ? commitGesture() : abortGesture()),
     };
 }

@@ -29,6 +29,7 @@ import type { GraphNode } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { allowWrittenFromApp, readKindFromApp, writeKindFromApp, type KindText } from '../../core/desktopEngine';
 import { beginWrite, claimBuild, claimStop, showSource, textsHash, useCoreWritten, wroteKind } from '../../core/coreWritten';
+import { isSwitch } from '../../core/passes';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { parseBlobRef } from '../../core/coreLive';
 import { soundComing, useSoundsComing } from '../../core/web/soundsComing';
@@ -227,7 +228,8 @@ export function CoreWrittenSource({ node, kind }: { node: GraphNode; kind: Kind 
     const lines = draft.split('\n');
     const rows = Math.min(MOST_ROWS, Math.max(3, lines.length));
     const badLine = broken && text && draft === text.source ? broken.line : undefined;
-    const ports = useMemo(() => [...kind.in.map((port) => ({ port, side: 'in' as const })), ...kind.out.map((port) => ({ port, side: 'out' as const }))], [kind]);
+    // The switch every effect has is the engine's own: the source cannot name it.
+    const ports = useMemo(() => [...kind.in.filter((port) => !isSwitch(kind, port.name)).map((port) => ({ port, side: 'in' as const })), ...kind.out.map((port) => ({ port, side: 'out' as const }))], [kind]);
     const problem = refused ?? (broken && text && draft === text.source ? broken : null);
 
     return <div className="core-written" data-written-source={node.id} onMouseDown={(event) => event.stopPropagation()}>

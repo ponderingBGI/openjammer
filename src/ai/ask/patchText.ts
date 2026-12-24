@@ -35,8 +35,8 @@ const HASH_SHOWN = 12;
  * The patch as the person sees it, one op a line: what the timeline keeps
  * backstage is left out, and a cable that goes through it is one wire.
  */
-export function printPatch({ patch, layout }: Pick<CoreModel, 'patch'> & Partial<Pick<CoreModel, 'layout'>>): string {
-    const hidden = backstage(patch, layout);
+export function printPatch({ patch, layout, song }: Pick<CoreModel, 'patch'> & Partial<Pick<CoreModel, 'layout' | 'song'>>): string {
+    const hidden = backstage(patch, layout, song);
     const lines = [...patch.nodes].filter(([id]) => !hidden.has(id)).map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`), ...called(id, layout && givenName(layout, id))].join(' '));
     for (const [to, from] of patch.wires) if (!hidden.has(splitRef(to)[0]) && !hidden.has(splitRef(from)[0])) lines.push(`wire ${from} -> ${to}`);
     for (const { from, to } of throughCables(patch, hidden)) lines.push(`wire ${from} -> ${to}`);
@@ -50,6 +50,7 @@ const REMARKS: Record<string, string> = {
     ...fromCards((card) => card.remark),
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second. The letters are shortcuts until the person presses its number, 2 for the first: say so when they are to play',
     'audio.duck': 'the sidechain: wire the sound that steps back through audio, and the kick or voice it makes room for into by, which also keeps its own wire to the speaker',
+    'audio.master': 'what the whole song goes through last, once, right before the speaker: gain makes the song louder and ceiling is what it never gets past, so put no limiter beside it',
     'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
 };
 
@@ -303,7 +304,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     for (const id of given.keys()) touched.add(id);
     for (const id of names.values()) if (!given.has(id) && wordsOf(id)) given.set(id, wordsOf(id)!);
 
-    const hidden = backstage(after, model.layout);
+    const hidden = backstage(after, model.layout, model.song);
     const added = [...names.values()].filter((id) => !hidden.has(id));
     const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
     for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
@@ -460,7 +461,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
 function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
-    const hidden = backstage(after, model.layout);
+    const hidden = backstage(after, model.layout, model.song);
     const sizeOf = sizesAfter(model, after, place);
     const spotOf = (id: string) => (model.patch.nodes.has(id) ? place.placeOf(id) : undefined) ?? { x: Infinity, y: Infinity };
     const byHeight = (a: string, b: string) => {

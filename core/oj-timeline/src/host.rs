@@ -228,6 +228,9 @@ struct Aim {
     /// The lane, counted in the conductor's lanes; none once the lane is
     /// gone, until the program is compiled again.
     lane: Option<usize>,
+    /// Whether the lane only turns it up from its constant
+    /// ([`Lane::lifts`]).
+    lifts: bool,
 }
 
 /// The value inputs the song's lanes move, by node, for the program that
@@ -279,6 +282,7 @@ impl Aims {
                 constant,
                 hand: Some(hand),
                 lane: None,
+                lifts: false,
             });
         }
         self.aim(lanes);
@@ -299,13 +303,14 @@ impl Aims {
                 match aims.iter_mut().find(|a| a.slot == slot) {
                     // The first lane of an input moves it.
                     Some(aim) if aim.lane.is_some() => {}
-                    Some(aim) => aim.lane = Some(i),
+                    Some(aim) => (aim.lane, aim.lifts) = (Some(i), lane.lifts),
                     None => aims.push(Aim {
                         node,
                         slot,
                         constant,
                         hand: None,
                         lane: Some(i),
+                        lifts: lane.lifts,
                     }),
                 }
             }
@@ -327,14 +332,20 @@ impl Aims {
     /// Before a node runs: the inputs the song's lanes move hold the lanes'
     /// values for this block, or their own constants where a lane does not
     /// play. One that a hand on a device turns too goes with the hand for as
-    /// long as it moves, and back to its lane when it rests.
+    /// long as it moves, and back to its lane when it rests. An effect that
+    /// clips go through is on while one is heard, and else as it is set.
     pub fn set(&mut self, node: u32, conductor: &Conductor, notes: &mut Inbox, io: &mut Io<'_>) {
         if let Some(&(start, count)) = self.aimed.get(node as usize) {
             for aim in &mut self.aims[start as usize..(start + count) as usize] {
                 let lane = aim.lane.and_then(|lane| conductor.lane_value(lane));
-                let value = match &mut aim.hand {
-                    Some(hand) => hand.gives(lane, conductor, notes, io),
-                    None => lane.unwrap_or(aim.constant),
+                let along = lane.filter(|_| !aim.lifts);
+                let own = match &mut aim.hand {
+                    Some(hand) => hand.gives(along, conductor, notes, io),
+                    None => along.unwrap_or(aim.constant),
+                };
+                let value = match lane {
+                    Some(lane) if aim.lifts => lane.max(own),
+                    _ => own,
                 };
                 io.set_value(aim.slot, value);
             }
@@ -476,7 +487,9 @@ pub fn kept_of(hash: [u8; 32], file_name: &str, sound: &Sound) -> Kept {
 /// than two channels the first two are played.
 pub fn decode(bytes: &[u8]) -> Result<Sound, String> {
     let sound = oj_sound::decode(bytes, 2)?;
+    let rate = sound.rate as u32;
     Ok(Sound {
+        attacks: oj_player::attacks(rate, sound.channels, &sound.samples),
         channels: sound.channels,
         samples: sound.samples.into(),
         rate: sound.rate as f32,
@@ -729,7 +742,8 @@ pub fn take_name(song: &Patch) -> String {
 }
 
 /// Where a song ends, in beats: the end of its last clip, muted ones too,
-/// as the old app's export measured it. `None` for a song with no clip.
+/// as the old app's export measured it, and none of a track that stands
+/// beside the song. `None` for a song with no clip.
 pub fn end(song: &Patch) -> Option<f64> {
     let ppq = song
         .nodes
@@ -738,9 +752,13 @@ pub fn end(song: &Patch) -> Option<f64> {
         .and_then(|n| number(n, "ppq"))
         .unwrap_or(crate::song::PPQ)
         .max(1.0);
+    let beside: Vec<&str> = (song.nodes.iter())
+        .filter(|n| n.kind == "track" && crate::song::aside(n))
+        .map(|n| n.id.as_str())
+        .collect();
     song.nodes
         .iter()
-        .filter(|n| n.kind == "clip")
+        .filter(|n| n.kind == "clip" && !beside.contains(&crate::song::text(n, "track")))
         .map(|clip| {
             let at = number(clip, "at").unwrap_or(0.0);
             let len = number(clip, "len").unwrap_or(3840.0).max(0.0);

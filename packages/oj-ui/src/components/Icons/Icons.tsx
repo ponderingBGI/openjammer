@@ -52,6 +52,88 @@ export function IconClose(props: IconProps) {
     );
 }
 
+/** Compare: one of two is in front. */
+export function IconCompare(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <circle cx="9" cy="12" r="6.5" fill="currentColor" />
+            <path d="M12.5 6.5a6.5 6.5 0 1 1 0 11" />
+        </Icon>
+    );
+}
+
+/** A sound that goes with the beat: its wave between two bar lines, pulled to them. */
+export function IconFollowTempo(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <line x1="3" y1="4" x2="3" y2="20" />
+            <line x1="21" y1="4" x2="21" y2="20" />
+            <polyline points="9 9 6 12 9 15" />
+            <polyline points="15 9 18 12 15 15" />
+            <line x1="6" y1="12" x2="18" y2="12" />
+        </Icon>
+    );
+}
+
+/** A sound that goes at its own speed, whatever the bars do. */
+export function IconOwnSpeed(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <line x1="3" y1="4" x2="3" y2="20" opacity=".45" />
+            <line x1="21" y1="4" x2="21" y2="20" opacity=".45" />
+            <line x1="8" y1="10" x2="8" y2="14" />
+            <line x1="12" y1="7" x2="12" y2="17" />
+            <line x1="16" y1="10" x2="16" y2="14" />
+        </Icon>
+    );
+}
+
+/** Takes: one over the other, and what is heard goes from one to the next. */
+export function IconTakes(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <polyline points="3 6 10 6 10 18 21 18" />
+            <line x1="15" y1="6" x2="21" y2="6" opacity=".45" />
+            <line x1="3" y1="18" x2="5" y2="18" opacity=".45" />
+        </Icon>
+    );
+}
+
+/** One out of several: what was chosen of them, in one line. */
+export function IconFlatten(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <line x1="3" y1="19" x2="21" y2="19" />
+            <path d="M12 4v10M8 10l4 4 4-4" />
+        </Icon>
+    );
+}
+
+/** The master: all that sounds, under one ceiling. */
+export function IconMaster(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <line x1="3" y1="4" x2="21" y2="4" />
+            <line x1="5" y1="20" x2="5" y2="14" />
+            <line x1="10" y1="20" x2="10" y2="9" />
+            <line x1="14" y1="20" x2="14" y2="9" />
+            <line x1="19" y1="20" x2="19" y2="12" />
+        </Icon>
+    );
+}
+
+/** An effect that several share: their sounds come together in one. */
+export function IconShare(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M3 5h4c4 0 4 7 8 7" />
+            <line x1="3" y1="12" x2="15" y2="12" />
+            <path d="M3 19h4c4 0 4-7 8-7" />
+            <circle cx="18" cy="12" r="3" />
+        </Icon>
+    );
+}
+
 /** Automation: a level that rises and falls along the song, by its points. */
 export function IconAutomation(props: IconProps) {
     return (
@@ -106,6 +188,16 @@ export function IconMute(props: IconProps) {
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
             <line x1="23" y1="9" x2="17" y2="15" />
             <line x1="17" y1="9" x2="23" y2="15" />
+        </Icon>
+    );
+}
+
+/** Switched on or off, as on a pedal or an amplifier. */
+export function IconPower(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M18.4 6.6a9 9 0 1 1-12.8 0" />
+            <line x1="12" y1="2" x2="12" y2="12" />
         </Icon>
     );
 }

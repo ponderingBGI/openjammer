@@ -35,6 +35,7 @@
 import { songId, type SongNames } from './coreSongNotes';
 import { holdOf } from './joins';
 import { mixesOf, wayTo } from './faderLast';
+import { BESIDE, MASTER } from './master';
 import { playedBy } from './passes';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from '../song/types';
@@ -188,6 +189,8 @@ export function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: 
             if (!outputCarriesSound(patch, at, output, kinds)) continue;
             const kind = patch.nodes.get(target)?.kind;
             if (kind === STRIP_OUT_KIND && port === 'audio') return target;
+            // What is only compared with is no part of the sound.
+            if (kind === MASTER && port === BESIDE) continue;
             if (kind && kind !== TRACK_KIND) queue.push(target);
         }
     }
@@ -213,6 +216,8 @@ export function sharedOut(patch: CoreDoc, node: string, out: string, kinds?: Rea
         if (seen.has(at)) continue;
         seen.add(at);
         if (at !== out && !own.has(at)) return true;
+        // Behind the master nothing is one track's.
+        if (patch.nodes.get(at)?.kind === MASTER) return true;
         if (at !== out && starts.has(at)) continue;
         for (const [to, from] of patch.wires) {
             if (splitRef(to)[0] !== at || !carriesSound(patch, from, kinds)) continue;
@@ -428,6 +433,10 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
     for (const track of arr.tracks) {
         const id = track.id ?? track.ref;
         const node = songId(id, names);
+        if (track.aside) {
+            for (const lane of [track.ref, id]) outs.set(lane, [`${node}.audio`]);
+            continue;
+        }
         const strips = stripOutputsIn(patch, wires, node);
         const found = strips.length ? strips : [soundOutFrom(patch, soundStarts(patch, node, wires), undefined, wires)].filter((out): out is string => out !== null);
         // A strip before a bus has no output of its own to meter, and the bus is the others' too: its own end says what it gives.
