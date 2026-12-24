@@ -3857,6 +3857,353 @@
     "shipped": true
   },
   {
+    "id": "ctl.morph",
+    "dir": "core/kinds/ctl.morph",
+    "in": [
+      {
+        "name": "at",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "glide",
+        "flow": "value",
+        "type": "number",
+        "default": 0.05,
+        "min": 0,
+        "max": 60,
+        "unit": "s"
+      },
+      {
+        "name": "log",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 65535,
+        "step": 1
+      },
+      {
+        "name": "a1",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b1",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a2",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b2",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a3",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b3",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a4",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b4",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a5",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b5",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a6",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b6",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a7",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b7",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a8",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b8",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a9",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b9",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a10",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b10",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a11",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b11",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a12",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b12",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a13",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b13",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a14",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b14",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a15",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b15",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a16",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b16",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      }
+    ],
+    "out": [
+      {
+        "name": "v1",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v3",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v4",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v5",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v6",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v7",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v8",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v9",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v10",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v11",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v12",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v13",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v14",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v15",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v16",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "now",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true,
+    "addon": "modulation"
+  },
+  {
     "id": "ctl.multiply",
     "dir": "core/kinds/ctl.multiply",
     "in": [

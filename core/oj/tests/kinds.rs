@@ -374,6 +374,29 @@ fn a_reverb_tail_is_stereo_bounded_and_dies_away() {
 }
 
 #[test]
+fn a_reverb_soon_has_too_many_echoes_to_tell_apart() {
+    // In a sound of countless echoes as many samples are further out than
+    // their spread as in noise: 31.7%. Few and lone ones, which are heard as
+    // metal, leave most samples near nothing.
+    let scratch = Scratch::new("reverb-thick");
+    let out = scratch.render(&through("test.click", "audio.reverb mix=1"), "0.5");
+    for channel in 0..2 {
+        let heard = side(&out, channel);
+        let thick: Vec<f32> = heard[4_800..24_000]
+            .as_chunks::<960>()
+            .0
+            .iter()
+            .map(|part| {
+                let spread = rms(part);
+                part.iter().filter(|x| x.abs() > spread).count() as f32 / 960.0 / 0.317
+            })
+            .collect();
+        let most = thick.iter().sum::<f32>() / thick.len() as f32;
+        assert!(most > 0.95, "{most} on side {channel}");
+    }
+}
+
+#[test]
 fn a_reverb_that_has_rested_sounds_as_it_did_at_first() {
     let scratch = Scratch::new("reverb-rest");
     // A click at the start and one 20 s later, long after the first one's
@@ -723,6 +746,37 @@ fn maths_on_values_gives_exact_numbers_and_stays_finite() {
                  node one ctl.multiply a=1\nnode look ctl.probe\n\
                  wire add.value -> look.a\nwire sub.value -> look.b\nwire mul.value -> look.c\nwire one.value -> look.d\n";
     assert_eq!(scratch.probe(patch), [f32::MAX, -f32::MAX, -f32::MAX, 1.0]);
+}
+
+#[test]
+fn a_morph_takes_every_number_from_one_end_to_the_other() {
+    let scratch = Scratch::new("morph");
+    let with = |sets: &str| {
+        format!(
+            "node m ctl.morph a1=200 b1=3200 a2=200 b2=3200 a3=1 b3=-1 a16=0 b16=8 log=32774 {sets}\nnode look ctl.probe\n\
+             wire m.v1 -> look.a\nwire m.v2 -> look.b\nwire m.v3 -> look.c\nwire m.v16 -> look.d\n"
+        )
+    };
+    assert_eq!(scratch.probe(&with("at=0")), [200.0, 200.0, 1.0, 0.0]);
+    assert_eq!(scratch.probe(&with("at=1")), [3200.0, 3200.0, -1.0, 8.0]);
+    // The second goes by equal ratios: two of its four octaves. The third and
+    // the last are told to as well, and cannot.
+    let [straight, ratio, down, last] = scratch.probe(&with("at=0.5"));
+    assert_eq!([straight, down, last], [1700.0, 0.0, 4.0]);
+    assert!((ratio - 800.0).abs() < 1e-3, "{ratio}");
+}
+
+#[test]
+fn a_morph_glides_as_long_as_it_is_told() {
+    let scratch = Scratch::new("glide");
+    let patch = "node jump test.step at=0.1 low=0 high=1\nnode slow ctl.morph glide=1 b1=10\nnode fast ctl.morph glide=0 b1=10\n\
+                 node look ctl.probe\nwire jump.value -> slow.at\nwire jump.value -> fast.at\n\
+                 wire slow.v1 -> look.a\nwire fast.v1 -> look.b\nwire slow.now -> look.c\n";
+    let [slow, fast, now, _] = scratch.probe_after(patch, "0.6");
+    assert_eq!(fast, 10.0);
+    assert!((slow - 5.0).abs() < 0.3, "{slow}");
+    assert!((now - slow / 10.0).abs() < 1e-5, "{now}");
+    assert_eq!(scratch.probe_after(patch, "1.3")[0], 10.0);
 }
 
 #[test]

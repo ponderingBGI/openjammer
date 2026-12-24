@@ -21,6 +21,8 @@ Notes from MIDI controllers plugged into the computer. The host provides this ki
 | `k1=74:200..8000x` | the same by ratio, as pitch and time are heard: half way is 1265 |
 | `k1=74:200..8000~440` | 440 until the control is first moved, so wiring a knob to a dial changes nothing until a hand turns it |
 
+  A knob or a fader (`k` and `f`) that stands elsewhere than its output takes it along without a jump: its first message moves nothing, and from there both reach the end of their way together. That is so after `~440`, after `note <node> put k1 440`, and after an automation lane has moved what the knob turns. A pad and a button (`p` and `b`) give what they say at once.
+
   The parts go together in this order: `k1=74|86@2r1:200..8000x~440`. A map that changes leaves the controls it kept where they stand.
 - A client can play it too, as it plays a `keys.in`: `note <node> midi 90 3c 64` gives one message in hex as if a device sent it, through the same filters but `device`.
 - A served patch only: a render gets no notes.

@@ -77,6 +77,10 @@ const RELEASING: u32 = 6;
 /// Frames between updates of a voice's modulation, as in the old engine's
 /// synth, which worked in blocks of 64.
 const CONTROL: u32 = 64;
+/// A place between two samples is worked out from this many around it, so
+/// many of them before it.
+const TAPS: usize = 8;
+const BEFORE: usize = 3;
 
 #[derive(Clone, Copy)]
 pub struct Voice {
@@ -88,12 +92,17 @@ pub struct Voice {
     /// The note-on that started it, and its exclusive class.
     note: u32,
     class: i32,
-    /// Sample frames in the font's sample data: the end, and a loop.
+    /// Sample frames in the font's sample data: the first, the end, and a
+    /// loop.
+    first: u32,
     end: u32,
     loop_start: u32,
     loop_end: u32,
     /// 0 plays once, 1 loops, 3 loops until the key is let go.
     mode: u32,
+    /// Whether it went round its loop: what is before the loop's start is
+    /// then the loop's end.
+    round: u32,
     at: f64,
     step: f64,
     /// Gain on each side: attenuation, velocity and pan.
@@ -451,19 +460,7 @@ pub fn process(state: &mut State, p: &Ports) {
             let whole = voice.at as usize;
             let part = (voice.at - whole as f64) as f32;
             let looping = voice.mode == 1 || (voice.mode == 3 && voice.stage != RELEASING);
-            let after = if looping && whole + 1 >= voice.loop_end as usize {
-                voice.loop_start as usize
-            } else {
-                whole + 1
-            };
-            let read = |frame: usize| {
-                if frame >= voice.end as usize {
-                    return 0.0;
-                }
-                half(bytes, font.samples.0 + frame * 2) as u16 as i16 as f32 / 32768.0
-            };
-            let a = read(whole);
-            let mut x = a + (read(after) - a) * part;
+            let mut x = between(&bytes[font.samples.0..], voice, whole, part, looping);
             if voice.filter == 1 {
                 // The state-variable low-pass of audio.filter.
                 let v3 = x - voice.ic[1];
@@ -478,6 +475,7 @@ pub fn process(state: &mut State, p: &Ports) {
             voice.at += voice.step * voice.pitch * bend;
             if looping && voice.at >= voice.loop_end as f64 {
                 voice.at = wrap(voice.at, voice.loop_start as f64, voice.loop_end as f64);
+                voice.round = 1;
             } else if voice.at >= voice.end as f64 {
                 voice.stage = IDLE;
             }
@@ -489,6 +487,53 @@ pub fn process(state: &mut State, p: &Ports) {
             p.output_channel(OUT_AUDIO, 1)[frame] = sum[1] * level;
         }
     }
+}
+
+/// The sample at `part` of the way from the frame `whole` to the next. A line
+/// between the two would dull a sound and add tones that are not in it.
+fn between(samples: &[u8], voice: &Voice, whole: usize, part: f32, looping: bool) -> f32 {
+    let row = part * PHASES as f32;
+    let index = (row as usize).min(PHASES - 1);
+    let blend = row - index as f32;
+    let (low, high) = (&FILTER[index], &FILTER[index + 1]);
+    let (first, end) = (voice.first as usize, voice.end as usize);
+    let (from, to) = (voice.loop_start as usize, voice.loop_end as usize);
+    // The first frame that may be read as it lies, and the end of those.
+    let (floor, roof) = match looping {
+        true if voice.round == 1 => (from.max(first), to.min(end)),
+        true => (first, to.min(end)),
+        false => (first, end),
+    };
+    let mut sum = 0.0;
+    let number = |lies: &[u8]| i16::from_le_bytes([lies[0], lies[1]]) as f32;
+    if whole >= floor + BEFORE && whole + TAPS - BEFORE <= roof {
+        let at = (whole - BEFORE) * 2;
+        if let Some(run) = samples.get(at..at + TAPS * 2) {
+            for (k, lies) in run.chunks_exact(2).enumerate() {
+                sum += number(lies) * (low[k] + (high[k] - low[k]) * blend);
+            }
+            return sum / 32768.0;
+        }
+    }
+    for k in 0..TAPS {
+        let mut frame = whole as i64 + k as i64 - BEFORE as i64;
+        if looping {
+            let length = (to - from) as i64;
+            if frame >= to as i64 {
+                frame = from as i64 + (frame - from as i64) % length;
+            } else if voice.round == 1 && frame < from as i64 {
+                frame = to as i64 - 1 - (from as i64 - 1 - frame) % length;
+            }
+        }
+        if frame < first as i64 || frame >= end as i64 {
+            continue;
+        }
+        let at = frame as usize * 2;
+        if let Some(lies) = samples.get(at..at + 2) {
+            sum += number(lies) * (low[k] + (high[k] - low[k]) * blend);
+        }
+    }
+    sum / 32768.0
 }
 
 /// Start a voice for each sample the preset plays at this key and velocity.
@@ -641,10 +686,12 @@ fn voice(
         started: state.count + 1,
         note: state.notes,
         class: g[EXCLUSIVE_CLASS],
+        first: if loops { begin.min(loop_start) } else { begin },
         end,
         loop_start,
         loop_end,
         mode: if loops { mode } else { 0 },
+        round: 0,
         at: begin as f64,
         step,
         gain,
@@ -923,3 +970,60 @@ fn flush(x: f32) -> f32 {
         x
     }
 }
+
+/// Steps between two samples that the filter is worked out for; between
+/// them it is blended.
+const PHASES: usize = 128;
+
+/// A sinc in a Kaiser window: what each of the eight samples around a place
+/// between two of them counts for.
+static FILTER: [[f32; TAPS]; PHASES + 1] = {
+    const fn sin(x: f64) -> f64 {
+        // Inside a half turn, then the series.
+        let pi = core::f64::consts::PI;
+        let turns = (x / (2.0 * pi) + if x < 0.0 { -0.5 } else { 0.5 }) as i64;
+        let x = x - turns as f64 * 2.0 * pi;
+        let (mut term, mut sum, mut n) = (x, x, 1.0);
+        while n < 25.0 {
+            term *= -x * x / ((2.0 * n) * (2.0 * n + 1.0));
+            sum += term;
+            n += 1.0;
+        }
+        sum
+    }
+    const fn bessel(quarter_square: f64) -> f64 {
+        let (mut term, mut sum, mut n) = (1.0, 1.0, 1.0);
+        while n < 30.0 {
+            term *= quarter_square / (n * n);
+            sum += term;
+            n += 1.0;
+        }
+        sum
+    }
+    let mut table = [[0.0; TAPS]; PHASES + 1];
+    let (beta, cutoff) = (5.0f64, 0.93f64);
+    let mut row = 0;
+    while row <= PHASES {
+        let mut taps = [0.0f64; TAPS];
+        let mut sum = 0.0;
+        let mut k = 0;
+        while k < TAPS {
+            let away = k as f64 - BEFORE as f64 - row as f64 / PHASES as f64;
+            let x = away * cutoff * core::f64::consts::PI;
+            let sinc = if x < 1.0e-9 && x > -1.0e-9 { 1.0 } else { sin(x) / x };
+            let edge = away / (TAPS as f64 / 2.0);
+            let inside = 1.0 - edge * edge;
+            let window = if inside <= 0.0 { 0.0 } else { bessel(beta * beta * inside / 4.0) };
+            taps[k] = sinc * window;
+            sum += taps[k];
+            k += 1;
+        }
+        k = 0;
+        while k < TAPS {
+            table[row][k] = (taps[k] / sum) as f32;
+            k += 1;
+        }
+        row += 1;
+    }
+    table
+};
