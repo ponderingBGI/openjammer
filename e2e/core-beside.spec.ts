@@ -73,6 +73,12 @@ test('a track is added in the place under the last one, with its card, and is on
     await shelf.getByRole('option', { name: 'Drums' }).click();
     await expect(lanes(page)).toHaveCount(3);
     await expect.poll(() => played(page)).toBe('drums');
+    // Every card is in sight above the timeline, also those that came with their track.
+    const edge = (await page.locator('.oj-dock-edge__grip').first().boundingBox())!;
+    await expect.poll(async () => {
+        const boxes = await Promise.all((await cards(page).all()).map((card) => card.boundingBox()));
+        return boxes.length === before + 2 && boxes.every((box) => box && box.x >= 0 && box.x + box.width <= 1280 && box.y + box.height <= edge.y);
+    }).toBe(true);
 
     await page.keyboard.press('Control+z');
     await expect(lanes(page)).toHaveCount(2);

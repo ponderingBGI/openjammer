@@ -5,7 +5,7 @@ import type { GraphNode } from '../../engine/types';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { placeInSight } from '../canvasInSight';
-import { freePlace, stepsBack, type CardBox } from '../spawnPlacement';
+import { freePlace, nextColumn, stepsBack, type CardBox } from '../spawnPlacement';
 
 describe('the placement rule', () => {
     const CARD = { width: 200, height: 150 };
@@ -62,6 +62,20 @@ describe('the placement rule', () => {
     it('says from how much further away cards are seen together', () => {
         expect(stepsBack(VIEW, [{ x: 0, y: 0, ...CARD }, { x: 1000, y: 600, ...CARD }])).toBe(1);
         expect(stepsBack(VIEW, [{ x: 0, y: 0, ...CARD }, { x: 0, y: 1618, ...CARD }])).toBe(2);
+    });
+
+    it('begins another column where one more row would push the canvas further away, and what it feeds moves on', () => {
+        const low = { ...VIEW, bottom: 440 };
+        const boxes = new Map([['synth', { x: 300, y: 40, ...CARD }], ['piano', { x: 300, y: 222, ...CARD }], ['out', { x: 570, y: 40, ...CARD }], ['far', { x: 800, y: 40, ...CARD }]]);
+        const under = { x: 300, y: 404, ...CARD };
+        const next = nextColumn(boxes, ['out'], under, low)!;
+        expect(next.at).toEqual({ x: 570, y: 40 });
+        // The one in the way of what moves on moves on too; the rest stays.
+        expect([...next.moved].map(([id, { x, y }]) => [id, x, y])).toEqual([['out', 840, 40], ['far', 1070, 40]]);
+        expect(nextColumn(boxes, ['out'], under, VIEW), 'it is in sight there').toBeNull();
+        expect(nextColumn(boxes, [], under, low), 'it feeds nothing').toBeNull();
+        // Where the canvas is narrow and high, it is a row more.
+        expect(nextColumn(boxes, ['out'], { ...under, y: 860 }, { ...VIEW, right: 600 })).toBeNull();
     });
 
     it('goes under what is there when nothing in sight is free, never onto it', () => {

@@ -421,7 +421,7 @@ leaves to the right and comes in from the left all the same, in a loop with roun
 **A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
 a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
 push the canvas further away than one more column does, it begins a column, and what it feeds moves on
-to the right (`placeNew`). So eight instruments are not one long column that is seen from far away.
+to the right (`nextColumn`). So eight instruments are not one long column that is seen from far away.
 
 **From far away a card says its name louder.** As on a map, the names grow while the cards get smaller,
 in three steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing

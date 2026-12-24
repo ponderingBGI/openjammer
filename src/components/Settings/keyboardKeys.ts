@@ -60,6 +60,9 @@ export interface Picked {
 export const isPicked = (picked: Picked | null, key: string, held: Layer): boolean =>
     picked !== null && picked.key.toLowerCase() === key.toLowerCase() && picked.held.ctrl === held.ctrl && picked.held.alt === held.alt && picked.held.shift === held.shift;
 
+/** The letters that lay down notes step by step in a clip: they are played, as an instrument is, and are no shortcuts. */
+const PLAYED = 'Step Entry';
+
 /** Everything a key does while these are held: the same key may do one thing on a card and another in a clip. */
 export const actionsOn = (key: string, held: Layer, bindingOf: (id: string) => KeyCombo | undefined): KeybindingAction[] =>
-    keybindingActions.filter((action) => isOn(bindingOf(action.id), key, held));
+    keybindingActions.filter((action) => action.category !== PLAYED && isOn(bindingOf(action.id), key, held));
