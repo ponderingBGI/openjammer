@@ -2061,13 +2061,19 @@ fn a_loop_starts_anew_at_the_first_of_its_bars_and_stops_with_the_transport() {
     // The third bar begins 38336.1 frames in.
     let starts = |line: usize| heard[2 * line..2 * 72_000] == input[..2 * (72_000 - line)];
     let line = (38_300..38_400).find(|line| starts(*line));
-    assert!(matches!(line, Some(38_336 | 38_337)), "started again at {line:?}");
+    assert!(
+        matches!(line, Some(38_336 | 38_337)),
+        "started again at {line:?}"
+    );
     // Without a bar line it goes round by itself, with nothing left out.
     let alone = render_kept(
         &scratch,
         &format!("node play audio.sample sample=blob:{hash} loop=1\nnode go ctl.transport bpm=20\nnode out audio.out\nwire go.bar -> play.play\nwire play.audio -> out.audio\n"),
     );
-    assert!(alone[2 * 38_336..2 * 72_000] == input[..2 * (72_000 - 38_336)], "round again");
+    assert!(
+        alone[2 * 38_336..2 * 72_000] == input[..2 * (72_000 - 38_336)],
+        "round again"
+    );
     // While nothing plays, nothing is heard.
     assert!(render("601", " autoplay=0").iter().all(|s| *s == 0.0));
 }

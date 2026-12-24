@@ -560,6 +560,29 @@ describe('CoreSession', () => {
         expect(engine.doors[0]!.heard.filter((l) => l.startsWith('fire'))).toEqual(['fire loop.record', 'fire clock.seek 0', 'fire lfo.rate']);
     });
 
+    it('keeps a stretch of what a speaker played, and answers with the sound once it lies there', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        const sound = (n: number) => `blob:${String(n).repeat(64)}:out-2-bars.wav`;
+        engine.answer = (line) => {
+            if (line === 'past out') return ['past out rate=48000 from=0 to=1024 phrase=- whole=0 lines=- points=0:/w==', 'ok'];
+            // A file may be there before its number is said, and another's comes between.
+            if (line === 'past out keep bars 2') return [`recorded out ${sound(6)} 1 past=6`, `recorded out ${sound(7)} 4 past=7`, 'keeping 7', 'ok'];
+            if (line === 'past out keep 10 20') return ['keeping 8', 'ok'];
+            if (line === 'past out keep phrase') return ['why nothing was heard', 'refused'];
+            return answer(line);
+        };
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        expect(await session.past('out')).toMatchObject({ to: 1024, peaks: Uint8Array.of(255) });
+        expect(await session.keepPast('out', { bars: 2 })).toEqual({ constant: sound(7), seconds: 4 });
+        expect(await session.keepPast('out', 'phrase')).toBeNull();
+        const later = session.keepPast('out', { from: 10, to: 20 });
+        await settle();
+        engine.doors[0]!.say(`recorded out ${sound(8)} 0.5 past=8`);
+        expect(await later).toEqual({ constant: sound(8), seconds: 0.5 });
+    });
+
     it('hands on takes, stopped plugins and their notes, and reads the kinds again when the ports of a plugin change', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });

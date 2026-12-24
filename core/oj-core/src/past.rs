@@ -167,8 +167,8 @@ impl Past {
                     peak = peak.max(l.abs()).max(r.abs());
                 }
             } else {
-                let held = self.ring[at..at + n * SIDES].chunks_exact_mut(SIDES);
-                for (held, (l, r)) in held.zip(pairs) {
+                let (held, _) = self.ring[at..at + n * SIDES].as_chunks_mut::<SIDES>();
+                for (held, (l, r)) in held.iter_mut().zip(pairs) {
                     let (l, r) = (clean(*l), clean(*r));
                     held.copy_from_slice(&[l, r]);
                     peak = peak.max(l.abs()).max(r.abs());

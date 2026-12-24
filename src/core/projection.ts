@@ -478,7 +478,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
     multiplier: { width: 190, height: 216 },
     pan: { width: 190, height: 228 },
     width: { width: 190, height: 228 },
-    speaker: { width: 232, height: 262 },
+    speaker: { width: 232, height: 312 },
 };
 
 /** The cards that are taller than the others until they are opened. */

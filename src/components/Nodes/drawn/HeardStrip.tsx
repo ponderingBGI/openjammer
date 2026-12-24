@@ -19,6 +19,8 @@ const WIDTH = 200;
 const HEIGHT = 38;
 /** How wide a column of the wave is. */
 const COLUMN = 1.5;
+/** The right edge is this long ago, in seconds, so that what is there is known when it comes in. */
+const LAG = 0.45;
 
 export function HeardStrip({ node }: { node: string }) {
     const heard = useHeard(node);
@@ -31,14 +33,14 @@ export function HeardStrip({ node }: { node: string }) {
     // Read once a render: the frames between are the transform's.
     const [now, setNow] = useState(0);
     useEffect(() => setNow(performance.now()), [heard, heard.to]);
-    const base = heard.frameAt(now);
+    const base = heard.frameAt(now) - LAG * heard.rate;
     const span = spanOf(heard);
     const x = (frame: number) => WIDTH + ((frame - base) / span) * WIDTH;
     const chosen = near && (keeping ?? ('at' in near ? stretchAt(heard, base - (1 - near.at) * span) : lastOf(heard, near.bars)));
     const shown = keeping ?? chosen;
 
     useEffect(() => {
-        const place = () => moving.current?.setAttribute('transform', `translate(${(((base - heard.frameAt(performance.now())) / span) * WIDTH).toFixed(2)} 0)`);
+        const place = () => moving.current?.setAttribute('transform', `translate(${(((base + LAG * heard.rate - heard.frameAt(performance.now())) / span) * WIDTH).toFixed(2)} 0)`);
         place();
         // With less motion it goes on at each answer, twice a second.
         return prefersReducedMotion() ? undefined : everyFrame(() => { place(); return false; });

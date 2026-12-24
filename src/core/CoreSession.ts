@@ -357,8 +357,8 @@ const ANSWER_HEADS = new Set([
     'video',
     // `tap <node.port>` answers the samples it carried.
     'tap',
-    // `past <speaker>` answers what it played last, and `keep` that a stretch of it is being kept.
-    'past', 'keeping',
+    // `past <speaker>` answers what it played last, and `keep` that a stretch of it is being kept (`keeping`).
+    'past',
 ]);
 
 /** A request of an edit that the engine took: its lines, and those that take them back. */

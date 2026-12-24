@@ -16,9 +16,10 @@ test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun ru
 
 type Core = { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean; reasons: string[] }>; request(line: string): Promise<{ ok: boolean; lines: { rest: string }[] }>; patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }>; wires: Map<string, string> } } } };
 const edit = (page: Page, ...lines: string[]) => page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines).then(({ ok, reasons }) => (ok ? 'ok' : reasons.join())), lines);
-const card = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
+const card = (page: Page, id: string) => page.locator(id === 'out' ? '.speaker-node' : `[data-canvas-node-root="${id}"]`);
 const sets = (page: Page, id: string) => page.evaluate((id) => Object.fromEntries((window as unknown as Core).__ojCore.session.patch.nodes.get(id)?.sets ?? []), id);
-const seconds = (page: Page, blob: string) => page.evaluate(async (hash) => {
+const rate = (page: Page) => page.evaluate(() => (window as unknown as { __ojWebCore: { context: AudioContext } }).__ojWebCore.context.sampleRate);
+const frames = (page: Page, blob: string) => page.evaluate(async (hash) => {
     // A WAV of 32-bit floats, two channels: 44 bytes and 8 a frame.
     const answer = await (window as unknown as Core).__ojCore.session.request(`fetch ${hash}`);
     return (Number(answer.lines[0]!.rest.split(' ')[1]) - 44) / 8;
@@ -26,7 +27,7 @@ const seconds = (page: Page, blob: string) => page.evaluate(async (hash) => {
 
 async function still(page: Page, id: string) {
     let last = NaN;
-    await expect.poll(async () => { const { x } = (await card(page, id).boundingBox())!; const same = x === last; last = x; return same; }, { intervals: [150] }).toBe(true);
+    await expect.poll(async () => { const x = (await card(page, id).boundingBox())?.x ?? NaN; const same = x === last; last = x; return same; }, { intervals: [150] }).toBe(true);
 }
 
 test('the last phrase goes onto an empty pad with one press, and the pad plays it', async ({ page }) => {
@@ -54,7 +55,7 @@ test('the last phrase goes onto an empty pad with one press, and the pad plays i
     const { zone1, root1, pedal } = await sets(page, 'pads');
     expect([root1, pedal]).toEqual(['60', '1']);
     // From where the phrase begins to where it ends.
-    const long = await seconds(page, zone1!) / 48_000;
+    const long = await frames(page, zone1!) / await rate(page);
     expect(long).toBeGreaterThan(0.4);
     expect(long).toBeLessThan(3);
     await expect(card(page, 'pads').locator('[data-pad="1"]')).toBeVisible();
@@ -89,8 +90,9 @@ test('two bars of a beat stand on the canvas as a loop of exactly two bars', asy
     const id = await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].find(([, { kind }]) => kind === 'audio.sample')![0]);
     const { sample, loop } = await sets(page, id);
     expect(loop).toBe('2');
-    // Two bars of four beats at 241 a minute: 95601.7 frames.
-    expect([95_601, 95_602]).toContain(await seconds(page, sample!));
+    // Two bars of four beats at 241 a minute, to the frame of either line.
+    const exact = (2 * 4 * 60 * await rate(page)) / 241;
+    expect(Math.abs(await frames(page, sample!) - exact)).toBeLessThan(1);
     await expect(card(page, id)).toBeVisible();
     await page.keyboard.press('Control+z');
     await expect(card(page, id)).toHaveCount(0);

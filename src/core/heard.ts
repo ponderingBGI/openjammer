@@ -141,7 +141,8 @@ export function followHeard(session: CoreSession, speaker: string, changed: () =
                 known = part.to;
                 for (const listener of listeners) listener();
             }
-            timer = setTimeout(() => void ask(), EVERY);
+            // One that cannot say it, inside a group or of an engine that is away, is asked now and then.
+            timer = setTimeout(() => void ask(), part || document.hidden ? EVERY : 5 * EVERY);
         };
         on = { heard, listeners, stop: () => { done = true; clearTimeout(timer); } };
         all.set(speaker, on);

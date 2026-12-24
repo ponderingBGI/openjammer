@@ -6,6 +6,7 @@
 
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
+import { stepBackForCards } from '../utils/stepBack';
 import type { CoreGraphBinding } from './coreGraph';
 import { splitStoreId } from './coreGroups';
 import { useCoreRuntime } from './coreRuntime';
@@ -17,6 +18,8 @@ import { addNodeLines, connectLines, nodeSize } from './projection';
 import { splitRef, type CoreDoc } from './protocol';
 
 export const SPEAKER_KIND = 'audio.out';
+/** How tall a speaker's card is until it is opened. */
+const SPEAKER_TALL = 222;
 const SAMPLER_KIND = 'audio.sampler';
 
 /**
@@ -63,8 +66,8 @@ export async function keepLoop(binding: CoreGraphBinding, speaker: string, bars:
         const card = loopCard(kept.constant, bars, bars ? firstTransport(model.patch) : null);
         start = card.start;
         const size = nodeSize(model, card.kind);
-        // Under the speaker, where the cable to it is short.
-        const at = freeNear({ x: from.x - size.width - 60, y: from.y + 60 }, size, holder);
+        // Before the speaker and under what else goes into it.
+        const at = freeNear({ x: from.x - size.width - 40, y: from.y + SPEAKER_TALL + 40 }, size, holder);
         const made = addNodeLines(model, card.kind, at, new Map(), reserved);
         id = made.id;
         reserved.add(id);
@@ -78,6 +81,7 @@ export async function keepLoop(binding: CoreGraphBinding, speaker: string, bars:
     if (!result.ok) return null;
     const placed = holder ? `${holder}/${id}` : id;
     choose([placed], holder);
+    if (useCanvasNavigationStore.getState().currentViewNodeId === holder) stepBackForCards([placed, speaker]);
     if (start) void binding.session.fire(`${placed}.${start}`);
     return placed;
 }

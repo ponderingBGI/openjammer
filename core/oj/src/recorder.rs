@@ -1025,6 +1025,7 @@ mod tests {
             kept: None,
             count: 1,
             pass: None,
+            name: None,
         };
         let word = take.constant().to_string();
         assert!(word.ends_with(":rec.wav"), "{word}");
