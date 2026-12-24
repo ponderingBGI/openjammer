@@ -63,6 +63,11 @@ fn program() -> Result<PathBuf, String> {
     }
 }
 
+/// Why this computer cannot be in a session, if it cannot.
+pub fn missing() -> Option<String> {
+    program().err()
+}
+
 /// What everyone in the session shares, at one moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Session {

@@ -19,6 +19,6 @@ export const TRANSPORT_HINTS: TransportHints = {
     record: { hint: 'Record', explain: 'Records onto the armed tracks.' },
     loop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
     click: { hint: 'Click', explain: 'The metronome. Hold or right-click for count-in.' },
-    tempo: { hint: 'Tempo', explain: 'Drag to change it; double-click to type.' },
+    tempo: { hint: 'Tempo', explain: 'Drag to change it; click to type.' },
     position: { hint: 'Position', explain: 'Click to type where to jump.' },
 };

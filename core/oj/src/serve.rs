@@ -4279,7 +4279,13 @@ impl Service {
     /// everyone hears the `link` line that says how it is.
     fn link(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
         match words {
-            [] => return Ok(vec![format!("link {}", self.link_status())]),
+            [] => {
+                let mut line = format!("link {}", self.link_status());
+                if let (None, Some(why)) = (&self.stage.link, crate::link::missing()) {
+                    line += &format!(" why={}", Const::Text(why));
+                }
+                return Ok(vec![line]);
+            }
             ["off"] => drop(self.stage.link.take()),
             ["on"] if self.stage.link.is_none() => {
                 let transports = &mut self.stage.player.sandbox.transports;
