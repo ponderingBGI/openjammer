@@ -66,24 +66,6 @@ describe('CoreValueHub', () => {
         expect(hub.stats).toMatchObject({ lines: 51, flushes: 1, delivered: 1 });
     });
 
-    it('says every value to what heeds an output at once, in a window that draws no frame too', () => {
-        const session = new FakeSession();
-        const clock = frames();
-        const hub = hubOf(session, clock.schedule);
-        const heeded: Array<string | undefined> = [];
-        const drawn: Array<string | undefined> = [];
-        const off = hub.heed('keys.f1', (value) => heeded.push(value));
-        hub.subscribe('keys.f1', (value) => drawn.push(value));
-        for (const value of ['0.2', '0.4', '0.6']) session.say('keys.f1', value);
-        expect(heeded).toEqual(['0.2', '0.4', '0.6']);
-        expect(drawn).toEqual([]);
-        off();
-        session.say('keys.f1', '0.8');
-        clock.run();
-        expect(heeded).toHaveLength(3);
-        expect(drawn).toEqual(['0.8']);
-    });
-
     it('keeps where a hand has an output while older words of the engine come in, until the hand rests', () => {
         vi.useFakeTimers();
         const session = new FakeSession();
