@@ -140,7 +140,9 @@ another node does not.
 the card it turns, and knobs turned together are one movement. Once the dial has a line, the knob has
 the dial from its first move until 0.6 s after its last, and the line goes on from there within 0.2 s
 (`part_hands` in `core/oj-timeline/src/host.rs`). While the song stands still, or with the timeline
-closed, a knob only plays: it moves no line. There is no pickup: a dial jumps to where its knob stands.
+closed, a knob only plays: it moves no line. A knob that stands elsewhere than its dial takes the dial
+along from where it is, also from where the line has it, so nothing jumps
+([devices.md](devices.md)).
 
 **Automation** in the ring of a lane's head opens the line of its level. A line moves the track's gain
 (in dB, as the head says it) or pan, or a number value input of a node on the canvas: the name of the
@@ -224,6 +226,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **In a loop, each round is heard in the next.** What was played goes into the song just before the
   loop comes round. A key still held ends with the round. One struck a moment before the end is the
   first beat of the next round, played early, and stands on it.
+- **What a looper records is the looper's.** Played while a looper behind the instrument records, it
+  is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
+  would be heard twice. A press or `Enter` still makes it a clip.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,

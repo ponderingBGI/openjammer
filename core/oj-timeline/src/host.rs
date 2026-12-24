@@ -23,6 +23,7 @@ use oj_core::{
     Engine, Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
     SILENCE,
 };
+use oj_notes::Inbox;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The `timeline.track` nodes of a program, each with the transport it
@@ -70,19 +71,14 @@ pub fn tracks(
 }
 
 /// Give the inputs that a hand on a device turns a value of their own, so
-/// that a lane of the song can move them too ([`Aims::set`]). `by_hand` says
-/// of a kind and an output of it whether a hand moves it: a knob, a fader.
-/// For a program that was just compiled, before anything reads it.
-pub fn part_hands<'k>(
-    program: &mut Program,
-    spec: impl Fn(&str) -> Option<&'k KindSpec>,
-    by_hand: impl Fn(&str, &str) -> bool,
-) {
+/// that a lane of the song can move them too ([`Aims::set`]). For a program
+/// that was just compiled, before anything reads it.
+pub fn part_hands<'k>(program: &mut Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) {
     let mut turned = Vec::new();
     for step in program.all_steps() {
         let id = &program.kinds[step.kind as usize];
         for (slot, port) in step.outs.iter().zip(spec(id).iter().flat_map(|k| &k.outs)) {
-            if let (Slot::Value(v), true) = (slot, by_hand(id, &port.name)) {
+            if let (Slot::Value(v), true) = (slot, oj_notes::by_hand(id, &port.name)) {
                 turned.push(*v);
             }
         }
@@ -147,29 +143,57 @@ const BACK: f64 = 0.2;
 /// What a hand on a device does to an input a lane may move.
 #[derive(Clone, Copy, Debug)]
 struct Hand {
-    /// What the knob gives.
-    wire: Slot,
-    /// Where it is, and where it was before that; nothing until it was read
-    /// once.
-    at: Option<(f32, f32)>,
+    /// The value the knob gives.
+    wire: u32,
+    /// Nothing else hears the knob, so that it can go along with the lane.
+    alone: bool,
     /// The frame it has the input until, the way back counted in.
     until: u64,
+    /// Where the hand left the input that its lane has now.
+    left: Option<f32>,
 }
 
 impl Hand {
-    /// Where the knob is now, and how much of the input it has: all of it
-    /// while it moves, and nothing once it rests. A worn one that trembles
-    /// between two places of its own does not move.
-    fn turns(&mut self, conductor: &Conductor, io: &Io<'_>) -> (f32, f32) {
+    /// What the input holds: what the knob gives while a hand moves it, and
+    /// what `lane` says once it rests. The knob goes along with the lane, so
+    /// that a hand takes the input on from where the lane has it, wherever
+    /// the knob stands itself.
+    fn gives(
+        &mut self,
+        lane: Option<f32>,
+        conductor: &Conductor,
+        notes: &mut Inbox,
+        io: &Io<'_>,
+    ) -> f32 {
         let (now, rate) = (conductor.now(), io.sample_rate as f64);
-        let value = io.held(self.wire);
-        let (at, before) = self.at.unwrap_or((value, value));
-        if value != at && value != before {
+        let back = BACK * rate;
+        let own = io.held(Slot::Value(self.wire));
+        if notes.turned(self.wire) {
             self.until = now + ((HOLDS + BACK) * rate) as u64;
+            self.left = None;
         }
-        self.at = Some((value, if value == at { before } else { at }));
-        let left = self.until.saturating_sub(now) as f64;
-        (value, (left / (BACK * rate)).min(1.0) as f32)
+        let Some(lane) = lane else {
+            let Some(left) = self.left.take() else {
+                return own;
+            };
+            notes.leave_at(self.wire, left);
+            return left;
+        };
+        let rest = self.until.saturating_sub(now) as f64;
+        if rest >= back {
+            return own;
+        }
+        if !self.alone {
+            return lane + (own - lane) * (rest / back) as f32;
+        }
+        self.left.get_or_insert(own);
+        let value = if self.until <= now {
+            lane
+        } else {
+            own + (lane - own) * (io.frames as f64 / (rest + io.frames as f64)) as f32
+        };
+        notes.leave_at(self.wire, value);
+        value
     }
 }
 
@@ -221,10 +245,13 @@ impl Aims {
                 continue;
             };
             let was = before.get(name).and_then(|was| held(was.1));
+            let reads = program.all_steps().flat_map(|step| &step.ins);
             let hand = Hand {
-                wire: Slot::Value(*wire),
-                at: was.and_then(|was| was.at),
+                wire: *wire,
+                alone: !reads.into_iter().any(|i| i.slot == Slot::Value(*wire))
+                    && program.parted.iter().filter(|(_, w)| w == wire).count() == 1,
                 until: was.map_or(0, |was| was.until),
+                left: was.and_then(|was| was.left),
             };
             self.aims.push(Aim {
                 node,
@@ -282,15 +309,14 @@ impl Aims {
     /// values for this block, or their own constants where a lane does not
     /// play. One that a hand on a device turns too goes with the hand for as
     /// long as it moves, and back to its lane when it rests.
-    pub fn set(&mut self, node: u32, conductor: &Conductor, io: &mut Io<'_>) {
+    pub fn set(&mut self, node: u32, conductor: &Conductor, notes: &mut Inbox, io: &mut Io<'_>) {
         if let Some(&(start, count)) = self.aimed.get(node as usize) {
             for aim in &mut self.aims[start as usize..(start + count) as usize] {
                 let lane = aim.lane.and_then(|lane| conductor.lane_value(lane));
-                let (own, has) = match &mut aim.hand {
-                    Some(hand) => hand.turns(conductor, io),
-                    None => (aim.constant, 0.0),
+                let value = match &mut aim.hand {
+                    Some(hand) => hand.gives(lane, conductor, notes, io),
+                    None => lane.unwrap_or(aim.constant),
                 };
-                let value = lane.map_or(own, |lane| lane + (own - lane) * has);
                 io.set_value(aim.slot, value);
             }
         }
