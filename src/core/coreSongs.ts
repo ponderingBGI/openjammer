@@ -13,6 +13,9 @@ export interface FoundSong {
     /** 0 when no beat was found. */
     bpm: number;
     first: number;
+    /** How loud it is, in LUFS, -70 for silence, and its highest sample, 1 at full scale. */
+    loud: number;
+    peak: number;
     /** For each 150th of a second the peak of the lows, the mids and the highs, 0 to 255. */
     bands: Uint8Array;
 }
@@ -32,7 +35,7 @@ export function parseWave(lines: ReadonlyArray<{ head: string; rest: string }>):
     });
     const bands = new Uint8Array(pieces.reduce((most, { offset, bytes }) => Math.max(most, offset + bytes.length), 0));
     for (const { offset, bytes } of pieces) bands.set(bytes, offset);
-    return { seconds: number('frames') / number('rate'), bpm: number('bpm'), first: number('first'), bands };
+    return { seconds: number('frames') / number('rate'), bpm: number('bpm'), first: number('first'), loud: number('loud'), peak: number('peak'), bands };
 }
 
 /** The songs of one session. */

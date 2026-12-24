@@ -18,6 +18,7 @@
 
 mod deck;
 mod find;
+mod loud;
 mod read;
 mod reading;
 mod song;

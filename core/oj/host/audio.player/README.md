@@ -37,7 +37,7 @@ wire deck.audio -> out.audio
 | `loop` | above 0: so many beats, from the one it is on, go round until it is 0 again; then the song goes on from there |
 | `cue` | where it starts and where `stop` puts it, in seconds; -1 is the first downbeat, or the file's start when no beat was found |
 | `bpm`, `first` | the song's tempo and its first downbeat in seconds, in place of what was found; 0 and -1 use what was found |
-| `level` | how loud, 0 to 4. It moves smoothly |
+| `level` | how loud, 0 to 4. It moves smoothly. Openjammer sets it once for a song that is let go on the canvas, so that every song plays at -14 LUFS (`src/core/autoGain.ts`) |
 | `clock`, `tempo`, `beats`, `bar` | the transport, followed by themselves; wire them when the patch has more than one |
 
 ## Outputs

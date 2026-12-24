@@ -31,7 +31,8 @@ const SAMPLER_KIND = 'audio.sampler';
 /** How a kept loop is played: bars follow the transport and come in on its bar, a phrase goes round by itself. The one place that names the kind. */
 const loopCard = ({ constant, seconds }: KeptPast, bars: number) => ({
     kind: PLAYER,
-    set: `song=${constant} repeat=1 ${bars ? `bpm=${formatNumber(Math.round(tempoOfBars(bars, seconds) * 1000) / 1000)} first=0` : 'start=0 follow=0'}`,
+    // As loud as it was heard.
+    set: `song=${constant} level=1 repeat=1 ${bars ? `bpm=${formatNumber(Math.round(tempoOfBars(bars, seconds) * 1000) / 1000)} first=0` : 'start=0 follow=0'}`,
 });
 
 /** The speaker a card is heard on: the first its cables lead to, else the first there is. */
