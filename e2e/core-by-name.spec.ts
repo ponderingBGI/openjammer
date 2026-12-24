@@ -253,6 +253,20 @@ test('two cards, or a card and what goes on it, by their names', async ({ page }
     await expect.poll(async () => (await wires()).some((wire) => wire.startsWith('drums.audio > '))).toBe(true);
 });
 
+test('more and less of something, and brighter or darker, one step at a time', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    type Core = { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } };
+    const set = (id: string, port: string) => page.evaluate(([id, port]) => (window as unknown as Core).__ojCore.session.patch.nodes.get(id!)?.sets.get(port!), [id, port]);
+    await byName(page, 'brighter', 'Turn up tone of Synth');
+    await expect.poll(() => set('synth', 'tone')).toBe('0.2');
+    await byName(page, 'reverb on synth');
+    await byName(page, 'more reverb', 'Turn up mix of Reverb');
+    await expect.poll(() => set('reverb', 'mix')).toBe('0.4');
+    await byName(page, 'undo');
+    await expect.poll(() => set('reverb', 'mix')).toBeUndefined();
+});
+
 test('the keyboard plays on when undo takes away what it was on', async ({ page }) => {
     await bootCore(page, { project: 'example' });
     await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });

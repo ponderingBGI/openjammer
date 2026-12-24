@@ -294,7 +294,8 @@ describe('the commands that fit', () => {
     it('are not named by an add-on that would be taken out', () => {
         add('out', 'Take out ComfyUI', { keywords: ['comfyui'] });
         expect(fitting('comfyui')).toEqual([['Take out ComfyUI', false]]);
-        expect(fitting('take out')).toEqual([['Take out ComfyUI', true]]);
+        for (const words of ['take', 'take out']) expect(fitting(words), words).toEqual([]);
+        expect(fitting('take out com')).toEqual([['Take out ComfyUI', true]]);
     });
 
     it('are what can be added first, and what the app does after it', () => {

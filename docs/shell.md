@@ -208,6 +208,9 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf: a track is what something plays, and comes with it.
+- A dial is turned by what is wanted (`dialCommands.ts`): "more reverb", "a bit less delay", "brighter", "make the drums
+  darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it. Each time is
+  one step, and one step of undo.
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".
