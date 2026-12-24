@@ -245,38 +245,37 @@ export class WebEngine {
 
     /** The pixels of the picture the last `pixels` request held (`oj_pixels`), as a view into the engine's memory: good until the next call. */
     pixels(): Uint8Array {
-        const wasm = this.wasm;
-        return new Uint8Array(wasm.memory.buffer, wasm.oj_pixels(), wasm.oj_pixels_len());
+        return this.at(this.wasm.oj_pixels(), this.wasm.oj_pixels_len());
     }
 
     /** The bytes the last request left, as a view into the engine's memory: good until the next call. */
     bytesView(): Uint8Array {
-        const wasm = this.wasm;
-        return new Uint8Array(wasm.memory.buffer, wasm.oj_bytes(), wasm.oj_bytes_len());
+        return this.at(this.wasm.oj_bytes(), this.wasm.oj_bytes_len());
+    }
+
+    /** What lies at an address of the engine's memory, which has to be asked for first: the memory may grow, and then its buffer is a new one. Past 2 GB an address comes out of the engine as a number below 0. */
+    private at(address: number, length: number): Uint8Array<ArrayBuffer> {
+        return new Uint8Array(this.wasm.memory.buffer as ArrayBuffer, address >>> 0, length);
     }
 
     /** A request of a first line and bytes, written straight into the engine's memory: a long sound is not copied twice. */
     private askWithBody(head: string, body: Uint8Array): string {
         const first = encodeUtf8(`${head}\n`);
         const wasm = this.wasm;
-        const at = wasm.oj_request(first.length + body.length);
-        const into = new Uint8Array(wasm.memory.buffer, at, first.length + body.length);
+        const length = first.length + body.length;
+        const into = this.at(wasm.oj_request(length), length);
         into.set(first);
         into.set(body, first.length);
         return this.answerOf(wasm.oj_say(Date.now()));
     }
 
     private ask(request: Uint8Array): string {
-        const wasm = this.wasm;
-        // The place first: the memory may grow, and then its buffer is a new one.
-        const at = wasm.oj_request(request.length);
-        new Uint8Array(wasm.memory.buffer, at, request.length).set(request);
-        return this.answerOf(wasm.oj_say(Date.now()));
+        this.write(request);
+        return this.answerOf(this.wasm.oj_say(Date.now()));
     }
 
     private answerOf(length: number): string {
-        const wasm = this.wasm;
-        return decodeUtf8(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length).slice());
+        return decodeUtf8(this.at(this.wasm.oj_answer(), length).slice());
     }
 
     /**
@@ -329,7 +328,7 @@ export class WebEngine {
         wasm.oj_run(frames);
         this.run();
         const length = wasm.oj_heard_len();
-        const from = wasm.oj_heard();
+        const from = wasm.oj_heard() >>> 0;
         const heard = this.heard;
         if (heard.samples.buffer !== wasm.memory.buffer || heard.samples.byteOffset !== from || heard.samples.length !== length) {
             heard.samples = new Float32Array(wasm.memory.buffer, from, length);
@@ -463,12 +462,11 @@ export class WebEngine {
 
     private message(at: number): Uint8Array<ArrayBuffer> | null {
         const length = this.wasm.oj_message_len();
-        return length ? new Uint8Array(this.wasm.memory.buffer as ArrayBuffer, at, length).slice() : null;
+        return length ? this.at(at, length).slice() : null;
     }
 
     private write(bytes: Uint8Array): void {
-        const at = this.wasm.oj_request(bytes.length);
-        new Uint8Array(this.wasm.memory.buffer, at, bytes.length).set(bytes);
+        this.at(this.wasm.oj_request(bytes.length), bytes.length).set(bytes);
     }
 
     /** Do what the engine says until it says nothing more. */
