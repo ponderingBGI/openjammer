@@ -7,7 +7,7 @@
  */
 
 import { ownDoes } from './does';
-import { controlFor, hears, readSource, sameSource, type Control, type ControlType, type Device, type Drawing, type Heard } from './devices';
+import { controlFor, DRUM_CHANNEL, hears, readSource, sameSource, type Control, type ControlType, type Device, type Drawing, type Heard } from './devices';
 
 /** What a control has sent so far, newest last: enough to tell a knob from a button or a step. */
 export type Sent = Map<string, number[]>;
@@ -66,7 +66,9 @@ export function learn(port: string, known: readonly Control[], learned: readonly
         const read = readSource(source);
         return read?.what === 'cc' && read.number === heard.number;
     });
-    if (heard.number === 1) return at >= 0 ? learned : [...learned, ['wheel', 'Mod', '1']];
+    // Neither is a dial that a hand left somewhere: electronic drums say with every hit how far their hi-hat is closed.
+    const moves = heard.number === 1 ? 'Mod' : heard.number === 4 && heard.channel === DRUM_CHANNEL ? 'Hi-hat' : null;
+    if (moves) return at >= 0 ? learned : [...learned, ['wheel', moves, String(heard.number)]];
     const steps = stepsOf(said);
     const had = learned[at];
     // A knob stays a knob: only a button is taken back, when it stops half way.

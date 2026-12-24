@@ -111,6 +111,9 @@ describe('learning a device by the hands on it', () => {
         expect(play('Box', [cc(20, 0), cc(20, 64)])).toEqual([['knob', '', '20']]);
         expect(play('Box', [note(60), note(96)])).toEqual([['keys', '', 'keys48-96']]);
         expect(play('Box', [note(36, 100, 10)])).toEqual([['pad', '', 'n36@10']]);
+        // Drums say how far their hi-hat is closed with each hit: that is no knob, and beside keys it is one.
+        expect(play('Box', [cc(4, 90, 10), cc(4, 20, 10)])).toEqual([['wheel', 'Hi-hat', '4']]);
+        expect(play('Box', [cc(4, 90), cc(4, 20)])).toEqual([['knob', '', '4']]);
         // The sustain pedal is the node's own.
         expect(play('Box', [cc(64, 127)])).toEqual([]);
     });

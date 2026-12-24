@@ -24,7 +24,7 @@ import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { songId } from './coreSongNotes';
 import { dialsAlong, textOf } from './deviceEdits';
-import { freePads } from './drumPads';
+import { freePads, hearsDrums } from './drumPads';
 import { PADS } from './kindPorts';
 import { PLAYED_BY_HAND } from './liveFaces';
 import { MACHINE } from './machines';
@@ -46,7 +46,8 @@ export const isEmptySampler = ({ patch }: CoreModel, node: string): boolean => {
 /** What a person plays: notes come out, and none go in. A sequencer plays them with the song, by itself. */
 export const isPlayer = (kind: Kind | undefined): boolean => Boolean(kind?.out.some(isNotes) && kind.in.every((port) => port.flow === 'value' && port.from !== 'ctl.transport.playing'));
 
-const players = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => isPlayer(kindOf(model, node)));
+/** What has keys to play with: electronic drums play their drums, and no instrument that comes. */
+const players = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => isPlayer(kindOf(model, node)) && !hearsDrums(model, node));
 
 /** Whether there is a keyboard on this level. */
 export const hasPlayer = (model: CoreModel): boolean => players(model).length > 0;

@@ -21,7 +21,7 @@
 
 import { isMappedOutput, outputsOf, readMap, widened, writeMap, type Entry } from '../midi/controls';
 import { boundTo, PEDAL, readDoes, writeDoes, type Does } from '../midi/does';
-import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, sameSource, type Control, type Heard } from '../midi/devices';
+import { controlFor, deviceOf, DRUM_CHANNEL, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, sameSource, type Control, type Heard } from '../midi/devices';
 import { hearsPort, deviceKey, faceFor, followButtons, heldButton, heldDial, heldIsJoined, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
@@ -38,11 +38,11 @@ import { midiLine } from './coreLive';
 import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
-import { arriveLines, cardOf, letGo, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
+import { arriveLines, cardOf, letGo, midiNodes, takeDials, takeKeys, takenTo, textOf } from './deviceEdits';
 import { isOnOff } from './flips';
 import { openInputFor } from './coreInput';
 import { LOOPER_KIND } from './coreLoopers';
-import { dialOf, holdOf } from './joins';
+import { dialOf, holdOf, patchAfter } from './joins';
 import { RECORDER_KIND, takesNow } from './takePress';
 import { askNow } from './askNow';
 import { records } from './looperTakes';
@@ -51,6 +51,7 @@ import { doesHere, forgetPadsBefore, padsBefore } from './padsAlong';
 import { emptyOverlay, type CoreModel } from './projection';
 import { press } from './presses';
 import { formatNumber, quoteText, splitRef } from './protocol';
+import { onceHere } from './web/soundsComing';
 
 const log = logger('midi');
 
@@ -115,6 +116,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     const passes = (port: string) => web || pads.has(port);
     /** The keys down on each device, with the nodes they went to. */
     const down = new Map<string, Map<number, { bytes: number[]; nodes: string[] }>>();
+    /** How many notes were played since the patch opened. */
+    let strikes = 0;
     /** Light a key on the card. The engine says what others play, and not what came from a page or from a device of its own. */
     const light = (id: string, bytes: number[]) => {
         const heard = readMessage(bytes);
@@ -137,6 +140,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const face = faceFor(useDevices.getState(), name);
         let node: string | null = null;
         let cards: string[] = [];
+        let brings = '';
         const answer = await binding.applyEdit((model, reserved) => {
             const { nodes, selectedNodeIds } = useGraphStore.getState();
             const chosen = new Set([...selectedNodeIds, ...useEditingContextStore.getState().viewports.arrangement.selection.trackIds.map((track) => songId(track))]);
@@ -148,6 +152,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
                 .map((one) => [one.id, { face: faceFor(useDevices.getState(), one.name), gone: !here.some((other) => nameMatches(one.name, other)) }]));
             const made = arriveLines(model, overlay, name, face, chosen, reserved, known, byKey);
             node = made?.node ?? null;
+            // The instrument it brought has its recording to fetch in a page.
+            brings = made?.lines.flatMap((line) => /^node \S+ (instrument\.\S+)/.exec(line)?.[1] ?? [])[0] ?? '';
             // What stands between two cables has no place, and no card.
             const placed = new Set(made?.lines.flatMap((line) => /^layout node (\S+) place /.exec(line)?.[1] ?? []));
             cards = made?.lines.flatMap((line) => /^node (\S+) /.exec(line)?.[1] ?? []).filter((id) => placed.has(id)) ?? [];
@@ -163,11 +169,19 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }
         bringPads();
         if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...new Set([node, ...cards])], new Map([[node, cardOf(face)]]));
-        // The keys that brought it are still down: they sound now.
-        if (node) for (const [key, bytes] of held) {
-            pass(node, bytes);
-            down.get(port)?.get(key)?.nodes.push(node);
-        }
+        // The keys that brought it are still down: they sound now. So does the hit on a drum that did.
+        const plays = node;
+        const before = strikes;
+        if (plays) onceHere(brings, () => {
+            // Once more was played it would be heard as a wrong note.
+            if (!alive || strikes !== before) return;
+            for (const [key, bytes] of held) {
+                pass(plays, bytes);
+                const still = down.get(port)?.get(key);
+                if (still) still.nodes.push(plays);
+                else pass(plays, [bytes[0]!, key, 0]);
+            }
+        });
     };
 
     const came = (port: string) => {
@@ -398,18 +412,19 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     };
 
     /** Devices no one drew, with controls found since they came: like a known one's, those take the dials still free. */
-    const learning = new Set<string>();
+    const learning = new Map<string, { keys: boolean }>();
     let offering: ReturnType<typeof setTimeout> | null = null;
     const offerDials = () => {
         offering = null;
         const state = useDevices.getState();
-        for (const port of learning) {
+        for (const [port, { keys }] of learning) {
             if (deviceOf(state.library, port)?.height !== undefined) continue;
             for (const { id } of midiNodes(session).filter(({ name }) => nameMatches(name, port))) {
                 const { holder, local } = splitStoreId(id);
-                void binding.applyEdit((model) => {
+                void binding.applyEdit((model, reserved) => {
                     const face = faceFor(useDevices.getState(), textOf(model, local, 'name'));
-                    const lines = face ? takeDials(model, local, face) : [];
+                    const plays = keys ? takeKeys(model, local, reserved) : [];
+                    const lines = face ? [...plays, ...takeDials({ ...model, patch: patchAfter(model.patch, plays) }, local, face)] : [];
                     return lines.length ? lines : null;
                 }, 'Connect', { together: true, holder });
             }
@@ -448,6 +463,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const nodes = midiNodes(session).filter(({ name, any }) => any || hearsPort(name, port));
         for (const { id } of nodes) (passes(port) ? pass : light)(id, bytes);
         if (heard.what === 'note') {
+            if (heard.raw) strikes++;
             const keys = down.get(port) ?? new Map<number, { bytes: number[]; nodes: string[] }>();
             down.set(port, keys);
             if (heard.raw) keys.set(heard.number, { bytes, nodes: nodes.map(({ id }) => id) });
@@ -463,7 +479,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const now = touched(deviceOf(state.library, port), namesIn(port).whole, had, sent.get(port)!, heard, state.drawn[key]);
             if (now !== had) {
                 keepLearned(key, now);
-                learning.add(port);
+                const keys = (controls: readonly Control[]) => controls.some(([type]) => type === 'keys');
+                learning.set(port, { keys: learning.get(port)?.keys || (keys(now) && !keys(had)) });
                 if (offering !== null) clearTimeout(offering);
                 offering = setTimeout(offerDials, RESTS_MS);
             }
@@ -474,12 +491,15 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
                 const key = heard.what === 'note' && heard.raw > 0;
                 // Taken away, it stays away until it is played: a key is there to be heard, a brush past a knob is not.
                 if (key && !coming.has(port)) arrived.delete(port);
-                if (!arrived.has(port) && (key || heard.what !== 'note')) void arrive(port, key);
+                // What drums say of a pedal or of where they are hit comes before the hit, and does not say yet that they are drums.
+                const before = heard.what === 'cc' && heard.channel === DRUM_CHANNEL && !deviceOf(state.library, port);
+                if (!arrived.has(port) && (key || (heard.what !== 'note' && !before))) void arrive(port, key);
                 if (word) press(word, does);
                 const held = coming.get(port);
                 if (held && !word && heard.what === 'note') {
                     if (heard.raw) held.set(heard.number, bytes);
-                    else held.delete(heard.number);
+                    // A drum is let go of at once, and rings on.
+                    else if (heard.channel !== DRUM_CHANNEL) held.delete(heard.number);
                 }
             }
         }
