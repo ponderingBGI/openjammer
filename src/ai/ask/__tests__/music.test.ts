@@ -190,6 +190,11 @@ describe('music lines', () => {
             expect(said(sung({ startTick: 481, lengthTick: 14_879, sourceStart: 12_025 }, late))).toMatch(/ to 5$/);
         });
 
+        it('hold a quiet word in a piece without a rest for a word', () => {
+            const soft = levels.map((level, i) => (i >= 64 && i < 96 ? 30 : level));
+            expect(said(sung({ startTick: 0, lengthTick: 3840, sourceStart: 48_000 }, soft))).toBe('# voice has the recording take from 1 to 2');
+        });
+
         it('say nothing more of one that sounds all along, and that nothing is in a silent one', () => {
             expect(said(sung({}, levels.map(() => 90)))).toBe('# voice has the recording take from 1 to 5');
             expect(said(sung({}, levels.map(() => 0)))).toContain(', and nothing sounds in it');

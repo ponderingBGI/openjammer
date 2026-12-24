@@ -119,13 +119,13 @@ export const ASK_TOOLS: readonly AskTool[] = [
     {
         name: 'read_song',
         reads: true,
-        description: 'Read the clips, notes, markers and automation of the timeline with the ids and ticks that edit_song needs. The music itself is in the patch text already.',
+        description: 'Read the clips, notes, markers and automation of the timeline with the ids and ticks that edit_song needs. The music itself, and where in a recording something sounds, is in the patch text already.',
         parameters: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
         name: 'edit_song',
         description: [
-            'Work on the clips of the timeline, one step of undo, `verbs` before `ops`: recordings, moves, cuts, mute, automation. To write notes, tracks, tempo or a loop use `edit`. Read the ids first with read_song; times are ticks.',
+            'Work on the clips of the timeline by their ids, one step of undo, `verbs` before `ops`: mute, fades, gain, takes, automation. To write notes, tracks, tempo or a loop use `edit`; so too to cut a recording or move, copy or take away a part of it, where `bars from 2.1.4 to 3.2.3 voice move 2` is one line and needs no ids. Read the ids first with read_song; times are ticks.',
             '`verbs` are {kind, ...}: setTrackMute {trackId, mute}; setTrackSolo {trackId, solo}; setTrackName {trackId, name}; moveClip {clipId, startTick}; removeClip {clipId}; editNote {noteId, patch}; removeNote {noteId}.',
             '`ops` are {op, ...}: setTrackGain {trackId, gainDb}; setTrackPan {trackId, pan}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; addSection {fromTick, toTick, name}; moveTime {fromTick, toTick, atTick, copy}, which takes a section with all its music to atTick, or puts it in there once more; armTrack {trackId, armed}; setCountIn {bars}.',
         ].join('\n'),
