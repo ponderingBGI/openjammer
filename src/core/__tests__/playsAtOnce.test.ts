@@ -2,7 +2,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadLibrary } from '../../midi/deviceStore';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import { goesOnAWire } from '../kindActions';
 import { jointsOf, patchAfter } from '../joins';
 import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce } from '../playsAtOnce';

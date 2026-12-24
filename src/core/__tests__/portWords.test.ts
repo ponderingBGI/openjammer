@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { VOICE_FAMILIES } from '../liveFaces';
 import { choiceAt, isSwitch, portWords, refWords } from '../portWords';
 import type { Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const kinds = shipped as unknown as Kind[];
 

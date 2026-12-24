@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import kindsJson from './fixtures/kinds.json';
+import kindsJson from './fixtures/kinds';
 import everyType from './fixtures/old/every-type.json';
 import { importOldProject, type CoreImport } from '../importOld';
 import type { Kind } from '../protocol';

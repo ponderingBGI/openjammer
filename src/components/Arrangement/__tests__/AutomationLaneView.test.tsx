@@ -6,7 +6,7 @@ import { useArrangementStore } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
 import { AutomationLaneView } from '../AutomationLaneView';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import { applyOp, cloneDoc, docFromLines, parseOp, type Kind } from '../../../core/protocol';
 import { coreTrackParams } from '../../../core/coreAutomation';
 import { setTrackParamSource, trackParamsChanged } from '../../../song/automation';

@@ -1,0 +1,52 @@
+{
+  "id": "audio.reverb",
+  "dir": "core/kinds/audio.reverb",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "size",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "damping",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "mix",
+      "flow": "value",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

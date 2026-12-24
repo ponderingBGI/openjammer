@@ -1,0 +1,109 @@
+{
+  "id": "audio.multisample",
+  "dir": "core/kinds/audio.multisample",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "sound",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "pedal",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "bend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1
+    },
+    {
+      "name": "range",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0,
+      "max": 24,
+      "unit": "semitones"
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones"
+    },
+    {
+      "name": "touch",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2
+    },
+    {
+      "name": "tone",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1
+    },
+    {
+      "name": "attack",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 10,
+      "unit": "s"
+    },
+    {
+      "name": "release",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0.05,
+      "max": 20,
+      "unit": "x"
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 4,
+      "unit": "x"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2",
+        "1"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "memory": 256,
+  "shipped": true,
+  "addon": "instruments"
+}

@@ -1,0 +1,425 @@
+{
+  "id": "midi.in",
+  "dir": null,
+  "in": [
+    {
+      "name": "device",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 64,
+      "step": 1
+    },
+    {
+      "name": "channel",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 16,
+      "step": 1
+    },
+    {
+      "name": "cc",
+      "flow": "value",
+      "type": "number",
+      "default": 74,
+      "min": 0,
+      "max": 127,
+      "step": 1
+    },
+    {
+      "name": "name",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "map",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    }
+  ],
+  "out": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    },
+    {
+      "name": "bend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "wheel",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "sustain",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "control",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k1",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k2",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k3",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k4",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k5",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k6",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k7",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k8",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k9",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k10",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k11",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k12",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k13",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k14",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k15",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "k16",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "f1",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "f2",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "f3",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "f4",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "f5",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "f6",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "f7",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "f8",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p1",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p2",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p3",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p4",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p5",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p6",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p7",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p8",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p9",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p10",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p11",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p12",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p13",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p14",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p15",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "p16",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "b1",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "b2",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "b3",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "b4",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "b5",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "b6",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "b7",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "b8",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "pads",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "midi"
+}

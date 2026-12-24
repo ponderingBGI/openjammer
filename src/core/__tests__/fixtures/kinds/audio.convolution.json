@@ -1,0 +1,61 @@
+{
+  "id": "audio.convolution",
+  "dir": "core/kinds/audio.convolution",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "impulse",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 4,
+      "unit": "x"
+    },
+    {
+      "name": "mix",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    },
+    {
+      "name": "length",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "s",
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

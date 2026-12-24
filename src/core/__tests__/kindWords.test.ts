@@ -6,7 +6,7 @@ import { buildPaletteCtx } from '../../store/actionContext';
 import { _resetForTests, getCommand, registerAll } from '../../store/commandRegistry';
 import { kindActions } from '../kindActions';
 import type { Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const add = vi.fn();
 beforeEach(() => {

@@ -27,13 +27,19 @@ Under the controls an open card reads out the number, text and colour outputs. A
 
 ## When the general card is not enough
 
+What the interface knows of a kind beyond its ports is in one file, `src/core/cards/<kind>.ts`, and a panel of its own is the default export of `src/components/Nodes/faces/<kind>.tsx`. Both are found by their names, so a new kind adds its files and touches no list that others are working on. `src/core/cards/card.ts` says all that a card can hold; `text.lyrics` and `audio.tuner` are examples.
+
+Older kinds are still in the tables that the cards replace (`liveFaces.ts`, `kindWords.ts`, `shownInputs.ts`, `shownOutputs.ts`, `KIND_NAMES` in `projection.ts`, `REMARKS` in `src/ai/ask/patchText.ts`). Put nothing new there, and move a kind over when you change it.
+
+Then run `bun run kinds`: it writes the kind's ports, as the engine says them, into a file of its own for the interface's tests.
+
 | You need | Where |
 |---|---|
-| a panel above the dials (a keyboard, a list of takes) | `LIVE_FACES` in `src/core/liveFaces.ts`, drawn in `CoreLiveFaces.tsx` |
-| to fold away inputs that are seldom turned | `FOLDED_INPUTS` in the same file |
-| an input that is a socket and no control | `SOCKETS_ONLY` in the same file |
-| a name that says more than the id's last word | `KIND_NAMES` in `src/core/projection.ts`: the field and the card both use it, and no two kinds have the same |
-| a picture of a note of an instrument, or of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/drawn/` (`note.ts`, `effects.ts`), and the inputs its beads turn in `PICTURED_INPUTS` (`src/core/liveFaces.ts`) |
+| a panel above the dials (a keyboard, a list of takes) | `panel` in its card, drawn in `faces/<kind>.tsx` |
+| to fold away inputs that are seldom turned | `folded` in its card |
+| an input that is a socket and no control | `socketOnly` in its card |
+| a name that says more than the id's last word | `name` in its card: the field and the card both use it, and no two kinds have the same |
+| a picture of a note of an instrument, or of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/drawn/` (`note.ts`, `effects.ts`), and the inputs its beads turn in `pictured` in its card |
 | something that is drawn in by hand, as a sequencer's steps or an organ's drawbars are | a component of its own in `drawn/` (`StepGrid.tsx`, its arithmetic in `steps.ts`), one gesture one undo, each part a `slider` for the keyboard |
 | to turn dials of other cards, as the fader between two moods does | outputs wired to them, and a case in `useDialled` (`src/components/Nodes/useDialled.ts`) if a hand may still turn them, with a word to `hub.turned` (`src/core/coreValues.ts`): such a dial shows what the engine says, which comes too late for the hand's next step |
 | something that is played where it stands, as the drum kit is | `pressKey` and `releaseKey` with the node's own id (`src/core/coreKeys.ts`): the engine takes a note straight to an instrument. `useStruck` (`src/core/useStruck.ts`) says what anything else plays on it |

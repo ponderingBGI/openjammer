@@ -1,0 +1,66 @@
+{
+  "id": "audio.compressor",
+  "dir": "core/kinds/audio.compressor",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "threshold",
+      "flow": "value",
+      "type": "number",
+      "default": -18,
+      "min": -60,
+      "max": 0,
+      "unit": "dB"
+    },
+    {
+      "name": "ratio",
+      "flow": "value",
+      "type": "number",
+      "default": 4,
+      "min": 1,
+      "max": 20,
+      "unit": "x"
+    },
+    {
+      "name": "attack",
+      "flow": "value",
+      "type": "number",
+      "default": 0.01,
+      "min": 0.0001,
+      "max": 0.2,
+      "unit": "s"
+    },
+    {
+      "name": "release",
+      "flow": "value",
+      "type": "number",
+      "default": 0.15,
+      "min": 0.01,
+      "max": 2,
+      "unit": "s"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}
