@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { CoreGraphBinding } from '../coreGraph';
-import { parseMissingLine } from '../coreLive';
-import { useCoreLive } from '../coreLiveStore';
+import { parseMissingLine, sha256Hex } from '../coreLive';
+import { refreshMissing, useCoreLive } from '../coreLiveStore';
+import type { CoreSession } from '../CoreSession';
 import { loadSample, readWav, shapeOf, writeWav, type SampleLoad } from '../coreSamples';
 import { docFromLines } from '../protocol';
 
@@ -54,5 +55,31 @@ describe('loading a sample', () => {
         expect(said.at(-1)).toMatchObject({ stage: 'refused', reason: expect.stringMatching(/load tone\.wav again/) });
         expect(sendBlob).not.toHaveBeenCalled();
         expect(useCoreLive.getState().missing).toBe(kept);
+    });
+
+    it.each([[true, 0], [false, 1]])('calls a file missing only when it did not arrive (taken: %p)', async (ok, lacking) => {
+        const bytes = writeWav([Float32Array.from({ length: 480 }, (_, i) => Math.sin(i / 10) * 0.5)], 48_000);
+        const hash = await sha256Hex(bytes);
+        const lacks = parseMissingLine(`blob:${hash}:tone.wav`)!;
+        useCoreLive.setState({ missing: new Map(), sending: {} });
+        let there = false;
+        const session = {
+            patch: docFromLines(['node s audio.sample']),
+            missingBlobs: vi.fn(async () => (there ? [] : [lacks])),
+            sendBlob: vi.fn(async () => {
+                there = ok;
+                return ok ? { ok } : { ok, reasons: ['the disk is full'] };
+            }),
+        } as unknown as CoreSession;
+        // The engine says at once that it lacks what the input names now.
+        const setInput = vi.fn(async () => refreshMissing(session));
+        const shown: number[] = [];
+        const off = useCoreLive.subscribe((state) => shown.push(state.missing.size));
+        await loadSample({ session, setInput } as unknown as CoreGraphBinding, 's', new File([bytes.buffer as ArrayBuffer], 'tone.wav'), () => {});
+        off();
+        expect(setInput).toHaveBeenCalled();
+        expect(shown.slice(0, -1).every((size) => size === 0)).toBe(true);
+        expect(useCoreLive.getState()).toMatchObject({ sending: {} });
+        expect(useCoreLive.getState().missing.size).toBe(lacking);
     });
 });

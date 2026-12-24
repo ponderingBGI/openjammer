@@ -1,0 +1,6 @@
+kind audio.isolator
+in  audio stream formats=1,2
+in  low   value default=1 min=0 max=2 unit=x
+in  mid   value default=1 min=0 max=2 unit=x
+in  high  value default=1 min=0 max=2 unit=x
+out audio stream formats=as:audio

@@ -2767,3 +2767,78 @@ fn a_range_lets_its_keys_through_and_moves_them() {
     assert_eq!(heard(45, "high=45 transpose=12"), whole);
     assert!(peak(&whole[43_200..]) < 0.01);
 }
+
+fn slicer_patch(slicer: &str, notes: &str) -> String {
+    format!(
+        "node keys test.notes {notes}\nnode chop audio.slicer {slicer}\nnode out audio.out\n\
+         wire keys.notes -> chop.notes\nwire chop.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn slices_played_in_time_are_the_sample_as_it_was() {
+    let scratch = Scratch::new("slices");
+    let pcm = sine(9_600, 200.3 / 48_000.0, 0.6);
+    let file = scratch.wav("tone.wav", &Wav::mono(48_000, pcm.clone()));
+    let play = |slicer: &str, notes: &str| {
+        let patch = slicer_patch(slicer, notes);
+        let (left, right) = sides(&scratch.render(&patch, &[(&file, "chop.sample")], "0.3"));
+        assert_eq!(left, right, "a mono sample is in the middle");
+        left
+    };
+    // The second half starts where the first ends, 0.1 s on.
+    let whole = play("slices=2", "key=36 key2=37 count2=1 on2=0.1");
+    assert!(
+        apart(&whole[48..9_600], &pcm[48..]) < 1e-4,
+        "{}",
+        apart(&whole[48..9_600], &pcm[48..])
+    );
+    assert_eq!(peak(&whole[9_600..]), 0.0);
+    // One key is its slice alone, and gone within a thousandth of a second.
+    let third = play("slices=4", "key=38");
+    assert!(apart(&third[48..2_400], &pcm[4_848..7_200]) < 1e-4);
+    assert_eq!(peak(&third[2_450..]), 0.0);
+    // Every key plays one: past the last slice, and under the first.
+    assert_eq!(play("slices=4", "key=42"), third);
+    assert_eq!(play("slices=4", "key=34"), third);
+    // The crop comes first: a quarter of the second half.
+    let cropped = play("slices=4 start=0.5 first=60", "key=61");
+    assert!(apart(&cropped[48..1_200], &pcm[6_048..7_200]) < 1e-4);
+    // Twice as fast is half as long.
+    assert_eq!(peak(&play("slices=4 speed=2", "key=36")[1_250..]), 0.0);
+}
+
+#[test]
+fn a_slice_stops_the_one_before_it_and_stops_with_its_key_when_asked() {
+    let scratch = Scratch::new("cut");
+    let file = scratch.wav("flat.wav", &Wav::mono(48_000, vec![0.25; 9_600]));
+    let play = |slicer: &str, notes: &str| {
+        let patch = slicer_patch(&format!("slices=2 {slicer}"), notes);
+        sides(&scratch.render(&patch, &[(&file, "chop.sample")], "0.2")).0
+    };
+    let two = "key=36 key2=37 count2=1 on2=0.05";
+    assert!(
+        (peak(&play("", two)) - 0.25).abs() < 1e-5,
+        "one at a time, and no louder where they meet"
+    );
+    assert!(
+        (peak(&play("cut=0", two)) - 0.5).abs() < 1e-5,
+        "both together"
+    );
+    let short = "key=36 off=0.02";
+    assert!(
+        (play("", short)[2_400] - 0.25).abs() < 1e-5,
+        "it plays to its end"
+    );
+    assert_eq!(
+        peak(&play("held=1", short)[1_020..]),
+        0.0,
+        "it stops with its key"
+    );
+    // It comes in and goes without a step.
+    let steps = play("held=1", short);
+    let most = steps
+        .windows(2)
+        .fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    assert!(most < 0.006, "{most}");
+}

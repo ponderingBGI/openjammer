@@ -293,6 +293,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'keys.in': 'Keys',
     'midi.in': 'MIDI in',
     'note.range': 'Key range',
+    'audio.isolator': 'DJ EQ',
     'ctl.lfo': 'LFO',
     'ctl.scale': 'Number range',
     'colour.hsv': 'HSV',
@@ -492,7 +493,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.slicer': 335, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
