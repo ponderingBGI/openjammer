@@ -297,6 +297,9 @@ describe('chosen on the timeline', () => {
         const swing = (line: string) => notesOf(change(line, { noteIds: [] }, straight)).map(([tick, long]) => [tick, long]);
         expect(swing('bars 1 1 swing 60')).toEqual([[0, 576], [576, 384], [960, 576], [1536, 384], [1920, 288], [2208, 288], [2496, 192], [2688, 192]]);
         expect(swing('bars 1 1 lead swing 75% 1/4').slice(4)).toEqual([[1920, 360], [2280, 120], [2400, 360], [2760, 120]]);
+        // Another swing for what swings already.
+        const swung = change('bars 1 1 swing 62', { noteIds: [] }, straight);
+        expect(notesOf(change('bars 1 1 snap 1/2 swing 55', { noteIds: [] }, swung)).slice(0, 4)).toEqual(notesOf(change('bars 1 1 swing 55', { noteIds: [] }, straight)).slice(0, 4));
         for (const line of ['chosen swing', 'chosen swing 50', 'chosen swing 90', 'chosen swing 60 0', 'chosen loose', 'chosen loose 0', 'chosen loose 200']) expect(typeof parseMusic(line), line).toBe('string');
     });
 

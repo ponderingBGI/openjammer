@@ -108,7 +108,10 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
         /** As it is played afterwards, at its place in the song. */
         const after = notes.map(({ note, at }) => {
             const straight = grid ? Math.round(Math.round((at + by) / grid) * grid) : at + by;
-            const [from, end] = [swings(straight), swings(straight + note.durTick)];
+            // A length that swing had stretched is a whole step again before it swings anew.
+            const steps = grid ? Math.round(note.durTick / grid) * grid : 0;
+            const long = swing && steps && Math.abs(note.durTick - steps) <= grid * 0.35 ? steps : note.durTick;
+            const [from, end] = [swings(straight), swings(straight + long)];
             const hard = !vel ? note.vel : 'set' in vel ? vel.set : (note.vel ?? 96) + vel.by;
             return {
                 note: timed ? { ...note, durTick: end - from } : note,
