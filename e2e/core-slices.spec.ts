@@ -8,9 +8,9 @@ type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promi
 
 const edit = (page: Page, lines: string) => page.evaluate((said) => (window as unknown as Bridge).__openjammerE2E.agentTool('edit', { lines: said }).then(({ ok, text }) => (ok ? '' : text)), lines);
 
-/** Four seconds: a tone in the first half and nothing in the second. */
+/** Twelve seconds: a tone in the first half and nothing in the second. */
 function halfATone(): Buffer {
-    const [rate, frames] = [48_000, 192_000];
+    const [rate, frames] = [48_000, 576_000];
     const file = Buffer.alloc(44 + frames * 2);
     file.write('RIFF', 0);
     file.writeUInt32LE(36 + frames * 2, 4);
@@ -39,6 +39,9 @@ test('a piece of a chopped sample sounds under the hand, and only its own part',
     await card.locator('input[type="file"]').setInputFiles({ name: 'break.wav', mimeType: 'audio/wav', buffer: halfATone() });
     const pieces = card.locator('[data-piece]');
     await expect(pieces).toHaveCount(4);
+    // As it is laid out, whatever the canvas does.
+    const tall = () => card.locator('.oj-node').first().evaluate((node: HTMLElement) => node.offsetHeight);
+    const shut = await tall();
     const press = async (piece: number) => {
         const box = (await pieces.nth(piece).boundingBox())!;
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -48,9 +51,12 @@ test('a piece of a chopped sample sounds under the hand, and only its own part',
     // The second piece has the tone. A press is enough: it plays to its own end.
     await press(1);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.02);
-    // The last one has nothing, and stops the one before it.
+    // The last one has nothing, and stops the one before it, which had three seconds to go.
     await press(3);
-    await expect.poll(() => loudness(page), { timeout: 700 }).toBeLessThan(0.002);
+    await expect.poll(() => loudness(page), { timeout: 2_000 }).toBeLessThan(0.002);
+    // Played, the card stays as it is: the next piece is where the hand expects it.
+    await page.waitForTimeout(400);
+    expect(await tall()).toBe(shut);
     // More pieces, more lines.
     expect(await edit(page, 'set chop.slices 16')).toBe('');
     await expect(pieces).toHaveCount(16);

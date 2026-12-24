@@ -68,7 +68,9 @@ export function SampleSlices({ node, crop, count, first, seconds, from }: {
         className="core-slices"
         role="group"
         aria-label={`${node} pieces`}
+        // Neither is a press on the card: it would open, and push the wave away under the finger.
         onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
         onPointerDown={(event) => {
             const piece = event.button === 0 ? under(event) : null;
             if (piece === null) return;

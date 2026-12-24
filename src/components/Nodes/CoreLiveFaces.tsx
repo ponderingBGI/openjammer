@@ -27,7 +27,7 @@ import { playVoice } from '../../core/names';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
 import { capOf, useKeyCaps } from '../../core/keyCaps';
-import { useCoreLive } from '../../core/coreLiveStore';
+import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
@@ -438,7 +438,7 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
     const constant = String(driven.sample ? takes?.at(-1)?.constant ?? '' : (node.data as Record<string, unknown>).sample ?? '');
     const ref = parseBlobRef(constant);
     const missing = useCoreLive((state) => (ref ? state.missing.get(ref.hash) : undefined));
-    const sending = useCoreLive((state) => (ref ? state.sending[ref.hash] : undefined));
+    const sending = useCoreLive((state) => (ref ? sentShare(state.sending[ref.hash]) : null));
     const [load, setLoad] = useState<SampleLoad | null>(null);
     const [over, setOver] = useState(false);
     const [peaks, setPeaks] = useState<{ hash: string; peaks: number[]; seconds: number } | null>(null);
@@ -549,7 +549,7 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
                 </Button>
             </Callout>
         )}
-        {sending && <p className="core-sample__progress" role="status">Sending {Math.round((100 * sending.sent) / Math.max(1, sending.size))}%</p>}
+        {sending !== null && <p className="core-sample__progress" role="status">Sending {sending}%</p>}
         {problem && <p className="core-sample__problem" role="alert">{problem}</p>}
     </div>;
 }
