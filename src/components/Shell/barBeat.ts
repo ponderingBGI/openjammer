@@ -1,3 +1,5 @@
+import { barToTick, meterAt, type Timebase } from '../../song/time';
+
 /**
  * Reading a position the way a musician writes one.
  *
@@ -10,11 +12,12 @@
  * Anything unreadable returns `null` rather than a guess: seeking somewhere the
  * player did not ask for is worse than not seeking at all.
  */
-export function parseBarBeat(text: string, ticksPerBar: number, ticksPerBeat: number): number | null {
+export function parseBarBeat(text: string, tb: Timebase): number | null {
     const parts = text.trim().split('.');
     if (parts.length === 0 || parts.length > 3) return null;
     const numbers = parts.map((part) => Number.parseFloat(part));
     if (numbers.some((value) => !Number.isFinite(value))) return null;
     const [bar = 1, beat = 1, tick = 0] = numbers;
-    return Math.max(0, (bar - 1) * ticksPerBar + (beat - 1) * ticksPerBeat + tick);
+    const line = barToTick(tb, bar);
+    return Math.max(0, line + (beat - 1) * meterAt(tb, line).ticksPerBeat + tick);
 }

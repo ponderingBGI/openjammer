@@ -5,6 +5,7 @@ import { HINTS } from '../../hints';
 import { carryPart, chooseSection } from '../../song/editingActions';
 import { goWhilePlaying } from '../../song/goTo';
 import { beginsAt, placesFor, sectionSpans, type SectionSpan } from '../../song/sections';
+import type { Timebase } from '../../song/time';
 import type { Arrangement, Location } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
@@ -16,7 +17,7 @@ interface SectionsRowProps {
     /** The sections and marks of the song. */
     locations: Location[];
     songEnd: number;
-    ticksPerBar: number;
+    timebase: Timebase;
     pxPerTick: number;
     /** The tick under a pointer, as it is and by the grid. */
     tickUnder: (clientX: number) => number;
@@ -37,7 +38,7 @@ interface Held {
  * it takes its music to another place and the rest closes up; with Ctrl it
  * leaves a copy. A mark is a point in time and only moves itself.
  */
-export function SectionsRow({ locations, songEnd, ticksPerBar, pxPerTick, tickUnder, tickOnGrid, clearGuide }: SectionsRowProps) {
+export function SectionsRow({ locations, songEnd, timebase, pxPerTick, tickUnder, tickOnGrid, clearGuide }: SectionsRowProps) {
     const [held, setHeld] = useState<Held | null>(null);
     const chosen = useEditingContextStore((state) => state.viewports.arrangement.selection.sectionIds);
     const naming = useEditingContextStore((state) => state.namingLocationId);
@@ -82,7 +83,7 @@ export function SectionsRow({ locations, songEnd, ticksPerBar, pxPerTick, tickUn
         const pull = (native: PointerEvent) => {
             const left = Math.max(0, tickUnder(native.clientX) - grab);
             const copy = native.ctrlKey || native.metaKey;
-            const at = nearestPlace(spans, span, left, songEnd, ticksPerBar, copy);
+            const at = nearestPlace(spans, span, left, songEnd, timebase, copy);
             setHeld({ name: span.location.name, left, width: span.toTick - span.fromTick });
             if (at === place.at && copy === place.copy) return;
             place = { at, copy };
@@ -158,9 +159,9 @@ export function SectionsRow({ locations, songEnd, ticksPerBar, pxPerTick, tickUn
 }
 
 /** Where a section goes that a hand holds with its beginning at `left`. */
-function nearestPlace(spans: readonly SectionSpan[], span: SectionSpan, left: number, songEnd: number, ticksPerBar: number, copy: boolean): number {
+function nearestPlace(spans: readonly SectionSpan[], span: SectionSpan, left: number, songEnd: number, timebase: Timebase, copy: boolean): number {
     const away = (at: number) => Math.abs(beginsAt(span, at, copy) - left);
-    return placesFor(spans, span, songEnd, ticksPerBar, copy).reduce((best, at) => (away(at) < away(best) ? at : best));
+    return placesFor(spans, span, songEnd, timebase, copy).reduce((best, at) => (away(at) < away(best) ? at : best));
 }
 
 /** The part is chosen where it is now. */

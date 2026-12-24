@@ -2,14 +2,14 @@
 
 import { formatNumber } from '../core/protocol';
 import { PPQ, type TempoMap, type TempoPoint } from '../core/wire';
-import type { Arrangement, SongTempo } from './types';
+import { beatTicks, timebase } from './time';
+import type { Arrangement, SongMeter, SongTempo } from './types';
 
 const DEFAULT_SAMPLE_RATE = 48_000;
-const DEFAULT_TIME_SIGNATURE: readonly [number, number] = [4, 4];
 
 type TempoMapArrangement = Pick<
     Arrangement,
-    'ppq' | 'sampleRate' | 'tempoBpm' | 'tempos' | 'timeSignature'
+    'ppq' | 'sampleRate' | 'tempoBpm' | 'tempos' | 'timeSignature' | 'meters'
 >;
 
 /** The slowest and the fastest a song goes, as the transport takes it. */
@@ -19,21 +19,15 @@ const TEMPO_RANGE = [10, 999] as const;
 export function buildTempoMap(arrangement: TempoMapArrangement): TempoMap {
     const ppq = arrangement.ppq ?? PPQ;
     const sampleRate = arrangement.sampleRate ?? DEFAULT_SAMPLE_RATE;
-    const [divisionsPerBar, noteValue] =
-        arrangement.timeSignature ?? DEFAULT_TIME_SIGNATURE;
+    const tempos = placed(arrangement.tempos ?? [{ tick: 0, bpm: arrangement.tempoBpm }], ppq, sampleRate);
     return normalizeTempoMap({
         ppq,
         sample_rate: sampleRate,
-        tempos: placed(arrangement.tempos ?? [{ tick: 0, bpm: arrangement.tempoBpm }], ppq, sampleRate),
-        meters: [
-            {
-                tick: 0,
-                sample: 0,
-                bar: 1,
-                divisions_per_bar: divisionsPerBar,
-                note_value: noteValue,
-            },
-        ],
+        tempos,
+        meters: timebase(arrangement).meters.map(({ tick, bar, beatsPerBar, unit }) => ({
+            tick, bar, divisions_per_bar: beatsPerBar, note_value: unit,
+            sample: tickToSample({ ppq, sample_rate: sampleRate, tempos, meters: [] }, tick),
+        })),
     });
 }
 
@@ -78,19 +72,51 @@ export function tidyTempos(tempos: readonly SongTempo[]): SongTempo[] | undefine
     return kept.length > 1 ? kept : undefined;
 }
 
-/** The tempos as the transport's `map` takes them, or nothing for a song of one tempo. */
-export const tempoText = ({ tempos, ppq = PPQ }: Pick<Arrangement, 'tempos' | 'ppq'>): string =>
-    (tempos ?? []).map(({ tick, bpm, glide }) => `tempo ${formatNumber(tick / ppq)} ${formatNumber(bpm)}${glide ? ' ->' : ''}`).join('; ');
+/**
+ * The meters as a song keeps them: from the beginning on, each on a bar line of
+ * the one before, none that changes nothing. Absent when it keeps the one it
+ * begins in.
+ */
+export function tidyMeters(meters: readonly SongMeter[], ppq: number = PPQ): SongMeter[] | undefined {
+    const [first, ...later] = [...meters].sort((a, b) => a.tick - b.tick);
+    if (!first) return undefined;
+    const kept: SongMeter[] = [{ ...first, tick: 0 }];
+    for (const { tick, beats, unit } of later) {
+        const before = kept.at(-1)!;
+        const bar = beatTicks(ppq, before.unit) * before.beats;
+        const at = before.tick + Math.round((tick - before.tick) / bar) * bar;
+        // Two on one bar line: the later one is meant.
+        if (at === before.tick) kept.pop();
+        const ahead = kept.at(-1);
+        if (ahead?.beats !== beats || ahead.unit !== unit) kept.push({ tick: at, beats, unit });
+    }
+    return kept.length > 1 ? kept : undefined;
+}
 
-/** What `tempoText` wrote. `null` for a map somebody wrote by hand that says more than a song keeps: it is left as it is. */
-export function readTempos(text: string, ppq: number = PPQ): SongTempo[] | null {
+/** The tempos and meters as the transport's `map` takes them, or nothing for a song of one tempo and one meter. */
+export function mapText({ tempoBpm, tempos, meters, ppq = PPQ }: Pick<Arrangement, 'tempoBpm' | 'tempos' | 'meters' | 'ppq'>): string {
+    if (!tempos && !meters) return '';
+    return [
+        ...(tempos ?? [{ tick: 0, bpm: tempoBpm, glide: false }]).map(({ tick, bpm, glide }) => `tempo ${formatNumber(tick / ppq)} ${formatNumber(bpm)}${glide ? ' ->' : ''}`),
+        ...(meters ?? []).map(({ tick, beats, unit }) => `meter ${formatNumber(tick / ppq)} ${beats}/${unit}`),
+    ].join('; ');
+}
+
+/** What `mapText` wrote. `null` for a map somebody wrote by hand that says more than a song keeps: it is left as it is. */
+export function readMap(text: string, ppq: number = PPQ): { tempos: SongTempo[]; meters: SongMeter[] } | null {
     const tempos: SongTempo[] = [];
+    const meters: SongMeter[] = [];
     for (const part of text.split(';').filter((said) => said.trim())) {
+        const [, at, beats, unit] = /^\s*meter\s+(\S+)\s+(\d+)\/(\d+)\s*$/.exec(part) ?? [];
+        if (at && Number(at) >= 0 && Number(beats) > 0 && Number(unit) > 0 && Number.isInteger((ppq * 4) / Number(unit))) {
+            meters.push({ tick: Math.round(Number(at) * ppq), beats: Number(beats), unit: Number(unit) });
+            continue;
+        }
         const [, beat, bpm, glide] = /^\s*tempo\s+(\S+)\s+(\S+?)(\s+->)?\s*$/.exec(part) ?? [];
         if (!beat || !bpm || !(Number(beat) >= 0) || !(Number(bpm) > 0)) return null;
         tempos.push({ tick: Math.round(Number(beat) * ppq), bpm: Number(bpm), ...(glide ? { glide: true } : {}) });
     }
-    return tempos;
+    return { tempos, meters };
 }
 
 /** The tempo at a place in the song, with a glide there as far as it has come. */
@@ -117,6 +143,27 @@ export function shiftTempos(arrangement: TempoMapArrangement, at: number, behind
     // Room keeps the tempo there is where it opens.
     const room: SongTempo[] = by > 0 && ahead.at(-1)?.glide ? [{ tick: at, bpm: tempoAt(arrangement, at) }] : [];
     return tidyTempos([...ahead, ...room, goesOn, ...after]);
+}
+
+/** The meters with `by` ticks of room at `at`, or with what lies from `at` to `behind` taken out: each goes on with its bars. */
+export function shiftMeters(arrangement: Pick<Arrangement, 'ppq' | 'meters'>, at: number, behind: number, by: number): SongMeter[] | undefined {
+    const { meters, ppq } = arrangement;
+    if (!meters) return undefined;
+    // Room before a meter's first bar line is bars of that meter.
+    if (by > 0) return tidyMeters(meters.map((meter) => (meter.tick > at ? { ...meter, tick: meter.tick + by } : meter)), ppq);
+    const there = meters.filter(({ tick }) => tick <= behind).at(-1) ?? meters[0]!;
+    const ahead = meters.filter(({ tick }) => tick < at);
+    const after = meters.filter(({ tick }) => tick > behind).map((meter) => ({ ...meter, tick: meter.tick + by }));
+    return tidyMeters([...ahead, { ...there, tick: behind + by }, ...after], ppq);
+}
+
+/** The meters of the song in a new order: each piece keeps those it had. */
+export function moveMeters({ ppq, meters }: Pick<Arrangement, 'ppq' | 'meters'>, pieces: readonly { from: number; to: number; at: number }[]): SongMeter[] | undefined {
+    if (!meters) return undefined;
+    return tidyMeters(pieces.flatMap(({ from, to, at }) => [
+        { ...(meters.filter(({ tick }) => tick <= from).at(-1) ?? meters[0]!), tick: at },
+        ...meters.filter(({ tick }) => tick > from && tick < to).map((meter) => ({ ...meter, tick: meter.tick - from + at })),
+    ]), ppq);
 }
 
 /** The tempos of the song in a new order: each piece has those it had, and steps to the one of the next. */

@@ -1,6 +1,6 @@
 // Arrangement persistence and the sole v1 -> v2 compatibility boundary.
 
-import { barToTick, timebase } from './time';
+import { barEnd, barToTick, timebase } from './time';
 import { normalizeArrangement } from './normalize';
 import type { Arrangement, ArrangementNote, MidiSource, Source } from './types';
 import { mapAutomationStates } from './automation';
@@ -52,7 +52,7 @@ function migrateV1toV2(input: V1Arrangement): Arrangement {
         clips: track.clips.map((clip) => {
             const sourceId = mintMidiId();
             const noteEnd = clip.notes.reduce((end, note) => Math.max(end, note.tick + Math.max(0, note.durTick)), 0);
-            const lengthTick = Math.max(tb.ticksPerBar, Math.ceil(noteEnd / tb.ticksPerBar) * tb.ticksPerBar);
+            const lengthTick = Math.max(tb.ticksPerBar, barEnd(tb, noteEnd));
             const source: MidiSource = {
                 id: sourceId,
                 kind: 'midi',

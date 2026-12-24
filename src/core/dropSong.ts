@@ -8,7 +8,7 @@
 import { openLanes, sounding, type OpenLane } from '../song/beginSong';
 import { dropMusic } from '../song/dropProject';
 import { emptySong } from '../song/emptySong';
-import { timebase } from '../song/time';
+import { barStart, timebase } from '../song/time';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
@@ -30,9 +30,8 @@ function laneAt(card: string | undefined): string | OpenLane | undefined {
 /** Bring them in. Resolves to the files that were not taken, with why. */
 export async function dropInSong(files: readonly File[], card?: string): Promise<Array<{ file: File; why: string }>> {
     const { arrangement, currentTick } = useArrangementStore.getState();
-    const { ticksPerBar } = timebase(arrangement ?? emptySong());
     const on = laneAt(card);
-    const { clipIds, problems } = await dropMusic(files, Math.floor(currentTick() / ticksPerBar) * ticksPerBar, on ? { on } : {});
+    const { clipIds, problems } = await dropMusic(files, barStart(timebase(arrangement ?? emptySong()), currentTick()), on ? { on } : {});
     if (clipIds.length) {
         useUiViewStore.getState().setDockOpen(true);
         useEditingContextStore.getState().setSelection('arrangement', { clipIds });
