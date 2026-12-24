@@ -7,11 +7,12 @@
  * them is dropped silently. They are listed here, in the words the importer
  * wrote, before the person plays the patch and wonders where something went.
  *
- * Built from the same oj-ui pieces as the relink sheet (Modal, PanelHeader,
- * Callout, List, ListRow): one calm document to read down, not a toast storm.
+ * Built from the same oj-ui pieces as the relink sheet (PanelHeader, Callout,
+ * List, ListRow): one calm document to read down beside the patch it is about.
  */
 
-import { Button, Callout, List, ListRow, Modal, PanelHeader } from '@openjammer/oj-ui';
+import { Button, Callout, List, ListRow, PanelHeader } from '@openjammer/oj-ui';
+import { Beside } from '../Beside/Beside';
 import { reportHasGaps, useImportReport } from './importReportStore';
 import { ScrollContainer } from '../common/ScrollContainer';
 import type { SongCarried } from '../../core/importOldSong';
@@ -76,9 +77,9 @@ export function ImportReportDialog() {
     const title = `Imported ${report.name}`;
 
     return (
-        <Modal open onClose={close} ariaLabel={title} size="md">
+        <Beside label={title} size="form" onClose={close}>
             <PanelHeader title={title} onClose={close} />
-            <ScrollContainer mode="dropdown" className="relink-dialog-body import-report-body">
+            <ScrollContainer mode="dropdown" className="oj-beside__body relink-dialog-body">
                 <Callout variant={gaps ? 'warning' : 'success'} className="relink-banner">
                     {carried === 0
                         ? 'Nothing could be imported.'
@@ -144,6 +145,6 @@ export function ImportReportDialog() {
                     Done
                 </Button>
             </footer>
-        </Modal>
+        </Beside>
     );
 }

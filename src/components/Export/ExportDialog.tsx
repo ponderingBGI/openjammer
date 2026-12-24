@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
-import { Button, Callout, Chip, Field, Hint, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Callout, Chip, Field, Hint, Input, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
-import { useModalKeymap } from '../../keymap/useKeymap';
+import { Beside } from '../Beside/Beside';
 import type { Arrangement } from '../../song/types';
 import { exportName } from './projectName';
 import { clipWarning, extensionFor, peakWarning, safeExportFilename } from './exportSpec';
@@ -95,7 +95,12 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     const [progress, setProgress] = useState(0);
     const [progressText, setProgressText] = useState('');
     const [stats, setStats] = useState<ExportStats | null>(null);
-    useModalKeymap('export', open);
+
+    /** How it ended is brought into sight: the form above it may fill the panel. */
+    const news = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (status !== 'idle' && status !== 'exporting') news.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [status]);
 
     const spec = useMemo<BounceSpec>(() => ({
         sampleRate,
@@ -282,12 +287,13 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         await startOnCore(cleanName);
     };
 
+    if (!open) return null;
     return (
-        <Modal open={open} onClose={close} closeOnScrim={!busy} ariaLabel="Export song as" align="top" size="md">
+        <Beside label="Export song as" size="form" onClose={close}>
             <PanelHeader title="Export song as" onClose={busy ? undefined : close} />
-            <div className="export-dialog">
+            <div className="export-dialog oj-beside__body oj-scroll">
                 <div className="export-dialog__form">
-                    <Field className="export-dialog__wide" label="Filename" htmlFor="export-filename">
+                    <Field label="Filename" htmlFor="export-filename">
                         <Input id="export-filename" value={filename} onChange={(event) => setFilename(event.target.value)} disabled={busy} />
                     </Field>
 
@@ -320,7 +326,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         />
                     </Field>
 
-                    <Field className="export-dialog__wide" label="Sample rate">
+                    <Field label="Sample rate">
                         <SegmentedControl
                             aria-label="Sample rate"
                             value={String(sampleRate)}
@@ -330,7 +336,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         />
                     </Field>
 
-                    <Field className="export-dialog__wide" label="Tail">
+                    <Field label="Tail">
                         <div className="export-dialog__tail">
                             <SegmentedControl
                                 aria-label="Export tail"
@@ -362,6 +368,68 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                     <Chip>{preflight}</Chip>
                 </div>
 
+                <div className="sr-only" aria-live="polite">{progressText}</div>
+                <div ref={news} className="export-dialog__news">
+                    {status === 'error' && <Callout variant="danger" title="Export stopped">{error}</Callout>}
+                    {status === 'cancelled' && <Callout variant="info" title="Export stopped">{error} Nothing was saved.</Callout>}
+                    {notes.length > 0 && (
+                        <Callout variant="info" title="From the engine" aria-label="Notes from the engine">
+                            <ul className="export-dialog__notes">
+                                {notes.map((note, index) => <li key={index}>{note}</li>)}
+                            </ul>
+                        </Callout>
+                    )}
+                    {stats && (
+                        <Callout
+                            className="export-stats"
+                            variant={clipWarning(stats.clippedSampleCount) ? 'danger' : peakWarning(stats.maxSamplePeakDbfs) ? 'warning' : 'success'}
+                            title={clipWarning(stats.clippedSampleCount) ? 'Exported, but it clipped' : 'Exported'}
+                            aria-label="Export statistics"
+                        >
+                            <div className="export-stats__grid">
+                                <div className="export-stats__cell">
+                                    <span>Duration</span>
+                                    <strong className="export-dialog__mono">{formatDuration(stats.frames, stats.sampleRate)}</strong>
+                                </div>
+                                <div className="export-stats__cell">
+                                    <span>Peak</span>
+                                    <StatusPill
+                                        status={peakWarning(stats.maxSamplePeakDbfs) ? 'warn' : 'ok'}
+                                        className="export-dialog__mono export-stats__value"
+                                    >
+                                        {displayPeak(stats.maxSamplePeakDbfs)}
+                                    </StatusPill>
+                                </div>
+                                <div className="export-stats__cell">
+                                    <span>Clipped samples</span>
+                                    <StatusPill
+                                        status={clipWarning(stats.clippedSampleCount) ? 'bad' : 'ok'}
+                                        className="export-dialog__mono export-stats__value"
+                                    >
+                                        {stats.clippedSampleCount.toLocaleString()}
+                                    </StatusPill>
+                                </div>
+                            </div>
+                            {clipWarning(stats.clippedSampleCount) && <p className="export-stats__hint">A few samples hit the ceiling. Lower the master fader and try once more.</p>}
+                            {saved === false && <p className="export-stats__hint">Not saved yet. The file is kept beside the patch at:</p>}
+                            {delivery && <p className="export-stats__hint">{delivery}</p>}
+                            <p className="export-stats__path">{stats.path}</p>
+                            {desktopCore && saved === false && rendered && (
+                                <Button
+                                    disabled={saving}
+                                    onClick={() => {
+                                        setSaving(true);
+                                        void saveOnDesktop(rendered, `${safeExportFilename(filename)}.${rendered.format === 'flac' ? 'flac' : 'wav'}`).finally(() => setSaving(false));
+                                    }}
+                                >
+                                    Save as…
+                                </Button>
+                            )}
+                        </Callout>
+                    )}
+                </div>
+            </div>
+            <footer className="export-dialog__foot">
                 {status === 'exporting' && (
                     <div className="export-dialog__progress">
                         <ProgressBar value={progress} max={100} aria-label="Song export progress" />
@@ -377,72 +445,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         </div>
                     </div>
                 )}
-                <div className="sr-only" aria-live="polite">{progressText}</div>
-                {status === 'error' && <Callout variant="danger" title="Export stopped">{error}</Callout>}
-                {status === 'cancelled' && <Callout variant="info" title="Export stopped">{error} Nothing was saved.</Callout>}
-                {notes.length > 0 && (
-                    <Callout variant="info" title="From the engine" aria-label="Notes from the engine">
-                        <ul className="export-dialog__notes">
-                            {notes.map((note, index) => <li key={index}>{note}</li>)}
-                        </ul>
-                    </Callout>
-                )}
-                {stats && (
-                    <Callout
-                        className="export-stats"
-                        variant={clipWarning(stats.clippedSampleCount) ? 'danger' : peakWarning(stats.maxSamplePeakDbfs) ? 'warning' : 'success'}
-                        title={clipWarning(stats.clippedSampleCount) ? 'Exported, but it clipped' : 'Exported'}
-                        aria-label="Export statistics"
-                    >
-                        <div className="export-stats__grid">
-                            <div className="export-stats__cell">
-                                <span>Duration</span>
-                                <strong className="export-dialog__mono">{formatDuration(stats.frames, stats.sampleRate)}</strong>
-                            </div>
-                            <div className="export-stats__cell">
-                                <span>Peak</span>
-                                <StatusPill
-                                    status={peakWarning(stats.maxSamplePeakDbfs) ? 'warn' : 'ok'}
-                                    className="export-dialog__mono export-stats__value"
-                                >
-                                    {displayPeak(stats.maxSamplePeakDbfs)}
-                                </StatusPill>
-                            </div>
-                            <div className="export-stats__cell">
-                                <span>Clipped samples</span>
-                                <StatusPill
-                                    status={clipWarning(stats.clippedSampleCount) ? 'bad' : 'ok'}
-                                    className="export-dialog__mono export-stats__value"
-                                >
-                                    {stats.clippedSampleCount.toLocaleString()}
-                                </StatusPill>
-                            </div>
-                        </div>
-                        {clipWarning(stats.clippedSampleCount) && <p className="export-stats__hint">A few samples hit the ceiling. Lower the master fader and try once more.</p>}
-                        {saved === false && <p className="export-stats__hint">Not saved yet. The file is kept beside the patch at:</p>}
-                        {delivery && <p className="export-stats__hint">{delivery}</p>}
-                        <p className="export-stats__path">{stats.path}</p>
-                        <div className="export-stats__actions">
-                            {desktopCore && saved === false && rendered && (
-                                <Button
-                                    disabled={saving}
-                                    onClick={() => {
-                                        setSaving(true);
-                                        void saveOnDesktop(rendered, `${safeExportFilename(filename)}.${rendered.format === 'flac' ? 'flac' : 'wav'}`).finally(() => setSaving(false));
-                                    }}
-                                >
-                                    Save as…
-                                </Button>
-                            )}
-                            <Button variant="ghost" onClick={() => setStats(null)}>Dismiss results</Button>
-                        </div>
-                    </Callout>
-                )}
-                <div className="export-dialog__actions">
-                    <Button variant="ghost" onClick={close} disabled={busy}>{stats ? 'Close' : 'Not now'}</Button>
-                    <Button variant="primary" onClick={() => void start()} disabled={busy || !filename.trim()}>{busy ? 'Exporting…' : 'Export song'}</Button>
-                </div>
-            </div>
-        </Modal>
+                <Button variant="primary" onClick={() => void start()} disabled={busy || !filename.trim()}>{busy ? 'Exporting…' : 'Export song'}</Button>
+            </footer>
+        </Beside>
     );
 }

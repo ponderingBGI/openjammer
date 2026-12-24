@@ -333,11 +333,7 @@ export const HINTS = {
     dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },
 
     // ── Low latency: what each check means ──────────────────────────────────
-    llgInterface: { hint: 'An interface, by its name', explain: 'The first device whose name suggests an audio interface. One is the biggest step to low latency.' },
-    llgSound: { hint: 'The engine plays on a card', explain: 'Whether the engine has a sound card to play on.' },
-    llgLatency: { hint: 'Estimated delay', explain: 'The engine’s or browser’s estimate, with the input’s share when one is open. Under 10 ms you will not feel it; from 20 ms you will.' },
-    llgCheck: { hint: 'Run the checks again' },
-    llgDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
+    latencyDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
 
     // ── Report a problem: what each part holds ───────────────────────────────
     reportApp: { hint: 'Version, build, channel', explain: 'The app’s version and build, desktop or browser, and which engine runs.' },

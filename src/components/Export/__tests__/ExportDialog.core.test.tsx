@@ -13,7 +13,7 @@ let native = false;
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 vi.mock('../../../ai/tauri', () => ({ isTauri: () => native, openExternal: vi.fn(), getInvoke: () => null }));
-vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn(), useBindingSet: vi.fn() }));
+vi.mock('../../../keymap/useKeymap', () => ({ useBindingSet: vi.fn() }));
 
 import { CoreSession } from '../../../core/CoreSession';
 import { useCoreRuntime } from '../../../core/coreRuntime';
@@ -250,9 +250,9 @@ describe('Export host on the core', () => {
         render(<ExportHost />);
         await say('render 9 progress 0.500 1.00');
         await say(rendered());
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('region')).toBeNull();
         act(() => { window.dispatchEvent(new Event('openjammer:export-as')); });
         expect(toast).not.toHaveBeenCalled();
-        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(await screen.findByRole('region')).toBeInTheDocument();
     });
 });

@@ -3,7 +3,7 @@
  * plays whose bytes are not beside it (`missing blob:<hash>`), and the way
  * back to them.
  *
- * A Modal sheet with two routes: point at one file per row,
+ * It stands beside the canvas, with two routes: point at one file per row,
  * or at a folder and let it match the rest by name (`core/coreRelink.ts`).
  * The same bytes are handed to the engine and change nothing in the patch;
  * another file takes the missing one's place where it was read, and that is a
@@ -15,7 +15,8 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Button, Callout, List, ListRow, Modal, PanelHeader } from '@openjammer/oj-ui';
+import { Button, Callout, List, ListRow, PanelHeader } from '@openjammer/oj-ui';
+import { Beside } from '../Beside/Beside';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import type { MissingBlob } from '../../core/coreLive';
@@ -78,9 +79,9 @@ export function CoreRelinkDialog() {
     const remaining = missing.length;
 
     return (
-        <Modal open onClose={close} ariaLabel="Missing samples" size="md">
+        <Beside label="Missing samples" size="form" onClose={close}>
             <PanelHeader title="Missing samples" onClose={close} />
-            <ScrollContainer mode="dropdown" className="relink-dialog-body">
+            <ScrollContainer mode="dropdown" className="oj-beside__body relink-dialog-body">
                 {error && <Callout variant="danger" className="relink-banner">{error}</Callout>}
                 {remaining === 0 ? (
                     <Callout variant="success" className="relink-banner">
@@ -154,6 +155,6 @@ export function CoreRelinkDialog() {
                     if (files.length) void pickFolder(files);
                 }}
             />
-        </Modal>
+        </Beside>
     );
 }

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
-vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn(), useBindingSet: vi.fn() }));
+vi.mock('../../../keymap/useKeymap', () => ({ useBindingSet: vi.fn() }));
 
 /** The renders asked for, each with a way to say how it went. */
 const renders = vi.hoisted(() => [] as Array<{ ask: unknown; name: string; follow: { onProgress?: (f: number, s: number) => void }; end: (outcome: unknown) => void; cancelled: boolean }>);

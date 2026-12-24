@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Chip, Hint, IconButton, Kbd, setExplainMode, useHintState, useModalOpen } from '@openjammer/oj-ui';
+import { Chip, Hint, IconButton, Kbd, setExplainMode, useHintState } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { keysNow } from '../../core/coreKeys';
 import { inWebCore } from '../../core/coreSwitch';
@@ -59,9 +59,6 @@ export function HelpPanel() {
 
     const isVisible = choice ?? false;
     const { target } = useHintState();
-    // A dialog's scrim would cover the panel, and while it is open no bubble
-    // shows: so the panel rises over every dialog and stays the one place to read.
-    const overModal = useModalOpen();
     // The general list is folded away: one row opens it.
     const [keysOpen, setKeysOpen] = useState(false);
 
@@ -107,7 +104,7 @@ export function HelpPanel() {
     return (
         <aside
             ref={follow}
-            className={`oj-help${overModal ? ' is-over-modal' : ''}`}
+            className="oj-help"
             aria-label="Explain"
         >
             <header className="oj-help__head">

@@ -342,7 +342,7 @@ test('the song this browser kept before comes in by itself, once, as a project o
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
     await expect(offer).toHaveCount(0);
     // Its sample is not in this browser: what did not come is said once it opens.
-    const report = page.getByRole('dialog', { name: 'Imported Old song' });
+    const report = page.getByRole('region', { name: 'Imported Old song' });
     await expect(report.getByRole('list', { name: 'Left behind' })).toBeVisible();
     await expect(report.getByRole('list', { name: 'Left behind' })).toContainText('not-here.wav');
     await report.getByRole('button', { name: 'Done' }).click();
@@ -358,7 +358,7 @@ test('the song this browser kept before comes in by itself, once, as a project o
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBe(nodes);
     await expect(offer).toHaveCount(0);
     // Said once: not again when it opens again.
-    await expect(page.getByRole('dialog', { name: 'Imported Old song' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Imported Old song' })).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
     expect(errors).toEqual([]);
 });
@@ -830,7 +830,7 @@ test('a song in a page is exported as sound in a worker of its own, and download
     });
 
     await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
-    const dialog = page.getByRole('dialog', { name: 'Export song as' });
+    const dialog = page.getByRole('region', { name: 'Export song as' });
     await expect(dialog).toBeVisible();
     await dialog.getByRole('tablist', { name: 'Export format' }).getByRole('tab', { name: 'FLAC' }).click();
     await dialog.getByRole('tablist', { name: 'Bit depth' }).getByRole('tab', { name: '16-bit' }).click();

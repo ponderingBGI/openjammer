@@ -45,7 +45,6 @@ import { chromeHidden, showsTransport, useSurfaceMemory } from './components/She
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
 import { keysNow, setKeysMode } from './core/coreKeys';
-import { useCoreLibraryPanel } from './core/coreLibraryPanel';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
 import { silence } from './core/toggleTransport';
@@ -144,15 +143,6 @@ function App() {
       window.removeEventListener('openjammer:theme-change', syncToastTheme);
       window.removeEventListener('storage', syncToastTheme);
     };
-  }, []);
-
-  // Beside the canvas there is room for one: the settings or the library.
-  useEffect(() => {
-    const offs = [
-      useSettingsPanel.subscribe((state) => { if (state.open) useCoreLibraryPanel.getState().close(); }),
-      useCoreLibraryPanel.subscribe((state) => { if (state.open) useSettingsPanel.getState().close(); }),
-    ];
-    return () => offs.forEach((off) => off());
   }, []);
 
   // Everything is kept as it is made, so Ctrl/Cmd+S has nothing to do. Hands

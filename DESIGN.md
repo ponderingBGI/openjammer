@@ -332,12 +332,6 @@ components:
     textColor: "{colors.text-on-accent}"
     rounded: "{rounded.pill}"
     size: "32px"
-  modal:
-    backgroundColor: "{colors.bg-node}"
-    textColor: "{colors.text-primary}"
-    rounded: "{rounded.xl}"
-  scrim:
-    backgroundColor: "{colors.overlay-scrim}"
 ---
 
 # Design System: OpenJammer
@@ -868,7 +862,7 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
 ### Surfaces and feedback
 
 - **Surface** (`.oj-surface`) is the shared ground: `--bg-node`, 1px `--border-subtle`, and
-  one of two elevations. Menu, Modal, Callout and Banner are all built on it, which is why
+  one of two elevations. Menu, Callout and Banner are all built on it, which is why
   they cannot drift apart.
 - **Menu** (`.oj-menu`) — overlay surface, 12px radius, 6px padding; items 14px/500 at
   `8px 10px` with an 8px radius, hover and focus both `--bg-tertiary`. Shortcuts render as
@@ -925,9 +919,10 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   the canvas: its wave in `--timeline-waveform-fill` on 14% of the track's colour, as its clips
   are, with the playhead in `--accent-primary` and the socket at the end of the wave. At 40%
   while it is not heard.
-- **Modal** (`.oj-modal`) — `--overlay-scrim` with a guarded 14px backdrop blur, an
-  `--radius-xl` (20px) overlay card, and a 14px spring rise. Reduced motion *or* reduced
-  transparency removes both the blur and the animation.
+- **Beside** (`.oj-beside`, `src/components/Beside`) — the settings, the library, an export, a
+  report: an overlay card at the right edge of the canvas, from under the top bar to above the
+  dock, that unfolds out of its corner. Nothing is dimmed or blocked behind it, and there is
+  room for one. **Nothing opens over the canvas:** there is no modal window.
 - **Callout / Banner** — a surface card with a hairline and `--shadow-raised`. The variant
   tints **the title and the icon only** (via `--callout-accent` / `--banner-accent`, always
   an ink token); the body stays `--text-secondary`. **There is no left accent bar and no
