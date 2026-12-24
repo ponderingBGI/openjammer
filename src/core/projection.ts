@@ -25,7 +25,7 @@ import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
-import { isPluginParam, pluginFaceParams } from './corePlugins';
+import { isPluginParam, paramLabel, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
@@ -255,7 +255,8 @@ export function kindParams(kind: Kind): ParamDecl[] {
         // `valueText` is a plugin's own fixed text, not a format; the unit is shown after the number.
         return {
             id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)),
-            ...(kind.plugin ? {} : { shownAs: portWords(port.name) }),
+            // A plugin's `w` is not our width: its names are only spaced, as in More.
+            shownAs: (kind.plugin ? paramLabel : portWords)(port.name),
             ...(port.unit ? { suffix: port.unit } : {}),
             ...(port.step ? { step: port.step } : {}),
             ...(port.choices ? { choices: port.choices } : {}),

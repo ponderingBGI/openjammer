@@ -106,6 +106,12 @@ describe('the face table', () => {
         expect([true, false].map((is) => hiddenOutputCount(gives(is)))).toEqual([1, 0]);
     });
 
+    it('a plugin\'s dial has the plugin\'s name for it with spaces, and none of our own words', () => {
+        const dials = (plugin?: Kind['plugin']) => kindParams({ id: 'x.y', dir: null, in: ['step_length', 'w'].map((name) => ({ name, flow: 'value', type: 'number', min: 0, max: 1 })), out: [], plugin } as unknown as Kind).map((dial) => dial.shownAs);
+        expect(dials({ format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: false, installed: true })).toEqual(['Step length', 'W']);
+        expect(dials()).toEqual(['Step length', 'Width']);
+    });
+
     it('a keys.in\'s rows are on its card as sockets, Row 1 to Row 3, and its card is sized without them', () => {
         const slice = projectGraph(model(['node k keys.in', 'node v audio.voice', 'wire k.row3 -> v.notes']), emptyOverlay());
         const outputs = slice.nodes.get('k')!.ports.filter((p) => p.direction === 'output');
