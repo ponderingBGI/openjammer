@@ -107,6 +107,7 @@ pub struct Engine {
     pub door: Door,
     /// The patch it serves.
     pub patch: PathBuf,
+    went_on: WentOn,
     lines: Arc<Mutex<VecDeque<String>>>,
     #[cfg(windows)]
     _job: Option<super::job::JobObject>,
@@ -129,13 +130,16 @@ impl Engine {
             ..spec.clone()
         };
         #[cfg(target_os = "linux")]
-        if let Some((keeper, door)) = super::keeper::Keeper::come_back(spec) {
+        let went_on = WentOn::default();
+        #[cfg(target_os = "linux")]
+        if let Some((keeper, door)) = super::keeper::Keeper::come_back(spec, &went_on) {
             tracing::info!(target: "core", "the engine of an app that is gone plays on: taken over");
             return Ok(Engine {
                 child: None,
                 keeper: Some(keeper),
                 door,
                 patch: spec.patch.clone(),
+                went_on,
                 lines: Arc::default(),
             });
         }
@@ -192,6 +196,7 @@ impl Engine {
                 word: String::new(),
             },
             patch: spec.patch.clone(),
+            went_on,
             lines,
             #[cfg(windows)]
             _job: job,
@@ -228,14 +233,7 @@ impl Engine {
         match text.and_then(|t| parse_door(&t)) {
             Ok(door) => {
                 engine.door = door;
-                #[cfg(target_os = "linux")]
-                match super::keeper::Keeper::first(&spec.patch) {
-                    Ok(keeper) => engine.keeper = Some(keeper),
-                    // It ends with the app, then, as the kernel sees to.
-                    Err(e) => {
-                        tracing::warn!(target: "core", "the engine will not outlive a crash of the app: {e}");
-                    }
-                }
+                engine.stay_in_touch(false);
                 Ok(engine)
             }
             Err(e) => {
@@ -243,6 +241,61 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+
+    /// Hold a conversation with the engine: it says there which patch it goes
+    /// on to, and on Linux it is what keeps it this app's, `again` where it
+    /// was before.
+    fn stay_in_touch(&mut self, again: bool) {
+        #[cfg(target_os = "linux")]
+        match super::keeper::Keeper::keep(&self.patch, again, &self.went_on) {
+            Ok(keeper) => {
+                self.keeper = Some(keeper);
+                return;
+            }
+            // It ends with the app, then, as the kernel sees to.
+            Err(e) => {
+                tracing::warn!(target: "core", "the engine will not outlive a crash of the app: {e}");
+            }
+        }
+        let _ = again;
+        match talk(&self.patch, None) {
+            Ok(talk) => {
+                let went_on = self.went_on.clone();
+                let _ = std::thread::Builder::new()
+                    .name("oj-hears".into())
+                    .spawn(move || {
+                        // The conversation lasts as long as both its ends.
+                        let _write = talk.write;
+                        hear(BufReader::new(talk.read), &went_on);
+                    });
+            }
+            Err(e) => {
+                tracing::warn!(target: "core", "the engine's next patch would not be followed: {e}");
+            }
+        }
+    }
+
+    /// The patch the engine went on to since this was asked last. The engine
+    /// is that patch's from then on, at its door.
+    pub fn went_on(&mut self) -> Option<PathBuf> {
+        let mut went_on = self.went_on.lock().unwrap_or_else(|p| p.into_inner());
+        self.patch = went_on.take()?;
+        drop(went_on);
+        let door = std::fs::read_to_string(beside(&self.patch, ".ws"))
+            .map_err(|e| e.to_string())
+            .and_then(|text| parse_door(&text));
+        match door {
+            Ok(door) => {
+                self.door = door;
+                self.stay_in_touch(true);
+            }
+            // It is gone already, and is started again with this patch.
+            Err(e) => {
+                tracing::warn!(target: "core", "the door of the next patch cannot be read: {e}");
+            }
+        }
+        Some(self.patch.clone())
     }
 
     /// The engine's process id.
@@ -296,6 +349,7 @@ impl Engine {
     /// within `patience`. Says how it ended.
     pub fn stop(mut self, patience: Duration) -> String {
         let deadline = Instant::now() + patience;
+        self.went_on();
         if let Some(how) = self.exited() {
             return how;
         }
@@ -396,15 +450,20 @@ fn follow(
     });
 }
 
-/// Say `stop` to the engine serving `patch`, through its meeting point
-/// `<patch>.sock`: a socket file, or (`--tcp`, and on Windows) a file with a
-/// TCP address and the word to greet with.
-pub(super) fn say_stop(patch: &Path) -> Result<(), String> {
+/// A conversation with the engine serving a patch, greeted.
+struct Talk {
+    read: Box<dyn Read + Send>,
+    write: Box<dyn Write + Send>,
+}
+
+/// Reach the engine serving `patch` through its meeting point `<patch>.sock`:
+/// a socket file, or (`--tcp`, and on Windows) a file with a TCP address and
+/// the word to greet with. What it says is waited for as long as `patience`.
+fn talk(patch: &Path, patience: Option<Duration>) -> Result<Talk, String> {
     let at = beside(patch, ".sock");
-    let patience = Some(Duration::from_secs(1));
-    let (mut read, mut write): (Box<dyn Read>, Box<dyn Write>);
     let mut word = String::new();
-    match std::fs::read_to_string(&at) {
+    let said = |e: std::io::Error| e.to_string();
+    let mut talk = match std::fs::read_to_string(&at) {
         Ok(text) if !text.trim().is_empty() => {
             let mut parts = text.split_whitespace();
             let address = parts.next().unwrap_or_default();
@@ -416,33 +475,69 @@ pub(super) fn say_stop(patch: &Path) -> Result<(), String> {
                 return Err(format!("{} names another computer", at.display()));
             }
             let stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1))
-                .map_err(|e| e.to_string())?;
-            stream
-                .set_read_timeout(patience)
-                .map_err(|e| e.to_string())?;
-            read = Box::new(stream.try_clone().map_err(|e| e.to_string())?);
-            write = Box::new(stream);
+                .map_err(said)?;
+            stream.set_read_timeout(patience).map_err(said)?;
+            Talk {
+                read: Box::new(stream.try_clone().map_err(said)?),
+                write: Box::new(stream),
+            }
         }
         _ => {
             #[cfg(unix)]
             {
-                let stream =
-                    std::os::unix::net::UnixStream::connect(&at).map_err(|e| e.to_string())?;
-                stream
-                    .set_read_timeout(patience)
-                    .map_err(|e| e.to_string())?;
-                read = Box::new(stream.try_clone().map_err(|e| e.to_string())?);
-                write = Box::new(stream);
+                let stream = std::os::unix::net::UnixStream::connect(&at).map_err(said)?;
+                stream.set_read_timeout(patience).map_err(said)?;
+                Talk {
+                    read: Box::new(stream.try_clone().map_err(said)?),
+                    write: Box::new(stream),
+                }
             }
             #[cfg(not(unix))]
             return Err(format!("{} is not there", at.display()));
         }
-    }
-    writeln!(write, "hello oj 1 {word}").map_err(|e| e.to_string())?;
+    };
+    writeln!(talk.write, "hello oj 1 {word}").map_err(said)?;
+    Ok(talk)
+}
+
+/// Say `stop` to the engine serving `patch`.
+pub(super) fn say_stop(patch: &Path) -> Result<(), String> {
+    let mut talk = talk(patch, Some(Duration::from_secs(1)))?;
     let mut greeting = [0u8; 16];
-    let _ = read.read(&mut greeting);
-    writeln!(write, "stop").map_err(|e| e.to_string())?;
-    write.flush().map_err(|e| e.to_string())
+    let _ = talk.read.read(&mut greeting);
+    writeln!(talk.write, "stop").map_err(|e| e.to_string())?;
+    talk.write.flush().map_err(|e| e.to_string())
+}
+
+/// The patch the engine went on to, once it said so and until it is asked.
+pub(super) type WentOn = Arc<Mutex<Option<PathBuf>>>;
+
+/// Read all an engine tells its clients, to the end of the conversation, and
+/// note the patch it goes on to: it changes from one song of a set to the next
+/// by itself (`next go`), at the word of a page or of a pedal.
+pub(super) fn hear(said: impl BufRead, went_on: &WentOn) {
+    for line in said.split(b'\n') {
+        let Ok(line) = line else { return };
+        if let Some(patch) = next_on(&String::from_utf8_lossy(&line)) {
+            *went_on.lock().unwrap_or_else(|p| p.into_inner()) = Some(patch);
+        }
+    }
+}
+
+/// The patch of a line `next on "<patch>" <door>`.
+fn next_on(line: &str) -> Option<PathBuf> {
+    let mut chars = line.strip_prefix("next on \"")?.chars();
+    let mut patch = String::new();
+    loop {
+        match chars.next()? {
+            '"' => return Some(PathBuf::from(patch)),
+            '\\' => patch.push(match chars.next()? {
+                'n' => '\n',
+                other => other,
+            }),
+            other => patch.push(other),
+        }
+    }
 }
 
 /// On Linux, have the kernel kill the engine when the thread that started it
@@ -494,6 +589,20 @@ pub(crate) mod tests {
                 None
             }
         }
+    }
+
+    #[test]
+    fn the_patch_the_engine_goes_on_to_is_heard_among_all_it_says() {
+        let said = concat!(
+            "op set a.b 1\n",
+            "next ready \"/set/two.oj\"\n",
+            "next on \"/set/the \\\"last\\\" \\\\ one.oj\" /set/one.oj.sock\n",
+            "next on \"unended\n",
+        );
+        let went_on = WentOn::default();
+        hear(said.as_bytes(), &went_on);
+        let heard = went_on.lock().unwrap().take();
+        assert_eq!(heard, Some(PathBuf::from("/set/the \"last\" \\ one.oj")));
     }
 
     /// A shell script to stand in for the engine, ready to be started.
