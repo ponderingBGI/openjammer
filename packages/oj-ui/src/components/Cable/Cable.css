@@ -54,7 +54,7 @@
 .oj-cable__hit {
     fill: none;
     stroke: transparent;
-    stroke-width: 14px;
+    stroke-width: calc(14px * var(--oj-cable-far, 1));
     stroke-linecap: round;
     pointer-events: stroke;
     cursor: grab;

@@ -389,7 +389,8 @@ because it would howl.
 **A cable goes around the cards before it.** It runs through the gap between two of them, or past the
 outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
 socket, however many cards there are. A card that is let go on a cable makes it swing aside, and one
-that has nothing before it hangs. A cable that runs back, to the left, only hangs.
+that has nothing before it hangs. One that has to go back, to a card further left or under its own,
+leaves to the right and comes in from the left all the same, in a loop with round corners.
 
 **A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
 a little further to stand in a row or a column that is there (`freePlace`). Where one more row would

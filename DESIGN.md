@@ -803,7 +803,9 @@ Nothing in it, nothing moves: a cable at rest is a thin quiet line and costs no 
 It is also a thing with weight. It hangs between its sockets, swings when a card is moved
 or it is plugged in, and settles (`cableMotion.ts`, on the one `stepSpring`). Where a card
 stands before it, it goes around it, level through the gap and beside the others that go
-there, 7px apart (`cableWays.ts`). With reduced motion it keeps its shape, and only its light says that there is signal.
+there, 7px apart (`cableWays.ts`). One that goes back is a loop: out to the right, in from the
+left, corners of 28px. Seen from far away it gets wider, up to twice (`--oj-cable-far`), as the
+names on the cards do. With reduced motion it keeps its shape, and only its light says that there is signal.
 
 The app draws it through its handle, never through React: `draw({ line, wire, signal,
 middle })` writes the path and `--oj-cable-signal` (0 to 1), and the CSS does the rest:
