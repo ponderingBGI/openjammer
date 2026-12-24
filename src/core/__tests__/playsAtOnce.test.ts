@@ -1,7 +1,7 @@
 /** What a person adds is heard without a cable drawn by hand, wherever there is one place for it. */
 
-import { beforeAll, describe, expect, it } from 'vitest';
-import { loadLibrary } from '../../midi/deviceStore';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { loadLibrary, useDevices } from '../../midi/deviceStore';
 import shipped from './fixtures/kinds';
 import { goesOnAWire } from '../kindActions';
 import { jointsOf, patchAfter } from '../joins';
@@ -223,6 +223,23 @@ it('a synthesizer that sends notes too is played, and plays nothing until a cabl
 it('a sample, which waits to be started, goes to the speaker beside what plays', () => {
     expect(add('audio.sample', ['node out audio.out'])).toEqual(['node sample audio.sample', 'wire sample.audio -> out.audio']);
     expect(add('audio.sample', [...START, 'node out2 audio.out'])).toBeNull();
+});
+
+describe('a synthesizer that is plugged in', () => {
+    const plugged = (...outputs: string[]) => useDevices.setState({ outputs });
+    beforeAll(async () => { await loadLibrary(); });
+    afterEach(() => plugged());
+
+    it('is played by the keyboard, and is the one that is there', () => {
+        plugged('Midi Through Port-0', 'Minilab3 MIDI', 'Minilogue xd:Minilogue xd MIDI 2 24:1');
+        expect(add('midi.out')).toEqual(['node out2 midi.out', 'unwire voice.notes', 'wire keys.notes -> out2.notes', 'wire keys.bend -> out2.bend', 'wire keys.wheel -> out2.wheel', 'wire keys.sustain -> out2.sustain', 'set out2.name "Minilogue xd MIDI 2"']);
+        expect(add('midi.out', START, undefined, new Map([['name', 'TR-8S']]))!.join()).not.toContain('Minilogue');
+    });
+
+    it('is left to a person where there are two', () => {
+        plugged('Minilogue xd MIDI 2', 'TR-8S MIDI');
+        expect(add('midi.out')!.join()).not.toContain('name');
+    });
 });
 
 describe('a sequencer', () => {

@@ -150,6 +150,9 @@ arrangement cannot show (a clip whose track or source is missing, a note whose s
 missing, a location type it has no mark for, a kind it does not know) are left as they are:
 an edit here changes and deletes only what the arrangement wrote or shows.
 
+**A clip whose file is not in the project** is silent, and says so where it lies: dashed, with its
+name, and one press on it goes to find the file (`ClipView.tsx`, from the engine's `missing`).
+
 ### Automation (on the core)
 
 **A dial turned while the song plays can stay in the song** (`src/song/turns.ts`). Nothing is armed
@@ -337,7 +340,9 @@ the lane of the microphone, an `audio.in`.
 - A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
-"Recording"). Its button stands in the transport once a track is armed.
+"Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the
+hands are (`src/song/recordNow.ts`): into the track the keyboard plays now, or a new one for an instrument that has none,
+never over the part of another. "Record piano" records that instrument, with the keyboard on it.
 
 ## The whole song at its foot
 
@@ -564,6 +569,8 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   group stands between the two. The canvas does not show it: the cables run on as if it were not
   there. The first track's way to the speaker becomes the group's. Taken apart, its tracks stay in
   the effects it had; one that leaves it goes where the group goes, without them.
+  A cable drawn there from an instrument of the group, or from an effect of its own, leads through the
+  group (`keptInGroups`); one drawn to anywhere else goes just there.
 - **An effect on a lane**: with the head of a lane or a clip on it chosen, what is added from the field
   (`Ctrl+K`, or up in the ring) goes on that track, behind what is on it already. On a group it is for
   all in it.
@@ -573,9 +580,11 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   ([An effect on a clip](../core/docs/timeline.md#an-effect-on-a-clip)). Its name is in the corner of
   each such clip (`ClipEffects.tsx`): a press shows the card, the cross or Delete takes it off, and off
   the last clip the card goes too. The button on the card puts all of the track through it. A copy, and
-  each part of a clip that is cut, keeps it on its own track. Moved or pasted to another track, a clip goes
-  without it, because the effect stands on the track it was put on; undo gives it back. What is added
-  behind such a card is for the same clips.
+  each part of a clip that is cut, keeps it on its own track. Moved or pasted to another track, a clip takes
+  it along: a card like it, with its dials as they are, comes on that track, one for all the clips that
+  come from there, and the card before goes when no clip needs it any more. Undo puts both back
+  (`throughOn` in `src/song/through.ts`, `effectsAlong`). What is added behind such a card is for the
+  same clips.
 
 ## An effect that tracks share
 
@@ -814,7 +823,7 @@ if the hand is on it, or else for the clip or note under the hand alone. On the 
 | Way | On clips | On notes | On a lane's head |
 |---|---|---|---|
 | Up | ask about it: the field opens above the timeline, over the hand | the same | the same |
-| Right | another right behind (`Ctrl+D`) | the same | another track of the same sounds |
+| Right | another right behind (`Ctrl+D`) | the same | another track with the same clips, and an instrument of its own (`Ctrl+D`) |
 | Down | remove | the same | the same; the instrument's card stays on the canvas |
 | Left | mute, or let it be heard again | | the same |
 | Up and left | cut it where the hand is | the same | its automation, or put it away |
@@ -1021,7 +1030,7 @@ each note on the beat of its own frame, through the transport's tempo map, and m
 pass (to stop, pause, `record off`, the punch end, or a loop wrap) a `Take N`: a MIDI
 source and a clip, which arrives as `took <track> <clip> <source>` and is one step of
 undo here. A pass over earlier clips gets the next `layer`, and the highest layer is the
-one heard where it lies. While recording, an armed track does not play its own notes
+one heard where it lies. Its notes are drawn as they are played (`src/song/takenNotes.ts`). While recording, an armed track does not play its own notes
 inside the punch. Every note is also a line of a journal beside the song
 (`<patch>.song.take`), flushed to the disk off the audio thread, so a take survives the
 engine being killed: the next start makes it into the song and says so. The click is an

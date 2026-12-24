@@ -70,6 +70,8 @@ const HOST_KINDS: &[&str] = &[
     // `oj/host`, because there is no source to keep beside them.
     include_str!("../host/keys.in/kind.oj"),
     include_str!("../host/midi.in/kind.oj"),
+    // And where notes go out, to a synthesizer or a drum machine.
+    include_str!("../host/midi.out/kind.oj"),
     // The transport: a patch's clock of beats, played from requests.
     crate::transport::KIND,
     // A whole song or a loop, played in time with the transport.

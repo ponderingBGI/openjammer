@@ -82,21 +82,13 @@ export function SettingsPanel() {
     const close = useSettingsPanel((state) => state.close);
     const root = useRef<HTMLDivElement>(null);
 
-    // Opened by a key or by its name, the keys go with it; closed, they go back to where they were.
-    useEffect(() => {
-        const before = document.activeElement;
-        root.current?.focus({ preventScroll: true });
-        return () => {
-            if (before instanceof HTMLElement && before.isConnected && document.activeElement === document.body) before.focus({ preventScroll: true });
-        };
-    }, []);
     useEffect(() => {
         if (!asked) return;
         root.current?.querySelector(`[data-settings-part="${asked.part}"]`)?.scrollIntoView?.({ block: 'start' });
     }, [asked]);
 
     return (
-        <Beside ref={root} label="Settings" onClose={close} className="oj-settings">
+        <Beside ref={root} label="Settings" size="form" onClose={close} className="oj-settings">
             <PanelHeader title="Settings" onClose={close} />
             <div className="oj-settings__parts oj-scroll">
                 {PARTS.map(({ part, label, Panel }) => (

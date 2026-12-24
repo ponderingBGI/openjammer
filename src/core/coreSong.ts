@@ -47,13 +47,13 @@
  */
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
-import type { Verb } from '../song/verbs';
 import { buildTempoMap, mapText, readMap, tempoAt, tickToSample, tidyMeters, tidyTempos } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongMeter, SongTempo, Source } from '../song/types';
 import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
+import { EffectsFollow, effectsAlong } from './clipEffects';
 import { goesAlong } from '../song/show';
 import { goneTo } from '../song/shiftTime';
 import { LONGEST_LOOP, loopBpm } from '../song/loopTempo';
@@ -65,7 +65,7 @@ import { unkeptMode } from './keysModes';
 import { effectOf, endOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
 import { attachSends, sendLines, withoutSends } from './sends';
 import { mixesOf, wayTo } from './faderLast';
-import { canvasInSight, cardsAt, pebbleCorner } from '../utils/canvasInSight';
+import { canvasInSight, cardsAt, pebbleCorner, placesOnCanvas } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, nextColumn, type CardBox } from '../utils/spawnPlacement';
 import { stepBackForCards } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -78,7 +78,6 @@ import { useCoreRuntime } from './coreRuntime';
 import { EditLog, setSongQueue } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
-import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { asSample } from './playerSongs';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
@@ -1121,7 +1120,6 @@ function recordCardLines(session: CoreSession, node: string, on: boolean): strin
 }
 
 const trackOf = (track: ArrangementTrack) => track.id ?? track.ref;
-const songTracks = (cards: readonly string[]) => (useArrangementStore.getState().arrangement?.tracks ?? []).filter((track) => cards.includes(songId(trackOf(track))));
 
 /** The tracks that go with the instrument they play, as its card was taken off the canvas: a redo takes both out again. */
 const goWithTheirs = new Set<string>();
@@ -1152,18 +1150,6 @@ export function takeOutTracks(patch: CoreDoc, cards: readonly string[]): Set<str
     const { arrangement, apply } = useArrangementStore.getState();
     if (arrangement && tracks.length) apply(removeTracks(arrangement, tracks.map(trackOf)));
     return taken;
-}
-
-/** Another track for each track of the song that `cards` are of, with the same clips: one step of undo. */
-export function doubleTracks(cards: readonly string[]): void {
-    const { arrangement, apply, mintId } = useArrangementStore.getState();
-    const verbs = songTracks(cards).map((track, at): Verb => {
-        const id = mintId('track');
-        const clips = track.clips.map((clip) => ({ ...clip, id: mintId('clip') }));
-        const automation = track.automation?.map((lane) => ({ ...lane, id: mintId('lane') }));
-        return { kind: 'addTrack', index: arrangement!.tracks.indexOf(track) + at + 1, track: { ...track, id, ref: id, clips, ...(automation ? { automation } : {}) } };
-    });
-    if (verbs.length) apply(verbs);
 }
 
 /** The tracks of `arr` with a clip of sound that they had not in `before`. */
@@ -1564,6 +1550,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
      */
     /** What undoes a track's leaving of the patch, by its node, with the ones that left in the same step. */
     const wasThere = new Map<string, { with: readonly string[]; lines: string[] }>();
+    const effects = new EffectsFollow();
     const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void, done?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
         const at = edits.queue();
@@ -1682,7 +1669,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         return by ? { by } : null;
     };
 
-    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs. */
+    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs */
     const send = (arr: Arrangement, before?: Arrangement | null) => {
         // What the arrangement does not show is kept as it is, not deleted.
         // The ids the arrangement holds stay the names they were read from.
@@ -1772,9 +1759,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Into another group, or out of one: its sound goes there, after its own mix.
         const were = new Map(before?.tracks.map((track) => [trackOf(track), track.into]));
         const moved = arr.tracks.filter((track) => track.into !== were.get(trackOf(track)));
-        const strips = [...new Set([...mixed, ...moved.map(trackOf)])];
+        // The effects that clips alone go through are where the clips are, behind the mix of the track.
+        const alongside = before && before.tracks !== arr.tracks ? effectsAlong(before, arr) : undefined;
+        const strips = [...new Set([...mixed, ...moved.map(trackOf), ...alongside?.come.map(({ track }) => track) ?? []])];
         if (strips.length) giveStrips(strips);
         if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
+        if (alongside && (alongside.come.length || alongside.go.length)) patchEdit(() => effects.lines(session, alongside, placesOnCanvas()), (lines) => effects.done(alongside, lines, session.patch.wires));
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
@@ -2267,15 +2257,9 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const state = store.getState();
             if (!on && state.isRecording) {
                 // The transport stopped, here or elsewhere: the take is the engine's to finish.
-                store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [] });
+                store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [] });
             } else if (on && !state.isRecording && state.arrangement) {
-                const tick = state.currentTick();
-                const bindings = state.armedTrackIds.map((trackId) => {
-                    const track = state.arrangement!.tracks.find((item) => (item.id ?? item.ref) === trackId);
-                    const kind = track ? trackRecordKind(state.arrangement!, track) : 'midi';
-                    return { trackId, ref: trackId, node: -1, kind, inputLabel: kind === 'audio' ? 'Audio input' : 'MIDI' };
-                });
-                store.setState({ isRecording: true, recordStartTick: tick, recordingBindings: bindings });
+                store.setState({ isRecording: true, recordStartTick: state.currentTick() });
             }
         }),
         session.on('song', (op) => {

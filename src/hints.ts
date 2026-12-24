@@ -25,6 +25,21 @@ export const HINTS = {
     setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts where this part of the song or its next eight bars end, or at once while nothing plays. What you hold rings on. Press again to call it off.' },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
+    // ── What the hand in explain mode does (components/Show) ────────────────
+    shownWire: { hint: 'Pull a cable' },
+    shownOut: { hint: 'Pull it out' },
+    shownTurn: { hint: 'Pull to turn' },
+    shownMove: { hint: 'Move it' },
+    shownInside: { hint: 'Go inside' },
+    shownAdd: { hint: 'Add something here' },
+    shownPlay: { hint: 'Play' },
+    shownSwitch: { hint: 'Play it with your computer\'s keys' },
+    shownLevel: { hint: 'Louder, softer' },
+    shownRepeat: { hint: 'Pull to repeat' },
+    shownJump: { hint: 'Play from here' },
+    shownRoom: { hint: 'Hold, then pull: room in the song' },
+    shownDock: { hint: 'Timeline' },
+
     // ── The dock below the canvas ───────────────────────────────────────────
     dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
 
@@ -144,6 +159,8 @@ export const HINTS = {
     inputLatency: { hint: 'Input delay' },
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
+    machine: { hint: 'The synth it plays', explain: 'One that is plugged in over MIDI. Its sound comes back through a microphone card, on the input it is plugged into.' },
+    machineAway: { hint: 'It is unplugged', explain: 'It is played again as soon as it is back.' },
     speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
     loopRecord: { hint: 'Record', explain: 'Round after round, each a layer of its own, until you press again. A round in which you play nothing is not kept. Two quick presses stop the loop.' },
     loopWaiting: { hint: 'Waiting for the beat', explain: 'It begins on the next beat of the song. Press again to call it off.' },
@@ -161,7 +178,7 @@ export const HINTS = {
     librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows; a press along its wave starts there. Enter, a double press or a drag puts it to use.' },
     libraryWords: { hint: 'Name and #tags', explain: 'Change its name, and add tags as #words. Choose several to tag them all.' },
     libraryKeep: { hint: 'Keep this search', explain: 'It stands among the tags from then on. Press again to let go of it.' },
-    libraryMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
+    soundMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
@@ -351,11 +368,7 @@ export const HINTS = {
     dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },
 
     // ── Low latency: what each check means ──────────────────────────────────
-    llgInterface: { hint: 'An interface, by its name', explain: 'The first device whose name suggests an audio interface. One is the biggest step to low latency.' },
-    llgSound: { hint: 'The engine plays on a card', explain: 'Whether the engine has a sound card to play on.' },
-    llgLatency: { hint: 'Estimated delay', explain: 'The engine’s or browser’s estimate, with the input’s share when one is open. Under 10 ms you will not feel it; from 20 ms you will.' },
-    llgCheck: { hint: 'Run the checks again' },
-    llgDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
+    latencyDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
 
     // ── Report a problem: what each part holds ───────────────────────────────
     reportApp: { hint: 'Version, build, channel', explain: 'The app’s version and build, desktop or browser, and which engine runs.' },

@@ -1,5 +1,6 @@
 import { nodeName } from '../engine/registry';
 import { songId } from '../core/coreSongNotes';
+import { MACHINE } from '../core/machines';
 import { CORE_KIND_KEY } from '../core/nodeKeys';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
@@ -91,7 +92,7 @@ export function instruments(graph: Graph = useGraphStore.getState()): string[] {
     }
     return [...graph.nodes.values()].filter((node) => !node.parentId && !played.has(node.id)
         && node.ports.some((port) => port.id === 'notes' && port.direction === 'input')
-        && node.ports.some((port) => port.direction === 'output' && port.type === 'audio')
+        && (node.data[CORE_KIND_KEY] === MACHINE || node.ports.some((port) => port.direction === 'output' && port.type === 'audio'))
         && !node.ports.some((port) => port.direction === 'input' && port.type === 'audio')).map((node) => node.id);
 }
 
@@ -153,6 +154,12 @@ export function laneWithoutTrack(instrument: string, graph: Graph = useGraphStor
 export function instrumentPlayed(keys: string, pads = false): string {
     const track = useArrangementStore.getState().arrangement?.tracks.find((item) => playsTrack(keys, item.id ?? item.ref, pads));
     return track?.ref ?? openLanes().find((lane) => lane.keys === keys && Boolean(lane.pads) === pads)?.instrument ?? keys;
+}
+
+/** What the keyboards of the patch play now, with their keys and with their drum pads. */
+export function inHands(): string[] {
+    const keyboards = [...useGraphStore.getState().nodes.values()].filter((node) => !node.parentId && PLAYED.has(String((node.data as Record<string, unknown>)[CORE_KIND_KEY])));
+    return [...new Set(keyboards.flatMap(({ id }) => [instrumentPlayed(id), instrumentPlayed(id, true)].filter((instrument) => instrument !== id)))];
 }
 
 /** Whether `keys` is one of the keyboards that play the track `trackId`, or its drum pads do. */

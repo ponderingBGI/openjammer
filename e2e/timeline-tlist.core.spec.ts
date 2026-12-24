@@ -1072,7 +1072,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await bootCore(page, { project: 'example' });
         // It takes the keyboard's place at its first key, and its first fader the synth's loudness.
         await expect(async () => {
-            await device.note(60, 100, 60, 0, 120);
+            await device.note(60, 100, 60);
             expect((await askEngine(page, 'patch')).some((line) => /wire \S+\.f1 -> synth\.level/.test(line))).toBe(true);
         }).toPass({ timeout: 8_000 });
 

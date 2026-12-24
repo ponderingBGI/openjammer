@@ -66,7 +66,8 @@ import { attachCoreLink } from './coreLink';
 import { followedNames } from './coreSongNotes';
 import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
-import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
+import { attachCoreSong, takeOutTracks, TRACK_KIND } from './coreSong';
+import { doubleTracks } from './trackLike';
 import { installCoreKeys, setKeysDrums, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
 import { drumsUnder } from './keysOnDrums';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
@@ -85,6 +86,7 @@ import { attachKeyboardInHand, handedOn, isInstrument } from './keyboardInHand';
 import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
+import { keptInGroups } from './trackGroups';
 import { songId } from './coreSongNotes';
 import { addTrack } from '../song/beginSong';
 import { chosenClipIds, chosenLane } from '../song/chosen';
@@ -882,7 +884,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         useHistoryStore.getState().record(verbs, inverse, label, 'graph');
     };
 
-    /** `lines` with what they leave over of two cables in one socket taken away (`joins.ts`), at every level they edit, and each track's mix behind its effects (`faderLast.ts`). */
+    /** `lines` with what they leave over of two cables in one socket taken away (`joins.ts`), at every level they edit, each track's mix behind its effects (`faderLast.ts`), and a track of a group in it (`trackGroups.ts`). */
     const tidied = (lines: string[]): string[] => {
         const levels = new Map<string | null, string[]>();
         for (const line of lines) {
@@ -894,7 +896,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const patch = kind === null ? session.patch : session.insides.get(kind)?.patch;
             if (!patch) return [];
             const tidy = tidyLines(patch, ops, [], undefined, session.kinds);
-            return scopedLines(kind, [...tidy, ...(kind === null ? faderLines(patch, session.kinds, [...ops, ...tidy]) : [])]);
+            if (kind !== null) return scopedLines(kind, tidy);
+            const faders = faderLines(patch, session.kinds, [...ops, ...tidy]);
+            return [...tidy, ...faders, ...keptInGroups(session, session.song, [...ops, ...tidy, ...faders], (base, now) => freeName({ ...session, patch: now }, base))];
         })];
     };
 

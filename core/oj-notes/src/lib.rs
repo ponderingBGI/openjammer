@@ -12,6 +12,8 @@
 //! of a release, which may be more than the release itself: what a node
 //! cannot give in one block it gives first in the next.
 
+pub mod out;
+
 use oj_core::{Event, Io, Slot, Step, EVENTS_PER_BLOCK};
 use std::collections::{HashMap, VecDeque};
 

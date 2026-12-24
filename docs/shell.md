@@ -9,8 +9,9 @@ way. The rules, in the order they win:
    nothing to answer first. `2` switches its keyboard on, and the letters are notes: those its
    keys show, and not `L`, which loops the song. With Shift a letter is never a note and always its
    shortcut (`Shift+E` goes inside), and a hint shows it so while the keyboard is on.
-3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
-   hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
+3. **Show, then say.** A thing teaches by moving: in the Explain mode a hand does it on the very
+   thing. Words and shortcuts live in one place, the hover hint and the Explain mode
+   (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
    something to do about it.
 
@@ -129,6 +130,9 @@ over the paper, until a word is typed.
 - **It is pulled out by hand.** The card hangs from the hand, as large as it will be, and lies where
   it is let go. Over a cable for sound an effect shows its two plugs, and let go there it goes into
   that cable. A press adds it where the field was opened. Both are one undo.
+- **It goes onto the timeline too** (`goal.ts`). The card makes itself small there. An instrument let go
+  anywhere on it has a track of its own, whose place shows while it is held; an effect goes on the lane
+  or the one clip that lights up under it.
 - Down goes to the shelf, the arrows go along it, Enter adds.
 
 ## Going inside
@@ -221,19 +225,20 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
-  "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark", "piano roll", "hide timeline", "deselect". Tracks that are chosen answer to "duplicate track", "group tracks", "automation" and "rename track". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". With nothing chosen "repeat" puts the whole song once more
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
-- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic". Of two
+- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken
   ([timeline.md](timeline.md#track-headers-lanes-and-time)).
 - A dial is turned by what is wanted (`dialCommands.ts`): "more reverb", "a bit less delay", "brighter", "make the drums
-  darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it. Each time is
-  one step, and one step of undo.
+  darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it.
+  "Louder", "turn it down a bit" and "volume up" are the level of the chosen card, else of the speaker; "everything
+  louder" is always the speaker. Each time is one step, and one step of undo.
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".
@@ -328,6 +333,22 @@ between the controls. **Left:** the name of the app, which opens into File / Edi
 hand comes near, and the way out of a node when inside one. **Right:** settings, undo and redo once
 there is something to take back, and anything that is wrong. The project, versions, sharing and "?"
 (the Explain mode) come when a hand comes near (`.oj-topbar__near`), and stay for a finger.
+
+**Explain shows it on the thing itself.** While "?" is open, a hand plays what can be done with
+the thing under the pointer, on that thing, over and over: it pulls the cable to the card that
+would take it, turns the dial, carries the card, opens room in the song (`src/components/Show`).
+It rests as soon as the person's own hand does something, and no press reaches it. `shown.ts` finds
+the gesture from what is on the screen, so a new thing to pull gets one row there, a name in
+`src/hints.ts`, and a line in `e2e/core-shown.spec.ts`, which does what the hand shows with the
+mouse and sees it happen. A slider needs nothing but its true `aria-orientation`. The card in the
+corner has only the few words to it; "Shortcuts" opens the drawn keyboard in the settings.
+
+**Somebody new sees the hand without asking**, once for each of three steps (`firstSteps.ts`): the
+number that switches the keys on, then, after they played something, that a card can be gone into,
+then where more things come from. It comes when they did nothing for 4.5 seconds, does the thing
+twice, and is gone at the first press, key or note. It never comes while the song plays or something
+is open, never for what they did already, and never to anybody whose first canvas is a project of
+their own. No words, and nothing to press away.
 
 The topbar and the pill release focus after a pointer activation and keep it after a keyboard one
 (`chromeFocus.ts`, by `event.detail`), so a click on chrome never keeps the keys from the music.

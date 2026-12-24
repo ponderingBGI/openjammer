@@ -60,6 +60,8 @@ enum Target {
     Picture,
     /// The host's `keys.in` or `midi.in`: gives the notes played live.
     Notes(crate::notes::Source),
+    /// The host's `midi.out`: says notes and controllers to a machine.
+    Says,
     /// The host's `audio.in`: gives what the sound input took.
     In,
     /// The host's `audio.recorder`: records a stream into stored bytes.
@@ -870,6 +872,8 @@ pub struct Sandbox {
     fallen: HashMap<String, Fallen>,
     /// Notes played live, waiting for their block.
     pub notes: crate::notes::Inbox,
+    /// What the `midi.out` nodes say to machines.
+    pub outbox: crate::notes::out::Outbox,
     /// The transports of the patch, by node.
     pub transports: crate::transport::Transports,
     /// The players of the patch and the songs they play.
@@ -1044,6 +1048,7 @@ impl Sandbox {
             pictured: Vec::new(),
             faults: Vec::new(),
             notes: crate::notes::Inbox::default(),
+            outbox: Default::default(),
             transports: crate::transport::Transports::default(),
             songs: crate::songs::Songs::default(),
             timeline: crate::timeline::Conductor::new(),
@@ -1120,6 +1125,7 @@ impl Sandbox {
         self.plugins.rename(from, to);
         self.pasts.rename(from, to);
         self.songs.rename(from, to);
+        self.outbox.rename(from, to);
         if let Some(fallen) = self.fallen.remove(from) {
             self.fallen.insert(to.to_string(), fallen);
         }
@@ -1155,6 +1161,7 @@ impl Sandbox {
                 (None, _) if id == "audio.recorder" => Target::Recorder,
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
+                (None, _) if id == "midi.out" => Target::Says,
                 (None, _) if id == "ctl.transport" => Target::Transport,
                 (None, _) if id == "audio.player" => Target::Player,
                 (None, _) if id == GIVEN_KIND => Target::Given,
@@ -1440,6 +1447,11 @@ impl Sandbox {
             source.then(|| program.nodes[step.node as usize].as_str())
         });
         self.notes.prepare(sources);
+        let says = program.all_steps().filter_map(|step| {
+            let says = matches!(targets[step.kind as usize], Target::Says);
+            says.then(|| program.nodes[step.node as usize].as_str())
+        });
+        self.outbox.prepare(says);
         // In the order of the patch.
         let transports: BTreeSet<u32> = program
             .all_steps()
@@ -1802,6 +1814,12 @@ impl Runner for Sandbox {
             Target::Notes(source) => {
                 let node = &self.node_ids[step.node as usize];
                 return self.notes.run(node, source, step, io);
+            }
+            // A render plays no machine.
+            Target::Says if !self.live => return,
+            Target::Says => {
+                let node = &self.node_ids[step.node as usize];
+                return self.outbox.run(node, step, io);
             }
             Target::In => {
                 let node = self.node_ids[step.node as usize].as_str();

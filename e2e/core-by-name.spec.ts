@@ -290,3 +290,99 @@ test('dark for a stage and light again', async ({ page }) => {
     await byName(page, 'light', 'Light');
     await expect.poll(ground).toBe(light);
 });
+
+test('what is recorded goes into the track of the instrument the keyboard plays, not over another part', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    type Drawn = { __openjammerE2E: { graphSnapshot(): { connections: { sourceNodeId: string; sourcePortId: string; targetNodeId: string }[] } } };
+    /** The keyboard goes to an instrument that was added once its sound is there. */
+    const inHand = (instrument: string) => expect.poll(() => page.evaluate(() => (window as unknown as Drawn).__openjammerE2E.graphSnapshot().connections
+        .filter((cable) => cable.sourceNodeId === 'keys' && cable.sourcePortId === 'notes').map((cable) => cable.targetNodeId)), { timeout: 30_000 }).toEqual([instrument]);
+    await byName(page, 'piano');
+    await inHand('piano');
+    await keyboardOn(page);
+    for (const key of ['KeyZ', 'KeyV']) await page.keyboard.press(key, { delay: 180 });
+    await page.keyboard.press('Escape');
+    await byName(page, 'quantize');
+    const all = page.locator('.arrangement-clip[data-clip-id]');
+    await expect(all).toHaveCount(1);
+
+    await byName(page, 'strings');
+    await inHand('strings');
+    await byName(page, 'record');
+    await expect(pill(page, 'Stop')).toBeVisible();
+    await keyboardOn(page);
+    await page.waitForTimeout(2_300);
+    for (const key of ['KeyZ', 'KeyV']) await page.keyboard.press(key, { delay: 250 });
+    await page.keyboard.press('Escape');
+    // Seen while it is played, before the take is over.
+    await expect(page.locator('.arrangement-record-ghost > span')).toHaveCount(2);
+    await byName(page, 'stop');
+    await expect(all).toHaveCount(2);
+    const heights = await all.evaluateAll((found) => found.map((clip) => Math.round(clip.getBoundingClientRect().y)));
+    expect(new Set(heights).size).toBe(2);
+
+    await byName(page, 'record piano');
+    await expect(pill(page, 'Stop')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Disarm Piano for MIDI recording' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Disarm/ })).toHaveCount(1);
+    await byName(page, 'stop');
+});
+
+test('the notes just played open in the piano roll, their track is renamed and nothing stays chosen, by name', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    for (const key of ['KeyZ', 'KeyV']) await page.keyboard.press(key, { delay: 180 });
+    await page.keyboard.press('Escape');
+    await byName(page, 'piano roll');
+    const track = page.locator('.arrangement-track').first();
+    await expect(track).toHaveClass(/is-open/);
+    await page.keyboard.press('Escape');
+    await expect(track).not.toHaveClass(/is-open/);
+
+    await track.locator('.arrangement-track__name').click();
+    await byName(page, 'rename track', 'rename');
+    await page.keyboard.type('Verse lead');
+    await page.keyboard.press('Enter');
+    await expect(track.locator('.arrangement-track__name')).toHaveText('Verse lead');
+
+    await expect(track).toHaveClass(/is-selected/);
+    await byName(page, 'deselect');
+    await expect(track).not.toHaveClass(/is-selected/);
+    await byName(page, 'hide timeline');
+    await expect(track).toBeHidden();
+    await byName(page, 'mixer', 'timeline');
+    await expect(track).toBeVisible();
+});
+
+test('a track is doubled with an instrument of its own by name and by key, and goes into a group with the first', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    await page.keyboard.press('KeyZ', { delay: 180 });
+    await page.keyboard.press('Escape');
+    await byName(page, 'quantize');
+    const names = page.locator('.arrangement-track__name');
+    const voices = () => page.evaluate(() => {
+        const { nodes, wires } = (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> } } } }).__ojCore.session.patch;
+        return [...wires].flatMap(([to, from]) => (nodes.get(from.split('.')[0]!)?.kind === 'timeline.track' && from.endsWith('.notes') ? [nodes.get(to.split('.')[0]!)?.kind] : []));
+    });
+    await expect.poll(voices).toEqual(['instrument.synth']);
+    const before = await names.count();
+    await names.first().click();
+    await byName(page, 'duplicate track');
+    await expect(names).toHaveCount(before + 1);
+    await expect(names.nth(1)).toHaveText('Synth 2');
+    await expect.poll(voices).toEqual(['instrument.synth', 'instrument.synth']);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(names).toHaveCount(before);
+    await expect.poll(voices).toEqual(['instrument.synth']);
+
+    await names.first().click();
+    await page.keyboard.press('ControlOrMeta+d');
+    await expect(names.nth(1)).toHaveText('Synth 2');
+    await names.first().click({ modifiers: ['ControlOrMeta'] });
+    await byName(page, 'group tracks');
+    await expect(names).toHaveCount(before + 2);
+    await names.nth(1).click();
+    await byName(page, 'automation');
+    await expect(page.locator('.arrangement-automation__header').first()).toBeVisible();
+});

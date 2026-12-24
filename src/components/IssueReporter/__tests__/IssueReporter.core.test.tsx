@@ -109,7 +109,7 @@ describe('IssueReporter on the core', () => {
             fireEvent(window, new CustomEvent('openjammer:report-issue'));
         });
         await waitFor(() => expect(document.querySelector('.oj-code')?.textContent).toContain('- Engine: the core, not connected'));
-        expect(screen.getByRole('dialog', { name: /report a problem/i })).toBeInTheDocument();
+        expect(screen.getByRole('region', { name: /report a problem/i })).toBeInTheDocument();
     });
     it('does not lock Copy and Send when the engine is silent: it says so after a few seconds', async () => {
         const engine = diagnosticEngine();

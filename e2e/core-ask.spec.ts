@@ -228,6 +228,24 @@ test('the empty field is a shelf of what can be added: by a press, by the arrows
     await page.mouse.up();
     await expect(node(page, 'reverb')).toBeVisible();
     await expect.poll(async () => (await tool(page, 'look', { what: 'patch' })).text).toMatch(/synth\.audio -> reverb\.audio[\s\S]*reverb\.audio -> out\.audio/);
+
+    // An instrument goes onto the timeline: the place for its track shows, and it has one.
+    const heads = page.locator('.arrangement-track__header');
+    await pull('Piano', { x: lane.x + lane.width / 2, y: lane.y + lane.height - 20 });
+    await expect(page.locator('.arrangement-next-lane')).toHaveClass(/is-awaited/);
+    await page.mouse.up();
+    await expect(node(page, 'piano')).toBeVisible();
+    await expect(heads).toHaveCount(2);
+    await expect(heads.nth(1)).toContainText('Piano');
+    await expect(page.locator('.arrangement-next-lane')).not.toHaveClass(/is-awaited/);
+    // An effect goes onto the lane under the hand, which lights up.
+    const track = page.locator('.arrangement-track').nth(1);
+    const on = (await track.boundingBox())!;
+    await pull('Delay', { x: lane.x + lane.width / 2, y: on.y + on.height / 2 });
+    await expect(track).toHaveClass(/is-selected/);
+    await page.mouse.up();
+    await expect(node(page, 'delay')).toBeVisible();
+    await expect.poll(async () => (await tool(page, 'look', { what: 'patch' })).text).toMatch(/piano\.audio -> delay\.audio/);
 });
 
 test('"save it as a file" downloads the song when the page runs its own engine', async ({ page }) => {

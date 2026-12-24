@@ -37,7 +37,6 @@ StatusDot, Spinner, Swatch, ProgressBar.
 | Waveform | Composites | flagged |
 | WaveformView | Composites | flagged |
 | DeviceSelect | Composites | ok |
-| Modal | Composites | ok |
 | PanelHeader | Composites | flagged |
 | IconButton | Composites | ok |
 | Banner | Composites | flagged |
