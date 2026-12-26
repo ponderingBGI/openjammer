@@ -107,6 +107,9 @@ export function trackTintHex(track: ArrangementTrack, lane: Element | null): str
 /** What {@link paintedHex} painted before: the palette is asked for with each lane that waits. */
 const painted = new Map<string, string>();
 
+/** The hex of a tint, of the palette or a track's own. */
+export const tintHex = (tint: string): string => paintedHex(tint.startsWith('var(') ? getComputedStyle(document.documentElement).getPropertyValue(tint.slice(4, -1)).trim() : tint);
+
 /** A colour as CSS writes it, as the hex it is painted in. */
 function paintedHex(raw: string): string {
     if (EXPLICIT_HEX.test(raw)) return raw.toLowerCase();

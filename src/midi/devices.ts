@@ -139,7 +139,7 @@ export function playedPorts(library: readonly Device[], ports: readonly string[]
 }
 
 /** What a source hears, for {@link hears}. */
-interface Source {
+export interface Source {
     what: 'cc' | 'note' | 'bend' | 'keys';
     number: number;
     /** The other number the same control sends, or the same one again. */

@@ -5625,6 +5625,22 @@ impl Service {
         Ok(Vec::new())
     }
 
+    /// `lights "<device>" <hex> ...`: the lights of a controller (`pads.rs`).
+    fn lights(&mut self, said: &str) -> Result<Vec<String>, Vec<String>> {
+        let form = || vec!["expected lights \"<device>\" <hex> ...".to_string()];
+        let named = said
+            .strip_prefix('"')
+            .and_then(|rest| rest.split_once("\" "));
+        let (name, words) = named.ok_or_else(form)?;
+        let lights = crate::pads::read(words).map_err(|why| vec![why])?;
+        self.open_midi();
+        let stage = &mut *self.stage;
+        if let Some(midi) = &stage.midi {
+            stage.clock.light(name, lights, midi);
+        }
+        Ok(Vec::new())
+    }
+
     fn led_by(&mut self, name: Option<&str>) {
         let stage = &mut *self.stage;
         if let Some(midi) = &stage.midi {
@@ -8415,6 +8431,7 @@ impl Service {
             ["link", rest @ ..] => self.link(rest),
             ["clock"] => Ok(self.clocks()),
             ["clock", how, _, ..] => self.clock(how, &crate::sound::unquote(rest_of(line, 2))),
+            ["lights", _, ..] => self.lights(rest_of(line, 1)),
             ["fire", port] => self.fire(port, "1"),
             ["fire", port, value] => self.fire(port, value),
             ["time"] => Ok(vec![format!(
