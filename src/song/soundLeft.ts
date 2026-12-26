@@ -6,6 +6,7 @@
 
 import { logger } from '../utils/log';
 import { shownPhrase, useInk, type Phrase } from './ink';
+import { began } from './played';
 import { Take } from './soundInk';
 
 const log = logger('ink');
@@ -13,7 +14,7 @@ const NAME = 'openjammer-ink';
 const STORE = 'sounds';
 
 /** What a phrase is written as: its samples, a list for each side. */
-interface Sound extends Pick<Phrase, 'node' | 'on' | 'startTick' | 'along' | 'looped' | 'ticksPerMs' | 'bpm'> {
+interface Sound extends Pick<Phrase, 'node' | 'on' | 'startTick' | 'along' | 'looped' | 'ticksPerMs' | 'bpm' | 'at'> {
     rate: number;
     lead: number;
     sides: Float32Array[];
@@ -62,7 +63,7 @@ export function followSounds(key: string): { settle: () => void; leave: () => vo
             const store = base.transaction(STORE, 'readwrite').objectStore(STORE);
             if (phrase?.take) {
                 const { node, on, startTick, along, looped, ticksPerMs, bpm, take } = phrase;
-                const sound: Sound = { node, on, startTick, along, looped, ticksPerMs, bpm, rate: take.rate, lead: take.lead, sides: take.sound() };
+                const sound: Sound = { node, on, startTick, along, looped, ticksPerMs, bpm, at: began(phrase), rate: take.rate, lead: take.lead, sides: take.sound() };
                 store.put(sound, at(key, lane));
                 written.set(lane, phrase.id);
             } else {

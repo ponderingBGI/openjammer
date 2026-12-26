@@ -14,6 +14,7 @@ import { HINTS } from '../../hints';
 import { useGraphStore } from '../../store/graphStore';
 import { useSteps } from '../../steps/view';
 import { MomentCard } from './MomentCard';
+import { PlayedLine } from './PlayedLine';
 import { StepGlyph } from './StepGlyph';
 import { spotsOf, type Spot } from './spots';
 import './StepsLine.css';
@@ -193,6 +194,7 @@ export function StepsLine() {
                     )}
                 </div>
             </div>
+            <PlayedLine />
             {spot && (
                 <MomentCard
                     key={chosen === spot.id ? 'kept' : 'looked'}

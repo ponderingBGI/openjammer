@@ -1,0 +1,189 @@
+/**
+ * Everything that was played or sung in a project, whatever became of it:
+ * dropped, wiped, played over or in the song. Nothing is asked and nothing is
+ * lost. It is in a line under the steps of the project (`PlayedLine.tsx`), and
+ * each of them can be had back.
+ *
+ * It is in the browser's own database: the notes for good, and of the sounds
+ * that are not in the song the latest, as many as there is room for.
+ */
+
+import { create } from 'zustand';
+import { useArrangementStore } from '../store/arrangementStore';
+import { useGraphStore } from '../store/graphStore';
+import { logger } from '../utils/log';
+import { laneOf } from './beginSong';
+import { PHRASE_GAP_MS, phraseEnd, useInk, type InkNote, type Phrase } from './ink';
+import { Take } from './soundInk';
+
+const log = logger('played');
+const NAME = 'openjammer-played';
+const [TAKES, SOUNDS] = ['takes', 'sounds'];
+/** Written once nothing was played for so long. */
+const REST_MS = 1200;
+/** So much sound that is not in the song is kept for a project: three quarters of an hour of one microphone. */
+const SAMPLES_KEPT = 48_000 * 60 * 45;
+/** How many heights the picture of a sound has. */
+const PEAKS = 48;
+
+/** One take, without its sound. */
+export interface Played extends Pick<Phrase, 'node' | 'on' | 'startTick' | 'ticksPerMs' | 'strips' | 'pace' | 'bpm'> {
+    /** When it was begun. Only one is played on an instrument at a time, so the two name it. */
+    at: number;
+    /** What it was played on, as it was called then. */
+    name: string;
+    ms: number;
+    notes: InkNote[];
+    /** What of it is in the song, or was. */
+    kept?: boolean;
+    sound?: { rate: number; lead: number; samples: number; peaks: number[] };
+}
+
+export const usePlayed = create<{ takes: readonly Played[]; bring: (take: Played) => Promise<boolean> }>(() => ({ takes: [], bring: async () => false }));
+
+const answered = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('the browser kept nothing'));
+});
+
+function open(): Promise<IDBDatabase> {
+    const request = indexedDB.open(NAME, 1);
+    request.onupgradeneeded = () => { for (const store of [TAKES, SOUNDS]) request.result.createObjectStore(store); };
+    return answered(request);
+}
+
+function peaksOf(sides: readonly Float32Array[]): number[] {
+    const [first = new Float32Array()] = sides;
+    return Array.from({ length: PEAKS }, (_, i) => {
+        let most = 0;
+        const [from, to] = [Math.floor((i * first.length) / PEAKS), Math.floor(((i + 1) * first.length) / PEAKS)];
+        for (const side of sides) for (let at = from; at < to; at++) most = Math.max(most, Math.abs(side[at]!));
+        return Math.round(most * 1000) / 1000;
+    });
+}
+
+const same = (a: Pick<Played, 'at' | 'on'>) => (b: Pick<Played, 'at' | 'on'>): boolean => a.at === b.at && a.on === b.on;
+
+const nameOf = (on: string): string => {
+    const lane = laneOf(on);
+    const { tracks = [] } = useArrangementStore.getState().arrangement ?? {};
+    return (typeof lane === 'object' ? lane.name : tracks.find((track) => (track.id ?? track.ref) === lane)?.name) || String(useGraphStore.getState().nodes.get(on)?.data.name ?? on);
+};
+
+/** When a phrase was begun, by the clock on the wall. */
+export const began = ({ at, startedAt }: Pick<Phrase, 'at' | 'startedAt'>): number => at ?? Math.round(performance.timeOrigin + startedAt);
+
+/** A phrase that is over, as it is written. */
+function takeOf(phrase: Phrase, at: number): Played {
+    const { node, on, startTick, ticksPerMs, strips, pace, bpm, take } = phrase;
+    return {
+        at, node, on, startTick, ticksPerMs, strips, pace, bpm, name: nameOf(on), notes: phrase.notes, kept: phrase.kept,
+        ms: take ? take.seconds * 1000 : phraseEnd(phrase, performance.now()) - phrase.startedAt,
+        ...(take && { sound: { rate: take.rate, lead: take.lead, samples: take.frames * take.channels, peaks: peaksOf(take.sound()) } }),
+    };
+}
+
+/** Those of the sounds that there is no room for any more, the oldest first. */
+export function tooMany(takes: readonly Played[], room = SAMPLES_KEPT): Played[] {
+    let samples = 0;
+    return [...takes].reverse().filter(({ sound, kept }) => sound && !kept && (samples += sound.samples) > room);
+}
+
+/** Write down all that is played in the project `key` from now on. Returns what ends it. */
+export function followPlayed(key: string): () => void {
+    if (typeof indexedDB === 'undefined') return () => {};
+    /** The phrases that are written, by their number, and as what. */
+    const written = new Map<number, Phrase>();
+    let base: IDBDatabase | undefined;
+    let gone = false;
+    let waits: ReturnType<typeof setTimeout> | undefined;
+    const failed = (error: unknown) => log.warn('what is played is not written down', { error: error instanceof Error ? error.message : String(error) });
+
+    const settle = () => {
+        clearTimeout(waits);
+        waits = undefined;
+        if (!base) return;
+        const now = performance.now();
+        const { phrases, aside } = useInk.getState();
+        const more: Played[] = [];
+        const sounds: { at: number; on: string; sides: Float32Array[] }[] = [];
+        for (const phrase of [...phrases, ...aside]) {
+            if (phrase.keeping) continue;
+            const known = written.get(phrase.id);
+            if (known) {
+                // It went into the song or out of it, or stands on another beat now.
+                if (known.kept === phrase.kept && known.notes === phrase.notes) continue;
+            } else {
+                const over = phrase.take ? phrase.take.over : phrase.kept || phrase.wiped || phrase.over || now - phraseEnd(phrase, now) >= PHRASE_GAP_MS;
+                if (!over) { waits ??= setTimeout(settle, REST_MS); continue; }
+                if (!phrase.take && !phrase.notes.length) continue;
+            }
+            written.set(phrase.id, phrase);
+            const at = began(phrase);
+            const before = usePlayed.getState().takes.find(same({ at, on: phrase.on }));
+            // Had back, or left in its lane by the page before: it is written already.
+            if (!known && before) continue;
+            const take = takeOf(phrase, at);
+            more.push(before ? { ...take, name: before.name, kept: before.kept || take.kept } : take);
+            if (!before && phrase.take) sounds.push({ at, on: phrase.on, sides: phrase.take.sound() });
+        }
+        if (!more.length) return;
+        const takes = [...usePlayed.getState().takes.filter((one) => !more.some(same(one))), ...more].sort((a, b) => a.at - b.at);
+        const out = tooMany(takes);
+        try {
+            const writes = base.transaction([TAKES, SOUNDS], 'readwrite');
+            writes.onerror = () => failed(writes.error);
+            for (const take of more) writes.objectStore(TAKES).put(take, [key, take.at, take.on]);
+            for (const { at, on, sides } of sounds) writes.objectStore(SOUNDS).put(sides, [key, at, on]);
+            for (const { at, on } of out) for (const store of [TAKES, SOUNDS]) writes.objectStore(store).delete([key, at, on]);
+        } catch (error) {
+            failed(error);
+        }
+        usePlayed.setState({ takes: takes.filter((one) => !out.includes(one)) });
+    };
+
+    /** Have one back: in its lane, not in the song yet, from the playhead on. */
+    const bring = async (played: Played): Promise<boolean> => {
+        if (!base) return false;
+        const { at, node, on, ticksPerMs, strips, pace, bpm, notes, sound, ms } = played;
+        const phrase: Omit<Phrase, 'id'> = { node, on, at, startTick: Math.round(useArrangementStore.getState().playheadTick), along: false, startedAt: performance.now() - ms - PHRASE_GAP_MS, ticksPerMs, strips, pace, bpm, notes, over: true };
+        if (sound) {
+            const sides = await answered<Float32Array[] | undefined>(base.transaction(SOUNDS).objectStore(SOUNDS).get([key, at, on]));
+            if (!sides?.[0]) return false;
+            const samples = new Float32Array(sides[0].length * sides.length);
+            for (const [side, one] of sides.entries()) for (let i = 0; i < one.length; i++) samples[i * sides.length + side] = one[i]!;
+            phrase.take = new Take(sound.rate, sides.length, 0, sound.lead);
+            phrase.take.add(samples);
+            phrase.take.over = true;
+        }
+        useInk.getState().again(phrase);
+        return true;
+    };
+
+    const start = async () => {
+        const opened = await open();
+        const takes = await answered<Played[]>(opened.transaction(TAKES).objectStore(TAKES).getAll(IDBKeyRange.bound([key], [key, []])));
+        if (gone) return opened.close();
+        base = opened;
+        usePlayed.setState({ takes, bring });
+        settle();
+    };
+    start().catch(failed);
+
+    const unfollow = useInk.subscribe((state, before) => {
+        if (state.phrases === before.phrases && state.aside === before.aside) return;
+        clearTimeout(waits);
+        waits = setTimeout(settle, REST_MS);
+    });
+    window.addEventListener('pagehide', settle);
+    return () => {
+        gone = true;
+        unfollow();
+        window.removeEventListener('pagehide', settle);
+        settle();
+        clearTimeout(waits);
+        base?.close();
+        base = undefined;
+        usePlayed.setState({ takes: [], bring: async () => false });
+    };
+}

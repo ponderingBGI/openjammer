@@ -35,6 +35,7 @@ import {
 } from '@openjammer/oj-ui';
 import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { setInTime, useInTime } from '../../song/inTime';
+import { setTempoFollows, useTempoFollows } from '../../song/tempoFollow';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore, type LatencyClassification } from '../../store/audioStore';
 import { inWebCore } from '../../core/coreSwitch';
@@ -73,6 +74,12 @@ function latencyStatus(c: LatencyClassification): StatusPillStatus {
 function InTimeRow() {
     const on = useInTime((state) => state.on);
     return <Toggle checked={on} onChange={setInTime} label="Snap to the beat" description="A note you play a little off lands on the beat. Rolls and slides stay as you played them." />;
+}
+
+/** Off at first: most music keeps one tempo, and a song that does is easier to go on with. */
+function TempoFollowsRow() {
+    const on = useTempoFollows((state) => state.on);
+    return <Toggle checked={on} onChange={setTempoFollows} label="Tempo follows your playing" description="Slow down or speed up, and the beat of the song goes with you. Everything else you add is on that beat." />;
 }
 
 export function CoreAudioSettings() {
@@ -169,6 +176,7 @@ export function CoreAudioSettings() {
                         </div>
                     </div>
                     <InTimeRow />
+                    <TempoFollowsRow />
                 </section>
             </div>
         );
@@ -301,6 +309,7 @@ export function CoreAudioSettings() {
 
             <section className="oj-set-section" aria-label="Playing">
                 <InTimeRow />
+                <TempoFollowsRow />
             </section>
 
             <details className="oj-aud-advanced">

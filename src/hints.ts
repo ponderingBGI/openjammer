@@ -29,6 +29,7 @@ export const HINTS = {
     steps: { hint: 'History', keys: 'H', explain: 'Every step of this project. Look at any moment, take something from it into today, or go back and change it: the later steps apply again on top.' },
     stepsNow: { hint: 'Back to now', explain: 'The later steps apply again, on top of what you changed here.' },
     stepMark: { hint: 'Drag through time', explain: 'The project stands here. Let go at an earlier step to go back to it.' },
+    played: { hint: 'A take', explain: 'Press to have it back in its track, from the playhead on.' },
     stepOut: { hint: 'As if it had never been done', explain: 'All other steps stay.' },
     stepBack: { hint: 'Do it again', explain: 'All other steps stay.' },
     stepName: { hint: 'Name this moment' },
