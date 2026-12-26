@@ -9,6 +9,7 @@
 import { levelOf, useAccount, type Account } from '../ask/account';
 import { TalkError, type Call, type Conversation, type Reply } from '../ask/talk';
 import type { AskTool } from '../ask/toolbox';
+import { hears } from '../voice/ear';
 import { ask } from './allow';
 import { NAMES, programOf, SIGN_IN } from './programs';
 import { lookForAssistants, useReach, type Mind, type Program } from './shell';
@@ -88,6 +89,8 @@ export async function talkWithAssistant(account: Account, system: string, tools:
     /** What it wants and nobody has taken yet. */
     const wants: Array<{ call: Call } | { done: string | undefined } | { failed: string }> = [];
     const answers = new Map<string, (ok: boolean, text: string) => void>();
+    /** Codex takes a sound with what it is asked, and passes none on that a tool gives. */
+    const listens = who === 'codex' && hears(account);
     let calls = 0;
     let said = '';
     /** It answered to the end: it can be asked the next thing. */
@@ -133,11 +136,13 @@ export async function talkWithAssistant(account: Account, system: string, tools:
     return {
         name: standing.name,
         told: standing.told,
+        hears: listens,
         say: (text, sound) => dialect.ask(text, sound).forEach(pipe.say),
         answer: (results) => {
-            for (const { id, ok, text } of results) {
+            for (const { id, ok, text, sound } of results) {
                 answers.get(id)?.(ok, text);
                 answers.delete(id);
+                if (sound && listens) dialect.ask('What `listen` heard:', sound).forEach(pipe.say);
             }
         },
         next: async (signal, hears): Promise<Reply> => {

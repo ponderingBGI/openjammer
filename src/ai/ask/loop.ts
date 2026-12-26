@@ -6,6 +6,7 @@
 
 import type { Position } from '../../engine/types';
 import type { ChosenInSong } from '../../song/chosen';
+import { borrowEars } from '../assistant/ears';
 import type { Account } from './account';
 import { KINDS_LEGEND } from './patchText';
 import type { ToolAnswer, ToolPlace } from './runTool';
@@ -165,6 +166,14 @@ export async function runAsk(work: LoopWork): Promise<Outcome> {
     }
 }
 
+/** What a tool heard, for a model with ears as it is, and for another in the words of one that has them. */
+export async function heardBy(itself: boolean, { text, sound }: ToolAnswer, signal?: AbortSignal): Promise<{ text: string; sound?: string }> {
+    if (!sound) return { text };
+    if (itself) return { text: `${text} The sound follows.`, sound: sound.url };
+    const words = await borrowEars(sound.url, sound.about, signal);
+    return { text: words ? `${text}\nWhat somebody with ears says of it (what they say of exact notes and counts is a guess; the patch has them): ${words}` : `${text}\nNobody here can hear it for you: go by the numbers and the notes. With Codex on this computer, one of its models would.` };
+}
+
 async function carryOut(talk: Conversation, work: LoopWork): Promise<Outcome> {
     const place: ToolPlace = { at: work.ask.at, inside: work.ask.inside, label: work.ask.words.slice(0, 60), inSong: work.ask.inSong, asked: work.ask.asked };
     const touched = new Set<string>();
@@ -182,7 +191,7 @@ async function carryOut(talk: Conversation, work: LoopWork): Promise<Outcome> {
             answer.touched?.forEach((id) => touched.add(id));
             changed ||= answer.changed === true;
             work.onTool?.(call.name, answer);
-            results.push({ id: call.id, ok: answer.ok, text: answer.text });
+            results.push({ id: call.id, ok: answer.ok, ...(await heardBy(talk.hears === true, answer, work.signal)) });
         }
         work.signal.throwIfAborted();
         talk.answer(results);
