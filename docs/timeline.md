@@ -302,6 +302,8 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **A microphone moves nothing.** A room is never silent. What it hears while the song stands is put aside: it is in no
   lane, and Play leaves it out. "Get back what I just sang" in the search window puts the last of it at the playhead.
   While the song plays, a voice is one take from its first sound to Stop, whatever pauses are in it.
+- **A note is where it was played**, not where this page came to read it. The engine says when each was
+  (`heard=`, `src/core/noteClock.ts`), so a page that is busy drawing moves nothing that a hand played evenly.
 - **The first thing played sets the tempo** (`tempoSet.ts`), in a song with nothing in it whose tempo nobody
   set: once the hands rest, or with Play or `Enter`, if a beat is heard in four strokes or more. The notes stay
   as fast as they were played. A tempo that was said, tapped, or found is the song's: nothing played changes it.
