@@ -110,10 +110,13 @@ apple-notarized = []
 unwrap_used = "deny"
 expect_used = "deny"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# `PR_SET_PDEATHSIG` for the core engine (`oj serve`) until the app keeps it,
-# and what it takes to end one that another app left playing.
+[target.'cfg(unix)'.dependencies]
+# Ends an assistant with all it started. On Linux also `PR_SET_PDEATHSIG` for
+# the core engine (`oj serve`) until the app keeps it, and what it takes to end
+# one that another app left playing.
 libc = "0.2.192"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 # Asks the desktop and the system not to sleep while something plays (`awake`).
 # Already in the tree (the opener plugin and the keyring use it).
 zbus = "5.19"
