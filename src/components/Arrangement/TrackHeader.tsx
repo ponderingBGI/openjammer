@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Hint, IconChevronRight, Knob, LaneButton } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
@@ -51,7 +51,7 @@ function choose(event: ReactPointerEvent, arrangement: Arrangement, trackId: str
  * colour is that lane's, and reaches as far as how much of the track goes there (`sending.ts`); the rest is in the ring of tools
  * (`laneTools.tsx`). The strip on its edge is pressed for another colour.
  */
-export function TrackHeader({ track, arrangement, laneHeight, blank = false, silent = track.mute === true, folded, children }: {
+export const TrackHeader = memo(function TrackHeader({ track, arrangement, laneHeight, blank = false, silent = track.mute === true, folded, children }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     laneHeight: number;
@@ -198,4 +198,4 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
             {children}
         </div>
     );
-}
+});

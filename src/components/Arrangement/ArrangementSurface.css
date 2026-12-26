@@ -978,10 +978,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 
 /*
  * A direct child of `.arrangement-ruler-viewport`, NOT of
- * `.arrangement-ruler-content`: the content box is counter-translated from
- * React state and the cap must be counter-translated from the live scroll. It
- * writes its own `-scrollLeft` instead, which is why it can sit outside the
- * only box in the ruler that moves.
+ * `.arrangement-ruler-content`: the content box is clipped where the bars
+ * begin, and the cap may hang over that edge. It writes its own
+ * `-scrollLeft`, in the same scroll event.
  */
 .arrangement-playhead-cap {
     position: absolute;
