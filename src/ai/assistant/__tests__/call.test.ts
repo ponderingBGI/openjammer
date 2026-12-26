@@ -65,7 +65,7 @@ beforeEach(async () => {
     ({ holdCall } = await import('../call'));
     ({ readyAssistant } = await import('../conversation'));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 it('hands on what is to be done, and says what came of it', async () => {
     const { said, thread, codex, line, invoked } = app();
@@ -95,6 +95,26 @@ it('hands on what is to be done, and says what came of it', async () => {
     expect(invoked).toContain('assistant_call_close');
     line({ line: 7, ended: '' });
     expect(doing.heard).not.toContainEqual(['end', expect.anything()]);
+});
+
+it('thinks in a call as long as they chose last, though it stood by before', async () => {
+    const { said, codex, invoked } = app();
+    const doing = work();
+    const { signIn, thinkAt } = await import('../../ask/account');
+    signIn(doing.account);
+    const { useModels } = await import('../models');
+    useModels.setState({ of: { codex: [{ id: 'astra', name: 'Astra', levels: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] }] } });
+    const starts = () => said.filter(({ method }) => method === 'thread/start') as { id: number; params: { config: unknown } }[];
+    await readyAssistant(doing.account, doing.system, doing.tools);
+    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+    codex({ id: starts()[0]!.id, result: { thread: { id: 't' } } });
+    thinkAt(doing.account, 'high');
+    const held = holdCall(doing);
+    await vi.waitFor(() => expect(starts()).toHaveLength(2));
+    codex({ id: starts()[1]!.id, result: { thread: { id: 't' } } });
+    await held;
+    expect(starts()[1]!.params.config).toEqual({ model_reasoning_effort: 'high' });
+    expect(invoked).toContain('assistant_close');
 });
 
 it('says what each of the two says as it is said', async () => {

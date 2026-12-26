@@ -230,6 +230,24 @@ it('begins anew where the last conversation is gone', async () => {
     expect(name).not.toBe('codex old');
 });
 
+it('is ended where it never comes up and they do not wait for it any more', async () => {
+    let up = false;
+    const here = app((line, write) => {
+        if (line.method === 'thread/start' && up) write({ line: { id: line.id, result: { thread: { id: 't' } } } });
+        if (line.method === 'turn/start') write({ line: { method: 'turn/completed', params: { turn: { status: 'completed' } } } });
+    }, { assistant_open: () => ({ id: up ? 2 : 1, on: true }) });
+    const stop = new AbortController();
+    const done = run(work('codex', { signal: stop.signal }));
+    await vi.waitFor(() => expect(here.said().at(-1)?.method).toBe('thread/start'));
+    stop.abort();
+    await expect(done).rejects.toMatchObject({ name: 'AbortError' });
+    expect(here.did).toContainEqual(['assistant_close', { id: 1 }]);
+    // The next ask is not kept waiting by it, and goes on in the same one.
+    up = true;
+    await run(work('codex'));
+    expect(opened(here)).toEqual(['on', 'on']);
+});
+
 it('starts again where it was after it was stopped in the middle', async () => {
     const here = codex({}, () => new Promise(() => {}));
     const stop = new AbortController();

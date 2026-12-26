@@ -70,7 +70,7 @@ export interface LoopWork {
     /** A tool is being used: null while it runs, then what it answered. */
     onTool?: (name: string, answer: ToolAnswer | null) => void;
     /** For tests: another conversation than the service's. */
-    start?: (account: Account, system: string, tools: readonly AskTool[]) => Promise<Conversation>;
+    start?: (account: Account, system: string, tools: readonly AskTool[], signal?: AbortSignal) => Promise<Conversation>;
 }
 
 /** The most turns one ask takes before it is stopped: far past what a big request needs. */
@@ -154,7 +154,7 @@ interface Outcome {
 
 /** Carry one ask through. Throws {@link TalkError} when the service fails, and the abort when it is stopped. */
 export async function runAsk(work: LoopWork): Promise<Outcome> {
-    const talk = await (work.start ?? startConversation)(work.account, systemText(work.kinds), work.tools);
+    const talk = await (work.start ?? startConversation)(work.account, systemText(work.kinds), work.tools, work.signal);
     talk.say(askText({ ...work, before: unheard(work.before, talk.name) }, talk.told), work.ask.sound);
     try {
         return { ...(await carryOut(talk, work)), in: talk.name };

@@ -83,7 +83,7 @@ async function wayToCall(account: Account, system: string, tools: readonly AskTo
 /** Begin one. Rejects with a {@link TalkError} that says why there is none. */
 export async function holdCall(work: CallWork): Promise<Call> {
     const { account, system, tools } = work;
-    const standing = await take(await wayToCall(account, system, tools)).catch((error: unknown) => {
+    const standing = await take(await wayToCall(account, system, tools), { call: true }).catch((error: unknown) => {
         throw error instanceof TalkError ? error : whyNot('codex', error instanceof Error ? error.message : String(error));
     });
     const { pipe } = standing;

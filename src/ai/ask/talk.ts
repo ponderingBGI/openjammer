@@ -63,8 +63,8 @@ export interface Link {
 /** The most a model may write in one turn. */
 const MOST_TOKENS = 16_000;
 
-export async function startConversation(account: Account, system: string, tools: readonly AskTool[]): Promise<Conversation> {
-    if (programOf(account.service)) return talkWithAssistant(account, system, tools);
+export async function startConversation(account: Account, system: string, tools: readonly AskTool[], signal?: AbortSignal): Promise<Conversation> {
+    if (programOf(account.service)) return talkWithAssistant(account, system, tools, signal);
     return account.service === 'claude' ? claude(account, system, tools) : responses(account, system, tools);
 }
 
