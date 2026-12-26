@@ -130,6 +130,17 @@ pub struct Assistants {
 }
 
 impl Assistants {
+    /// End them all without waiting for it: the page they were for is gone,
+    /// and the next one may start its own at once.
+    pub fn leave(&self) {
+        let mut all = std::mem::take(&mut *lock(&self.running));
+        all.values_mut().for_each(Running::tell_to_end);
+        // Each is waited for as it goes, which must not hold up the window.
+        std::thread::spawn(move || drop(all));
+        self.ear.close();
+        self.call.close();
+    }
+
     /// End them all: the app closes.
     pub fn stop(&self) {
         let mut all = std::mem::take(&mut *lock(&self.running));

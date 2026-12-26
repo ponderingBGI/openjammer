@@ -118,6 +118,13 @@ pub fn run() {
     // to keep playing — so a clear panic at the entry point is the honest outcome.
     #[allow(clippy::expect_used)]
     builder
+        // The page begins anew: what the one before had started has nobody to
+        // talk to any more.
+        .on_page_load(|webview, load| {
+            if webview.label() == "main" && load.event() == tauri::webview::PageLoadEvent::Started {
+                webview.state::<assistant::Assistants>().leave();
+            }
+        })
         // Ableton-style install-after-close: if the user has auto-update on and
         // a verified update is staged, apply it silently on the way out (no
         // relaunch, no mid-session interruption). Best-effort; never blocks
