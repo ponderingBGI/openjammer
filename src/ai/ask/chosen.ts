@@ -10,7 +10,7 @@ import type { ChosenInSong } from '../../song/chosen';
 import { ticksPerMsAt } from '../../song/tempoMap';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { loosened, swung } from '../../song/feel';
-import { meterAt, barStart, barToTick, type Timebase } from '../../song/time';
+import { meterAt, barStart, barToTick, DEFAULT_PPQ, type Timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 
@@ -44,8 +44,14 @@ export interface Held {
     track: ArrangementTrack;
     clip: ArrangementClip;
     whole: boolean;
-    notes: { note: ArrangementNote; at: number }[];
+    notes: { note: ArrangementNote; at: number; end: number }[];
 }
+
+/** So little before a line, in quarters, a hand is early: what sounds on past the line is meant for behind it. */
+const EARLY = 1 / 8;
+export const isEarly = (at: number, end: number, line: number, ppq: number): boolean => at < line && line - at <= ppq * EARLY && end - line > line - at;
+/** Whether a note belongs to a stretch of the song: it begins there, or a little before, and not a little before what follows. */
+export const isWithin = ({ at, end }: { at: number; end: number }, from: number, to: number, ppq: number): boolean => (at >= from || isEarly(at, end, from, ppq)) && at < to && !isEarly(at, end, to, ppq);
 
 const CHANGES = '[copy <bar>] [move <bar>] [del] [+<semitones>] [!<how hard>] [snap <beats>] [swing <percent> [<beats>]] [loose <ms>]';
 export const CHOSEN_LINE = `chosen ${CHANGES}`;
@@ -67,9 +73,9 @@ export function heldOf(song: Arrangement, chosen: ChosenInSong, every = 'range' 
                 .flatMap((note) => heardOf(note, clip, rounds)
                     .filter(({ tick, shift }) => tick === note.tick + shift)
                     .slice(0, every ? undefined : 1)
-                    .map(({ tick }) => ({ note, at: tick })))
-                .filter(({ note, at }) => {
-                    if ('range' in chosen) return ids.has(track.id ?? track.ref) && at >= chosen.range.fromTick && at < chosen.range.toTick;
+                    .map(({ tick, endTick }) => ({ note, at: tick, end: endTick })))
+                .filter(({ note, at, end }) => {
+                    if ('range' in chosen) return ids.has(track.id ?? track.ref) && isWithin({ at, end }, chosen.range.fromTick, chosen.range.toTick, song.ppq ?? DEFAULT_PPQ);
                     // Two clips may play one note: it is chosen once.
                     return whole || ('noteIds' in chosen && ids.has(note.id!) && !seen.has(note.id!) && seen.add(note.id!));
                 });
