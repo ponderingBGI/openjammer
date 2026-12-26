@@ -43,9 +43,9 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
     let binding: CoreGraphBinding;
 
     const keeper = (): StepKeeper => useSteps.getState().keeper!;
-    const shown = () => keeper().recipe.steps.filter((step) => !step.quiet);
-    const says = () => keeper().recipe.steps.filter((step) => !step.quiet).map((step) => `${step.off ? '- ' : ''}${step.says}`);
-    const lastOf = (is: (step: Step) => boolean) => keeper().recipe.steps.filter(is).at(-1)!;
+    const shown = () => keeper().recipe.path().filter((step) => !step.quiet);
+    const says = () => shown().map((step) => `${step.off ? '- ' : ''}${step.says}`);
+    const lastOf = (is: (step: Step) => boolean) => keeper().recipe.path().filter(is).at(-1)!;
     const named = (what: string) => lastOf((step) => step.says === what);
     const value = (ref: string) => page.patch.nodes.get(ref.split('.')[0]!)?.sets.get(ref.split('.')[1]!);
     const edit = async (...lines: string[]) => expect(await binding.applyEdit(() => lines, 'Edit patch')).toMatchObject({ ok: true });
@@ -107,23 +107,25 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         await exact();
     }, 30_000);
 
-    it('goes back, changes a value there, and applies the later steps again on top', async () => {
-        const all = says().length;
+    it('goes back and changes a value there: another version, and the one it left stays as it was', async () => {
+        const all = says();
         expect(await keeper().go(named('Change Lowpass cutoff').id)).toBe(true);
         expect(page.patch.nodes.has('verb')).toBe(false);
         expect(value('osc.freq')).toBe('220');
         await edit('set lp.cutoff 900');
-        // A card added back there takes no name a later step gives.
+        // A card added there takes no name a step of the other version gives.
         expect(await binding.addKind('audio.reverb')).not.toBe('verb');
         await keeper().idle();
-        expect(await keeper().go(null)).toBe(true);
-        expect([value('lp.cutoff'), value('osc.freq'), value('verb.mix')]).toEqual(['900', '330', '0.3']);
-        expect(page.patch.wires.get('verb.audio')).toBe('lp.audio');
-        expect(says()).toHaveLength(all + 2);
+        expect([keeper().recipe.version, says().length]).toEqual([2, 3]);
         await exact();
-        // Coming back was a step of undo like any other.
+        expect(await keeper().switchTo(1)).toBe(true);
+        expect([value('lp.cutoff'), value('osc.freq'), value('verb.mix')]).toEqual(['500', '330', '0.3']);
+        expect(page.patch.wires.get('verb.audio')).toBe('lp.audio');
+        expect(says()).toEqual(all);
+        await exact();
+        // Going there was a step of undo like any other.
         await history('undo');
-        expect(page.patch.nodes.has('verb')).toBe(false);
+        expect([page.patch.nodes.has('verb'), value('lp.cutoff')]).toEqual([false, '900']);
         await history('redo');
         expect(page.patch.nodes.has('verb')).toBe(true);
         await exact();
@@ -138,7 +140,7 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         await keeper().idle();
         expect(says().slice(-3)).toEqual(['- Change Osc freq', '- Delete Reverb', 'Change Lowpass cutoff']);
         // The first of them again, without the other.
-        const undone = keeper().recipe.steps.find((step) => step.off)!;
+        const undone = keeper().recipe.path().find((step) => step.off)!;
         expect(await keeper().turn(undone, true)).toBe(true);
         expect([value('osc.freq'), value('lp.cutoff'), page.patch.nodes.has('verb')]).toEqual(['440', '1200', true]);
         await exact();
@@ -201,7 +203,7 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         expect(lastOf((one) => !one.quiet).lines).toEqual(['inside group.1 set lp.cutoff 77']);
         await exact();
         const made = lastOf((one) => one.lines.some((line) => line.startsWith('node box ')));
-        const { steps } = keeper().recipe;
+        const steps = keeper().recipe.path();
         expect(await keeper().go(steps[steps.indexOf(made) - 1]!.id)).toBe(true);
         expect([page.patch.nodes.has('box'), page.patch.nodes.has('lp')]).toEqual([false, true]);
         expect(await keeper().go(null)).toBe(true);
@@ -244,14 +246,18 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         expect(await keeper().go(null)).toBe(true);
         expect(page.layout.nodes.get('osc')?.sets.get('x')).toBe('100');
         await exact();
-        // At once, before what the steps missed is looked for: a card made there stays, too.
+        // At once, before what the steps missed is looked for: a card made there stays in its version.
         expect(await keeper().go(at)).toBe(true);
         await edit('node new audio.gain');
         await history('undo', 2);
         await history('redo', 2);
-        expect(await keeper().turn(lastOf((step) => step.lines.includes('set osc.freq 101')), false)).toBe(true);
+        const { version } = keeper().recipe;
         expect(page.patch.nodes.has('new')).toBe(true);
-        expect(await keeper().go(null)).toBe(true);
+        expect(await keeper().switchTo(1)).toBe(true);
+        expect([page.patch.nodes.has('new'), value('osc.freq')]).toEqual([false, '101']);
+        expect(await keeper().turn(lastOf((step) => step.lines.includes('set osc.freq 101')), false)).toBe(true);
+        expect(value('osc.freq')).toBe('100');
+        expect(await keeper().switchTo(version)).toBe(true);
         expect(page.patch.nodes.has('new')).toBe(true);
         await exact();
     }, 40_000);
@@ -403,7 +409,7 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         expect(await Promise.all([keeper().go(two), keeper().go(one), keeper().edit(step, 0, 'set osc.freq 601'), keeper().edit(step, 0, 'set osc.freq 701')])).toEqual([true, true, true, true]);
         expect(value('osc.freq')).toBe('701');
         await history('undo');
-        expect([value('osc.freq'), ...step.lines]).toEqual(['601', 'set osc.freq 601']);
+        expect([value('osc.freq'), ...keeper().recipe.step(one)!.lines]).toEqual(['601', 'set osc.freq 601']);
         await history('undo', 2);
         expect([value('osc.freq'), keeper().recipe.at]).toEqual(['502', two]);
         await history('undo');

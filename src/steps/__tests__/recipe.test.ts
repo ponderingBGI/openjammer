@@ -183,7 +183,7 @@ describe('the steps of a project', () => {
         const steps = recipe();
         for (let n = 1; n <= 20_000; n++) steps.add({ k: 'step', id: n, t: n, says: '', lines: [`set osc.freq ${n}`] });
         for (const n of [20_000, 1, 777, 19_999]) expect(value(steps.after(n), 'osc', 'freq')).toBe(`${n}`);
-        expect((steps as unknown as { kept: Map<number, State> }).kept.size).toBeLessThanOrEqual(16);
+        expect((steps as unknown as { strand: { kept: Map<number, State> } }).strand.kept.size).toBeLessThanOrEqual(16);
     });
 
     it('are there from any moment on while the line grows', () => {

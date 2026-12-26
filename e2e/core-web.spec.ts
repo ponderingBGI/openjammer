@@ -197,7 +197,7 @@ test('the project is kept as it is edited: a reload brings the value and the lay
     // Back to the start: the synth is heard again, and the steps since wait, also after a reload.
     await page.getByRole('button', { name: 'History' }).click();
     await page.getByRole('button', { name: 'The start' }).click();
-    await page.getByRole('button', { name: 'Go here' }).click();
+    await page.getByRole('button', { name: 'Work from here' }).click();
     await expect.poll(() => levelOf(page)).toBeUndefined();
     await expect.poll(async () => (await asked(page, 'steps')).some((line) => line.includes('"k":"at"'))).toBe(true);
     await page.evaluate(() => (window as unknown as { __ojWebCore: { saved(): Promise<unknown> } }).__ojWebCore.saved());
@@ -777,7 +777,7 @@ test('a song in a page: the arrangement is a surface, its tracks play on the pat
     // The start is from before the song: going back to it takes the song away until the way back to now.
     await page.getByRole('button', { name: 'History' }).click();
     await page.getByRole('button', { name: 'The start' }).click();
-    await page.getByRole('button', { name: 'Go here' }).click();
+    await page.getByRole('button', { name: 'Work from here' }).click();
     await expect.poll(async () => (await asked(page, 'song')).length).toBe(0);
     await expect.poll(async () => (await asked(page, 'patch')).filter((l) => l.includes(' timeline.track')).length).toBe(0);
     await page.getByRole('button', { name: 'Back to now' }).click();

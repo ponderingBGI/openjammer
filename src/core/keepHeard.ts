@@ -5,6 +5,7 @@
  */
 
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { followToday, graphToday } from '../steps/look';
 import { useGraphStore } from '../store/graphStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { stepBackForCards } from '../utils/stepBack';
@@ -94,7 +95,7 @@ async function sayWhere(session: CoreSession, constant: string, ended: number | 
  */
 async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptPast, bars: number, set?: { lines: string[]; begins: (id: string) => void }): Promise<string | null> {
     const byHand = !(await playsByItself(binding.session));
-    const from = useGraphStore.getState().nodes.get(speaker)?.position ?? { x: 400, y: 200 };
+    const from = graphToday().nodes.get(speaker)?.position ?? { x: 400, y: 200 };
     const card = loopCard(kept, bars);
     let id = '';
     const result = await binding.applyEdit((model, claimed) => {
@@ -138,8 +139,8 @@ async function keepByHand(binding: CoreGraphBinding, speaker: string, most: numb
     else {
         // Undo leaves it as it was played, and redo takes it again.
         let there = true;
-        const off = useGraphStore.subscribe(({ nodes }) => {
-            if (nodes.has(id) === there) return;
+        const off = followToday(() => {
+            if (graphToday().nodes.has(id) === there) return;
             there = !there;
             if (useInk.getState().phrases.some((phrase) => round.phrases.includes(phrase.id))) taken(there);
             else off();
@@ -215,7 +216,7 @@ async function placeOnPad(binding: CoreGraphBinding, sampler: string, { constant
 
 function nextPadOf({ session }: CoreGraphBinding, sampler: string): ReturnType<typeof nextPad> {
     const { holder, local } = splitStoreId(sampler);
-    const data = useGraphStore.getState().nodes.get(sampler)?.data as (Record<string, unknown> & { coreDriven?: Record<string, string> }) | undefined;
+    const data = graphToday().nodes.get(sampler)?.data as (Record<string, unknown> & { coreDriven?: Record<string, string> }) | undefined;
     // One in a group is that group's own, on every card of it.
     if (!data || (holder === null && session.patch.nodes.get(local)?.kind !== SAMPLER_KIND)) return null;
     return nextPad(zonesOf(data), data.pedal, data.coreDriven ?? {});
@@ -247,7 +248,7 @@ const chosen = (): string[] => [...useGraphStore.getState().selectedNodeIds];
 
 /** Put the last phrase on the next empty pad: of the card that is chosen, else of any that has room, else of a new one. */
 async function placePhrase(binding: CoreGraphBinding, speaker: string, kept: KeptPast): Promise<void> {
-    const { nodes } = useGraphStore.getState();
+    const { nodes } = graphToday();
     const sampler = [...chosen(), ...[...nodes.keys()].reverse()].find((id) => splitStoreId(id).holder === null && nextPadOf(binding, id));
     if (sampler) return void await placeOnPad(binding, sampler, kept);
     const at = nodes.get(speaker)?.position ?? { x: 400, y: 200 };

@@ -10,7 +10,7 @@
  * allowed that before.
  */
 
-import { useGraphStore } from '../store/graphStore';
+import { followToday, graphToday } from '../steps/look';
 import type { CoreSession } from './CoreSession';
 import { changeAudio, useCoreAudioSettings } from './coreAudioSettings';
 import { useCoreLive } from './coreLiveStore';
@@ -118,7 +118,7 @@ export function attachPageInput(session: CoreSession): () => void {
     let taken = false;
     let count = -1;
     const look = () => {
-        const { nodes } = useGraphStore.getState();
+        const { nodes } = graphToday();
         if (nodes.size === count) return;
         count = nodes.size;
         const now = [...nodes.values()].some((node) => (node.data as Record<string, unknown>)[CORE_KIND_KEY] === AUDIO_IN_KIND);
@@ -130,5 +130,5 @@ export function attachPageInput(session: CoreSession): () => void {
         } else if (chosen() !== 'off') void allowed().then((yes) => { if (yes && taken) void openInput(session); });
     };
     look();
-    return useGraphStore.subscribe(look);
+    return followToday(look);
 }

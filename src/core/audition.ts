@@ -16,7 +16,7 @@
 
 import { create } from 'zustand';
 import type { SpeakerNodeData } from '../engine/types';
-import { useGraphStore } from '../store/graphStore';
+import { followToday, graphToday } from '../steps/look';
 import { parseBlobRef } from './coreLive';
 import type { CoreTake } from './coreLiveStore';
 import type { CoreSession } from './CoreSession';
@@ -101,7 +101,7 @@ let turn = 0;
 
 /** How loud the speaker of the canvas is set. */
 export function speakerLevel(): number {
-    const speaker = [...useGraphStore.getState().nodes.values()].find((node) => node.type === 'speaker' && !node.parentId);
+    const speaker = [...graphToday().nodes.values()].find((node) => node.type === 'speaker' && !node.parentId);
     const { volume = 1, isMuted = false } = (speaker?.data ?? {}) as Partial<SpeakerNodeData>;
     return isMuted ? 0 : volume;
 }
@@ -180,7 +180,7 @@ async function streamVoice(hearing: Hearing, song: Blob | string): Promise<Voice
 /** Have it heard in the page, as loud as the speaker is set. What this gives lets go of it without a click. */
 function intoPage(context: AudioContext, level: GainNode, voice: Voice): () => void {
     level.connect(context.destination);
-    const off = useGraphStore.subscribe(() => level.gain.setTargetAtTime(speakerLevel(), context.currentTime, 0.01));
+    const off = followToday(() => level.gain.setTargetAtTime(speakerLevel(), context.currentTime, 0.01));
     return () => {
         off();
         level.gain.cancelScheduledValues(context.currentTime);

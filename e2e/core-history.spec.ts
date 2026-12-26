@@ -1,8 +1,8 @@
 /**
  * The steps of a project in a real browser (`docs/history.md`): something
- * deleted long ago comes back without anything else, an earlier value is
- * changed with the later steps applied again, and all of it is there after a
- * reload.
+ * deleted long ago comes back without anything else, a change further back
+ * begins another version and leaves the first as it was, and all of it is
+ * there after a reload.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -34,22 +34,21 @@ test('a card deleted long ago comes back from its step, and nothing else changes
     await page.getByRole('button', { name: /^Delete / }).click();
     const moment = page.getByTestId('moment');
     await expect(moment).toBeVisible();
-    // What was deleted is seen where it was, in ink, and a press brings it.
-    await moment.getByRole('button', { name: /^Bring back Verb/ }).click();
+    // The project is seen as it was before that, and a press brings what was deleted.
+    await moment.getByRole('button', { name: 'Bring Verb back' }).click();
     await expect.poll(() => has(page, 'verb')).toBe(true);
     expect(await value(page, 'verb', 'mix')).toBe('0.3');
     expect(await value(page, 'lp', 'cutoff')).toBe('900');
     expect(await page.evaluate(() => (window as unknown as Hooks).__ojCore.session.patch.wires.get('lp.audio'))).toBe('verb.audio');
     // It is a step like any other, at the end.
-    await expect(steps(page).last()).toHaveAccessibleName('Bring back Verb');
-    await page.keyboard.press('Escape');
+    await expect(steps(page).last()).toHaveAccessibleName('Bring Verb back');
     await expect(moment).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('region', { name: 'History' })).toHaveCount(0);
     expect(errors).toEqual([]);
 });
 
-test('an earlier value is changed, there and at its step, and the later steps apply again on top, also after a reload', async ({ page }) => {
+test('a change further back begins another version, and both are there to go between, also after a reload', async ({ page }) => {
     await page.goto('/?core=web');
     await opened(page);
     await edit(page, 'node lp audio.lowpass cutoff=500', 'layout node lp place x=60 y=420');
@@ -57,22 +56,33 @@ test('an earlier value is changed, there and at its step, and the later steps ap
     await edit(page, 'node verb audio.reverb mix=0.3', 'wire lp.audio -> verb.audio', 'layout node verb place x=360 y=420');
 
     await page.getByRole('button', { name: 'History' }).click();
-    // Go back to the change of the cutoff: the reverb is not there yet.
-    await page.getByRole('button', { name: /^Change .*cutoff/ }).click();
-    await page.getByRole('button', { name: 'Go here' }).click();
+    const cutoff = page.getByRole('button', { name: /^Change .*cutoff/ });
+    const moment = page.getByTestId('moment');
+    // Looked at, the project stays what it is.
+    await cutoff.click();
+    await expect(moment).toBeVisible();
+    expect(await has(page, 'verb')).toBe(true);
+    // Gone back to, the reverb is not there yet, and it comes back where nothing was changed.
+    await moment.getByRole('button', { name: 'Work from here' }).click();
     await expect.poll(() => has(page, 'verb')).toBe(false);
-    await edit(page, 'set lp.cutoff 1200');
     await page.getByRole('button', { name: 'Back to now' }).click();
     await expect.poll(() => has(page, 'verb')).toBe(true);
-    expect(await value(page, 'lp', 'cutoff')).toBe('1200');
+    await expect(page.getByRole('button', { name: 'Version 1' })).toHaveCount(0);
 
-    // At the step itself, with its dial: the reverb stays all the while.
-    await steps(page).and(page.getByRole('button', { name: /^Change .*cutoff/ })).last().click();
-    const dial = page.getByTestId('moment').getByRole('slider');
-    await dial.focus();
-    await dial.press('End');
-    await expect.poll(async () => Number(await value(page, 'lp', 'cutoff'))).toBeGreaterThan(5000);
-    expect(await has(page, 'verb')).toBe(true);
+    // The first change there begins another version.
+    await cutoff.click();
+    await moment.getByRole('button', { name: 'Work from here' }).click();
+    await expect.poll(() => has(page, 'verb')).toBe(false);
+    await edit(page, 'set lp.cutoff 1200');
+    await expect(page.getByRole('button', { name: 'Version 2', exact: true })).toBeVisible();
+    expect(await has(page, 'verb')).toBe(false);
+
+    // The one that was left is as it was.
+    const first = page.getByRole('button', { name: 'Version 1', exact: true });
+    await first.click();
+    await moment.getByRole('button', { name: 'Switch to Version 1' }).click();
+    await expect.poll(() => has(page, 'verb')).toBe(true);
+    expect(await value(page, 'lp', 'cutoff')).toBe('700');
     const all = await steps(page).count();
 
     await page.evaluate(() => (window as unknown as Hooks).__ojWebCore.saved());
@@ -80,6 +90,11 @@ test('an earlier value is changed, there and at its step, and the later steps ap
     await opened(page);
     await page.getByRole('button', { name: 'History' }).click();
     await expect(steps(page)).toHaveCount(all);
+    await page.getByRole('button', { name: 'Version 2', exact: true }).click();
+    await moment.getByRole('button', { name: 'Switch to Version 2' }).click();
+    await expect.poll(() => value(page, 'lp', 'cutoff')).toBe('1200');
+    expect(await has(page, 'verb')).toBe(false);
+
     // Drawn to the start, the mark takes the project there.
     const mark = page.getByRole('button', { name: 'Where the project stands' });
     const [from, to] = [(await mark.boundingBox())!, (await steps(page).first().boundingBox())!];
@@ -89,5 +104,5 @@ test('an earlier value is changed, there and at its step, and the later steps ap
     await page.mouse.up();
     await expect.poll(() => has(page, 'lp')).toBe(false);
     await page.getByRole('button', { name: 'Back to now' }).click();
-    await expect.poll(() => has(page, 'verb')).toBe(true);
+    await expect.poll(() => value(page, 'lp', 'cutoff')).toBe('1200');
 });

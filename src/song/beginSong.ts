@@ -4,6 +4,7 @@ import { MACHINE } from '../core/machines';
 import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../core/nodeKeys';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
+import { graphToday } from '../steps/look';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore } from '../store/historyStore';
 import { useUiViewStore } from '../store/uiViewStore';
@@ -54,7 +55,7 @@ export function sounding(node: GraphNode, graph: Graph): GraphNode {
  * it and nothing else, so that both are one performance, or else the hand on it,
  * which goes by the instrument's own id.
  */
-export function playerOf(instrument: string, graph: Graph = useGraphStore.getState()): string {
+export function playerOf(instrument: string, graph: Graph = graphToday()): string {
     const wires = [...graph.connections.values()].filter((wire) => wire.targetPortId === 'notes');
     const from = wires.find((wire) => wire.targetNodeId === instrument)?.sourceNodeId;
     if (from === undefined || !PLAYED.has(kindOf(graph.nodes.get(from)))) return instrument;
@@ -70,7 +71,7 @@ const tracksBehind = (range: string, graph: Graph): string[] => [...graph.connec
  * the keys are split. An instrument the song has a track for shares none, also
  * in the moment before the engine has wired the keys through that track.
  */
-export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
+export function openLanes(graph: Graph = graphToday()): OpenLane[] {
     const lanes = new Map<string, OpenLane>();
     const { tracks = [] } = useArrangementStore.getState().arrangement ?? {};
     for (const wire of graph.connections.values()) {
@@ -99,7 +100,7 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
  * that a beat can be written for a kit that no keyboard plays. What notes come
  * to from a card, a sequencer or an arpeggiator, is played by that one.
  */
-export function instruments(graph: Graph = useGraphStore.getState()): string[] {
+export function instruments(graph: Graph = graphToday()): string[] {
     const played = new Set<string>();
     for (const wire of graph.connections.values()) {
         if (wire.targetPortId === 'notes' && !wire.track && !PLAYED.has(String(graph.nodes.get(wire.sourceNodeId)?.data[CORE_KIND_KEY]))) played.add(wire.targetNodeId);
@@ -116,7 +117,7 @@ export function instruments(graph: Graph = useGraphStore.getState()): string[] {
  * the first instrument there is. So no lane moves when the keys go on to
  * another instrument.
  */
-export function firstLane(played: readonly string[] = playedOn(useInk.getState()), graph: Graph = useGraphStore.getState(), all: readonly string[] = instruments(graph)): OpenLane | undefined {
+export function firstLane(played: readonly string[] = playedOn(useInk.getState()), graph: Graph = graphToday(), all: readonly string[] = instruments(graph)): OpenLane | undefined {
     if (played[0] !== undefined) return laneWithoutTrack(played[0], graph);
     return openLanes(graph)[0] ?? (all[0] === undefined ? undefined : laneWithoutTrack(all[0], graph));
 }
@@ -160,7 +161,7 @@ export function laneOf(instrument: string): string | OpenLane | undefined {
 }
 
 /** The lane of an instrument no track plays, also once the keyboard has moved on from it. */
-export function laneWithoutTrack(instrument: string, graph: Graph = useGraphStore.getState()): OpenLane | undefined {
+export function laneWithoutTrack(instrument: string, graph: Graph = graphToday()): OpenLane | undefined {
     const node = graph.nodes.get(instrument);
     return openLanes(graph).find((lane) => lane.instrument === instrument) ?? (node && { instrument, also: [], name: nodeName(sounding(node, graph)) });
 }
@@ -175,7 +176,7 @@ export interface Played {
 
 /** All that the keyboard `keys` plays now, or its drum pads: each has a lane of its own. */
 export function playedFrom(keys: string, pads = false): Played[] {
-    const graph = useGraphStore.getState();
+    const graph = graphToday();
     const { tracks = [] } = useArrangementStore.getState().arrangement ?? {};
     const every = (key: number) => key;
     const heads = [...graph.connections.values()].filter((wire) => wire.sourceNodeId === keys && (wire.sourcePortId === PADS) === pads);
@@ -200,13 +201,14 @@ export const instrumentPlayed = (keys: string, pads = false): string => playedFr
 
 /** What the keyboards of the patch play now, with their keys and with their drum pads. */
 export function inHands(): string[] {
-    const keyboards = [...useGraphStore.getState().nodes.values()].filter((node) => !node.parentId && PLAYED.has(String((node.data as Record<string, unknown>)[CORE_KIND_KEY])));
+    const keyboards = [...graphToday().nodes.values()].filter((node) => !node.parentId && PLAYED.has(String((node.data as Record<string, unknown>)[CORE_KIND_KEY])));
     return [...new Set(keyboards.flatMap(({ id }) => [...playedFrom(id), ...playedFrom(id, true)].map(({ instrument }) => instrument)))];
 }
 
 /** The microphones of the patch that a take is of: the one that was chosen or sung into last, or the first there is where nothing is played by hand. */
 export function sungInto(): string[] {
-    const { nodes, selectedNodeIds } = useGraphStore.getState();
+    const { nodes } = graphToday();
+    const { selectedNodeIds } = useGraphStore.getState();
     const inputs = [...nodes.values()].filter((node) => !node.parentId && (node.data as Record<string, unknown>)[CORE_KIND_KEY] === AUDIO_IN_KIND).map(({ id }) => id);
     const last = useInk.getState().phrases.at(-1)?.on;
     const meant = inputs.filter((id) => id === last || selectedNodeIds.has(id));
@@ -216,7 +218,7 @@ export function sungInto(): string[] {
 /** Whether `keys` is one of the keyboards that play the track `trackId`, or its drum pads do. */
 export function playsTrack(keys: string, trackId: string, pads = false): boolean {
     const id = songId(trackId);
-    return [...useGraphStore.getState().connections.values()].some((wire) => wire.track === id && wire.sourceNodeId === keys && (wire.sourcePortId === PADS) === pads);
+    return [...graphToday().connections.values()].some((wire) => wire.track === id && wire.sourceNodeId === keys && (wire.sourcePortId === PADS) === pads);
 }
 
 /**

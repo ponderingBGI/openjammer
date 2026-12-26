@@ -85,6 +85,7 @@ import { attachAutoGain } from './autoGain';
 import { attachSongsAlong } from './songsAlong';
 import { attachPlays } from '../artists/countPlays';
 import { attachSteps } from '../steps/keeper';
+import { graphToday, keepToday, lookAt, useLook } from '../steps/look';
 import { attachDecks } from './decksRun';
 import { attachKeyboardInHand, handedOn, isInstrument } from './keyboardInHand';
 import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
@@ -538,7 +539,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
         setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
     };
-    const reproject = () => {
+    const reproject = (onlyLooks = false) => {
+        /** Whether today's canvas is another one since it was drawn last. */
+        const waited = !onlyLooks || scheduled || echoed !== null;
         scheduled = false;
         // What waited for the end of an edit is drawn now too.
         if (echoed !== null) {
@@ -548,9 +551,15 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (detached) return;
         const started = performance.now();
         const state = store.getState();
-        const slice = stale ? elsewhere(state, stale) : keepUnchanged(state, projectAll(model(), view));
-        if (!stale) followKeyboards(slice);
-        stale = new Set();
+        const { looked } = useLook.getState();
+        // What is played meanwhile goes by today's cables, and those may change too.
+        if (looked && waited) keepToday(keepUnchanged({ ...state, ...graphToday() }, projectAll(model(), view)));
+        else if (looked && graphToday() === state) keepToday({ nodes: state.nodes, connections: state.connections });
+        // Another moment is only looked at: it is drawn, and nothing goes by it.
+        const slice = looked ? keepUnchanged(state, projectAll({ kinds: session.kinds, ...looked.state }, { insides: looked.state.insides, overlay: () => emptyOverlay(), panels }))
+            : stale ? elsewhere(state, stale) : keepUnchanged(state, projectAll(model(), view));
+        if (!stale && !looked) followKeyboards(slice);
+        stale = looked ? null : new Set();
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const come = choosing ? [...slice.nodes.keys()].filter((id) => splitStoreId(id).holder === null && !choosing!.has(id)) : [];
@@ -559,18 +568,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 ...slice,
                 connectionsByNode: slice.connections === state.connections ? state.connectionsByNode : state._rebuildConnectionIndex(slice.connections),
                 // Chosen as they are drawn, for the next key may come before the engine's answer does.
-                selectedNodeIds: come.length ? new Set(come) : keep(state.selectedNodeIds, (id) => slice.nodes.has(id)),
-                selectedConnectionIds: come.length ? new Set() : keep(state.selectedConnectionIds, (id) => slice.connections.has(id)),
+                selectedNodeIds: looked ? state.selectedNodeIds : come.length ? new Set(come) : keep(state.selectedNodeIds, (id) => slice.nodes.has(id)),
+                selectedConnectionIds: looked ? state.selectedConnectionIds : come.length ? new Set() : keep(state.selectedConnectionIds, (id) => slice.connections.has(id)),
                 version: state.version + 1,
             });
         }
+        // Only now does the canvas show today again.
+        if (!looked) keepToday(null);
         const took = performance.now() - started;
         stats.reprojects++;
         stats.reprojectMs += took;
         stats.maxReprojectMs = Math.max(stats.maxReprojectMs, took);
         // A group gone (deleted, ungrouped, undone) is no level to look at.
         const shown = viewed();
-        if (shown !== null && !store.getState().nodes.has(shown) && session.status === 'live' && !running && queue.length === 0) {
+        if (shown !== null && !looked && !store.getState().nodes.has(shown) && session.status === 'live' && !running && queue.length === 0) {
             useCanvasNavigationStore.setState({ currentViewNodeId: null });
         }
         if (!running && queue.length === 0 && !readingFirst) {
@@ -584,7 +595,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         isStale(moved);
         if (scheduled || detached) return;
         scheduled = true;
-        queueMicrotask(reproject);
+        queueMicrotask(() => reproject());
     };
     /**
      * The engine's word that it took an op of an edit still under way: the
@@ -1913,6 +1924,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const hub = new CoreValueHub(session);
     const loopers = attachLooperTakes(session, hub, (build, label, options) => binding.applyEdit(build, label, options));
+    const lookOff = useLook.subscribe(() => { isStale(); reproject(true); });
     const binding: CoreGraphBinding = {
         session,
         model,
@@ -2240,6 +2252,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return () => noticeListeners.delete(listener);
         },
         detach() {
+            lookAt(null);
+            keepToday(null);
+            lookOff();
             detached = true;
             listenWith(null);
             if (echoed !== null) clearTimeout(echoed);

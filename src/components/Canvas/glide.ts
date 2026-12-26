@@ -6,6 +6,7 @@
  * hand is, and a card that has only just come is still finding its place.
  */
 
+import { useLook } from '../../steps/look';
 import { useEffect, useMemo, useState } from 'react';
 import type { GraphNode } from '../../engine/types';
 import { everyFrame, prefersReducedMotion, stepSpring } from '../../motion/spring';
@@ -54,13 +55,15 @@ export function goOn(ways: Ways, seconds: number): Ways {
 
 /** The cards where they are seen now. `held`: a hand is moving some. */
 export function useGlide(cards: Map<string, GraphNode>, held: boolean): Map<string, GraphNode> {
-    const [seen, setSeen] = useState({ cards, ways: NONE, came: NOBODY });
+    const looked = useLook((state) => state.looked);
+    const [seen, setSeen] = useState({ cards, ways: NONE, came: NOBODY, looked });
     let { ways } = seen;
     // In the render that has the new places, so no frame shows a card there and then back.
     if (seen.cards !== cards) {
-        ways = prefersReducedMotion() ? NONE : setOut(seen.cards, cards, ways, held, seen.came);
+        ways = prefersReducedMotion() || looked !== seen.looked ? NONE : setOut(seen.cards, cards, ways, held, seen.came);
         const more = [...cards.keys()].filter((id) => !seen.cards.has(id));
-        setSeen({ cards, ways, came: more.length ? new Set([...seen.came, ...more]) : seen.came });
+        // Another moment is there at once: no card goes a way through time.
+        setSeen({ cards, ways, looked, came: more.length ? new Set([...seen.came, ...more]) : seen.came });
     }
     const { came } = seen;
     useEffect(() => {
