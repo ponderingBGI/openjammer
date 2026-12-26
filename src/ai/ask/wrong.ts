@@ -98,7 +98,7 @@ function runningOn(song: Arrangement, tb: Timebase, written: readonly Written[])
         // A line that goes on for bars was written for both.
         if (!next || end <= next.fromTick || end >= next.fromTick + meterAt(tb, next.fromTick).ticksPerBar) return [];
         const beats = (end - next.fromTick) / meterAt(tb, next.fromTick).ticksPerBeat;
-        return beats < 0.1 ? [] : [`${track} runs on into ${next.location.name}, ${short(beats)} beats of bar ${barOf(tb, next.fromTick)}.`];
+        return beats < 0.1 ? [] : [`${track} runs on into ${next.location.name}, ${short(beats)} ${short(beats) === '1' ? 'beat' : 'beats'} of bar ${barOf(tb, next.fromTick)}.`];
     });
 }
 

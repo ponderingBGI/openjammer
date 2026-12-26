@@ -607,7 +607,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         const key = name === undefined ? null : keyOf(name);
         return key === null ? { track: find(word) } : { track: find(id!), keys: new Set([key]) };
     };
-    const lacks = (word: string) => ({ refused: `there is no track ${word}${now.tracks.length ? `; there are ${now.tracks.map((track) => songId(nameOf(track))).join(', ')}` : ''}; make one with: track ${word} -> <node>` });
+    const lacks = (word: string) => ({ refused: `there is no track ${word}${now.tracks.length ? `; there are ${now.tracks.map((track) => songId(nameOf(track))).join(', ')}` : ''}; ${word.toLowerCase() in DRUMS ? `one drum of a track is said with it: beat.${word}` : `make one with: track ${word} -> <node>`}` });
     const sections = () => (now.locations ?? []).filter(({ kind }) => kind === 'section');
     const isNamed = (name: string, said: string) => name.toLowerCase() === said.toLowerCase();
     const noSection = (word: string) => ({ refused: `there is no section ${word}${sections().length ? `; there are ${sections().map(({ name }) => name).join(', ')}` : ''}; make one with: section <first bar> <last bar> <Name>` });
