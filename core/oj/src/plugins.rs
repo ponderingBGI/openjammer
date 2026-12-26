@@ -32,7 +32,7 @@
 use crate::cover::Cover;
 use crate::plughome::Lasting;
 use oj_core::{abi::silence, Blob, Slot, Step};
-use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
+use oj_wire::{first, kind as wire, Event as WireEvent, Region, Shape};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -2363,6 +2363,8 @@ struct Node {
     beat: (u32, Instant),
     /// When the last block was posted.
     posted: Instant,
+    /// How often its host's thread was brought first of late, and when last.
+    brought: (usize, Instant),
     /// A value the editor gave a parameter that the patch does not have
     /// yet, by port, with when it was given: the patch's value is not sent
     /// over it until the two agree or [`HELD`] has passed.
@@ -2537,6 +2539,33 @@ struct Fallen {
 const RISES: [u64; 3] = [100, 2_000, 15_000];
 /// A host that ran this long since it was started again is well.
 const WELL: Duration = Duration::from_secs(60);
+/// How long after a plugin's thread was brought first it is brought again when
+/// it still, or again, wants to be, in seconds. Past the last it stays an
+/// ordinary one: RealtimeKit takes few requests, and the engine has its own.
+const BROUGHT: [u64; 5] = [0, 2, 10, 30, 60];
+
+impl Node {
+    /// Have the thread that runs its blocks in `host` come before ordinary
+    /// ones when it wants to: this thread waits for it.
+    fn bring_first(&mut self, host: Option<&Process>) {
+        let wants = self.region.as_ref().map_or(0, Region::wants_first);
+        let (times, last) = self.brought;
+        if wants == 0 {
+            if times > 0 && last.elapsed() >= WELL {
+                self.brought.0 = 0;
+            }
+            return;
+        }
+        let (Some(waits), Some(host)) = (BROUGHT.get(times), host) else {
+            return;
+        };
+        if (times == 0 || last.elapsed() >= Duration::from_secs(*waits))
+            && first::bring_first(host.child.id(), wants, first::Carries::Blocks)
+        {
+            self.brought = (times + 1, Instant::now());
+        }
+    }
+}
 
 impl Hosts {
     /// A node goes on under another name, as the plugin it is.
@@ -2708,6 +2737,7 @@ impl Hosts {
                     latency: 0,
                     beat: (0, Instant::now()),
                     posted: Instant::now(),
+                    brought: (0, Instant::now()),
                     held: vec![None; plugin.params.len()],
                     editor: false,
                     confined: false,
@@ -2879,6 +2909,7 @@ impl Hosts {
         n.state = None;
         n.own = None;
         n.given = None;
+        n.brought.0 = 0;
         n.refused = false;
         n.owes = false;
         n.sounded = false;
@@ -3978,6 +4009,9 @@ impl Hosts {
         let seq = n.seq;
         n.posted = Instant::now();
         region.post(seq);
+        if self.live {
+            n.bring_first(n.plugin.file.as_ref().and_then(|f| self.processes.get(f)));
+        }
         Post::Works
     }
 
