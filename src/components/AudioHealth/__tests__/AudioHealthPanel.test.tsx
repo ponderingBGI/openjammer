@@ -50,7 +50,7 @@ describe('AudioHealthPanel', () => {
         render(<AudioHealthPanel />);
         open();
         fireEvent.click(screen.getByRole('button', { name: /open settings/i }));
-        expect(useSettingsPanel.getState()).toMatchObject({ open: true, asked: { part: 'audio' } });
+        expect(useSettingsPanel.getState()).toMatchObject({ open: true, asked: { category: 'sound' } });
         useSettingsPanel.getState().close();
     });
 

@@ -316,7 +316,7 @@ export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
             if (!action.setting) return action;
             const control = action.setting.read();
             const option = control?.is === 'choice' && !control.careful ? optionSaid(words, control.options) : undefined;
-            if (control?.is === 'choice' && option) return { ...action, run: () => control.pick(option.value) };
+            if (control?.is === 'choice' && option) return { ...action, run: () => void control.pick(option.value) };
         }
     }
     return undefined;

@@ -37,7 +37,8 @@ import { inDesktopCore } from "../../core/coreSwitch";
 import { besideNow, stepSong } from "../../core/setList";
 import { useCanvasStore } from "../../store/canvasStore";
 import { useCoreRelink } from "../Dialogs/coreRelinkStore";
-import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
+import { CATEGORIES, type Category } from "../../store/setting";
+import { useSettingsPanel } from "../Settings/settingsOpen";
 import { settingActions } from "../Settings/settings";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { useArrangementStore } from "../../store/arrangementStore";
@@ -45,17 +46,17 @@ import { playedForSong, useInk } from "../../song/ink";
 import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
 import { keysCommands } from './keysCommands';
 
-/** A page of the settings, by its name. */
-const settings = (title: string, page: SettingsPart, keywords: string[], aka: string[] = []): Action => ({
-  id: `app.settings.${page}`,
-  title,
+/** The settings, and each category of them by its name. */
+const settingsPages: readonly Action[] = [{ id: "", name: "Settings", words: ["preferences"] }, ...CATEGORIES.map(({ id, name, words }) => ({ id, name: id === "keys" ? name : `${name} settings`, words }))].map(({ id, name, words }) => ({
+  id: `app.settings.${id || "all"}`,
+  title: name,
   group: "App",
-  aka,
-  keywords,
+  aka: [...words],
+  keywords: [],
   targets: ["global"],
   surfaces: ["palette"],
-  run: () => useSettingsPanel.getState().show(page),
-});
+  run: () => (id ? useSettingsPanel.getState().show(id as Category) : useSettingsPanel.setState({ open: true, asked: null })),
+}));
 
 /** What needs something chosen is offered only once it is. */
 const hasChosenTime = () => useEditingContextStore.getState().viewports.arrangement.selection.timeRange !== null;
@@ -154,11 +155,7 @@ export function buildAppCommands(): Array<Command | Action> {
       surfaces: ["palette"],
       run: () => useCoreLibraryPanel.getState().show(),
     },
-    settings("Settings", "appearance", ["preferences", "theme", "colours", "colors"]),
-    settings("Audio settings", "audio", ["sound card", "audio device", "output device", "input device", "audio interface", "buffer size", "latency"]),
-    settings("Shortcuts", "keybindings", ["keybindings", "hotkeys", "remap", "change shortcut"], ["keyboard shortcuts"]),
-    settings("Updates", "updates", ["check for updates", "new version", "version"]),
-    settings("About", "about", ["rust", "compiler", "licence", "license", "source code", "releases"]),
+    ...settingsPages,
     {
       id: "app.help.toggle",
       title: "Help",

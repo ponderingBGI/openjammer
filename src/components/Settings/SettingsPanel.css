@@ -29,8 +29,54 @@
     overscroll-behavior: contain;
 }
 
-/* What is asked for by name stands at the top, with the air it has everywhere. */
-.oj-settings__part { scroll-margin-top: var(--space-xs); }
+.oj-settings__home { display: flex; flex-direction: column; min-height: 0; }
+.oj-settings__search { flex: none; padding: 0 var(--space-md) var(--space-sm); }
+.oj-settings__search .oj-input { width: 100%; }
+.oj-settings__search input::-webkit-search-cancel-button { display: none; }
+
+/* The categories: as wide as the panel, so that the whole of each can be pressed. */
+.oj-settings__categories { display: flex; flex-direction: column; margin: 0 calc(-1 * var(--space-sm)); }
+.oj-settings__category {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    min-height: 44px;
+    padding: 0 var(--space-sm);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    font-family: var(--font-sans);
+    text-align: left;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background-color var(--motion-fast);
+}
+.oj-settings__category:hover { background: var(--bg-tertiary); }
+.oj-settings__category:focus-visible, .oj-settings__where:focus-visible, .oj-set-keys:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.oj-settings__category svg { flex: none; }
+.oj-settings__name { flex: none; font-size: var(--text-md); font-weight: 600; color: var(--text-primary); }
+.oj-settings__now { flex: 1; min-width: 0; overflow: hidden; font-size: var(--text-sm); text-align: right; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.oj-settings__now[data-wrong] { color: var(--warning-ink); font-weight: 600; }
+
+/* Where what was found lives, and the way there. */
+.oj-settings__where { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; font-family: var(--font-sans); font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); cursor: pointer; }
+.oj-settings__where:hover { color: var(--text-primary); }
+
+/* A row made from what is said of a setting. */
+.oj-set-one { border-radius: var(--radius-md); }
+.oj-set-one.is-switch .oj-toggle { flex: 1; flex-direction: row-reverse; justify-content: space-between; gap: var(--space-md); }
+.oj-set-one.is-switch .oj-toggle__text { flex: 1; min-width: 0; }
+.oj-set-one.is-wide { flex-direction: column; align-items: stretch; gap: var(--space-xs); }
+.oj-set-one.is-wide .oj-set-row__text { flex: none; }
+.oj-set-one.is-wide .oj-set-row__control { min-width: 0; }
+.oj-set-choice { flex: 1; min-width: 0; }
+.oj-set-level { display: inline-flex; align-items: center; gap: var(--space-sm); }
+.oj-set-level .oj-slider { width: 128px; }
+.oj-set-level .oj-set-value { min-width: 4ch; text-align: right; }
+.oj-set-keys { padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; font-family: var(--font-sans); font-size: var(--text-sm); color: var(--text-secondary); cursor: pointer; }
+/* The one that was asked for by its name, for a moment. */
+.oj-set-one[data-landed] { animation: oj-set-landed 1.6s ease-out; }
+@keyframes oj-set-landed { from { background: var(--bg-tertiary); box-shadow: 0 0 0 var(--space-sm) var(--bg-tertiary); } }
 
 /* The light of the other theme spreads from where it was switched on (`changeTheme.ts`). */
 ::view-transition-old(root),
@@ -207,7 +253,3 @@
             color-mix(in oklab, var(--audio-ink) 4%, transparent) var(--rust-done, 0%));
 }
 
-/* What is set there comes out right under it. */
-.oj-set-opens svg { transition: transform var(--motion-spring); }
-.oj-set-opens.is-open svg { transform: rotate(180deg); }
-@media (prefers-reduced-motion: reduce) { .oj-set-opens svg { transition: none; } }

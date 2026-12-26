@@ -1,22 +1,30 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tokens from '@openjammer/oj-tokens';
 import { SettingsPanel } from '../SettingsPanel';
 import { useSettingsPanel } from '../settingsOpen';
+import { setInTime, useInTime } from '../../../song/inTime';
+import { useKeybindingsStore } from '../../../store/keybindingsStore';
+import { CATEGORIES } from '../../../store/setting';
 
 vi.mock('../KeybindingsPanel', () => ({ KeybindingsPanelSafe: () => null }));
-vi.mock('../CoreAudioSettings', () => ({ CoreAudioSettings: () => null }));
+vi.mock('../CoreAudioSettings', () => ({ CoreAudioSettings: ({ children }: { children: ReactNode }) => children }));
+vi.mock('../../Ask/Who', () => ({ Who: () => null }));
 vi.mock('../UpdatesPanel', () => ({ UpdatesPanel: () => null }));
 vi.mock('../AboutPanel', () => ({ AboutPanel: () => null }));
 
 describe('SettingsPanel theme picker', () => {
     afterEach(() => {
+        cleanup();
+        useSettingsPanel.setState({ open: false, asked: null });
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
     });
 
     it('uses radio semantics, keyboard selection, and follows external theme changes', () => {
         const saveTheme = vi.spyOn(tokens, 'saveThemeId');
+        useSettingsPanel.getState().show('look');
         render(<SettingsPanel />);
 
         const group = screen.getByRole('radiogroup', { name: 'Theme' });
@@ -75,19 +83,56 @@ describe('the theme nobody chose', () => {
 });
 
 describe('the settings beside the canvas', () => {
-    beforeEach(() => useSettingsPanel.setState({ open: true, asked: null }));
+    beforeEach(() => {
+        useSettingsPanel.setState({ open: true, asked: null });
+        setInTime(false);
+    });
     afterEach(() => {
         cleanup();
         vi.restoreAllMocks();
     });
 
-    it('are one column with every part in it: no window over the music, no tabs', () => {
+    it('begin with a search and the categories: no window over the music, no tabs', () => {
         render(<SettingsPanel />);
-        const panel = screen.getByRole('region', { name: 'Settings' });
         expect(screen.queryByRole('dialog')).toBeNull();
         expect(screen.queryByRole('tablist')).toBeNull();
-        expect([...panel.querySelectorAll('[data-settings-part]')].map((part) => part.getAttribute('aria-label')))
-            .toEqual(['Appearance', 'Assistant', 'Audio', 'Shortcuts', 'Updates', 'About']);
+        expect(screen.getByRole('searchbox')).toHaveFocus();
+        expect([...document.querySelectorAll('[data-category] > :first-child')].map((name) => name.textContent)).toEqual(CATEGORIES.map(({ name }) => name));
+    });
+
+    it('go into a category and back', () => {
+        render(<SettingsPanel />);
+        fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'ArrowDown' });
+        fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+        expect(document.activeElement).toHaveTextContent('Playing');
+        fireEvent.click(document.activeElement!);
+        fireEvent.click(screen.getByRole('checkbox', { name: /^Snap to the beat/ }));
+        expect(useInTime.getState().on).toBe(true);
+        fireEvent.click(screen.getByRole('button', { name: 'All settings' }));
+        expect(screen.getByRole('searchbox')).toBeInTheDocument();
+        act(() => setInTime(false));
+    });
+
+    it('change what is searched for in the row it is found in, and say where it lives', () => {
+        render(<SettingsPanel />);
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'quantize' } });
+        expect(screen.getByRole('region', { name: 'Playing' })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('checkbox', { name: /^Snap to the beat/ }));
+        expect(useInTime.getState().on).toBe(true);
+        act(() => setInTime(false));
+        fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' });
+        expect(useSettingsPanel.getState().open).toBe(true);
+        expect(screen.getByRole('searchbox')).toHaveValue('');
+    });
+
+    it('take new keys for a shortcut that was searched for', () => {
+        render(<SettingsPanel />);
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'undo' } });
+        const undo = screen.getByRole('button', { name: /^Undo: / });
+        fireEvent.click(undo);
+        fireEvent.keyDown(undo, { key: 'j', ctrlKey: true, altKey: true });
+        expect(useKeybindingsStore.getState().getBinding('edit.undo')).toEqual({ key: 'j', ctrl: true, alt: true });
+        act(() => useKeybindingsStore.getState().resetAllBindings());
     });
 
     it('close on Escape, which goes no further', () => {
@@ -111,16 +156,17 @@ describe('the settings beside the canvas', () => {
         before.remove();
     });
 
-    it('go to the part that was asked for, again when it is asked for again', () => {
+    it('go to the setting that was asked for, again when it is asked for again', () => {
         const went: (string | undefined)[] = [];
         const scroll = Element.prototype.scrollIntoView;
-        Element.prototype.scrollIntoView = function gone(this: HTMLElement) { went.push(this.dataset.settingsPart); };
-        useSettingsPanel.getState().show('keybindings');
+        Element.prototype.scrollIntoView = function gone(this: HTMLElement) { went.push(this.dataset.setting); };
+        useSettingsPanel.getState().show('playing', 'velocity');
         render(<SettingsPanel />);
-        expect(went).toEqual(['keybindings']);
-        act(() => useSettingsPanel.getState().show('updates'));
-        act(() => useSettingsPanel.getState().show('updates'));
+        expect(went).toEqual(['velocity']);
+        act(() => useSettingsPanel.getState().show('look'));
+        expect(screen.getByRole('radiogroup', { name: 'Theme' })).toBeInTheDocument();
+        act(() => useSettingsPanel.getState().show('playing', 'in-time'));
         Element.prototype.scrollIntoView = scroll;
-        expect(went).toEqual(['keybindings', 'updates', 'updates']);
+        expect(went).toEqual(['velocity', 'in-time']);
     });
 });

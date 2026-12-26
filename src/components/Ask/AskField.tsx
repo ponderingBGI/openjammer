@@ -171,7 +171,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     };
     const take = (value: string) => {
         if (openControl?.is === 'choice' && value !== openControl.value) {
-            openControl.pick(value, rowAt(chosen));
+            void openControl.pick(value, rowAt(chosen));
             tell(opened!.setting);
         }
         back();
@@ -180,7 +180,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     const change = (setting: Setting, control: Control, at: number) => {
         setMoved({ text, to: at });
         if ('busy' in control && control.busy) return;
-        if (control.is === 'switch') control.turn(!control.on, rowAt(at));
+        if (control.is === 'switch') void control.turn(!control.on, rowAt(at));
         // A level has its slider, and the arrows to the sides.
         else if (control.is === 'level') return;
         else if (control.is === 'keys') return setOpened({ words: text, setting, row: at });
@@ -193,7 +193,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                 setMoved(null);
                 return;
             }
-            if (meant.value !== control.value) control.pick(meant.value, rowAt(at));
+            if (meant.value !== control.value) void control.pick(meant.value, rowAt(at));
         }
         tell(setting);
     };
@@ -201,11 +201,11 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     const nudge = (setting: Setting, by: 1 | -1, at: number) => {
         const control = setting.read();
         if (!control || ('busy' in control && control.busy)) return;
-        if (control.is === 'level') control.put(Math.min(control.max, Math.max(control.min, Math.round((control.value + by * Math.max(control.step, 0.05)) * 100) / 100)));
-        else if (control.is === 'switch') { if (control.on !== by > 0) control.turn(by > 0, rowAt(at)); }
+        if (control.is === 'level') void control.put(Math.min(control.max, Math.max(control.min, Math.round((control.value + by * Math.max(control.step, 0.05)) * 100) / 100)));
+        else if (control.is === 'switch') { if (control.on !== by > 0) void control.turn(by > 0, rowAt(at)); }
         else if (control.is === 'choice' && !control.careful) {
             const next = control.options[control.options.findIndex(({ value }) => value === control.value) + by];
-            if (next) control.pick(next.value, rowAt(at));
+            if (next) void control.pick(next.value, rowAt(at));
         } else return;
         tell(setting);
     };
@@ -228,7 +228,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         if (openControl?.is === 'keys') {
             event.preventDefault();
             if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
-            openControl.put({ key: event.key, ...(event.ctrlKey && { ctrl: true }), ...(event.metaKey && { meta: true }), ...(event.shiftKey && { shift: true }), ...(event.altKey && { alt: true }) });
+            void openControl.put({ key: event.key, ...(event.ctrlKey && { ctrl: true }), ...(event.metaKey && { meta: true }), ...(event.shiftKey && { shift: true }), ...(event.altKey && { alt: true }) });
             tell(opened!.setting);
             return back();
         }

@@ -752,13 +752,13 @@ describe('the parts of the app, by the names people have for them', () => {
         expect(meant('keyboard')).toBe('Add Keys');
     });
 
-    it('a part of the settings opens at that part', () => {
-        const parts = ['settings', 'audio settings', 'keyboard shortcuts', 'updates'].map((words) => {
+    it('a category of the settings opens at it', () => {
+        const parts = ['settings', 'audio settings', 'keyboard shortcuts', 'updates', 'about'].map((words) => {
             useSettingsPanel.getState().close();
             pick(words);
-            return useSettingsPanel.getState().asked?.part;
+            return useSettingsPanel.getState().asked?.category;
         });
-        expect(parts).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
+        expect(parts).toEqual([undefined, 'sound', 'keys', 'app', 'app']);
         useSettingsPanel.getState().close();
     });
 });

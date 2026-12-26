@@ -162,8 +162,8 @@ export const ASK_TOOLS: readonly AskTool[] = [
     },
     {
         name: 'settings',
-        description: 'Read the settings, or change some with `patch`: outputDevice (a name from the answer), outputLevel (0 to 1, how loud it plays; a new output starts no louder than the one before, or low where that is not known), sampleRate, themeId. The latency is no setting: it is the shortest the card holds, found by itself, and the answer says it. How loud you yourself speak is none of these: it is `level` of the `audio.talkback` card, called Assistant, which you add where there is none. Without a patch it changes nothing.',
-        parameters: { type: 'object', properties: { patch: { type: 'object' } }, additionalProperties: false },
+        description: 'Every setting of the app. Alone it lists them with what each is and can be; `name` is one of them, or a category like sound, playing, look or keys (the shortcuts). With `to` it is changed: volume 0.5, output M4, theme dark, in-time on, keys.undo Ctrl+Z. A new output starts no louder than the one before. What is the person\'s own to decide is opened in front of them instead. How loud you yourself speak is none of these: it is `level` of the `audio.talkback` card, called Assistant, which you add where there is none.',
+        parameters: { type: 'object', properties: { name: text('A setting or a category.'), to: text('What to put it to.') }, additionalProperties: false },
     },
     {
         name: 'addons',

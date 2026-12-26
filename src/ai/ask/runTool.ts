@@ -36,7 +36,7 @@ import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { planAll, printLevels } from './levels';
 import { firstNoOp, KINDS_LEGEND, printKinds, type PlannedEdit } from './patchText';
-import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
+import { runSettings } from './settings';
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
@@ -159,7 +159,7 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
         case 'export_song':
             return said(await exportSong(binding, args));
         case 'settings':
-            return said(await (args.patch === undefined ? readSettings(binding) : changeSettings(binding, (args.patch ?? {}) as AskSettingsPatch)));
+            return said(await runSettings(args));
         case 'addons':
             return said(await changeAddons(binding, args));
         case 'write_node': {

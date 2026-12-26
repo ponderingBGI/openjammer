@@ -103,7 +103,7 @@ export function AudioHealthPanel() {
 
             </div>
             <footer className="ah-footer">
-                <Button variant="secondary" className="ah-footer__btn" onClick={() => useSettingsPanel.getState().show('audio')}>
+                <Button variant="secondary" className="ah-footer__btn" onClick={() => useSettingsPanel.getState().show('sound')}>
                     Open Settings
                 </Button>
                 {/* The agent runs in the desktop app and edits the patch: a page authors no nodes. */}
