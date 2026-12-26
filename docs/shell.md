@@ -700,7 +700,6 @@ way up. It shows only what is **true**:
 | Part | When | Notes |
 |---|---|---|
 | Play / Stop | there is something to start or to hold | On the core that is a song, a `ctl.transport`, muted sound, or a patch that goes on by itself (`soundsByItself`). A patch only hands play has nothing to hold. Shows **Stop only once the engine has confirmed it**. Stop goes back to where the playhead was put. |
-| Record | a track is armed, or a take runs | What is played is heard with Play, without it ([timeline.md](timeline.md)). |
 | `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
 | Loop | the song has a loop | |
 | Metronome | there is a song | Its rod swings with the beat that is heard, in a count-in too. Pulled back, it counts one or two bars in: the further it leans, the more. |

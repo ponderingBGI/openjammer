@@ -297,8 +297,8 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **Playing is recording** (`hands.ts`), so there is one button. While something is played the play button is on,
   with the song standing still too; the playhead and the place beside it go along with the hands then, and are
   back where the song stands once they rest. Stop ends it at once, `Space` and a pad on Stop too, and the next Play
-  has what was played. Record is there only for a track somebody armed; a pad or a word for it ends what is played
-  as well, and keeps it.
+  has what was played. There is no Record button and nothing to arm on a track; a pad or a word
+  for Record ends what is played as well, and keeps it.
 - **A microphone moves nothing.** A room is never silent. What it hears while the song stands is put aside: it is in no
   lane, and Play leaves it out. "Get back what I just sang" in the search window puts the last of it at the playhead.
   While the song plays, a voice is one take from its first sound to Stop, whatever pauses are in it.
@@ -423,7 +423,7 @@ the lane of the microphone, an `audio.in`.
   What is sung over the loudspeakers has the song in it; headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
-"Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the
+"Recording"). It has no button: it is a word in the search window, and a pad. A take goes where the
 hands are (`src/song/recordNow.ts`): into the track the keyboard plays now, or a new one for an instrument that has none,
 never over the part of another. "Record piano" records that instrument, with the keyboard on it.
 

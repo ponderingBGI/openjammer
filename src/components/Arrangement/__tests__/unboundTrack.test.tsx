@@ -65,10 +65,10 @@ describe('an unbound track', () => {
         expect(screen.queryByRole('button', { name: /^Mute/ })).toBeNull();
         expect(screen.queryByRole('button', { name: /^Solo/ })).toBeNull();
         expect(screen.queryByRole('slider')).toBeNull();
-        // Its ring has what a track without a voice can do: be recorded into, before it has an instrument, and go.
+        // Its ring has what a track without a voice can do: go.
         useArrangementStore.setState({ arrangement: song(false) });
         useEditingContextStore.getState().setSelection('arrangement', { trackIds: ['track-1'] });
-        expect(laneTools().map((tool) => tool.id)).toEqual(['arm', 'remove']);
+        expect(laneTools().map((tool) => tool.id)).toEqual(['remove']);
         useArrangementStore.setState({ arrangement: null });
     });
 
