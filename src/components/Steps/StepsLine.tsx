@@ -1,28 +1,37 @@
 /**
  * The steps of the project in a line under the top bar, oldest first, each a
- * small picture of what was done. A mark stands where the project stands:
- * drawn back, the project is as it was then and the later steps wait; drawn
- * forward, they apply again on top of whatever was changed there.
+ * small picture of what was done. A hand on one sees the project as it was
+ * then, all of it, on the canvas and in the timeline (`look.ts`), and it is as
+ * it is now again once the hand goes. A press stays there. Nothing is changed
+ * until a button says so (`LookCard.tsx`).
  *
- * A hand that rests on a step sees the moment (`MomentCard`); a press keeps it
- * there, to take something from it or to change what was done.
+ * With a card chosen, today's or one of then, the line is the story of that
+ * card: what was done to it, with its values.
+ *
+ * A mark stands where the project stands.
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { Hint } from '@openjammer/oj-ui';
+import { Hint, IconClose } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { useGraphStore } from '../../store/graphStore';
+import { lookAt } from '../../steps/look';
+import { tell, toldOf } from '../../steps/tell';
+import { thenOf } from '../../steps/then';
 import { useSteps } from '../../steps/view';
-import { MomentCard } from './MomentCard';
+import { shield, showMarked } from './looking';
+import { Marks } from './Marks';
+import { LookCard } from './LookCard';
 import { PlayedLine } from './PlayedLine';
+import { nodeName } from '../../engine/registry';
 import { StepGlyph } from './StepGlyph';
 import { spotsOf, type Spot } from './spots';
 import './StepsLine.css';
 
 /** The room before the first step and behind the last. */
 const EDGE = 24;
-/** How long a hand rests on a step before its moment is worked out, in milliseconds. */
-const REST = 90;
+/** So long after the hand left a step the project is as it is now again: on the way to the next it stays, in milliseconds. */
+const REST = 70;
 
 const FlagGlyph = () => (
     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
@@ -37,8 +46,28 @@ export function StepsLine() {
     const { choose, stepOut } = useSteps.getState();
     const cards = useGraphStore((s) => s.selectedNodeIds);
     const { recipe } = keeper;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the recipe changes in place; `turn` says when
-    const { spots, width } = useMemo(() => spotsOf(recipe.steps, recipe.startName), [recipe, turn]);
+    const { session: { kinds } } = keeper;
+    /** A card of the moment that is looked at. */
+    const [picked, setPicked] = useState<string | null>(null);
+    const [whole, setWhole] = useState(false);
+    /** The card whose story the line is. */
+    const told = picked ?? (cards.size === 1 && !whole ? [...cards][0]! : null);
+    const subject = useMemo(() => {
+        if (told === null) return null;
+        // It may be gone today: what it was is said where it was made.
+        const made = recipe.steps.flatMap(({ lines }) => lines).find((line) => line.startsWith(`node ${told} `))?.split(' ')[2];
+        const kind = recipe.now().patch.nodes.get(told)?.kind ?? made;
+        return kind && recipe.steps.some((step) => !step.quiet && toldOf(step, told, kind, kinds) !== null) ? { id: told, kind, name: nodeName(useGraphStore.getState().nodes.get(told) ?? { id: told, data: {} } as never) } : null;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the recipe changes in place; `turn` says when
+    }, [told, recipe, kinds, turn]);
+    useEffect(() => setWhole(false), [cards]);
+    const { spots, width } = useMemo(
+        () => spotsOf(recipe.steps, recipe.startName, undefined, subject ? (step) => toldOf(step, subject.id, subject.kind, kinds) : undefined),
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
+        [recipe, turn, subject, kinds],
+    );
+    /** Whose story it is stands before the first step. */
+    const edge = subject ? 180 : EDGE;
     const [looked, setLooked] = useState<number | null>(null);
     /** Where the mark is while a hand draws it. */
     const [drawn, setDrawn] = useState<Spot | null>(null);
@@ -48,11 +77,11 @@ export function StepsLine() {
 
     // Each step a card is about, by the card or by the group it is one of.
     const about = useMemo(() => {
-        if (!cards.size) return null;
+        if (!cards.size || subject || whole) return null;
         const { nodes } = keeper.recipe.now().patch;
         return new Set([...cards].flatMap((id) => [id, ...(nodes.has(id) ? [`kind:${nodes.get(id)!.kind}`] : [])]));
         // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
-    }, [cards, keeper, turn]);
+    }, [cards, keeper, turn, subject, whole]);
 
     /** The last step a person sees at or before where the project stands. */
     const standing = useMemo(() => {
@@ -62,16 +91,16 @@ export function StepsLine() {
         // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
     }, [recipe, spots, turn]);
     const mark = drawn ?? standing;
-    const markAt = EDGE + mark.x + mark.width + 1;
+    const markAt = edge + mark.x + mark.width + 1;
 
     // The mark is in sight when the line comes out and whenever it goes on.
     useLayoutEffect(() => {
         const box = scroller.current;
         if (!box) return;
-        const at = EDGE + standing.x + standing.width;
+        const at = edge + standing.x + standing.width;
         if (at < box.scrollLeft + 80 || at > box.scrollLeft + box.clientWidth - 80) box.scrollLeft = at - box.clientWidth * (recipe.at === null ? 0.92 : 0.5);
         setSeen({ left: box.scrollLeft, width: box.clientWidth });
-    }, [standing, recipe]);
+    }, [standing, recipe, edge]);
 
     // A wheel goes along the line. React's own wheel handler cannot keep the page from scrolling.
     useEffect(() => {
@@ -92,12 +121,13 @@ export function StepsLine() {
 
     const look = (id: number | null) => {
         if (rest.current) clearTimeout(rest.current);
-        rest.current = setTimeout(() => setLooked(id), id === null ? REST * 2 : REST);
+        if (id !== null) setLooked(id);
+        else rest.current = setTimeout(() => setLooked(null), REST);
     };
 
     const nearest = (clientX: number): Spot => {
         const box = scroller.current!;
-        const x = clientX - box.getBoundingClientRect().left + box.scrollLeft - EDGE;
+        const x = clientX - box.getBoundingClientRect().left + box.scrollLeft - edge;
         return spots.reduce((best, spot) => (Math.abs(spot.x + spot.width - x) < Math.abs(best.x + best.width - x) ? spot : best));
     };
     const go = (spot: Spot) => void keeper.go(spot === spots.at(-1) ? null : spot.id);
@@ -140,15 +170,33 @@ export function StepsLine() {
         const to = spots[Math.max(0, Math.min(spots.length - 1, from + way))]!;
         choose(to.id);
         const box = scroller.current!;
-        const x = EDGE + to.x;
+        const x = edge + to.x;
         if (x < box.scrollLeft + 40 || x > box.scrollLeft + box.clientWidth - 80) box.scrollLeft = x - box.clientWidth / 2;
         requestAnimationFrame(() => box.querySelector<HTMLElement>(`[data-step="${to.id}"]`)?.focus({ preventScroll: true }));
     };
 
-    const shown = drawn?.id ?? chosen ?? looked;
+    const shown = drawn?.id ?? looked ?? chosen;
     const spot = shown === null ? undefined : spots.find((one) => one.id === shown);
+    const seenStep = spot?.step ?? null;
+    /** What was done there, and the moment that shows it. */
+    const says = useMemo(() => {
+        if (!spot) return null;
+        return seenStep ? tell(recipe, seenStep, kinds, spot.about.ids) : { text: recipe.startName ?? 'How it began', ids: [], at: 0 };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
+    }, [recipe, kinds, seenStep, spot, turn]);
+    const at = says?.at ?? null;
+    // Seen before it is painted, so that it is there with the hand.
+    useLayoutEffect(() => {
+        lookAt(at === null ? null : thenOf(recipe, at));
+    }, [recipe, at, turn]);
+    useEffect(() => () => lookAt(null), []);
+    const marked = useMemo(() => (picked ? [picked] : (says?.ids ?? [])), [picked, says]);
+    useLayoutEffect(() => (at === null ? undefined : showMarked(marked)), [at, marked]);
+    useEffect(() => { if (chosen === null) setPicked(null); }, [chosen]);
+    const looking = at !== null;
+    useEffect(() => (looking ? shield(setPicked) : undefined), [looking]);
     const waiting = recipe.place(mark.id);
-    const inSight = spots.filter((one) => one.x + one.width + EDGE > seen.left - 200 && one.x + EDGE < seen.left + seen.width + 200);
+    const inSight = spots.filter((one) => one.x + one.width + edge > seen.left - 200 && one.x + edge < seen.left + seen.width + 200);
 
     /** The step Tab comes to: the chosen one or where the project stands, while that is in sight. */
     const stop = [chosen ?? standing.id, inSight[0]?.id].find((id) => inSight.some((one) => one.id === id));
@@ -156,7 +204,7 @@ export function StepsLine() {
     return (
         <section className="oj-steps" aria-label="History" onKeyDown={keys}>
             <div ref={scroller} className="oj-steps__line" onScroll={(event) => setSeen({ left: event.currentTarget.scrollLeft, width: event.currentTarget.clientWidth })}>
-                <div className="oj-steps__run" style={{ width: width + 2 * EDGE }}>
+                <div className="oj-steps__run" style={{ width: width + 2 * edge }}>
                     {inSight.map((one) => {
                         const { step } = one;
                         const name = one.words?.name ? one.words.text : (step?.says ?? 'The start');
@@ -174,7 +222,7 @@ export function StepsLine() {
                                 type="button"
                                 data-step={one.id}
                                 className={`oj-steps__step ${state}`}
-                                style={{ left: EDGE + one.x, width: one.width }}
+                                style={{ left: edge + one.x, width: one.width }}
                                 aria-label={`${name}${step?.off ? ', taken out' : ''}`}
                                 aria-pressed={chosen === one.id}
                                 tabIndex={one.id === stop ? 0 : -1}
@@ -195,18 +243,24 @@ export function StepsLine() {
                 </div>
             </div>
             <PlayedLine />
-            {spot && (
-                <MomentCard
-                    key={chosen === spot.id ? 'kept' : 'looked'}
+            {subject && (
+                <button type="button" className="oj-steps__subject" aria-label={`Only ${subject.name}. Show everything`} onClick={() => { setPicked(null); setWhole(true); }}>
+                    {subject.name}<IconClose />
+                </button>
+            )}
+            {spot && says && (
+                <LookCard
                     keeper={keeper}
-                    spot={spot}
+                    step={seenStep}
+                    says={says}
                     turn={turn}
                     kept={chosen === spot.id && !drawn}
-                    here={spot.id === standing.id}
-                    left={EDGE + spot.x + spot.width / 2 - seen.left}
-                    onStep={choose}
+                    picked={picked}
+                    left={edge + spot.x + spot.width / 2 - seen.left}
+                    onDone={() => { setPicked(null); setLooked(null); choose(null); }}
                 />
             )}
+            {looking && <Marks ids={marked} />}
         </section>
     );
 }

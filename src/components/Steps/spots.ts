@@ -45,15 +45,18 @@ export function when(t: number, now = Date.now()): string {
 }
 
 /** The steps a person sees, left to right. */
-export function spotsOf(steps: readonly Step[], startName?: string, now = Date.now()): { spots: Spot[]; width: number } {
+export function spotsOf(steps: readonly Step[], startName?: string, now = Date.now(), story?: (step: Step) => string | null): { spots: Spot[]; width: number } {
     const spots: Spot[] = [{ id: 0, step: null, about: START, x: 0, width: TILE, ...(startName ? { words: { text: startName, name: true, width: wide(startName) } } : {}) }];
     let [x, last, free] = [TILE + GAP, 0, startName ? wide(startName) + GAP * 2 : 0];
     for (const step of steps) {
         if (step.quiet) continue;
+        const says = story?.(step);
+        if (says === null) continue;
         const is = about(step);
         const small = is.kind === 'move' && !step.name;
         let words: Spot['words'];
-        if (step.name) words = { text: step.name, name: true, width: wide(step.name) };
+        if (says) words = { text: says, name: false, width: wide(says) };
+        else if (step.name) words = { text: step.name, name: true, width: wide(step.name) };
         // Put in further back, a step may be later than the next: only what goes on in time is said.
         else if (step.t - last > REST) {
             const text = when(step.t, now);
