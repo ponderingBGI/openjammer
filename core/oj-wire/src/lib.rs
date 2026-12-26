@@ -64,6 +64,7 @@ const BAR_AT: usize = 284;
 const BAR_START_AT: usize = 288;
 const PER_BAR_AT: usize = 292;
 const UNIT_AT: usize = 296;
+const FIRST_AT: usize = 300;
 const EVENTS_AT: usize = 320;
 const EVENT_BYTES: usize = 24;
 const MADE_AT: usize = EVENTS_AT + MAX_EVENTS * EVENT_BYTES;
@@ -339,6 +340,18 @@ impl Region {
     /// The plugin's latency in frames.
     pub fn latency(&self) -> u32 {
         self.get(LATENCY_AT)
+    }
+
+    /// The host's thread that runs the blocks says by its number that it wants
+    /// to come before ordinary ones ([`first::Guest`]), or by 0 that it does
+    /// not, or already comes first.
+    pub fn set_wants_first(&self, thread: u32) {
+        self.put(FIRST_AT, thread);
+    }
+
+    /// The thread of the host that wants to come first, or 0.
+    pub fn wants_first(&self) -> u32 {
+        self.get(FIRST_AT)
     }
 
     /// Say how the plugin does: 0 when it does well, or [`LOST`].
