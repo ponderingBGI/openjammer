@@ -98,7 +98,8 @@ test('a keyboard plays each row on an output of its own, only the rows chosen, a
                 w.__greeted = true;
                 w.__ear.send('watch split.sustain');
             }
-            if (line.startsWith('played ')) w.__played.push(line);
+            // When it was played is another matter (`core/oj/tests/notes.rs`).
+            if (line.startsWith('played ')) w.__played.push(line.replace(/ heard=\d+$/, ''));
             if (line.startsWith('value split.sustain ')) w.__sustain.push(line.slice('value split.sustain '.length));
         };
     }, [url, word] as const);

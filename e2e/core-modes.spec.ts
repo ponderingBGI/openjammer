@@ -58,7 +58,8 @@ test('the number keys choose which keyboard the keys of the computer play', asyn
         w.__ear.onmessage = (event) => {
             const line = String(event.data);
             if (line.trim() === 'ok oj 1') w.__greeted = true;
-            if (line.startsWith('played ')) w.__played.push(line);
+            // When it was played is another matter (`core/oj/tests/notes.rs`).
+            if (line.startsWith('played ')) w.__played.push(line.replace(/ heard=\d+$/, ''));
         };
     }, [url, word] as const);
     const heard = () => page.evaluate(() => (window as unknown as { __played: string[] }).__played);

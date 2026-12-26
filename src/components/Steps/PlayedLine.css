@@ -1,0 +1,45 @@
+/* What was played, under the steps, which say a lower height of their own. */
+:root:has(.oj-steps):has(.oj-played) { --oj-steps-height: calc(118px + var(--oj-steps-lanes, 0) * 34px); }
+
+.oj-played {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    height: 58px;
+    padding: 0 24px 9px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    animation: oj-steps-out var(--motion-unfold);
+}
+.oj-played::-webkit-scrollbar { display: none; }
+
+.oj-played__take {
+    position: relative;
+    flex: none;
+    height: 30px;
+    padding: 3px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: translate var(--motion-unfold), background var(--motion-fast), color var(--motion-fast);
+}
+.oj-played__take svg { display: block; fill: currentColor; }
+/* In the song, or was. */
+.oj-played__take.is-kept { border-style: solid; background: var(--bg-node); color: var(--text-primary); }
+.oj-played__take:hover { translate: 0 -2px; background: var(--bg-tertiary); color: var(--text-primary); }
+.oj-played__take:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.oj-played__time {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 3px);
+    font: 500 var(--text-xs)/1.3 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    pointer-events: none;
+}

@@ -1,6 +1,6 @@
 /* The steps of the project in a line under the top bar. The canvas runs on underneath, as bright as ever. */
 /* What stands beside the canvas makes room for it. */
-:root:has(.oj-steps) { --oj-steps-height: 60px; }
+:root:has(.oj-steps) { --oj-steps-height: calc(60px + var(--oj-steps-lanes, 0) * 34px); }
 
 .oj-steps {
     position: fixed;
@@ -11,8 +11,10 @@
     color: var(--text-primary);
 }
 .oj-steps__line {
-    height: var(--oj-steps-height);
-    overflow: auto hidden;
+    height: calc(60px + var(--oj-steps-lanes, 0) * 34px);
+    max-height: 50vh;
+    overflow: auto;
+    transition: height var(--motion-unfold);
     scrollbar-width: none;
     border-block: 1px solid var(--border-subtle);
     background: var(--bg-secondary);
@@ -26,19 +28,23 @@
 .oj-steps__run {
     position: relative;
     min-width: 100%;
-    height: 100%;
 }
-/* What they are strung on. */
-.oj-steps__run::before {
-    content: '';
-    position: absolute;
-    inset: 37px 0 auto;
-    border-top: 1px solid var(--border-strong);
-}
+/* What they are strung on: where the project is now runs thick and straight, and the others leave it. */
+.oj-steps__lines { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
+.oj-steps__lines path { fill: none; stroke: var(--border-strong); stroke-width: 1; stroke-linecap: round; }
+.oj-steps__lines .oj-steps__own { stroke: var(--text-primary); stroke-width: 3; }
+.oj-steps__lines .oj-steps__branch { stroke: var(--border-control); stroke-width: 2; transition: stroke var(--motion-fast); }
+.oj-steps__lines .oj-steps__branch.is-seen { stroke: var(--text-primary); stroke-width: 3; }
+.oj-steps__lines .oj-steps__branch.is-away:not(.is-seen) { stroke: var(--border-subtle); }
+.oj-steps__lines .oj-steps__branch.is-next { stroke: var(--accent-primary); stroke-dasharray: 2 6; }
+.oj-steps__own, .oj-steps__branch:not(.is-next) { stroke-dasharray: 1; animation: oj-steps-grow 700ms cubic-bezier(0.3, 0, 0.1, 1) backwards; }
+.oj-steps__branch:not(.is-next) { animation-delay: 120ms; }
+@keyframes oj-steps-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 
 .oj-steps__step {
     position: absolute;
-    top: 21px;
+    top: -16px;
+    left: 0;
     height: 32px;
     display: grid;
     place-items: center;
@@ -48,16 +54,18 @@
     background: var(--bg-node);
     color: var(--text-primary);
     cursor: pointer;
-    transition: opacity var(--motion-fast), translate var(--motion-unfold), background var(--motion-fast);
+    transition: opacity var(--motion-fast), transform var(--motion-unfold), translate var(--motion-unfold), background var(--motion-fast);
 }
 .oj-steps__step:hover { translate: 0 -2px; background: var(--bg-tertiary); }
 .oj-steps__step:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .oj-steps__step.is-small {
-    top: 29px;
+    top: -8px;
     height: 16px;
     border: 0;
     background: linear-gradient(var(--border-control), var(--border-control)) center / 2px 100% no-repeat;
 }
+.oj-steps__step.is-side { top: -12px; height: 24px; color: var(--text-secondary); }
+.oj-steps__step.is-side.is-small { top: -6px; height: 12px; }
 .oj-steps__step.is-chosen { background: var(--text-primary); color: var(--bg-canvas); border-color: var(--text-primary); }
 /* Taken out: it lies beside the line, and can be put back. */
 .oj-steps__step.is-off { border-style: dashed; color: var(--text-muted); background: var(--bg-secondary); }
@@ -69,6 +77,35 @@
 .oj-steps__step:is(.is-aside, .is-waiting):not(:hover, .is-chosen) svg { opacity: 0.38; }
 .oj-steps__step.is-small:is(.is-aside, .is-waiting):not(:hover, .is-chosen) { background-image: linear-gradient(var(--border-subtle), var(--border-subtle)); }
 .oj-steps__step:is(.is-aside, .is-waiting) .is-name { color: var(--text-secondary); }
+
+/* The end of a version, by its name. It stays in sight at the edge while its line is elsewhere. */
+.oj-steps__lane { position: absolute; inset-inline: 0; display: flex; align-items: center; pointer-events: none; }
+.oj-steps__head {
+    position: sticky;
+    inset-inline: 12px;
+    flex: none;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font: 600 var(--text-sm)/1 var(--font-sans);
+    white-space: nowrap;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: background var(--motion-fast), color var(--motion-fast);
+}
+.oj-steps__head:hover { background: var(--bg-tertiary); }
+.oj-steps__head.is-away { color: var(--text-secondary); border-style: dashed; }
+.oj-steps__head.is-chosen { background: var(--text-primary); color: var(--bg-canvas); border-color: var(--text-primary); }
+.oj-steps__here { position: absolute; top: -16px; left: 0; display: flex; align-items: center; gap: var(--space-xs); height: 32px; white-space: nowrap; }
+.oj-steps__name, .oj-steps__more { padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-primary); font: 700 var(--text-sm)/1 var(--font-sans); }
+.oj-steps__name:enabled { cursor: text; }
+.oj-steps__more { font-weight: 500; color: var(--text-secondary); cursor: pointer; }
+:is(.oj-steps__name:enabled, .oj-steps__more):hover { background: var(--bg-tertiary); color: var(--text-primary); }
+:is(.oj-steps__head, .oj-steps__name, .oj-steps__more):focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.oj-steps__next { position: absolute; top: -9px; left: 0; font: 600 var(--text-sm)/18px var(--font-sans); white-space: nowrap; color: var(--text-primary); pointer-events: none; }
 
 .oj-steps__words {
     position: absolute;
@@ -94,7 +131,7 @@
     height: 45px;
     padding: 0;
     border: 0;
-    background: linear-gradient(var(--text-primary), var(--text-primary)) center / 2px 100% no-repeat;
+    background: linear-gradient(var(--accent-primary), var(--accent-primary)) center / 2px 100% no-repeat;
     cursor: ew-resize;
     touch-action: none;
     transition: transform var(--motion-unfold);
@@ -105,120 +142,64 @@
     inset: 0 3px auto;
     height: 9px;
     border-radius: 3px 3px 6px 6px;
-    background: var(--text-primary);
+    background: var(--accent-primary);
 }
 .oj-steps__mark:hover::before, .oj-steps__mark.is-drawn::before { height: 12px; }
 .oj-steps__mark.is-drawn { transition-duration: 60ms; }
 .oj-steps__mark:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* ── One moment, under its step ──────────────────────────────────────────── */
-
-.oj-moment {
+/* Only one card's steps are on the line: whose, and the way back to all. */
+.oj-steps__subject {
     position: absolute;
-    top: 68px;
-    padding: 0 12px 12px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    background: var(--bg-node);
-    animation: oj-moment-out var(--motion-unfold);
-    transform-origin: var(--oj-moment-tip) 0;
-}
-.oj-moment:not(.is-kept) { pointer-events: none; }
-@keyframes oj-moment-out {
-    from { opacity: 0; transform: translateY(-6px) scale(0.98); }
-}
-
-.oj-moment__title {
+    top: 10px;
+    left: 10px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--space-sm);
-    min-height: 40px;
-    font-size: var(--text-md);
-    font-weight: 600;
-}
-.oj-moment__title > :first-child {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.oj-moment__title button {
-    margin-left: -6px;
-    padding: 4px 6px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: inherit;
-    font: inherit;
-    cursor: text;
-}
-.oj-moment__title button:hover { background: var(--bg-tertiary); }
-.oj-moment__title button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.oj-moment__title time {
-    flex: none;
-    font: 500 var(--text-xs)/1 var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    color: var(--text-secondary);
-}
-
-.oj-moment__canvas {
-    position: relative;
-    overflow: hidden;
-    border-radius: var(--radius-sm);
-    background: var(--bg-canvas);
-}
-.oj-moment__canvas svg { position: absolute; inset: 0; }
-.oj-moment__cable path { fill: none; stroke: var(--border-strong); stroke-width: 1; }
-.oj-moment__cable.is-gone path { stroke: var(--text-primary); stroke-width: 1.75; }
-.oj-moment__cable path.oj-moment__reach { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; outline: none; }
-.oj-moment__cable.is-free:hover path:first-child, .oj-moment__cable.is-free:focus-within path:first-child { stroke-width: 3; }
-
-.oj-moment__card, .oj-moment__clip, .oj-moment__head {
-    position: absolute;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    overflow: hidden;
+    gap: 6px;
+    height: 40px;
+    padding: 0 10px 0 14px;
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: var(--bg-node);
-    color: var(--text-muted);
-    transition: background var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast), transform var(--motion-unfold);
+    color: var(--text-primary);
+    font: 600 var(--text-sm)/1 var(--font-sans);
+    cursor: pointer;
 }
-.oj-moment__card span {
-    max-width: calc(100% - 6px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font: 500 10px/1 var(--font-mono);
-}
-/* Another setting than today's. */
-.oj-moment .is-other { border-color: var(--text-primary); color: var(--text-primary); }
-/* Not there today. */
-.oj-moment .is-gone { border-color: var(--text-primary); background: var(--text-primary); color: var(--bg-canvas); }
-/* What the step was about. */
-.oj-moment .is-touched.is-same { border-color: var(--text-secondary); color: var(--text-primary); background: var(--bg-tertiary); }
-.oj-moment__card:enabled, .oj-moment__clip:enabled, .oj-moment__head:enabled { cursor: pointer; }
-.oj-moment__card:enabled:hover { transform: scale(1.06); }
-.oj-moment__clip:enabled:hover, .oj-moment__head:enabled:hover { filter: brightness(1.25); }
-.oj-moment__card:focus-visible, .oj-moment__clip:focus-visible, .oj-moment__head:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.oj-steps__subject:hover { background: var(--bg-tertiary); }
+.oj-steps__subject:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-.oj-moment__song {
+/* ── What was done there, under its step ─────────────────────────────────── */
+.oj-look {
+    position: absolute;
+    top: calc(68px + var(--oj-steps-lanes, 0) * 34px);
     display: grid;
     gap: 2px;
-    margin-top: var(--space-sm);
+    padding: 12px 16px 14px;
+    border-radius: var(--radius-md);
+    background: var(--text-primary);
+    color: var(--bg-canvas);
+    text-align: center;
+    justify-items: center;
 }
-.oj-moment__track { position: relative; margin-left: 12px; background: var(--bg-canvas); }
-.oj-moment__clip { inset-block: 0; border-radius: 2px; background: var(--bg-tertiary); }
-.oj-moment__head { inset: 0 auto 0 -12px; width: 8px; border-radius: 2px; }
-
-.oj-moment__values { margin-top: var(--space-sm); }
-.oj-moment__values .oj-moment__again { padding: 4px 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
-.oj-moment__acts { display: flex; gap: var(--space-sm); margin-top: 12px; }
-.oj-moment__acts:empty { display: none; }
+.oj-look:not(.is-kept) { pointer-events: none; }
+.oj-look time { font: 600 var(--text-xl)/1.2 var(--font-sans); font-variant-numeric: tabular-nums; }
+.oj-look__says { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: 500 var(--text-md)/1.35 var(--font-sans); }
+button.oj-look__says { cursor: text; }
+button.oj-look__says:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.oj-look__hint { font: 400 var(--text-sm)/1.35 var(--font-sans); opacity: 0.65; }
+.oj-look__acts { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-xs); margin-top: 10px; }
+.oj-look__acts .oj-link, .oj-look__acts [class*='link'] { color: inherit; }
+/* The project is seen as it was: framed all round. */
+:root:has(.oj-look) .stage::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-panel) - 1);
+    border: 4px solid var(--text-primary);
+    pointer-events: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
-    .oj-steps__line, .oj-moment { animation: none; }
-    .oj-steps__step, .oj-steps__mark, .oj-moment__card { transition: none; }
+    .oj-steps__line, .oj-steps__branch, .oj-steps__own { animation: none; }
+    .oj-steps__step, .oj-steps__mark { transition: none; }
 }
