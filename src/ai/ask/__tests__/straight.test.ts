@@ -33,4 +33,15 @@ describe('a part played by a hand', () => {
         expect(straightened(tb, row([0, 96, 320, 640, 960, 1080, 1100, 1920]), false)).toBeNull();
         expect(straightened(tb, row(PARTS.eighths.map((tick) => swung(tick, 480, 0.57))), false)).toBeNull();
     });
+
+    it('leaves a bar that was written anew as it is, in a part that swings and is loose', () => {
+        const all = Array.from({ length: 8 }, (_, bar) => PARTS.eighths.map((at) => bar * BAR + at)).flat();
+        const played = loosened(all.map((tick) => ({ at: swung(tick, 480, 0.6), durTick: 400, pitch: 42, vel: 80 })), { ticks: 15, hard: 8, from: 0 })
+            .map(({ at, durTick, pitch, vel }) => ({ tick: at, end: at + durTick, key: pitch, vel })).filter(({ tick }) => tick < 4 * BAR - 60 || tick >= 5 * BAR - 60);
+        const anew = PARTS.eighths.map((at, i) => ({ tick: 4 * BAR + at, end: 4 * BAR + at + 480, key: 42, vel: i < 4 ? 60 : 90 }));
+        const read = straightened(tb, [...played, ...anew], true)!;
+        expect(read.notes.filter(({ tick }) => tick >= 4 * BAR && tick < 5 * BAR)).toEqual(anew);
+        expect(read.notes.map(({ tick }) => tick)).toEqual(all);
+        expect(read.swing).toEqual({ share: 0.6, step: 0.5 });
+    });
 });
