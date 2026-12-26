@@ -23,7 +23,7 @@
  */
 
 import { memo, useCallback, useContext, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, IconButton, Input, Hint, NodeFold, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
+import { Button, IconButton, Input, Hint, NodeFold, useFoldShut, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
@@ -37,7 +37,7 @@ import { Choice } from '../params/Choice';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
 import { triggerInputs } from '../../core/projection';
-import { useCoreValue } from '../../core/useCoreValue';
+import { useSeenValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
 import { isEmptyCard } from '../../core/emptyCard';
 import { dialGroups, folded } from '../../core/liveFaces';
@@ -54,8 +54,9 @@ import { HINTS } from '../../hints';
 import './CoreFace.css';
 
 const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { nodeId: string; port: KindPort; from: string; source: KindPort | undefined }) {
+    const shut = useFoldShut();
     // Only a value can be watched. Where it comes from is the wire, and the hint.
-    const value = useCoreValue(source?.flow === 'value' ? from : null);
+    const value = useSeenValue(source?.flow === 'value' ? from : null, shut);
     return <li className="core-face__driven" data-driven-input={port.name}>
         <Hint hint={`From ${refWords(from)}`}><span className="core-face__name">{portWords(port.name)}</span></Hint>
         {source?.flow === 'value' && <output className="core-face__value" aria-label={`${nodeId} ${port.name} now`}>{readout(source, value)}</output>}
@@ -64,8 +65,9 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
 
 /** A row's input that a wire feeds: its socket, its name and what came. */
 export const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: string; port: KindPort; from: string }) {
+    const shut = useFoldShut();
     const socket = useSocket(port.name);
-    const value = useCoreValue(from);
+    const value = useSeenValue(from, shut);
     const shown = value === undefined ? '' : readout(port, value);
     return <div className="core-face__row" data-driven-input={port.name}>
         {socket}

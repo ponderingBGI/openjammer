@@ -11,7 +11,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { NodeFold, useNodeRest } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
-import { readCable } from '../../../core/cableFeed';
+import { readPeak } from '../../../core/cableFeed';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { useSeenOutput } from '../../../core/inSight';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
@@ -23,6 +23,7 @@ import { useGestureBracket } from '../nodeControls';
 import { SocketContext } from '../sockets';
 import { useDialled } from '../useDialled';
 import { ALL_OUT, barAt, BARS, BARS_WIDTH, CAP, COLUMN, DRUM, HEIGHT, HORN, NOTCH, outAt, passed, RAIL, SPEAKER, turn, WIDTH, xOf, yOf, type Turning } from './organ';
+import { put, putStyle } from './put';
 import './Drawbars.css';
 
 /** How much of the hand's way a bar goes with Shift held. */
@@ -279,14 +280,22 @@ function Speaker({ fast, driven, press }: { fast: boolean; driven: boolean; pres
 /** Turns the speaker on the screen while something sounds, at the speeds of the one that is heard, and lights the picture. */
 function useSpeaker(svg: { current: SVGSVGElement | null }, node: string, rotor: number, turns: boolean): { wake: () => void } {
     const now = useRef({ horn: { speed: 0, place: 0.93 } as Turning, drum: { speed: 0, place: 0.3 } as Turning, since: Infinity, rotor, turns });
+    const parts = useRef<{ horn: SVGGElement | null; drum: SVGGElement | null }>({ horn: null, drum: null });
     const stop = useRef<(() => void) | null>(null);
     useLayoutEffect(() => {
         now.current.rotor = rotor;
         now.current.turns = turns;
     }, [rotor, turns]);
+    useLayoutEffect(() => {
+        parts.current = {
+            horn: svg.current?.querySelector<SVGGElement>('[data-turns="horn"]') ?? null,
+            drum: svg.current?.querySelector<SVGGElement>('[data-turns="drum"]') ?? null,
+        };
+    }, [svg]);
     const [run] = useState(() => {
         const draw = () => {
-            for (const part of ['horn', 'drum'] as const) svg.current?.querySelector(`[data-turns="${part}"]`)?.setAttribute('transform', `rotate(${(now.current[part].place * 360).toFixed(1)})`);
+            put(parts.current.horn, 'transform', `rotate(${(now.current.horn.place * 360).toFixed(1)})`);
+            put(parts.current.drum, 'transform', `rotate(${(now.current.drum.place * 360).toFixed(1)})`);
         };
         const wake = () => {
             now.current.since = 0;
@@ -305,10 +314,9 @@ function useSpeaker(svg: { current: SVGSVGElement | null }, node: string, rotor:
             });
         };
         const hear = (said: string | undefined) => {
-            const heard = said === undefined ? undefined : readCable({ flow: 'stream', type: 'audio' }, said);
-            const peak = heard?.carries === 'sound' ? heard.peak : 0;
+            const peak = said === undefined ? 0 : readPeak(said);
             // As the ear hears it: a sound half as loud is not half as bright.
-            svg.current?.style.setProperty('--loud', String(Math.min(1, peak ** 0.5)));
+            putStyle(svg.current, '--loud', Math.min(1, Math.max(0, peak) ** 0.5).toFixed(2));
             if (peak > SILENT) wake();
         };
         return { draw, wake, hear };

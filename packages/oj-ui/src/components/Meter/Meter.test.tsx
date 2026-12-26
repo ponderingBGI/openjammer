@@ -91,4 +91,18 @@ describe('Meter', () => {
         expect(root.style.getPropertyValue('--oj-meter-signal')).toBe('0.750');
         vi.unstubAllGlobals();
     });
+
+    it('skips redundant DOM writes when the level is unchanged', () => {
+        const { ref, root } = mount({ label: 'Master level' });
+        const setProp = vi.spyOn(root.style, 'setProperty');
+        const setAttr = vi.spyOn(root, 'setAttribute');
+        act(() => {
+            ref.current?.setSignal(0);
+            ref.current?.setSignal(0);
+            ref.current?.setSignal(0.5);
+            ref.current?.setSignal(0.5);
+        });
+        expect(setProp.mock.calls).toEqual([['--oj-meter-signal', '0.000'], ['--oj-meter-signal', '0.500']]);
+        expect(setAttr.mock.calls).toEqual([['aria-valuenow', '50']]);
+    });
 });

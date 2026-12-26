@@ -14,8 +14,9 @@
  *     neither.
  */
 
-import { useEffect, useRef, useCallback, memo } from 'react';
+import { useContext, useEffect, useRef, useCallback, memo } from 'react';
 import type { GraphNode, SpeakerNodeData } from '../../engine/types';
+import { SightContext, whileSeen } from '../../core/inSight';
 import { useGraphStore } from '../../store/graphStore';
 import { useIsAgentPending } from '../../store/askStore';
 import { registerTimelineLevelWriter } from '../Arrangement/timelineSignalLevels';
@@ -88,18 +89,17 @@ export const SpeakerNode = memo(function SpeakerNode({
 
     const meterRef = useRef<MeterHandle>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
+    const sight = useContext(SightContext);
 
     // The engine routes the patch's own speakers: one inside a group plays where the group does.
     const own = splitStoreId(node.id).holder === null;
     const routable = !inWebCore() && own;
 
     // The meter AND the dB readout, from the engine's per-node level for this
-    // SpeakerOut (VIS-1), on the app's ONE shared frame. No React state: one
-    // custom-property write and one text node per frame, and the text only when
-    // the number actually changed.
+    // SpeakerOut (VIS-1), on the app's ONE shared frame while the card is in sight.
     useEffect(() => {
         let lastText = '';
-        return registerTimelineLevelWriter((levels) => {
+        return whileSeen(sight, () => registerTimelineLevelWriter((levels) => {
             const raw = isMuted ? 0 : (levels.get(node.id) ?? 0);
             meterRef.current?.setSignal(meterScale(raw));
             const text = formatDb(raw);
@@ -107,8 +107,8 @@ export const SpeakerNode = memo(function SpeakerNode({
                 lastText = text;
                 writeText(readoutRef.current, text);
             }
-        });
-    }, [node.id, isMuted]);
+        }));
+    }, [node.id, isMuted, sight]);
 
     // Mute is one reversible step (REV-1); the face table carries it to the engine (`core/faces.ts`).
     const handleMute = useCallback((next: boolean) => {

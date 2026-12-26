@@ -54,6 +54,8 @@ export interface KnobProps
      * Pulled at, it gives a little and springs back.
      */
     driven?: boolean;
+    /** Optional imperative live value stream for driven dials, updating the DOM without React renders. */
+    live?: (hear: (value: number) => void) => () => void;
     /** Its socket, in the gap under the dial where the tick never goes (`Jack`). */
     socket?: ReactNode;
     /** Something moves it by itself around `value`: how far is drawn around the dial, and pulled there. */
@@ -101,6 +103,7 @@ export function Knob({
     defaultValue,
     disabled = false,
     driven = false,
+    live,
     socket,
     swing,
     className,
@@ -108,6 +111,9 @@ export function Knob({
     ...rest
 }: KnobProps) {
     const dialRef = useRef<HTMLDivElement>(null);
+    const valueElRef = useRef<HTMLSpanElement>(null);
+    const liveValRef = useRef(value);
+    const showTextRef = useRef(false);
     const [dragging, setDragging] = useState(false);
     /** A hand is not on it, or not the one that turns it. */
     const held = disabled || driven;
@@ -117,17 +123,65 @@ export function Knob({
     /** Where a dial that a cable holds was taken. */
     const pulledFrom = useRef<number | null>(null);
     /** Latest props the window handlers need without re-subscribing every frame. */
-    const latest = useRef({ min, max, log, dragRange, onChange, onCommit });
+    const latest = useRef({ min, max, log, dragRange, onChange, onCommit, format });
     const quietCommitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const quietCommitValue = useRef<number | null>(null);
     /* Refreshed after every render, never during one: the window handlers read
        it, and they can only fire once the render has committed. */
     useEffect(() => {
-        latest.current = { min, max, log, dragRange, onChange, onCommit };
+        latest.current = { min, max, log, dragRange, onChange, onCommit, format };
     });
 
     const rotation = knobRotation(value, min, max, log);
     const display = format ? format(value) : String(value);
+
+    // Imperative updates for cable-driven dials: write rotation and aria-valuenow
+    // directly to the DOM without React renders, and only mutate the hidden
+    // caption text when hovered or focused.
+    useEffect(() => {
+        if (!live) return;
+        let lastRot = '';
+        let lastNow = '';
+        let lastText = '';
+        const applyText = (v: number) => {
+            const el = dialRef.current;
+            const fmt = latest.current.format;
+            const text = fmt ? fmt(v) : String(v);
+            if (text !== lastText) {
+                lastText = text;
+                if (valueElRef.current) valueElRef.current.textContent = text;
+                el?.setAttribute('aria-valuetext', text);
+            }
+        };
+        const apply = (v: number) => {
+            if (!Number.isFinite(v)) return;
+            liveValRef.current = v;
+            const el = dialRef.current;
+            if (!el) return;
+            const { min: lo, max: hi, log: isLog } = latest.current;
+            const deg = Math.round(knobRotation(v, lo, hi, isLog) * 2) / 2;
+            const rotStr = `${deg}deg`;
+            if (rotStr !== lastRot) {
+                lastRot = rotStr;
+                el.style.setProperty('--oj-knob-rot', rotStr);
+            }
+            const nowStr = String(v);
+            if (nowStr !== lastNow) {
+                lastNow = nowStr;
+                el.setAttribute('aria-valuenow', nowStr);
+            }
+            if (showTextRef.current) applyText(v);
+        };
+        return live(apply);
+    }, [live]);
+
+    const syncLiveCaption = () => {
+        if (!live) return;
+        const v = liveValRef.current;
+        const text = latest.current.format ? latest.current.format(v) : String(v);
+        if (valueElRef.current && valueElRef.current.textContent !== text) valueElRef.current.textContent = text;
+        if (dialRef.current && dialRef.current.getAttribute('aria-valuetext') !== text) dialRef.current.setAttribute('aria-valuetext', text);
+    };
 
     const emit = useCallback((next: number) => {
         gesture.current.value = next;
@@ -370,6 +424,8 @@ export function Knob({
         <div
             className={classes}
             style={{ ...style, '--oj-knob-size': `${size}px` } as CSSProperties}
+            onPointerEnter={live ? () => { showTextRef.current = true; syncLiveCaption(); } : undefined}
+            onPointerLeave={live ? () => { showTextRef.current = false; } : undefined}
             {...wrapRest}
         >
             {swing && <SwingArc swing={swing} disabled={disabled} label={label} norm={(at) => knobNorm(at, min, max, log)} size={size} dragRange={dragRange} />}
@@ -390,14 +446,18 @@ export function Knob({
                 onPointerDown={handlePointerDown}
                 {...(driven ? { onPointerMove: pull, onPointerUp: letGo, onPointerCancel: letGo } : {})}
                 onKeyDown={handleKeyDown}
-                onBlur={flushQuietCommit}
+                onFocus={live ? () => { showTextRef.current = true; syncLiveCaption(); } : undefined}
+                onBlur={() => {
+                    if (live) showTextRef.current = false;
+                    flushQuietCommit();
+                }}
                 onDoubleClick={handleDoubleClick}
             />
             {socket}
             {/* One line under the dial: its name, and its value while a hand is on it. */}
             <span className="oj-knob__caption">
                 <span className="oj-knob__label">{label}</span>
-                <span className="oj-knob__value">{display}</span>
+                <span ref={valueElRef} className="oj-knob__value">{display}</span>
             </span>
         </div>
         </Hint>
