@@ -52,7 +52,11 @@ const PAST_TENSE: Record<string, string> = {
     disconnect: 'Disconnected',
     duplicate: 'Duplicated',
     edit: 'Edited',
+    drop: 'Dropped',
     install: 'Installed',
+    keep: 'Kept',
+    bring: 'Brought',
+    take: 'Took',
     load: 'Loaded',
     move: 'Moved',
     paste: 'Pasted',
@@ -91,7 +95,7 @@ function humaniseKind(kind: string): string {
 }
 
 /** "Install beat rig" -> "Installed beat rig"; unknown verbs pass through. */
-function toPast(name: string): string {
+export function toPast(name: string): string {
     const [first, ...rest] = name.split(' ');
     const past = PAST_TENSE[first.toLowerCase()];
     return past ? [past, ...rest].join(' ') : name;
