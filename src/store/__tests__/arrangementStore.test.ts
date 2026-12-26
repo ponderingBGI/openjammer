@@ -609,6 +609,18 @@ describe('arrangementStore — playing and recording on the core transport', () 
         now.mockRestore();
     });
 
+    it('is where it was put while it played, however near that is', () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: false });
+        store().play();
+        at(960);
+        now.mockReturnValue(10_100);
+        store().seek(1056);
+        at(1056);
+        expect(store().currentTick()).toBe(1056);
+        now.mockRestore();
+    });
+
     it('was at the end of a loop from the start of the song too', () => {
         store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 3840 }] });
         const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });

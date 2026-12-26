@@ -1232,7 +1232,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 playheadTick: tick,
                 transportSample: frame.sample,
                 transportMotion: frame.motion,
-                transportFrameAtMs: frameAt(state, frame, map.sample_rate, loop?.endTick === undefined ? 0 : tickToSample(map, loop.endTick) - tickToSample(map, loop.startTick)),
+                transportFrameAtMs: !went ? visualNow() : frameAt(state, frame, map.sample_rate, loop?.endTick === undefined ? 0 : tickToSample(map, loop.endTick) - tickToSample(map, loop.startTick)),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,
