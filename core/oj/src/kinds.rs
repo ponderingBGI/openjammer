@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -520,7 +521,7 @@ pub struct Found {
     /// the file holds by the time it is. For a written kind whose file
     /// could not be read then, the error of that reading: the held copy
     /// never reads the file again.
-    source: Option<Result<std::sync::Arc<str>, String>>,
+    source: Option<Result<Arc<str>, String>>,
     /// Whether it was found among the frozen kinds of a patch.
     frozen: bool,
     /// Whether its source is a `kind.sig`, which `oj` compiles itself.
@@ -737,8 +738,9 @@ pub(crate) fn output_within(
 /// of its patch's kinds when it is asked for.
 #[derive(Clone)]
 pub struct Library {
-    /// Kinds by id.
-    pub kinds: BTreeMap<String, Found>,
+    /// Kinds by id. Shared by the copies of this library: with some plugins
+    /// there are thousands of ports, too many to copy between two blocks.
+    pub kinds: BTreeMap<String, Arc<Found>>,
     /// What is known of the workflows of this computer's ComfyUI beside
     /// their kinds, as the last look at it left it.
     pub(crate) shelf: crate::comfy::scan::Shelf,
@@ -951,7 +953,7 @@ impl Library {
             let spec = parse_kind(text).expect("host kind manifests are valid");
             lib.kinds.insert(
                 spec.id.clone(),
-                Found {
+                Arc::new(Found {
                     spec,
                     dir: None,
                     manifest: text.to_string(),
@@ -962,7 +964,7 @@ impl Library {
                     sig: false,
                     written: false,
                     plugin: None,
-                },
+                }),
             );
         }
         // Plugins whose file is gone, kept for after every root.
@@ -1021,7 +1023,9 @@ impl Library {
                                     }
                                     false => {
                                         let found = found(plugin);
-                                        lib.kinds.entry(found.spec.id.clone()).or_insert(found);
+                                        lib.kinds
+                                            .entry(found.spec.id.clone())
+                                            .or_insert(found.into());
                                     }
                                 }
                             }
@@ -1044,19 +1048,24 @@ impl Library {
                 match read(&dir).and_then(|found| with_module(found, &dir, frozen)) {
                     Ok(found) if crate::comfy::follows_index(&found.spec.id, &dir) => {}
                     Ok(found) => {
-                        lib.kinds.entry(found.spec.id.clone()).or_insert(found);
+                        lib.kinds
+                            .entry(found.spec.id.clone())
+                            .or_insert(found.into());
                     }
                     Err(problem) => lib.problems.push(format!("{}: {problem}", dir.display())),
                 }
             }
         }
         for found in gone {
-            lib.kinds.entry(found.spec.id.clone()).or_insert(found);
+            lib.kinds
+                .entry(found.spec.id.clone())
+                .or_insert(found.into());
         }
         // A patch may have chosen which parameters of a plugin are its
         // ports: the kind is made again with those.
         for (id, found) in lib.kinds.iter_mut() {
-            lib.problems.extend(found.take_ports(roots, id).err());
+            lib.problems
+                .extend(Arc::make_mut(found).take_ports(roots, id).err());
         }
         lib
     }
@@ -1076,7 +1085,7 @@ impl Library {
     /// file cannot be read is left to fail when it is built.
     pub fn hold_sources<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
         for id in ids {
-            let Some(found) = self.kinds.get_mut(id) else {
+            let Some(found) = self.kinds.get_mut(id).map(Arc::make_mut) else {
                 continue;
             };
             let code = found.spec.patch.is_none() && found.spec.worker.is_empty();
@@ -1205,7 +1214,7 @@ impl Library {
         if again.spec.id != id || again.spec.patch.is_none() {
             return Err(format!("'{id}' is no longer a kind made of a patch"));
         }
-        self.kinds.insert(id.to_string(), again);
+        self.kinds.insert(id.to_string(), again.into());
         Ok(())
     }
 
@@ -1216,7 +1225,7 @@ impl Library {
         if found.spec.id != id || found.spec.patch.is_none() || self.kinds.contains_key(id) {
             return Err(format!("'{id}' is not a new kind made of a patch"));
         }
-        self.kinds.insert(id.to_string(), found);
+        self.kinds.insert(id.to_string(), found.into());
         Ok(())
     }
 
@@ -1225,7 +1234,7 @@ impl Library {
     /// be hundreds of plugins), and the same for that kind.
     pub fn take_ports(&mut self, id: &str, roots: &[PathBuf]) -> Result<(), String> {
         let found = (self.kinds.get_mut(id)).ok_or_else(|| format!("unknown kind '{id}'"))?;
-        found.take_ports(roots, id)
+        Arc::make_mut(found).take_ports(roots, id)
     }
 
     /// Whether the person has allowed this exact version of a kind to run
