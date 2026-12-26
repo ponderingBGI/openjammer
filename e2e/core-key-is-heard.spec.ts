@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { installWebMidiShim, VirtualMidiInput } from './helpers/midi';
-import { loudness, needsPageCore } from './journeys/coreSupport';
+import { endPlaying, loudness, needsPageCore } from './journeys/coreSupport';
 
 /** Whoever presses a key of a MIDI keyboard hears something, or sees at once why not. */
 
@@ -67,6 +67,7 @@ test('a keyboard with no cable in it shows where one is missing while it is play
     await key;
     await expect(socket).not.toHaveAttribute('data-port-unheard');
     // Nobody heard its notes, so Play makes no track of them, and no synth to play them.
+    await endPlaying(page);
     await page.keyboard.press('Space');
     await expect(page.locator('.oj-transport__position').first()).not.toHaveText(/^1\.1/, { timeout: 5000 });
     await page.keyboard.press('Space');
