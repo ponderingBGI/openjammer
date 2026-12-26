@@ -179,6 +179,20 @@ impl Player {
         self.sandbox.ask_pictures(&self.engine, self.sample_rate);
     }
 
+    /// Pre-stage audio-clock WASM input blobs and fault newly grown WASM
+    /// memory pages up to `max_bytes`, so the audio thread takes no page
+    /// faults when blocks start. Returns whether all warming is complete.
+    pub fn warm_audio(&mut self, max_bytes: usize) -> bool {
+        self.sandbox.warm_audio(&self.engine, max_bytes)
+    }
+
+    /// Stage a stored blob onto audio-clock WASM shelves in bounded chunks
+    /// before exposing it to the engine via [`Player::give`]. Returns whether
+    /// staging is complete.
+    pub fn stage_blob(&mut self, hash: &[u8; 32], blob: &oj_core::Blob, max_bytes: usize) -> bool {
+        self.sandbox.stage_blob(&self.engine, hash, blob, max_bytes)
+    }
+
     /// Run `program` from now on in place of the one that was running. Nodes
     /// that are in both keep their state, what they last gave and the beat
     /// of their clocks. When the new program cannot be made ready, the old

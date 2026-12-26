@@ -1132,10 +1132,10 @@ struct Service {
     song_saves_taken: u64,
     patch: Patch,
     library: Library,
-    specs: Kinds,
+    specs: Arc<Kinds>,
     /// The kinds of the program that runs. They differ from `specs` while
     /// the kinds on disk do not compile with the patch.
-    running: Kinds,
+    running: Arc<Kinds>,
     /// What plays, which the thread that makes the sound has too: held from
     /// the first touch until [`Hold::leave`].
     stage: Hold<Stage>,
@@ -1220,6 +1220,11 @@ struct Service {
     stocker: Option<Stocker>,
     /// The blobs it reads now.
     stocking: std::collections::HashSet<[u8; 32]>,
+    /// Blobs read from disk and being copied onto WASM shelves in bounded
+    /// chunks between audio blocks before being given to the engine.
+    staging: std::collections::VecDeque<([u8; 32], oj_core::Blob)>,
+    /// Whether newly grown WASM memory pages still need pre-faulting.
+    warming: bool,
     /// Blobs whose file it found damaged, with why: not read again.
     unreadable: HashMap<[u8; 32], crate::blobs::Lack>,
     /// `missing` lines to say once the request that found them is done: an
@@ -1640,7 +1645,7 @@ fn serve_one(
     let text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let loaded = crate::parse(path, &text, &options.kinds)?;
-    let specs = loaded.library.specs();
+    let specs = loaded.library.shared_specs();
     let program = compile(&loaded.patch, &specs)
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     // The device is opened first: the patch runs at its rate.
@@ -1788,6 +1793,10 @@ fn serve_one(
         }
     };
     player.prime();
+    // Pre-stage all audio-clock WASM blobs and fault newly grown WASM memory
+    // pages before the sound thread starts, so the first blocks take no page
+    // faults.
+    player.warm_audio(usize::MAX);
 
     let at = meeting_point(path);
     let secret = if options.tcp.is_some() || cfg!(not(unix)) {
@@ -1862,7 +1871,7 @@ fn serve_one(
         song_saves_taken: 0,
         patch: loaded.patch,
         library: loaded.library,
-        running: specs.clone(),
+        running: Arc::clone(&specs),
         specs,
         looker: player.sandbox.looker.clone(),
         stage: Hold::new(Stage::new(
@@ -1904,6 +1913,8 @@ fn serve_one(
         lacking,
         stocker: None,
         stocking: Default::default(),
+        staging: std::collections::VecDeque::new(),
+        warming: false,
         unreadable: HashMap::new(),
         arriving: HashMap::new(),
         keeping: Default::default(),
@@ -4342,18 +4353,60 @@ impl Service {
         self.kinds_read = Some(Instant::now());
         let roots = kinds::roots(Some(&self.path), &self.extra);
         (self.library.take_ports(kind, &roots)).map_err(|e| vec![e])?;
-        self.specs = self.library.specs();
+        self.specs = self.library.shared_specs();
         self.rebuild()
     }
 
     /// Take kinds read off the engine's thread; [`Self::rebuild`] then runs the
     /// patch on them.
     fn take_kinds(&mut self, library: Library) {
+        self.stage.leave();
         if crate::comfy::differ(&self.library, &library) {
             self.unsaid.push("kinds changed comfyui".to_string());
         }
-        self.specs = library.specs();
-        self.library = library;
+        let new_specs = library.shared_specs();
+        let old_specs = std::mem::replace(&mut self.specs, new_specs);
+        let old_lib = std::mem::replace(&mut self.library, library);
+        if old_lib.kinds.len() > 200 {
+            // Freeing tens of thousands of plugin port specs can take tens of
+            // milliseconds; let a background thread reclaim it off the service loop.
+            let _ = std::thread::Builder::new()
+                .name("oj drop-kinds".into())
+                .spawn(move || drop((old_lib, old_specs)));
+        }
+    }
+
+    /// Whether any kind referenced by `self.patch` (recursively through
+    /// patch-made kinds) differs between `self.library` and `next`.
+    fn patch_kinds_changed(&self, next: &Library) -> bool {
+        let mut stack: Vec<&str> = self.patch.nodes.iter().map(|n| n.kind.as_str()).collect();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.to_string()) {
+                continue;
+            }
+            let (old, new) = (self.library.kinds.get(id), next.kinds.get(id));
+            match (old, new) {
+                (Some(a), Some(b)) => {
+                    if a.dir != b.dir
+                        || a.spec != b.spec
+                        || a.inner() != b.inner()
+                        || a.plugin.as_ref().map(|p| (&p.file, &p.params, &p.others))
+                            != b.plugin.as_ref().map(|p| (&p.file, &p.params, &p.others))
+                    {
+                        return true;
+                    }
+                    if let Some(patch) = &a.spec.patch {
+                        for node in &patch.nodes {
+                            stack.push(node.kind.as_str());
+                        }
+                    }
+                }
+                (None, None) => {}
+                _ => return true,
+            }
+        }
+        false
     }
 
     /// Find the kinds again, and take them as the ones the patch is checked
@@ -4364,7 +4417,7 @@ impl Service {
         self.kinds_answer.forget();
         self.kinds_read = Some(Instant::now());
         self.library = Library::discover(&kinds::roots(Some(&self.path), &self.extra));
-        self.specs = self.library.specs();
+        self.specs = self.library.shared_specs();
     }
 
     /// Make a parameter port of a node's plugin reached by name again. A
@@ -4523,7 +4576,12 @@ impl Service {
                 "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [only=<track>] [from=<seconds>] [until=<beat>] [name=<file name>]".to_string(),
             ]);
         };
-        let mut settings = Settings::new(self.stage.rate);
+        let rate = self.stage.rate;
+        let running: Vec<String> = self.stage.player.engine().program().kinds.clone();
+        // Release the audio stage before parsing settings, reading kind
+        // sources from disk, cloning the patch, or spawning the render thread.
+        self.stage.leave();
+        let mut settings = Settings::new(rate);
         settings.length = length(first).map_err(|e| vec![e])?;
         let mut name = None;
         for word in rest {
@@ -4569,7 +4627,6 @@ impl Service {
         // so that a kind.rs saved while the render starts is not what it
         // builds.
         let mut library = self.library.clone();
-        let running = &self.stage.player.engine().program().kinds;
         library.hold_sources(running.iter().map(String::as_str));
         let loaded = crate::Loaded {
             patch: self.patch.clone(),
@@ -4796,11 +4853,18 @@ impl Service {
     /// Run on the kinds a scan found, read from `began` on, unless they were
     /// read here since then: that was after the scan found them too.
     fn take_found_kinds(&mut self, library: Library, began: Instant) {
+        self.stage.leave();
         if self.kinds_read.is_some_and(|read| read > began) {
             return;
         }
+        let needs_rebuild = self.broken || self.patch_kinds_changed(&library);
         self.kinds_read = Some(began);
         self.take_kinds(library);
+        self.kinds_answer.forget();
+        if !needs_rebuild {
+            self.running = Arc::clone(&self.specs);
+            return;
+        }
         if let Err(problems) = self.rebuild() {
             for problem in problems {
                 self.tell_all(&format!("problem {problem}"));
@@ -4882,6 +4946,7 @@ impl Service {
                 self.tell_all(&format!("failed {fault}"));
             }
             self.take_stocked();
+            self.warm_step();
             self.take_job_news();
             // Ctrl-C or SIGTERM: the service ends as a `stop` ends it.
             if crate::stop_asked() {
@@ -4898,14 +4963,16 @@ impl Service {
             let recorders = &mut self.stage.player.sandbox.recorders;
             recorders.collect();
             let problems = std::mem::take(&mut recorders.problems);
+            let unmade = std::mem::take(&mut recorders.unmade);
+            let made = std::mem::take(&mut recorders.made);
+            self.stage.leave();
             for problem in problems {
                 self.tell_all(&format!("problem {problem}"));
             }
-            for (recorder, pass) in std::mem::take(&mut self.stage.player.sandbox.recorders.unmade)
-            {
+            for (recorder, pass) in unmade {
                 self.sound_takes.unmade(&recorder, pass);
             }
-            for take in std::mem::take(&mut self.stage.player.sandbox.recorders.made) {
+            for take in made {
                 let lines = self.recorded(&take);
                 for line in lines {
                     self.tell_all(&line);
@@ -4942,6 +5009,7 @@ impl Service {
                 .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
                 .chain(plugins.notes.drain(..).map(|note| format!("note {note}")))
                 .collect();
+            self.stage.leave();
             for line in stopped {
                 self.tell_all(&line);
             }
@@ -4959,9 +5027,12 @@ impl Service {
             let mut lines = transports.news(due);
             let problems = std::mem::take(&mut transports.problems);
             let moved = !lines.is_empty();
-            lines.extend(problems.iter().map(|p| format!("problem {p}")));
-            for line in lines {
-                self.tell_all(&line);
+            if !lines.is_empty() || !problems.is_empty() {
+                self.stage.leave();
+                lines.extend(problems.iter().map(|p| format!("problem {p}")));
+                for line in lines {
+                    self.tell_all(&line);
+                }
             }
             let stage = &self.stage;
             // Where the song that is heard is, and no other.
@@ -5033,8 +5104,11 @@ impl Service {
             if output || input || sides || losses || job || back {
                 news.push("audio changed".to_string());
             }
-            for line in news {
-                self.tell_all(&line);
+            if !news.is_empty() {
+                self.stage.leave();
+                for line in news {
+                    self.tell_all(&line);
+                }
             }
             self.give_up_listings();
             if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
@@ -6789,8 +6863,9 @@ impl Service {
         }
         self.stage.sides.swapped();
         self.stage.leave();
+        self.warming = true;
         swapped.map_err(|e| vec![e])?;
-        self.running.clone_from(&self.specs);
+        self.running = Arc::clone(&self.specs);
         self.broken = false;
         crate::plugins::keep(&self.path, &self.patch, &self.library);
         self.want_midi();
@@ -7027,7 +7102,9 @@ impl Service {
         // of megabytes) and given when they are: meanwhile the inputs that
         // name them are empty, and no job made from them is asked.
         for hash in self.stage.player.stock_held(&mut self.store) {
-            if self.stocking.contains(&hash) {
+            if self.stocking.contains(&hash)
+                || self.staging.iter().any(|(h, _)| *h == hash)
+            {
                 continue;
             }
             let lack = match self.unreadable.get(&hash) {
@@ -7151,12 +7228,19 @@ impl Service {
         if read.is_empty() {
             return;
         }
+        let live_sound = self.stage.sound.is_some();
+        self.stage.leave();
         for (hash, blob) in read {
             self.stocking.remove(&hash);
             match blob {
                 Ok(blob) => {
                     self.store.remember(hash, blob.clone());
-                    self.stage.player.give(&hash, &blob);
+                    if live_sound && blob.len() > oj_core::abi::PIECE {
+                        self.staging.push_back((hash, blob));
+                    } else {
+                        self.stage.player.give(&hash, &blob);
+                        self.stage.leave();
+                    }
                 }
                 Err(lack) => {
                     self.unreadable.insert(hash, lack);
@@ -7165,6 +7249,28 @@ impl Service {
         }
         self.restock();
         self.tell_unsaid();
+    }
+
+    /// Stage one bounded chunk of any newly arrived blob onto WASM shelves and
+    /// fault a bounded slice of newly grown WASM state pages, then release the
+    /// stage so the audio thread never waits long or takes page faults.
+    fn warm_step(&mut self) {
+        const CHUNK: usize = 128 << 10;
+        if let Some((hash, blob)) = self.staging.front().cloned() {
+            let done = self.stage.player.stage_blob(&hash, &blob, CHUNK);
+            if done {
+                self.staging.pop_front();
+                self.stage.player.give(&hash, &blob);
+            }
+            self.stage.leave();
+            return;
+        }
+        if self.warming {
+            if self.stage.player.warm_audio(CHUNK) {
+                self.warming = false;
+            }
+            self.stage.leave();
+        }
     }
 
     /// Say what is missing when no request is being answered.
@@ -9757,7 +9863,7 @@ impl Service {
             Some(Ok(())) => {
                 self.kinds_answer.forget();
                 self.kinds_read = Some(Instant::now());
-                self.specs = self.library.specs();
+                self.specs = self.library.shared_specs();
             }
             _ => self.find_kinds(),
         }
@@ -10003,9 +10109,9 @@ impl Service {
                 ));
             }
             if let Some(known) = known.clone() {
-                service.library.kinds.insert(kind.to_string(), known);
+                service.library.replace_kind(kind.to_string(), known);
             }
-            service.specs = service.library.specs();
+            service.specs = service.library.shared_specs();
             let _ = service.rebuild();
             why
         };
@@ -10020,7 +10126,7 @@ impl Service {
             why.extend(put_back(self, None));
             return Err(why);
         }
-        self.specs = self.library.specs();
+        self.specs = self.library.shared_specs();
         if let Err(mut why) = crate::group::check(kind, &self.specs) {
             why.extend(put_back(self, None));
             return Err(why);
@@ -10555,7 +10661,7 @@ impl Service {
     /// its pixels in base64, four bytes a pixel, rows from the top. A
     /// picture with a side longer than `most` is made smaller by leaving
     /// pixels out, so that a large picture is not a line of many megabytes.
-    fn pixels(&self, port: &str, most: Option<&str>) -> Result<String, Vec<String>> {
+    fn pixels(&mut self, port: &str, most: Option<&str>) -> Result<String, Vec<String>> {
         // At most this many answers of at most this side are kept, about
         // 23 MB at their largest.
         const THUMBS: usize = 64;
@@ -10567,10 +10673,18 @@ impl Service {
         };
         // A picture a job showed or a result of this patch holds, by hash.
         let hash = crate::hash::parse_hex(port);
-        let previews = &self.stage.player.sandbox.previews;
-        let preview = hash.and_then(|hash| previews.values().find(|p| p.hash() == &hash));
+        let preview = hash.and_then(|hash| {
+            self.stage
+                .player
+                .sandbox
+                .previews
+                .values()
+                .find(|p| p.hash() == &hash)
+                .map(|p| p.bytes.clone())
+        });
         let result = hash.filter(|_| preview.is_none());
         let picture = if let Some(hash) = result {
+            self.stage.leave();
             if let Some(said) = self.thumbs.borrow().get(&(hash, most)) {
                 // Only while a result still names it.
                 if self.history.names(&hash) {
@@ -10579,13 +10693,17 @@ impl Service {
             }
             Some(self.history.file(&hash).map_err(|e| vec![e])?)
         } else if let Some(preview) = preview {
-            Some(preview.bytes.clone())
+            self.stage.leave();
+            Some(preview)
         } else {
             let Output { slot, ty, .. } = self.output(port)?;
             if ty != "picture" {
+                self.stage.leave();
                 return Err(vec![format!("{port} has the type '{ty}', not picture")]);
             }
-            self.stage.player.engine().blob(slot).cloned()
+            let blob = self.stage.player.engine().blob(slot).cloned();
+            self.stage.leave();
+            blob
         };
         let blob = picture.as_deref().unwrap_or_default();
         let (width, height) = crate::sandbox::picture_size(blob)
@@ -10706,6 +10824,7 @@ impl Service {
             }
             let rate = self.stage.rate;
             let piece = self.stage.ear.listen(since, rate);
+            self.stage.leave();
             return Ok(format!("tap input {}", piece.say(rate)));
         }
         let Output { node, at, .. } = self.output(port)?;
@@ -10789,22 +10908,36 @@ impl Service {
 
     /// Say what changed on the watched ports.
     fn report(&mut self) {
-        let mut lines = Vec::new();
-        let watched: Vec<(u64, String)> = self
-            .clients
-            .iter()
-            .flat_map(|(id, c)| c.watches.iter().map(|(port, _)| (*id, port.clone())))
-            .collect();
-        for (client, port) in watched {
+        let mut distinct: Vec<String> = Vec::new();
+        for c in self.clients.values() {
+            for (port, _) in &c.watches {
+                if !distinct.iter().any(|p| p == port) {
+                    distinct.push(port.clone());
+                }
+            }
+        }
+        if distinct.is_empty() {
+            return;
+        }
+        let mut values: HashMap<String, String> = HashMap::with_capacity(distinct.len());
+        for port in distinct {
             // A port whose node is gone says nothing until it is back.
-            let Ok(now) = self.read(&port) else { continue };
-            let watches = self.clients.get_mut(&client).map(|c| &mut c.watches);
-            let entry = watches.and_then(|w| w.iter_mut().find(|(name, _)| *name == port));
-            if let Some((_, last)) = entry
-                && last.as_deref() != Some(now.as_str())
-            {
-                lines.push((client, format!("value {port} {now}")));
-                *last = Some(now);
+            if let Ok(now) = self.read(&port) {
+                values.insert(port, now);
+            }
+        }
+        // Release the audio stage before formatting lines and writing to clients.
+        self.stage.leave();
+        let mut lines = Vec::new();
+        for (&client, c) in &mut self.clients {
+            for (port, last) in &mut c.watches {
+                let Some(now) = values.get(port) else {
+                    continue;
+                };
+                if last.as_deref() != Some(now.as_str()) {
+                    lines.push((client, format!("value {port} {now}")));
+                    *last = Some(now.clone());
+                }
             }
         }
         for (client, line) in lines {

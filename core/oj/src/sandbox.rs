@@ -2029,6 +2029,89 @@ impl Sandbox {
         self.wasm.read_sound(of, held, most, samples)
     }
 
+    /// Pre-stage audio-clock WASM input blobs onto their shelves and fault
+    /// newly grown WASM memory pages off the audio thread, up to `max_bytes`.
+    /// Returns whether all work is complete.
+    pub fn warm_audio(&mut self, engine: &oj_core::Engine, max_bytes: usize) -> bool {
+        let mut remaining = max_bytes;
+        let program = engine.program();
+        for step in &program.steps {
+            let Target::Wasm(k) = self.plan[step.node as usize].target else {
+                continue;
+            };
+            let loaded = &self.wasm.loaded[k];
+            if !loaded.layout.has_blobs || loaded.layout.publishes_blobs {
+                continue;
+            }
+            let blobs: Vec<&Blob> = step
+                .ins
+                .iter()
+                .filter_map(|i| match i.slot {
+                    Slot::Blob(_) => engine.blob(i.slot).filter(|b| !b.is_empty()),
+                    _ => None,
+                })
+                .collect();
+            if blobs.is_empty() {
+                continue;
+            }
+            if remaining == 0 {
+                return false;
+            }
+            let (done, copied) = self.wasm.stage_blobs(k, &blobs, remaining);
+            remaining = remaining.saturating_sub(copied);
+            if !done {
+                return false;
+            }
+        }
+        let (done, _) = self.wasm.prefault_all(remaining);
+        done
+    }
+
+    /// Stage one stored blob onto the shelves of any audio-clock WASM kinds
+    /// whose steps reference `hash`, copying at most `max_bytes`. Returns
+    /// whether staging is complete for `hash`.
+    pub fn stage_blob(
+        &mut self,
+        engine: &oj_core::Engine,
+        hash: &[u8; 32],
+        blob: &Blob,
+        max_bytes: usize,
+    ) -> bool {
+        let program = engine.program();
+        let mut remaining = max_bytes;
+        let mut seen = Vec::new();
+        for step in &program.steps {
+            let Target::Wasm(k) = self.plan[step.node as usize].target else {
+                continue;
+            };
+            if seen.contains(&k) {
+                continue;
+            }
+            let uses_hash = step.ins.iter().any(|input| {
+                let Slot::Blob(slot) = input.slot else {
+                    return false;
+                };
+                program
+                    .stored
+                    .iter()
+                    .any(|(b, h)| *b == slot && h == hash)
+            });
+            if !uses_hash {
+                continue;
+            }
+            seen.push(k);
+            if remaining == 0 {
+                return false;
+            }
+            let (done, copied) = self.wasm.stage_blobs(k, &[blob], remaining);
+            remaining = remaining.saturating_sub(copied);
+            if !done {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Run one node of a loaded kind, and silence it when it fails.
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
         // A job is a function of its inputs: it waits for all of them.
