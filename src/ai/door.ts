@@ -302,8 +302,11 @@ function connect(port: number): void {
     socket.onclose = () => {
         if (links.get(port) !== link) return;
         links.delete(port);
+        const was = link.in;
         link.in = false;
         publish();
+        // From a terminal each command is a door of its own: the next one comes soon.
+        if (was) look([]);
     };
 }
 
