@@ -54,6 +54,9 @@ export const base64 = (bytes: Uint8Array): string => {
     return btoa(text);
 };
 
+/** The samples of a piece for {@link CoreSession.pour}. */
+export const samplesOf = (piece: string): Float32Array => new Float32Array(Uint8Array.from(atob(piece), (letter) => letter.charCodeAt(0)).buffer);
+
 /** Whether the model of this account hears for itself. */
 export const hears = ({ service, model }: Account): boolean => (service === 'codex' && model.includes('astra')) || (service === 'antigravity' && model.startsWith('gemini'));
 

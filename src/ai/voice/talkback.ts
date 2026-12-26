@@ -13,8 +13,10 @@ import type { CoreValueHub } from '../../core/coreValues';
 import { useGraphStore } from '../../store/graphStore';
 import { useAskStore } from '../../store/askStore';
 import type { Call } from '../assistant/call';
-import { atRate, liveEar, RATE, type LiveEar } from './ear';
+import { atRate, liveEar, RATE, samplesOf, type LiveEar } from './ear';
 import { loudest } from './microphone';
+import { CUE_KIND } from '../../core/cue';
+import { splitRef } from '../../core/protocol';
 
 export const TALKBACK = 'audio.talkback';
 
@@ -35,6 +37,11 @@ export interface Take {
     words?: Promise<string | null>;
 }
 
+/** How long a room goes on with what was said in it. */
+const RINGS_MS = 400;
+/** Softer than this is nothing it says. */
+const SPOKEN = 0.004;
+
 type Engine = Pick<CoreSession, 'tap' | 'pour' | 'on' | 'fire' | 'values'>;
 
 /** A call with the assistant, as the node takes part in it. */
@@ -53,8 +60,12 @@ export interface CallLine {
 }
 export type OnCall = (line: CallLine) => Call;
 
+/** Whether the voice of `node` comes out where the music does, so that the microphone hears it too: it goes anywhere but to headphones. */
+export const inTheRoom = ({ patch }: Pick<CoreSession, 'patch'>, node: string): boolean =>
+    [...patch.wires].some(([to, from]) => from === `${node}.ears` && patch.nodes.get(splitRef(to)[0])?.kind !== CUE_KIND);
+
 /** One such node: hears it until it is stopped. */
-export function followOne(node: string, engine: Engine, onTake: (take: Take) => number | null, ears: () => LiveEar | null = liveEar, onCall?: OnCall): () => void {
+export function followOne(node: string, engine: Engine, onTake: (take: Take) => number | null, ears: () => LiveEar | null = liveEar, onCall?: OnCall, aloud: () => boolean = () => false): () => void {
     const said = `${node}.said`;
     const voice = `${node}.voice`;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -70,6 +81,8 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
     /** The call that is on, and how many there were. */
     let call: Call | null = null;
     let calls = 0;
+    /** Until when the room is full of what it says itself. */
+    let speaks = 0;
 
     const signal = (what: 'heard' | 'done' | 'failed' | 'ended') => void engine.fire(`${node}.${what}`);
 
@@ -80,7 +93,8 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
         next = piece.frame + piece.samples.length / Math.max(1, piece.channels);
         if (!pieces && !call) return;
         let sound = piece.channels > 1 ? piece.samples.filter((_, i) => i % piece.channels === 0) : piece.samples;
-        if (call) return call.hear(sound, piece.rate);
+        // It would take its own voice for theirs, and stop to listen to it.
+        if (call) return call.hear(performance.now() < speaks && aloud() ? new Float32Array(sound.length) : sound, piece.rate);
         if (!pieces) return;
         if (!pieces.length) {
             const first = sound.findIndex((x) => x !== 0);
@@ -144,8 +158,15 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
         call = onCall!({
             rate: open.rate,
             onUp: () => signal('heard'),
-            onVoice: (sound) => void engine.pour(voice, sound).catch(() => null),
-            onHush: () => void engine.pour(voice, 'stop').catch(() => null),
+            onVoice: (sound) => {
+                const said = samplesOf(sound);
+                if (loudest(said) > SPOKEN) speaks = Math.max(performance.now(), speaks - RINGS_MS) + (said.length / open.rate) * 1000 + RINGS_MS;
+                void engine.pour(voice, sound).catch(() => null);
+            },
+            onHush: () => {
+                speaks = 0;
+                void engine.pour(voice, 'stop').catch(() => null);
+            },
             signal,
             onEnd: end,
         });
@@ -215,7 +236,7 @@ export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine
             if (followed.has(id)) continue;
             // The hub keeps it watched; what it says is read as it comes, not frame by frame, for there may be no screen.
             const unwatch = [hub.subscribe(`${id}.talking`, () => {}), hub.subscribe(`${id}.calling`, () => {})];
-            const stop = followOne(id, engine, onTake, liveEar, onCall);
+            const stop = followOne(id, engine, onTake, liveEar, onCall, () => inTheRoom(binding.model(), id));
             followed.set(id, () => {
                 stop();
                 unwatch.forEach((off) => off());

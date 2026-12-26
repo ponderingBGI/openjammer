@@ -2,7 +2,7 @@
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { _resetAsksForTests, useAskStore, type Ask } from '../../../store/askStore';
-import { atRate, language } from '../ear';
+import { atRate, base64, language } from '../ear';
 import { followOne, type CallLine, type Take } from '../talkback';
 
 afterEach(() => _resetAsksForTests());
@@ -112,8 +112,8 @@ it('has the assistant hear all that is said in a call, and what it says is heard
     expect(from.fired).toEqual(['talk.heard']);
     from.says(voice(0.5));
     await vi.waitFor(() => expect(heard.reduce((a, b) => a + b, 0)).toBe(24_000));
-    line!.onVoice('AAAA');
-    expect(from.poured.at(-1)).toEqual(['talk.voice', 'AAAA']);
+    line!.onVoice('AAAAAA==');
+    expect(from.poured.at(-1)).toEqual(['talk.voice', 'AAAAAA==']);
 
     from.calling(false);
     expect(stopped).toBe(1);
@@ -129,4 +129,29 @@ it('has the assistant hear all that is said in a call, and what it says is heard
     line!.onEnd();
     expect(from.fired.slice(1)).toEqual(['talk.ended', 'talk.failed']);
     stop();
+});
+
+it('does not hear its own voice in a room without headphones', async () => {
+    for (const aloud of [true, false]) {
+        const from = engine();
+        let most = 0;
+        let pieces = 0;
+        let line: CallLine;
+        const stop = followOne('talk', from.engine, () => null, () => null, (given) => {
+            line = given;
+            return { hear: (sound) => void (sound.length && (pieces++, (most = Math.max(most, ...sound)))), stop: () => {} };
+        }, () => aloud);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        from.calling(true);
+        await vi.waitFor(() => expect(line).toBeDefined());
+        line!.onVoice(base64(new Uint8Array(new Float32Array(24_000).fill(0.2).buffer)));
+        from.says(voice(0.2));
+        await vi.waitFor(() => expect(pieces).toBeGreaterThan(0));
+        expect(most > 0.1).toBe(!aloud);
+        // They speak: what it still had to say is dropped, and so it hears them.
+        line!.onHush();
+        from.says(voice(0.2));
+        await vi.waitFor(() => expect(most).toBeGreaterThan(0.1));
+        stop();
+    }
 });
