@@ -9,19 +9,12 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { pressKey, releaseKey, useCoreKeys } from './coreKeys';
 import { CORE_KIND_KEY } from './nodeKeys';
-import { DRUM_KITS, recordedOf, type Choice } from './recorded';
+import type { Choice } from './recorded';
+import { triedKey } from './triedKey';
 import { onceHere, soundComing, useSoundsComing } from './web/soundsComing';
 
 const LASTS_MS = 420;
 const VELOCITY = 0.7;
-const KICK = 36;
-
-/** The C in the middle of what it plays; of a kit, the kick. */
-export function triedKey({ kind, sets }: Choice): number {
-    if (DRUM_KITS.has(kind)) return KICK;
-    const [low, high] = recordedOf(kind)?.keys ?? [0, 127];
-    return 12 * Math.round(((low + high) / 2 - (sets.transpose ?? 0)) / 12);
-}
 
 let trying: string | null = null;
 let callOff = () => {};

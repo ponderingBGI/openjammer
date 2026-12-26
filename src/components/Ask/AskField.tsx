@@ -20,6 +20,8 @@ import { SettingControl } from './SettingControl';
 import { flips, percent, valueOf } from './settingWords';
 import { hush, stopHearing, useHearing } from '../../core/audition';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { hearKind, phraseId } from '../../core/heardKinds';
+import { kindActionId } from '../../core/kindActions';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { keyOf, tagChoices } from '../Library/shelf';
 import { SoundRow } from '../Library/SoundRow';
@@ -235,9 +237,19 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     // A sound is heard once the keys rest on it, and no longer than it is looked at. While the song plays only when it is asked for: there may be an audience.
     const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
     useEffect(() => () => { clearTimeout(resting.current); stopHearing(); }, [text]);
+    /** The part one stands in. */
+    const partAt = (at: number): Section | undefined => {
+        let from = 0;
+        return parts.find(({ things }) => at < (from += things.length));
+    };
+    /** Whether there is something to hear of it: a sound of theirs, or how an instrument plays. */
+    const hearable = (fit: Fitting | undefined): boolean => Boolean(fit?.sound ? fit.sound.kept?.blob.where !== 'missing' : fit?.say === undefined && fit?.action.id === kindActionId(fit?.action.kind ?? '') && phraseId(fit.action.kind));
+    /** The arrow to the side plays it, where that does not go to the next picture. */
+    const byArrow = (at: number): boolean => hearable(fitting[at]) && partAt(at)?.as !== 'pictures';
     const listen = (at: number) => {
-        const sound = fitting[at]?.sound;
-        if (sound && binding && sound.kept?.blob.where !== 'missing') void hearRow(binding.session, sound).catch(() => undefined);
+        const fit = fitting[at];
+        if (!fit || !binding || !hearable(fit)) return;
+        void (fit.sound ? hearRow(binding.session, fit.sound) : hearKind(fit.action.kind!)).catch(() => undefined);
     };
     const step = (to: number) => {
         setMoved({ text, to });
@@ -360,7 +372,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
             if (next !== undefined) say(next);
             return;
         }
-        if (way && !way.row && fitting[chosen]?.sound && (isMoved || (way.by > 0 && atEnd))) {
+        if (way && !way.row && byArrow(chosen) && (isMoved || (way.by > 0 && atEnd))) {
             event.preventDefault();
             clearTimeout(resting.current);
             if (heard) hush();
@@ -480,7 +492,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         const control = at.action.setting?.read();
         if (at.say !== undefined) return { keys: [{ key: '↵', does: 'Show them' }] };
         if (at.sound) return { about: 'Drag it to a pad, a track or the canvas', keys: [{ key: '→', does: heard ? 'Stop' : 'Hear it' }, { key: '↵', does: 'Bring it in' }] };
-        if (!control) return { keys: [{ key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
+        if (!control) return { keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
         const { about } = at.action.setting!;
         if (at.level !== undefined) return { about, keys: [{ key: '↵', does: `Set to ${percent(at.level)}` }] };
         if (control.is === 'level') return { about, keys: [{ key: '← →', does: 'Less, more' }] };
