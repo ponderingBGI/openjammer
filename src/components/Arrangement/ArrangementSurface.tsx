@@ -491,7 +491,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                 >
                     <RulerStack
                         fieldWidth={field} contentWidth={contentWidth} scrollLeft={view.left} scrollRef={scrollRef} pxPerTick={viewport.pxPerTick}
-                        timebase={tb} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
+                        timebase={tb} tempos={arrangement.tempos} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
                         sections={sections} songEnd={lengthTicks} loop={loop} punch={punch}
                         onZoom={zoomBy} onFit={fitAll} onUnrolled={onUnrolled} onOpening={setOpening}
                         corner={<>

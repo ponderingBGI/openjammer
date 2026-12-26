@@ -3,6 +3,7 @@
  * the hands, the first thing played sets the tempo, and Escape drops it.
  */
 
+import { tempoAt } from '../tempoMap';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachCoreInk } from '../../core/coreInk';
 import type { CoreSession } from '../../core/CoreSession';
@@ -433,6 +434,22 @@ describe('a tempo that follows', () => {
         expect(clips()).toEqual([]);
         useHistoryStore.getState().redo();
         expect(store().arrangement!.tempos).toEqual(tempos);
+    });
+
+    it('leaves a tempo that is on its way to another one as it was, up to there', () => {
+        store().setArrangement(songWith({ tempoBpm: 100 }));
+        beat(600, 8);
+        pass(3100);
+        keepLatest();
+        const [first] = clips();
+        store().apply({ kind: 'setTempos', tempos: [{ tick: 0, bpm: 100, glide: true }, { tick: 96_000, bpm: 60 }] });
+        const at = () => [0, first!.lengthTick / 2, first!.startTick + first!.lengthTick - 2].map((tick) => tempoAt(store().arrangement!, tick));
+        const was = at();
+        slower(130, 100, 32);
+        pass(3100);
+        keepLatest();
+        expect(store().arrangement!.tempos!.at(-1)!.tick).toBeLessThan(96_000);
+        at().forEach((bpm, i) => expect(bpm).toBeCloseTo(was[i]!, 2));
     });
 
     it('goes on behind what is there, which keeps its own', () => {

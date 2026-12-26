@@ -259,7 +259,7 @@ export function followSettings(tell: () => void): () => void {
             was = now;
             tell();
         }),
-        ...[useCoreAudioSettings, useAudioStore, useAccount, useReach, useModels, useUpdatePreferences, useKeybindingsStore, useInTime].map((store) => (store.subscribe as (listener: () => void) => () => void)(tell)),
+        ...[useCoreAudioSettings, useAudioStore, useAccount, useReach, useModels, useUpdatePreferences, useKeybindingsStore, useInTime, useTempoFollows].map((store) => (store.subscribe as (listener: () => void) => () => void)(tell)),
     ];
     window.addEventListener('openjammer:theme-change', tell);
     heard.add(tell);

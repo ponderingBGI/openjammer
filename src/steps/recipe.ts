@@ -165,7 +165,10 @@ export class Recipe {
                 if (this.isTold(note.strand)) break;
                 for (const id of note.ids) {
                     // An older Openjammer did a step of another version again: this one has it now, too.
-                    if (note.k === 'on' && this.places.has(id) && this.index(this.strand, id) < 0) this.putIn({ ...this.step(id)!, ...this.plain.get(id)! });
+                    if (note.k === 'on' && this.places.has(id) && this.index(this.strand, id) < 0) {
+                        this.putIn({ ...this.step(id)!, ...this.plain.get(id)! });
+                        this.listed = null;
+                    }
                     else this.change(id, (step) => { step.off = note.k === 'off'; });
                 }
                 break;

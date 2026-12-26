@@ -4,6 +4,7 @@
  * an edit. What an edit adds gets its ids here.
  */
 
+import { readyFor } from '../../song/recordNow';
 import { ticksPerMsAt } from '../../song/tempoMap';
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { setKeysMode, useCoreKeys } from '../../core/coreKeys';
@@ -370,7 +371,8 @@ async function writeNow(binding: CoreGraphBinding, ops: readonly MusicOp[], labe
         if (!refused.length) {
             store.setCountIn(then.countIn);
             if (then.from !== undefined) store.seek(then.from);
-            if (!then.ready) await store.record();
+            if (then.ready) readyFor(then.record);
+            else await store.record();
             const { recordError } = useArrangementStore.getState();
             if (recordError) refused = [recordError];
         }
