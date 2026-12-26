@@ -8,7 +8,7 @@ import type { Kind } from '../../../core/protocol';
 import { _resetForTests, registerAll, type ActionCtx } from '../../../store/commandRegistry';
 import { settingActions } from '../../Settings/settings';
 import type { ShelfRow } from '../../Library/shelf';
-import { fittingCommands, moreOf, nameOf, scopeOf, sectionsIn, soundsFor } from '../commands';
+import { fittingCommands, moreOf, nameOf, placesHere, scopeOf, sectionsIn, soundsFor } from '../commands';
 import { nextScope, SCOPES, scopeSaid, wordsFor } from '../narrower';
 
 const kind = (id: string, more: Partial<Kind> = {}) => ({ id, in: [], out: [], ...more }) as unknown as Kind;
@@ -120,5 +120,15 @@ describe('every thing has a place', () => {
         for (const { kind: id } of RECORDED) expect(placeOf({ id }), id).toMatch(/^instruments\/\w/);
         const kinds = [...INSTRUMENTS, ...EFFECTS].flatMap(({ kinds: some = '' }) => some.split(' ')).filter(Boolean);
         expect(new Set(kinds).size).toBe(kinds.length);
+    });
+});
+
+describe('the words to press', () => {
+    const shown = (text: string, places: readonly string[]) => places.filter(placesHere(scopeOf(text, ctx), ctx));
+
+    it('are those that lead to something', () => {
+        expect(shown('', ['instruments', 'effects', 'settings', 'actions', 'songs', 'pictures'])).toEqual(['instruments', 'effects', 'settings', 'actions']);
+        expect(shown('effects reverb', EFFECTS.map(({ id }) => `effects/${id}`))).toEqual([placeOf(kind('audio.reverb'))]);
+        expect(shown('settings', ['settings/keys', 'settings/look'])).toEqual(['settings/keys', 'settings/look']);
     });
 });

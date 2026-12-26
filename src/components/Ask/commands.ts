@@ -52,6 +52,8 @@ export interface Fitting {
     sound?: ShelfRow;
     /** What a level is put to, where the words say it: "velocity 60". */
     level?: number;
+    /** Not called so, but taken for these words before. */
+    before?: true;
 }
 
 /** "hi-hat" and "hi hat" are one word for it. */
@@ -218,7 +220,25 @@ function levelSaid(query: string, ctx: ActionCtx): Fitting[] {
 
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const levels = levelSaid(query, ctx);
-    return levels.length ? levels : allFitting(query, ctx).map(inPlace);
+    return levels.length ? levels : withTaken(query, allFitting(query, ctx), ctx).map(inPlace);
+}
+
+/** How often in a row something is taken for the same words until it is what they mean, whatever else has the name. */
+const MEANT_FROM = 2;
+
+/** What was taken for just these words before is among what they find, also where it is not called so: "like in a cave" is the reverb they took. */
+function withTaken(query: string, found: Fitting[], ctx: ActionCtx): Fitting[] {
+    const taken = usePaletteLearningStore.getState().takenFor(query);
+    if (!taken || taken.key.startsWith('look.')) return found;
+    const is = ({ action }: Fitting) => (action.frecencyKey ?? action.id) === taken.key;
+    const had = found.find(is);
+    const action = had?.action ?? queryActions(ctx, { surface: 'palette' }).find((one) => (one.frecencyKey ?? one.id) === taken.key && !one.disabledReason && !one.away);
+    if (!action) return found;
+    const first = taken.times >= MEANT_FROM || !found[0]?.named;
+    if (had && !first) return found;
+    const others = found.filter((one) => one !== had);
+    const one: Fitting = { ...had, action, named: true, ...(had ? {} : { before: true as const }) };
+    return first ? [one, ...others] : [others[0]!, one, ...others.slice(1)];
 }
 
 function allFitting(query: string, ctx: ActionCtx): Fitting[] {
@@ -301,7 +321,7 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     const said = query.trim();
     if (!said) return [];
     const learned = usePaletteLearningStore.getState();
-    const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
+    const winner = learned.takenFrom(said);
     const time = timeSaid(said) ?? panSaid(said) ?? keySaid(said);
     if (time) return [{ action: time, named: true }];
     const all = queryActions(ctx, { surface: 'palette' })
@@ -504,10 +524,24 @@ export function sectionsIn(scoped: Scoped, ctx: ActionCtx): Section[] {
     return sections(...families, { name: 'Plugins', as: 'rows', things: things.filter(({ action }) => isPlugin(action)) }, { name: PRESETS, as: 'rows', things: sounds });
 }
 
+/** Which of the words to press lead to something: the groups at first, and in one of them its parts that have what is looked for. */
+export function placesHere(scoped: Scoped | undefined, ctx: ActionCtx): (place: string) => boolean {
+    const [top] = scoped?.path ?? [];
+    const things = top && scoped!.rest ? sectionsIn({ path: [top], rest: scoped!.rest }, ctx).flatMap(({ name, things }) => (name === PRESETS ? [] : things.map(({ action }) => action)))
+        : queryActions(ctx, { surface: 'palette' }).filter((action) => !action.disabledReason && !action.away);
+    const places = new Set(things.flatMap((action) => { const place = placeIn(action); return [place, place.split('/')[0]!]; }));
+    const keys = top?.parts.find(({ place }) => place === 'settings/keys');
+    if (keys && sectionsIn({ path: [top!, keys], rest: scoped!.rest }, ctx).length) places.add(keys.place);
+    return (place) => places.has(place);
+}
+
 const sections = (...all: Section[]) => all.filter(({ things }) => things.length);
+
+/** It was taken for these words. */
+export const learn = (action: Action, ctx: ActionCtx, query: string) => usePaletteLearningStore.getState().recordPick(action.frecencyKey ?? action.id, ctx, query);
 
 export function pickCommand(action: Action, ctx: ActionCtx, query: string): void {
     // Learnt before it runs: running may leave this place.
-    usePaletteLearningStore.getState().recordPick(action.frecencyKey ?? action.id, ctx, query);
+    learn(action, ctx, query);
     action.run(ctx);
 }

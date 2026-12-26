@@ -203,7 +203,11 @@
 
 /* ---- what the search can be made smaller to: words to press ---- */
 
-.ask-scopes { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px 10px; }
+.ask-scopes { position: relative; display: flex; flex-wrap: nowrap; gap: 4px; padding: 0 12px 10px; overflow: hidden; }
+.ask-scopes[data-all] { flex-wrap: wrap; }
+.ask-scopes button { flex: none; }
+/* Measured, but not there. */
+.ask-scopes [data-over] { visibility: hidden; order: 1; }
 .ask-scopes button { padding: 5px 11px; font: inherit; font-size: var(--text-sm); line-height: 18px; color: var(--text-secondary); cursor: pointer; background: var(--bg-secondary); border: 0; border-radius: 14px; transition: background-color var(--motion-fast), color var(--motion-fast); }
 .ask-scopes button:hover { color: var(--text-primary); background: var(--bg-tertiary); }
 .ask-scopes button[aria-pressed='true'] { color: var(--bg-node); background: var(--text-primary); }

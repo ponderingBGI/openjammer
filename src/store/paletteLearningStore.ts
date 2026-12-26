@@ -4,7 +4,7 @@
  * On-device, framework-light learning that ranks commands by "frequent + recent"
  * use, plus two lightweight context signals:
  *   - per-context frecency (what you pick WHILE a given thing is selected), and
- *   - prefix wins (the command you usually pick after typing a short prefix).
+ *   - what was taken for the words typed (the same words mean the same again).
  *
  * Decay model (frecency): a raw count decays by half every {@link HALF_LIFE}.
  * We fold decay LAZILY at read time — each stored raw value carries an `anchor`
@@ -49,7 +49,10 @@ export const PER_DAY_CAP = 4;
 const CTX_WEIGHT = 1.5;
 
 /** Persisted-state schema version (D2-A4 migrate gate). */
-const PERSIST_VERSION = 1;
+const PERSIST_VERSION = 2;
+
+/** So many words are kept with what was taken for them, the oldest go first. */
+const TAKEN_MAX = 300;
 
 const STORAGE_NAME = 'openjammer-palette-learning';
 
@@ -91,18 +94,31 @@ interface FrecencyEntry {
     dayGain: number;
 }
 
+/** What was taken for some words, and how often in a row. */
+interface Taken {
+    key: string;
+    times: number;
+}
+
+/** How the words are written down: "  Like in a  Cave" is "like in a cave". */
+const spelt = (query: string) => query.trim().toLowerCase().replace(/\s+/g, ' ');
+
 interface PaletteLearningState {
     /** Global frecency per frecencyKey. */
     frecency: Record<string, FrecencyEntry>;
     /** Per-context frecency, keyed `${contextKey} ${frecencyKey}`. */
     ctxFrecency: Record<string, FrecencyEntry>;
-    /** Short-prefix (<=3 chars) → the frecencyKey usually chosen after it. */
-    prefixWins: Record<string, string>;
+    /** The words typed → what was taken for them, the latest last. */
+    taken: Record<string, Taken>;
     /** Last-used epoch ms per frecencyKey (display / tie-break). */
     lastUsed: Record<string, number>;
 
     /** Record a pick: fold decay, bump frecency (capped), ctxFrecency, prefix win. */
     recordPick(key: string, ctx: ActionCtx, query?: string): void;
+    /** What was taken for just these words. */
+    takenFor(query: string): Taken | undefined;
+    /** What was last taken for words that begin so: "tru" where "trumpet" was typed. */
+    takenFrom(query: string): string | undefined;
     /** O(1) read: decayed frecency + ctx boost. */
     scoreFor(key: string, ctx: ActionCtx): number;
     /** Clear ALL learned ranking — the palette's "Reset Ranking" action. */
@@ -157,7 +173,7 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
         (set, get) => ({
             frecency: {},
             ctxFrecency: {},
-            prefixWins: {},
+            taken: {},
             lastUsed: {},
 
             recordPick: (key, ctx, query) => {
@@ -175,14 +191,22 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
                     };
                     const lastUsed = { ...state.lastUsed, [key]: at };
 
-                    const prefixWins = { ...state.prefixWins };
-                    const trimmed = (query ?? '').trim();
-                    if (trimmed !== '') {
-                        prefixWins[trimmed.slice(0, 3).toLowerCase()] = key;
-                    }
-
-                    return { frecency, ctxFrecency, lastUsed, prefixWins };
+                    const words = spelt(query ?? '');
+                    if (!words) return { frecency, ctxFrecency, lastUsed };
+                    const { [words]: had, ...others } = state.taken;
+                    const taken = Object.fromEntries([...Object.entries(others), [words, { key, times: had?.key === key ? had.times + 1 : 1 }] as const].slice(-TAKEN_MAX));
+                    return { frecency, ctxFrecency, lastUsed, taken };
                 });
+            },
+
+            takenFor: (query) => {
+                const words = spelt(query);
+                return Object.hasOwn(get().taken, words) ? get().taken[words] : undefined;
+            },
+
+            takenFrom: (query) => {
+                const words = spelt(query);
+                return words ? Object.entries(get().taken).filter(([typed]) => typed.startsWith(words)).at(-1)?.[1].key : undefined;
             },
 
             scoreFor: (key, ctx) => {
@@ -206,7 +230,7 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
                 set({
                     frecency: {},
                     ctxFrecency: {},
-                    prefixWins: {},
+                    taken: {},
                     lastUsed: {},
                 });
             },
@@ -222,8 +246,11 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
             storage: createJSONStorage(() => localStorage),
             // Future-proof migration hook: an unknown/older shape resets cleanly.
             migrate: (persisted, version) => {
-                if (version !== PERSIST_VERSION) return undefined;
-                return persisted as PaletteLearningState;
+                if (version === PERSIST_VERSION) return persisted as PaletteLearningState;
+                if (version !== 1) return undefined;
+                // It knew the first three letters only.
+                const { prefixWins = {}, ...kept } = persisted as PaletteLearningState & { prefixWins?: Record<string, string> };
+                return { ...kept, taken: Object.fromEntries(Object.entries(prefixWins).map(([words, key]) => [words, { key, times: 1 }])) };
             },
         },
     ),
