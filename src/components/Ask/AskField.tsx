@@ -31,6 +31,7 @@ import { SoundRow } from '../Library/SoundRow';
 import { fileOfRow, hearRow, holdRows, placeRow } from '../Library/useSound';
 import { useShelf } from '../Library/useShelf';
 import { nextScope } from './narrower';
+import { useRelated } from './related';
 import { Scopes } from './ScopeWords';
 import { SettingTiles } from './SettingTiles';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
@@ -120,6 +121,12 @@ export function AskField({ from, place, start, words, offer, context, onAsk, onC
     );
 }
 
+/** What is found by name stands there once, and what is only meant under it. */
+function withRelated(found: readonly Section[], more: readonly Section[]): readonly Section[] {
+    const known = new Set(found.flatMap(({ things }) => things.map(({ action }) => action.id)));
+    return [...found, ...more.map((part) => ({ ...part, things: part.things.filter(({ action }) => !known.has(action.id)) }))].filter(({ things }) => things.length);
+}
+
 /** Where the arrows go: along a row, or from one to the next. */
 const STEPS: Readonly<Record<string, { by: 1 | -1; row?: true }>> = { ArrowDown: { by: 1, row: true }, ArrowUp: { by: -1, row: true }, ArrowRight: { by: 1 }, ArrowLeft: { by: -1 } };
 
@@ -155,15 +162,16 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         if (words ? !alone && !(words.path[0]!.id === 'instruments' && words.rest) : !wanted.trim()) return undefined;
         return soundsFor(words ? words.rest : wanted, mine, (sound, { point }) => { if (binding) void placeRow(binding, sound, point); }, alone);
     }, [wanted, mine, binding, ctx]);
+    const related = useRelated(text, ctx, !shelf && !opened);
     /** What was found, the best first, and each sort under a name of its own. */
     const parts = useMemo((): readonly Section[] => {
         void learnt;
-        const own = sounds ? [sounds] : [];
-        if (scoped) return scoped.path[0]!.id === 'sounds' && !scoped.rest ? [...own.map((some) => ({ ...some, name: undefined })), ...sectionsIn(scoped, ctx)] : [...sectionsIn(scoped, ctx), ...own];
+        const own: Section[] = [...(sounds ? [sounds] : []), ...(related.length ? [{ name: 'Related', as: 'rows' as const, things: related }] : [])];
+        if (scoped) return scoped.path[0]!.id === 'sounds' && !scoped.rest ? [...own.map((some) => ({ ...some, name: undefined })), ...sectionsIn(scoped, ctx)] : withRelated(sectionsIn(scoped, ctx), own);
         if (shelf) return [{ as: 'pictures', things: firstCommands(ctx) }];
         const found = text.trim() && !opened ? fittingCommands(text, ctx) : [];
-        return [{ as: 'rows', things: opened ? found : [...found, ...moreOf(text, found, ctx)] }, ...own];
-    }, [text, scoped, shelf, opened, ctx, learnt, sounds]);
+        return withRelated([{ as: 'rows', things: opened ? found : [...found, ...moreOf(text, found, ctx)] }], own);
+    }, [text, scoped, shelf, opened, ctx, learnt, sounds, related]);
     const fitting = useMemo(() => parts.flatMap(({ things }) => things), [parts]);
     // -1 is the ask itself: what the person typed, not a command. Moved by hand, it stays until the words change.
     const [moved, keepMoved] = useState<{ text: string; to: number; id?: string } | null>(null);
@@ -174,7 +182,9 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     // Of the options it is the one there is now, also when more of them come in.
     const now = options && !text && openControl?.is === 'choice' ? options.findIndex(({ value }) => value === openControl.value) : -1;
     const isMoved = moved?.text === text;
-    const meant = opened || fitting[0]?.named || (scoped && fitting.length) ? Math.max(0, now) : -1;
+    // What is only meant comes a moment later: it is never what Enter takes by itself.
+    const byName = fitting.length > 0 && !related.includes(fitting[0]!);
+    const meant = opened || fitting[0]?.named || (scoped && byName) ? Math.max(0, now) : -1;
     const stays = isMoved && moved.id !== undefined ? fitting.findIndex(({ action }) => action.id === moved.id) : -1;
     const chosen = isMoved ? (stays >= 0 ? stays : Math.min(moved.to, (options ?? fitting).length - 1)) : meant;
     const canAsk = text.trim() !== '' && !opened;

@@ -7,6 +7,7 @@
 
 import { fittingCommands, moreOf, nameOf, scopeOf, sectionsIn, soundsFor, type Fitting, type Section } from '../../components/Ask/commands';
 import { placeIn, SCOPES } from '../../components/Ask/narrower';
+import { relatedTo } from '../../components/Ask/related';
 import { valueOf } from '../../components/Ask/settingWords';
 import { shelfRows } from '../../components/Library/shelf';
 import { storedSounds } from '../../components/Library/useShelf';
@@ -71,7 +72,9 @@ async function search(binding: CoreGraphBinding, words: string): Promise<Section
         const sounds = soundsFor(scoped ? scoped.rest : words, rows, (sound, { point }) => void placeRow(binding, sound, point), true);
         if (sounds) found.push(sounds);
     }
-    return found.filter(({ things }) => things.length);
+    const known = new Set(found.flatMap(({ things }) => things.map(({ action }) => action.id)));
+    const related = (await relatedTo(words, ctx)).filter(({ action }) => !known.has(action.id));
+    return [...found, { name: 'Related in meaning', as: 'rows' as const, things: related }].filter(({ things }) => things.length);
 }
 
 const groups = (): string => ['Say what you look for, like `trumpets`, `dark pad` or `kick`, or one of these to see all in it, with more words to narrow it:',

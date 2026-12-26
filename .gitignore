@@ -84,3 +84,6 @@ perf-results/
 
 # What `bun check` keeps between runs
 *.bun-check.tsbuildinfo
+
+# The table of the search by meaning (`bun scripts/meaning-model.ts`), 28 MB
+/public/meaning/
