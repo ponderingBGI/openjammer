@@ -150,15 +150,28 @@ Of Codex and Antigravity the model hears what is said itself. The shell answers
 what Antigravity asks about where it is not for the person to say: yes to the
 tools of this page and to what only looks, and without a folder no to all else.
 
-Each ask is a conversation of its own, so several can run at once. Starting one
-takes some seconds, so the next is started ahead and waits.
+**It is one conversation, and it goes on** (`src/ai/assistant/standing.ts`,
+`src-tauri/src/assistant/talks.rs`). The program stays up between two asks, so
+the next one waits for nothing, and words and calls go to the same one. When the
+app or the program was started again, the shell has the program resume the
+conversation it had with the same folder and tools: Claude Code and Codex by its
+number, Pi from a folder of its own. Antigravity cannot. The page never says
+which one to resume, so no page can open another conversation of the person's.
+With "My computer" the conversations are among the program's own, and are listed
+there too. "New conversation" in the search window begins another.
+
+It does one thing at a time. What is asked meanwhile goes to one beside it, which
+is gone afterwards. What was asked, and what came of it, is told to whoever does
+not know it (`src/ai/ask/said.ts`): the last twelve stay when the app closes, so
+another program, or one that could not resume, knows what "louder" is about.
 
 ## One assistant, whatever it runs on
 
 What it learns of the person belongs to Openjammer (`src/ai/memory.ts`), not to
 the program or the model, so it stays when they change those. The model keeps a
 note with `remember`, a tool only the assistant in the page has; every ask
-begins with all of them. There is little room, 1,400 letters about the person and
+begins with all of them. It is told to do so as it goes, and is asked once more
+after six asks without a note. There is little room, 1,400 letters about the person and
 2,200 about how things are done here, so a full memory is made shorter and not
 longer. An ask also hears which of the last ones the person took back.
 

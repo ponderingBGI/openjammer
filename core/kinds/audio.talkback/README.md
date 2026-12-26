@@ -13,6 +13,7 @@ With a microphone on `audio` it is also the talkback button of a mixing desk: wh
   - `mix`, what you want in your headphones besides. It goes down while somebody speaks to you.
   - `voice`, which Openjammer fills with what the assistant says. Nothing has to be wired to it.
   - short notes, for whoever has no screen: one once the words are understood, or the call is answered; two that rise when it is done; two that fall when it was not. Openjammer presses `heard`, `done` and `failed`.
+- `thinking` is how long the assistant thinks before it acts, from the quickest level of its model at 0 to the longest at 1. Put a knob on it and each step of the knob is one level, whatever the model calls them. Turned, it counts from the next thing you ask; it is the same setting as Reasoning under Assistant, so the card shows that where nothing turns it. `thinks` gives it on.
 - `level` is how loud the voice and the notes are, `mix` not. A voice is loud beside music, so it begins at 0.35.
 - Not held and not in a call, `audio` is the sound itself, with no delay.
 

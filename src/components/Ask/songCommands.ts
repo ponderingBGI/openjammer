@@ -23,6 +23,7 @@ import { meterFrom, oneBar, oneMeter } from '../../song/meterChanges';
 import { barEnd, barStart, barToTick, meterAt, tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import type { Verb } from '../../song/verbs';
+import { useAskStore } from '../../store/askStore';
 import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
 import { useEditingContextStore } from '../../store/editingContextStore';
@@ -245,6 +246,7 @@ export function songCommands(): Action[] {
         command('view.deselect', 'Deselect', deselect, { aka: ['select none', 'deselect all', 'choose nothing'], enabled: () => useGraphStore.getState().selectedNodeIds.size > 0 || chosenTracks().length > 0 || chosenInSong() !== undefined }),
         command('view.show-all', 'Show everything', showAll, { aka: ['zoom to fit', 'zoom out', 'fit', 'reset view', 'show all'], keywords: ['lost', 'where'] }),
         command('view.zoom-in', 'Zoom in', () => zoomBy(1.5), { aka: ['closer', 'bigger', 'nearer'] }),
+        command('assistant.anew', 'New conversation', () => void useAskStore.getState().anew(), { aka: ['new chat', 'forget this conversation', 'start over with the assistant', 'clear the conversation'], keywords: ['assistant', 'ai', 'context', 'chat', 'reset'] }),
         command('view.full-screen', 'Full screen', () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}), { aka: ['fullscreen'], enabled: () => document.fullscreenEnabled }),
         // For a dark stage, or a bright day.
         ...([
@@ -257,9 +259,9 @@ export function songCommands(): Action[] {
             command(`note.${id}`, `${does} notes`, notes, { aka: aka.flatMap((word) => [word, `${word} notes`]), enabled: notesChosen }),
         ]),
         command('song.repeat', 'Repeat the song', onAll(repeatSong), { aka: ['repeat', 'duplicate', 'twice', 'repeat it', 'again', 'repeat everything', 'duplicate song', 'double the song'], enabled: () => !chosenInSong() && (endOfSong() > 0 || justPlayed()) }),
+        command('song.fetch', 'Get back what I just sang', () => { const { playheadTick, playOriginTick, transportPending } = song(); useInk.getState().fetch(transportPending === 'seek' ? playOriginTick : playheadTick); }, { aka: ['keep what I just sang', 'use what I just sang', 'that was good', 'bring back my voice', 'the last recording'], keywords: ['voice', 'microphone', 'sing', 'vocals', 'take'], enabled: () => useInk.getState().aside.length > 0 && !song().isPlaying }),
         command('song.drop', 'Drop what you played', () => void dropPlayed(), { aka: ['drop that', 'scrap that', 'not that one', 'delete the last take', 'forget that take'], enabled: canDrop }),
         command('song.quantize', 'Quantize', onAll(quantizeClips), { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && hasNotes() }),
-        command('song.fetch', 'Get back what I just sang', () => { const { playheadTick, playOriginTick, transportPending } = song(); useInk.getState().fetch(transportPending === 'seek' ? playOriginTick : playheadTick); }, { aka: ['keep what I just sang', 'use what I just sang', 'that was good', 'bring back my voice', 'the last recording'], keywords: ['voice', 'microphone', 'sing', 'vocals', 'take'], enabled: () => useInk.getState().aside.length > 0 && !song().isPlaying }),
         command('song.swing', 'Swing notes', onAll(swingTunes), { aka: ['swing', 'shuffle', 'groove'], enabled: hasNotes }),
         command('song.humanize', 'Humanize', onAll(loosenTunes), { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: hasNotes }),
         ...([

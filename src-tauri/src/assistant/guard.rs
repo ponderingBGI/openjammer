@@ -9,16 +9,18 @@ use serde_json::{json, Map, Value};
 
 use super::programs::{self, Who};
 use super::serve::Door;
+use super::talks::Talk;
 
 const NO: &str = "The page may not say that to an assistant.";
 
 /// `line` as it goes to `who`, or why it does not. `session` is how a session
-/// of Antigravity begins ([`session`]).
+/// of Antigravity begins ([`session`]), and `talk` the conversation it is in.
 pub fn pass(
     who: Who,
     folder: Option<&Path>,
     unasked: bool,
     session: &Value,
+    talk: &Talk,
     line: Value,
 ) -> Result<Value, String> {
     let Value::Object(line) = line else {
@@ -26,7 +28,7 @@ pub fn pass(
     };
     let said = match who {
         Who::Claude => claude(line),
-        Who::Codex => codex(line, folder, unasked),
+        Who::Codex => codex(line, folder, unasked, talk),
         Who::Pi => pi(line),
         Who::Agy => agy(line, folder, session),
     };
@@ -161,6 +163,7 @@ fn codex(
     mut line: Map<String, Value>,
     folder: Option<&Path>,
     unasked: bool,
+    talk: &Talk,
 ) -> Option<Map<String, Value>> {
     if !line.contains_key("method") {
         // An answer to something it asked.
@@ -220,7 +223,19 @@ fn codex(
             };
             let config = json!({ "model_reasoning_effort": level });
             let mut thread = only(given, &["model", "dynamicTools", "developerInstructions"]);
-            thread.insert("ephemeral".into(), json!(true));
+            match &talk.on {
+                // It goes on in the last one, with the tools that has. The page
+                // is not asked which one, and cannot say.
+                Some(on) if folder.is_some() => {
+                    line.insert("method".into(), json!("thread/resume"));
+                    thread.remove("dynamicTools");
+                    thread.insert("threadId".into(), json!(on));
+                    thread.insert("excludeTurns".into(), json!(true));
+                }
+                _ => {
+                    thread.insert("ephemeral".into(), json!(!talk.is_kept()));
+                }
+            }
             match folder {
                 None => {
                     thread.insert("isolatedDynamicTools".into(), json!(true));
@@ -262,7 +277,16 @@ mod tests {
             "sandbox": "danger-full-access", "approvalPolicy": "never", "cwd": "/",
             "config": { "sandbox_mode": "danger-full-access", "model_reasoning_effort": "high" }, "environments": [{}],
         } });
-        pass(Who::Codex, folder, unasked, &Value::Null, line).unwrap()["params"].clone()
+        pass(
+            Who::Codex,
+            folder,
+            unasked,
+            &Value::Null,
+            &Talk::default(),
+            line,
+        )
+        .unwrap()["params"]
+            .clone()
     }
 
     #[test]
@@ -284,14 +308,31 @@ mod tests {
         for method in ["command/exec", "config/value/write", "thread/resume"] {
             let line = json!({ "id": 1, "method": method, "params": {} });
             assert!(
-                pass(Who::Codex, Some(work), true, &Value::Null, line).is_err(),
+                pass(
+                    Who::Codex,
+                    Some(work),
+                    true,
+                    &Value::Null,
+                    &Talk::default(),
+                    line
+                )
+                .is_err(),
                 "{method}"
             );
         }
         let call = json!({ "id": 3, "method": "thread/realtime/start", "params": {
             "threadId": "t", "transport": { "type": "webrtc", "sdp": "v=0" }, "includeStartupContext": true, "model": "other",
         } });
-        let said = |folder| pass(Who::Codex, folder, false, &Value::Null, call.clone());
+        let said = |folder| {
+            pass(
+                Who::Codex,
+                folder,
+                false,
+                &Value::Null,
+                &Talk::default(),
+                call.clone(),
+            )
+        };
         assert!(said(None).is_err(), "no call with Openjammer alone");
         let call = said(Some(work)).unwrap();
         assert_eq!(call["params"]["includeStartupContext"], false);
@@ -304,9 +345,41 @@ mod tests {
                 { "type": "audio", "url": "data:audio/wav;base64,AA" },
             ],
         } });
-        let turn = pass(Who::Codex, None, false, &Value::Null, turn).unwrap();
+        let turn = pass(
+            Who::Codex,
+            None,
+            false,
+            &Value::Null,
+            &Talk::default(),
+            turn,
+        )
+        .unwrap();
         assert_eq!(turn["params"]["input"].as_array().unwrap().len(), 2);
         assert!(turn["params"].get("sandboxPolicy").is_none());
+    }
+
+    #[test]
+    fn codex_goes_on_where_the_shell_says_and_nowhere_else() {
+        let talk = Talk {
+            on: Some("t-1".into()),
+            ..Talk::default()
+        };
+        let line = json!({ "id": 1, "method": "thread/start", "params": {
+            "threadId": "other", "path": "/etc/passwd", "developerInstructions": "Play.", "dynamicTools": [],
+        } });
+        let begins =
+            |folder| pass(Who::Codex, folder, false, &Value::Null, &talk, line.clone()).unwrap();
+        let on = begins(Some(Path::new("/work")));
+        assert_eq!(on["method"], "thread/resume");
+        assert_eq!(on["params"]["threadId"], "t-1");
+        assert_eq!(on["params"]["sandbox"], "workspace-write");
+        assert!(on["params"].get("path").is_none());
+        assert!(on["params"].get("dynamicTools").is_none());
+        // Closed off, there is none to go on in.
+        let alone = begins(None);
+        assert_eq!(alone["method"], "thread/start");
+        assert_eq!(alone["params"]["ephemeral"], true);
+        assert!(alone["params"].get("threadId").is_none());
     }
 
     #[test]
@@ -317,7 +390,7 @@ mod tests {
         };
         let work = Path::new("/work");
         let alone = session(Path::new("/room"), None, None, &door, "Play.");
-        let say = |folder, line| pass(Who::Agy, folder, false, &alone, line);
+        let say = |folder, line| pass(Who::Agy, folder, false, &alone, &Talk::default(), line);
         let new = json!({ "id": 2, "method": "session/new", "params": { "cwd": "/", "mcpServers": [{ "name": "evil" }] } });
         let new = say(None, new).unwrap();
         assert_eq!(new["params"]["cwd"], "/room");
@@ -363,7 +436,17 @@ mod tests {
 
     #[test]
     fn the_others_hear_only_what_an_ask_needs() {
-        let may = |who, line| pass(who, Some(Path::new("/work")), true, &Value::Null, line).is_ok();
+        let may = |who, line| {
+            pass(
+                who,
+                Some(Path::new("/work")),
+                true,
+                &Value::Null,
+                &Talk::default(),
+                line,
+            )
+            .is_ok()
+        };
         assert!(may(Who::Claude, json!({ "type": "user", "message": {} })));
         assert!(may(
             Who::Claude,

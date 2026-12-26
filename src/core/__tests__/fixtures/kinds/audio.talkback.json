@@ -71,6 +71,14 @@
       "max": 1
     },
     {
+      "name": "thinking",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
       "name": "heard",
       "flow": "event",
       "type": "trigger"
@@ -144,6 +152,13 @@
     },
     {
       "name": "calling",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "thinks",
       "flow": "value",
       "type": "number",
       "default": 0,

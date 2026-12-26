@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::serve::Door;
+use super::talks::{pi_talks, Talk};
 use super::Reach;
 
 /// What a start finds in its room.
@@ -138,7 +139,9 @@ pub fn is_level(level: &str) -> bool {
 pub const LEVEL: &str = "low";
 
 /// How `who` is started with this reach. An empty `model` is the one it uses
-/// by itself, and an empty `level` likewise.
+/// by itself, and an empty `level` likewise. `data` is where Openjammer keeps
+/// its own things.
+#[allow(clippy::too_many_arguments)]
 pub fn command(
     who: Who,
     program: &Path,
@@ -147,6 +150,8 @@ pub fn command(
     room: &Path,
     reach: &Reach,
     door: &Door,
+    talk: &Talk,
+    data: &Path,
 ) -> Result<Command, String> {
     if !model.is_empty() && !is_model(model) {
         return Err(format!("{model} is no name of a model."));
@@ -157,13 +162,22 @@ pub fn command(
     let mut command = Command::new(program);
     command
         .args(match who {
-            Who::Claude => claude(room, reach, door),
+            Who::Claude => claude(room, reach, door, talk),
             // What it may do comes with its thread (`guard`).
             Who::Codex => vec!["app-server".into()],
-            Who::Pi => pi(room, reach),
+            Who::Pi => pi(room, reach, talk, data),
             Who::Agy => agy(reach),
         })
-        .current_dir(reach.folder.clone().unwrap_or_else(|| room.join(EMPTY)))
+        .current_dir(match &reach.folder {
+            Some(folder) => folder.clone(),
+            // These two find a conversation by the folder it was in.
+            None if talk.is_kept() => {
+                let empty = data.join("assistant-empty");
+                std::fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
+                empty
+            }
+            None => room.join(EMPTY),
+        })
         .env("PATH", path())
         .env("OPENJAMMER_TOOLS_URL", &door.url)
         // Never on the command line, which every program here can read.
@@ -232,7 +246,7 @@ fn agy(reach: &Reach) -> Vec<OsString> {
     ["acp"].iter().chain(more).map(OsString::from).collect()
 }
 
-fn claude(room: &Path, reach: &Reach, door: &Door) -> Vec<OsString> {
+fn claude(room: &Path, reach: &Reach, door: &Door, talk: &Talk) -> Vec<OsString> {
     let servers = json!({ "mcpServers": { "openjammer": {
         "type": "http",
         "url": door.url,
@@ -248,7 +262,6 @@ fn claude(room: &Path, reach: &Reach, door: &Door) -> Vec<OsString> {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
-        "--no-session-persistence",
         "--allowedTools",
         "mcp__openjammer__*,WebSearch",
         "--mcp-config",
@@ -256,6 +269,15 @@ fn claude(room: &Path, reach: &Reach, door: &Door) -> Vec<OsString> {
     ]
     .map(OsString::from)
     .to_vec();
+    args.extend(
+        match (&talk.on, &talk.new) {
+            (Some(on), _) => vec!["--resume", on],
+            (None, Some(new)) => vec!["--session-id", new],
+            _ => vec!["--no-session-persistence"],
+        }
+        .into_iter()
+        .map(OsString::from),
+    );
     let instructions = room.join(INSTRUCTIONS).into_os_string();
     let more: &[&str] = match reach {
         Reach { folder: None, .. } => &[
@@ -283,10 +305,18 @@ fn claude(room: &Path, reach: &Reach, door: &Door) -> Vec<OsString> {
     args
 }
 
-fn pi(room: &Path, reach: &Reach) -> Vec<OsString> {
-    let mut args: Vec<OsString> = ["--mode", "rpc", "--no-session", "--extension"]
-        .map(OsString::from)
-        .to_vec();
+fn pi(room: &Path, reach: &Reach, talk: &Talk, data: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["--mode", "rpc"].map(OsString::from).to_vec();
+    match talk.id() {
+        Some(id) => args.extend([
+            "--session-dir".into(),
+            pi_talks(data).into_os_string(),
+            "--session-id".into(),
+            id.into(),
+        ]),
+        None => args.push("--no-session".into()),
+    }
+    args.push("--extension".into());
     args.push(room.join(PI_EXTENSION).into_os_string());
     let more: &[&str] = if reach.folder.is_none() {
         &[
@@ -322,6 +352,8 @@ mod tests {
             Path::new("/r"),
             reach,
             &door,
+            &Talk::default(),
+            Path::new("/d"),
         );
         let command = command.unwrap();
         let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();

@@ -20,3 +20,5 @@
 .assistant-face__talk:hover,
 .assistant-face__talk[aria-pressed='true'] { color: var(--text-primary); }
 .assistant-face__talk:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* As wide for every level: the card must not grow as a knob is turned. */
+.assistant-face .level-pick { grid-template-columns: auto minmax(0, 1fr) 9ch; gap: var(--space-sm); padding: var(--space-sm) var(--space-xs) 0; font-size: var(--text-sm); }

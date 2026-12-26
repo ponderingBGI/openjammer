@@ -7,6 +7,7 @@ in  press    event trigger
 in  call     event trigger
 in  through  value default=0 min=0 max=1 choices=off,on
 in  level    value default=0.35 min=0 max=1
+in  thinking value default=0 min=0 max=1
 in  heard    event trigger
 in  done     event trigger
 in  failed   event trigger
@@ -16,3 +17,4 @@ out said     stream
 out ears     stream formats=as:mix
 out talking  value
 out calling  value
+out thinks   value
