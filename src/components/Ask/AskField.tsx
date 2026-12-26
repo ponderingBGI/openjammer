@@ -19,11 +19,12 @@ import { fits } from './fits';
 import { SettingControl } from './SettingControl';
 import { flips, percent, valueOf } from './settingWords';
 import { hush, stopHearing, useHearing } from '../../core/audition';
+import type { CoreSession } from '../../core/CoreSession';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { hearKind, phraseId } from '../../core/heardKinds';
 import { kindActionId } from '../../core/kindActions';
 import { placeFor, takePlace } from '../../core/replaceKind';
-import { canTry, leaveTrial, tryKind, useTrial } from '../../core/trial';
+import { canTry, heardOn, isEffect, leaveTrial, tryKind, useTrial } from '../../core/trial';
 import { onHeard, useDevices } from '../../midi/deviceStore';
 import { readKey } from '../../core/songKeys';
 import { keyName } from '../../music/key';
@@ -93,6 +94,17 @@ export function AskField({ from, place, start, words, offer, context, onAsk, onC
         };
     }, [box, onClose]);
 
+    // While somebody types the box does not breathe with each letter: it grows at once, and is smaller when the keys rest.
+    const rests = useRef<ReturnType<typeof setTimeout>>(undefined);
+    useEffect(() => () => clearTimeout(rests.current), []);
+    const onTyped = () => {
+        const content = inside.current;
+        if (!content) return;
+        content.style.minHeight = `${content.offsetHeight}px`;
+        clearTimeout(rests.current);
+        rests.current = setTimeout(() => { content.style.minHeight = ''; }, STILL_MS);
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
         // What is typed here is typed here: no note, no shortcut of the canvas.
         event.stopPropagation();
@@ -111,6 +123,7 @@ export function AskField({ from, place, start, words, offer, context, onAsk, onC
                         text={text}
                         offer={offered}
                         onText={setText}
+                        onTyped={onTyped}
                         context={context}
                         onAsk={async (said) => {
                             if ((await onAsk(said, now())) === 'held') setShowing('who');
@@ -133,13 +146,16 @@ function withRelated(found: readonly Section[], more: readonly Section[]): reado
 /** Where the arrows go: along a row, or from one to the next. */
 const STEPS: Readonly<Record<string, { by: 1 | -1; row?: true }>> = { ArrowDown: { by: 1, row: true }, ArrowUp: { by: -1, row: true }, ArrowRight: { by: 1 }, ArrowLeft: { by: -1 } };
 
+/** So long the keys rest before the box is as small as what is in it. In milliseconds. */
+const STILL_MS = 600;
+
 /** So long the keys rest on a sound before it is heard: walking past is not asking. In milliseconds. */
 const RESTS_MS = 130;
 
 /** How much of the room the words to press take, at two lines, and what the keys do. */
 const TAKES = { groups: 72, does: 36 };
 
-function Words({ text, offer, onText, context, onAsk, onClose }: { text: string; offer: boolean; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
+function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text: string; offer: boolean; onText: (text: string) => void; /** A key of theirs did it. */ onTyped: () => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
     const list = useId();
     const input = useRef<HTMLTextAreaElement>(null);
     // Kinds an engine learns of while the field is open are commands too.
@@ -268,21 +284,22 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     const hearable = (fit: Fitting | undefined): boolean => Boolean(fit?.sound ? fit.sound.kept?.blob.where !== 'missing' : fit?.say === undefined && fit?.action.id === kindActionId(fit?.action.kind ?? '') && phraseId(fit.action.kind));
     /** The arrow to the side plays it, where that does not go to the next picture. */
     const byArrow = (at: number): boolean => hearable(fitting[at]) && partAt(at)?.as !== 'pictures';
+    const onKeys = (session: CoreSession, kind: string) => tryKind(session, kind, isEffect(session.kinds.get(kind)) ? heardOn(session, ctx.node?.id) : undefined);
     const listen = (at: number) => {
         const fit = fitting[at];
         if (!fit || !binding || !hearable(fit)) return;
-        if (!fit.sound && tried === fit.action.kind && hasKeys) void tryKind(binding.session, tried!);
+        if (!fit.sound && tried === fit.action.kind && hasKeys) void onKeys(binding.session, tried!);
         void (fit.sound ? hearRow(binding.session, fit.sound) : hearKind(fit.action.kind!)).catch(() => undefined);
     };
     // An instrument they look at is under their keys, without being in the song: the song's own are again as soon as they look elsewhere. While the song plays their keys may be what is heard of it, so it is asked for by the arrow.
     const session = binding?.session;
     const looksAt = fitting[chosen];
-    const tried = looksAt && looksAt.say === undefined && !looksAt.sound && looksAt.action.id === kindActionId(looksAt.action.kind ?? '') && canTry(session?.kinds.get(looksAt.action.kind!)) ? looksAt.action.kind! : undefined;
+    const tried = looksAt && looksAt.say === undefined && !looksAt.sound && looksAt.action.id === kindActionId(looksAt.action.kind ?? '') && [canTry, isEffect].some((can) => can(session?.kinds.get(looksAt.action.kind!))) ? looksAt.action.kind! : undefined;
     const under = useTrial((state) => state.kind !== null && state.kind === tried);
     const hasKeys = useDevices((state) => state.here.length > 0);
     useEffect(() => {
         if (!session || !tried || !hasKeys || useArrangementStore.getState().isPlaying) return;
-        const rests = setTimeout(() => void tryKind(session, tried), RESTS_MS);
+        const rests = setTimeout(() => void onKeys(session, tried), RESTS_MS);
         return () => { clearTimeout(rests); leaveTrial(session); };
     }, [session, tried, hasKeys]);
     // Their own hand is heard, and not the phrase under it.
@@ -540,7 +557,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         const control = at.action.setting?.read();
         if (at.say !== undefined) return { keys: [{ key: '↵', does: 'Show them' }] };
         if (at.sound) return { about: 'Drag it to a pad, a track or the canvas', keys: [{ key: '→', does: heard ? 'Stop' : 'Hear it' }, { key: '↵', does: 'Bring it in' }] };
-        if (!control) return { about: under ? 'On your keys' : undefined, keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), ...(instead ? [{ key: 'Ctrl ↵', does: `In place of ${instead}` }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
+        if (!control) return { about: under ? (isEffect(session?.kinds.get(tried!)) ? 'On what you play' : 'On your keys') : undefined, keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), ...(instead ? [{ key: 'Ctrl ↵', does: `In place of ${instead}` }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
         const { about } = at.action.setting!;
         if (at.level !== undefined) return { about, keys: [{ key: '↵', does: `Set to ${percent(at.level)}` }] };
         if (control.is === 'level') return { about, keys: [{ key: '← →', does: 'Less, more' }] };
@@ -565,6 +582,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                     autoComplete="off"
                     spellCheck={false}
                     onChange={(event) => {
+                        onTyped();
                         onText(event.target.value.replace(/\n/g, ' '));
                         setPlucked((n) => n + 1);
                     }}

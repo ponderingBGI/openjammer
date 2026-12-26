@@ -61,6 +61,13 @@ export function playerOf(model: CoreModel): string | undefined {
     return only(all) ?? only(all.filter((node) => plays(model, node)));
 }
 
+/** The instrument the keys play: one of them, where they play more. */
+export function playedNow(model: CoreModel): string | undefined {
+    const player = playerOf(model);
+    const heads = player === undefined ? [] : [...model.patch.wires].filter(([, from]) => { const [node, output] = splitRef(from); return node === player && output === 'notes'; }).map(([to]) => splitRef(to)[0]);
+    return heads.flatMap((head) => { const { on, ends } = notesReach(wiresOut(model.patch), head); return [head, ...on, ...ends]; }).find((node) => isInstrument(kindOf(model, node)));
+}
+
 /** The cables `player` has into `instrument`, or into the track that plays it: as {@link joinOf} gives them, whatever is wired there now. */
 export function joins(model: CoreModel, player: string, instrument: string): string[] {
     const { wires, nodes } = model.patch;

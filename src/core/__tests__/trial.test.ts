@@ -1,10 +1,13 @@
 import { afterEach, expect, it } from 'vitest';
-import { canTry, leaveTrial, triesKey, tryKind, useTrial } from '../trial';
-import type { Kind } from '../protocol';
+import shipped from './fixtures/kinds';
+import { patchAfter } from '../joins';
+import { docFromLines, type Kind } from '../protocol';
+import { canTry, heardOn, isEffect, leaveTrial, triesKey, tryKind, useTrial } from '../trial';
 
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const engine = (ok = true) => {
     const said: string[] = [];
-    return { said, request: async (line: string) => { said.push(line); return { ok, lines: [] } as never; } };
+    return { said, kinds: KINDS, request: async (line: string) => { said.push(line); return { ok, lines: [] } as never; } };
 };
 afterEach(() => leaveTrial(engine()));
 
@@ -48,4 +51,23 @@ it('is for what makes a sound of its own from keys', () => {
     expect(canTry(kind('audio.sampler'))).toBe(false);
     expect(canTry(kind('clap.surge', { plugin: { instrument: true } }))).toBe(false);
     expect(canTry(undefined)).toBe(false);
+});
+
+const model = (...lines: string[]) => ({ kinds: KINDS, patch: patchAfter(docFromLines([]), lines), layout: docFromLines([]) });
+
+it('hears an effect on what the keys play, as it is set, or on the instrument that is chosen', async () => {
+    const song = model('node keys keys.in', 'node lane timeline.track', 'node bass audio.voice decay=0.2', 'node lead audio.pluck', 'node room audio.reverb', 'wire keys.notes -> lane.input', 'wire lane.notes -> bass.notes', 'wire bass.audio -> room.audio');
+    expect(heardOn(song, undefined)).toEqual({ kind: 'audio.voice', sets: ['decay=0.2'] });
+    expect(heardOn(song, 'room').kind).toBe('audio.voice');
+    expect(heardOn(song, 'lead').kind).toBe('audio.pluck');
+    expect(heardOn(model('node a audio.voice', 'node b audio.pluck'), undefined).kind).toBe('audio.pluck');
+    expect(heardOn(model(), undefined).kind).toBe('instrument.electric-piano');
+    const one = engine();
+    await tryKind(one, 'audio.reverb', heardOn(song, undefined));
+    expect(one.said[0]).toMatch(/^trial audio\.voice level=\S+ decay=0\.2 through audio\.reverb$/);
+    expect(useTrial.getState()).toEqual({ kind: 'audio.reverb', pads: false });
+});
+
+it('knows an effect from what makes a sound and from what does something else', () => {
+    expect(['audio.reverb', 'audio.delay', 'audio.voice', 'audio.in', 'note.arp', 'audio.out'].filter((id) => isEffect(KINDS.get(id)))).toEqual(['audio.reverb', 'audio.delay']);
 });
