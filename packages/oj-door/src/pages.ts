@@ -22,7 +22,7 @@ const LARGEST_FRAME = 1 << 20;
 /** How long a call may take. Writing a node builds it, and a song is rendered. */
 const CALL_MS = 60_000;
 const LONG_CALL_MS = 120_000;
-const LONG_CALLS = new Set(['write_node', 'export_song']);
+const LONG_CALLS = new Set(['write_node', 'export_song', 'listen']);
 /** How long the person is waited for: under the 60 s after which many clients give up on a tool. */
 const PERSON_MS = 50_000;
 
