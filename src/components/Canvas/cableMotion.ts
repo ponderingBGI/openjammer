@@ -9,9 +9,9 @@
  * swings into its place point by point. With reduced motion a cable hangs still and only its weight and light
  * say what it carries. One that is out of sight hangs still too.
  *
- * Every cable lies in one drawing, so one that moves has the others around it drawn
- * anew. Swinging, they have every frame; what travels in them keeps the pace of all
- * that moves with the sound (`motion/live.ts`). From so far that a wave is a hair wide
+ * Swinging, they have every frame; what travels in them keeps the pace of all
+ * that moves with the sound (`motion/live.ts`). Those that move are drawn together
+ * on one canvas (`liveCables.ts`). From so far that a wave is a hair wide
  * they say it with their weight and light only, a few times a second.
  */
 
@@ -116,11 +116,12 @@ export class CableMotion {
     private came = false;
     private comesFrom: CableHang | null = null;
     private drawn: CableLook | null = null;
-    private readonly draw: (look: CableLook) => void;
+    private readonly draw: (look: CableLook, moves: boolean) => void;
     /** It swings, or is on its way to where it is laid. */
     swinging = false;
 
-    constructor(draw: (look: CableLook) => void) {
+    /** `draw` is told whether more is to come soon. */
+    constructor(draw: (look: CableLook, moves: boolean) => void) {
         this.draw = draw;
     }
 
@@ -150,7 +151,7 @@ export class CableMotion {
             }
         }
         // Now, not on the next frame: a cable never leaves its socket.
-        this.show(seconds(), calm, useCanvasStore.getState().zoom);
+        this.show(seconds(), calm, useCanvasStore.getState().zoom, this.loose);
         // Nobody sees it, and nothing is in it: it needs no frame of its own.
         if (!inSight && !this.signals.length) this.came = true;
         else this.wake(true);
@@ -204,8 +205,13 @@ export class CableMotion {
         }
         this.swinging = !still;
         for (const signal of this.signals) if (!signal.settle(now)) still = false;
-        this.show(now, calm, zoom);
+        this.show(now, calm, zoom, !still);
         return !still;
+    }
+
+    /** Whether it is anywhere but where it hangs. */
+    private get loose(): boolean {
+        return this.settling !== null || [this.swings.a, this.swings.b].some((point) => AXES.some((axis) => point[axis].off !== 0));
     }
 
     private wake(swings = false): void {
@@ -277,7 +283,7 @@ export class CableMotion {
         return { a: { x: rest.a.x + a.x.off, y: rest.a.y + a.y.off }, b: { x: rest.b.x + b.x.off, y: rest.b.y + b.y.off } };
     }
 
-    private show(now: number, calm: boolean, zoom: number): void {
+    private show(now: number, calm: boolean, zoom: number, moves: boolean): void {
         const { start, end } = this;
         if (!start || !end) return;
         const hang = this.hang();
@@ -290,7 +296,7 @@ export class CableMotion {
         const { drawn } = this;
         if (drawn && drawn.line === line && drawn.wire === wire && drawn.signal === signal) return;
         this.drawn = { line, wire, signal, hang, middle: cablePoint(start, end, hang, 0.5) };
-        this.draw(this.drawn);
+        this.draw(this.drawn, moves);
     }
 }
 

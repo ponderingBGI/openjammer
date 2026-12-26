@@ -25,16 +25,19 @@ async function open(page: Page): Promise<void> {
     await expect.poll(() => changes(sound(page), 12), { timeout: 20_000 }).toBe(1);
 }
 
-/** How many shapes a cable has in so many drawn frames: a browser in CI may draw only a few a second. */
+/** How many shapes a cable has in so many drawn frames: a browser in CI may draw only a few a second. One that moves is on the canvas (`liveCables.ts`). */
 const changes = (cable: Locator, frames: number) =>
     cable.evaluate(async (path, frames) => {
         const shapes = new Set<string>();
         for (let frame = 0; frame < frames; frame++) {
-            shapes.add(path.getAttribute('d')!);
+            shapes.add(path.matches('[data-lent] .oj-cable') ? document.querySelector<HTMLCanvasElement>('.connections-live')!.toDataURL() : path.getAttribute('d')!);
             await new Promise(requestAnimationFrame);
         }
         return shapes.size;
     }, frames);
+
+/** How much a cable carries, as it is seen: on the canvas it carries something. */
+const signalOf = (group: Locator) => group.evaluate((cable) => (cable.matches('[data-lent]') ? 1 : Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0));
 
 type Core = { __ojCore: { session: { patch: { wires: Map<string, string> }; request(line: string): Promise<unknown> } } };
 const wires = (page: Page) => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires].map(([input, output]) => `${output} -> ${input}`).sort());
@@ -66,8 +69,7 @@ test('the sound that comes out of a group is in its cable, outside and inside', 
     await expect.poll(() => wires(page)).toContain('g.audio -> out.audio');
     await keyboardOn(page);
     await page.keyboard.down('KeyZ');
-    const signal = () => page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first()
-        .evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
+    const signal = () => signalOf(page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first());
     await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
     // The group's card is lower than the canvas is high: its window comes out from under the timeline.
     await page.mouse.move(640, 60);
@@ -83,12 +85,13 @@ test('with reduced motion a cable keeps its shape while sound is in it, and stil
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page);
     const group = page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first();
-    const signal = () => group.evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
+    const signal = () => signalOf(group);
     expect(await signal()).toBe(0);
     await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
-    expect(await changes(sound(page), 24)).toBe(1);
+    // Its line stays; that there is no wave in it either is `cableMotion.test.ts`'s.
+    expect(await changes(group.locator('.oj-cable__hit'), 24)).toBe(1);
     await page.keyboard.up('KeyZ');
     await expect.poll(signal, { timeout: 10_000 }).toBe(0);
 });

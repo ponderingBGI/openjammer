@@ -35,6 +35,11 @@
     opacity: calc(var(--oj-cable-signal, 0) * 0.22);
 }
 
+/* Drawn by somebody else for now (`CableHandle.lend`), and still pressed here. */
+[data-lent] :is(.oj-cable, .oj-cable__glow) {
+    visibility: hidden;
+}
+
 /* Wiring colors — the legend. The port type is the source of truth. */
 .oj-cable--audio {
     stroke: var(--audio-connection);

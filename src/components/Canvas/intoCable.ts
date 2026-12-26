@@ -70,7 +70,7 @@ export function cablesFor(node: GraphNode): { input: string; output: string; cab
         const from = kindOf(graph.nodes.get(wire.sourceNodeId))?.out.find((port) => port.name === parts.portName(wire.sourcePortId));
         if (from?.flow !== through.carries.flow || from.type !== through.carries.type || parseLeadConnection(wire.id)) return [];
         const drawn = [wire.id, parts.ropeKey(wire)].map((key) => document.querySelector<SVGGElement>(`[data-cable="${CSS.escape(key)}"]`)).find(Boolean);
-        const [line, cable] = [drawn?.querySelector<SVGPathElement>('.oj-cable__glow'), drawn?.dataset.cable];
+        const [line, cable] = [drawn?.querySelector<SVGPathElement>('.oj-cable__hit, .oj-bundle__hit'), drawn?.dataset.cable];
         return line && cable ? [{ wire, cable, line }] : [];
     });
     return { input: through.input, output: through.output, cables };

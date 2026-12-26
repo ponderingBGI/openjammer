@@ -63,8 +63,19 @@
     transition: opacity var(--motion-fast);
 }
 
+/* As large as the window, wherever the camera is (`liveCables.ts`). Under the cables that hang still. */
+.connections-live {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+    z-index: 1;
+    transition: opacity var(--motion-fast);
+}
+
 /* Many cards on their way somewhere have let go of their cables and of their names (`stepAside.ts`). */
-.node-canvas-content[data-flock] :is(.connections-layer, .far-card__name),
+.node-canvas-content[data-flock] :is(.connections-layer, .connections-live, .far-card__name),
 .node-canvas-content[data-flying] .far-card__name { opacity: 0; }
 
 /*
@@ -88,7 +99,7 @@
  * (`Cable.css` `.oj-cable-group.is-temp { pointer-events: none }`) — a cable you
  * are currently dragging is not a thing you can click.
  */
-.node-canvas.is-connecting .connections-layer {
+.node-canvas.is-connecting :is(.connections-layer, .connections-live) {
     z-index: 100;
 }
 
@@ -150,6 +161,7 @@
    would draw the cards coarse when far out; only WebKit knows this property. */
 @supports (-webkit-hyphens: none) {
     .connections-layer,
+    .connections-live,
     .far-cards,
     .nodes-layer > [data-canvas-node-root] {
         will-change: transform;
@@ -328,15 +340,15 @@
 [data-afar] .oj-node__header { --far: 2.3; }
 [data-afar='1'] .oj-node__header { --far: 1.3; }
 [data-afar='2'] .oj-node__header { --far: 1.8; }
-.node-canvas-content[data-far='1'] .connections-layer { --oj-cable-far: 1.2; }
+.node-canvas-content[data-far='1'] :is(.connections-layer, .connections-live) { --oj-cable-far: 1.2; }
 .node-canvas-content[data-far='1'] .is-selected { --oj-ring-far: 1.7; }
-.node-canvas-content[data-far='2'] .connections-layer { --oj-cable-far: 1.5; }
+.node-canvas-content[data-far='2'] :is(.connections-layer, .connections-live) { --oj-cable-far: 1.5; }
 .node-canvas-content[data-far='2'] .is-selected { --oj-ring-far: 2.5; }
-.node-canvas-content[data-far='3'] .connections-layer { --oj-cable-far: 2; }
+.node-canvas-content[data-far='3'] :is(.connections-layer, .connections-live) { --oj-cable-far: 2; }
 .node-canvas-content[data-far='3'] .is-selected { --oj-ring-far: 3.8; }
-.node-canvas-content[data-far='4'] .connections-layer { --oj-cable-far: 3; }
-.node-canvas-content[data-far='5'] .connections-layer { --oj-cable-far: 6; }
-.node-canvas-content[data-far='6'] .connections-layer { --oj-cable-far: 10; }
+.node-canvas-content[data-far='4'] :is(.connections-layer, .connections-live) { --oj-cable-far: 3; }
+.node-canvas-content[data-far='5'] :is(.connections-layer, .connections-live) { --oj-cable-far: 6; }
+.node-canvas-content[data-far='6'] :is(.connections-layer, .connections-live) { --oj-cable-far: 10; }
 .node-canvas-content [data-afar] .oj-node:not(.is-device) > .oj-node__header {
     .oj-node__title { flex: 1; min-width: 0; }
     .name-field { max-width: min(24ch, calc(100% / var(--far))); transform: scale(var(--far)); }
