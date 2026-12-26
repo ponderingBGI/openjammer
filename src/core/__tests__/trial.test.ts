@@ -35,6 +35,14 @@ it('says nothing is under the keys when it was left before it was ready, and whe
     expect(useTrial.getState().kind).toBeNull();
 });
 
+it('has a plugin play one of its own sounds, and then another', async () => {
+    const one = engine();
+    await tryKind(one, 'clap.surge', { sound: { file: '/a b/Deep.fxp', key: '' } });
+    await tryKind(one, 'clap.surge', { sound: { file: '/a b/Dark.fxp', key: '2' } });
+    expect(one.said.map((line) => line.replace(/level=\S+ /, ''))).toEqual(['trial clap.surge sound "/a b/Deep.fxp" ""', 'trial clap.surge sound "/a b/Dark.fxp" "2"']);
+    expect(useTrial.getState().kind).toBe('clap.surge /a b/Dark.fxp 2');
+});
+
 it('takes the keys, and the pads for a kit alone', async () => {
     const struck = (channel: number, raw = 100) => triesKey({ what: 'note', number: 60, channel, value: raw / 127, raw });
     expect(struck(1)).toBe(false);
@@ -49,7 +57,8 @@ it('is for what makes a sound of its own from keys', () => {
     const kind = (id: string, more = {}) => ({ id, in: [port('notes', 'note')], out: [port('audio', 'audio')], ...more }) as unknown as Kind;
     expect(canTry(kind('instrument.trumpet'))).toBe(true);
     expect(canTry(kind('audio.sampler'))).toBe(false);
-    expect(canTry(kind('clap.surge', { plugin: { instrument: true } }))).toBe(false);
+    expect(canTry(kind('clap.surge', { plugin: { instrument: true, installed: true } }))).toBe(true);
+    expect(canTry(kind('clap.vital', { plugin: { instrument: true, installed: false } }))).toBe(false);
     expect(canTry(undefined)).toBe(false);
 });
 
@@ -63,7 +72,7 @@ it('hears an effect on what the keys play, as it is set, or on the instrument th
     expect(heardOn(model('node a audio.voice', 'node b audio.pluck'), undefined).kind).toBe('audio.pluck');
     expect(heardOn(model(), undefined).kind).toBe('instrument.electric-piano');
     const one = engine();
-    await tryKind(one, 'audio.reverb', heardOn(song, undefined));
+    await tryKind(one, 'audio.reverb', { on: heardOn(song, undefined) });
     expect(one.said[0]).toMatch(/^trial audio\.voice level=\S+ decay=0\.2 through audio\.reverb$/);
     expect(useTrial.getState()).toEqual({ kind: 'audio.reverb', pads: false });
 });

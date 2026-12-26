@@ -13,6 +13,7 @@ import { score } from '../../store/paletteScore';
 import { cardSaid, pairSaid } from './cardCommands';
 import { dialSaid } from './dialCommands';
 import { keysSaid } from './keysCommands';
+import type { OwnSound } from '../../core/trial';
 import { soundAsked } from './soundWords';
 import { soundCommands } from './soundCommands';
 import { keySaid, panSaid, timeSaid } from './songCommands';
@@ -53,6 +54,8 @@ export interface Fitting {
     sound?: ShelfRow;
     /** What a level is put to, where the words say it: "velocity 60". */
     level?: number;
+    /** One of a plugin's own sounds. */
+    own?: OwnSound;
     /** Not called so, but taken for these words before. */
     before?: true;
 }
