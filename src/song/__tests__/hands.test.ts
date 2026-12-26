@@ -16,9 +16,11 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { loopFromSelection } from '../editingActions';
 import { canDrop, dropPlayed, endTake, handsTick, useHands } from '../hands';
-import { keepLatest, useInk } from '../ink';
+import { keepLatest, useInk, type Phrase } from '../ink';
 import { onTheBeat, setInTime } from '../inTime';
 import { playSong } from '../playInk';
+import { recordNow } from '../recordNow';
+import { meanTempo } from '../tempoSet';
 import { buildTempoMap, tickToSample } from '../tempoMap';
 import type { Arrangement } from '../types';
 
@@ -101,6 +103,16 @@ describe('while the hands play and the song stands', () => {
         expect(pitches()).toEqual([60]);
         expect(useHands.getState().playing).toBe(false);
     });
+
+    it('a pad on Record does what the button does', () => {
+        store().setArrangement(songWith());
+        strike(60);
+        pass(200);
+        recordNow();
+        expect(pitches()).toEqual([60]);
+        expect(store().armedTrackIds).toEqual([]);
+        expect(store().transportPending).toBeNull();
+    });
 });
 
 describe('the tempo of a song that has none', () => {
@@ -112,6 +124,27 @@ describe('the tempo of a song that has none', () => {
         const [phrase] = wet();
         expect(phrase!.notes[4]!.tick / phrase!.ticksPerMs).toBeCloseTo(2400, -1);
         expect(phrase!.notes[4]!.tick, 'on the fifth beat').toBeCloseTo(3840, -2);
+    });
+
+    it('leaves what another instrument played as fast as it was', () => {
+        const other = { id: 7, node: 'other', on: 'other', startTick: 0, startedAt: now, ticksPerMs: PER_MS, notes: [{ pitch: 60, velocity: 1, tick: 960, durTick: 480 }] } as unknown as Phrase;
+        store().setArrangement(songWith());
+        useInk.setState({ phrases: [other] });
+        beat(600, 8);
+        pass(4000);
+        expect(store().arrangement!.tempoBpm).toBeCloseTo(100, 0);
+        const { notes: [note], ticksPerMs } = wet().find(({ on }) => on === 'other')!;
+        expect(ticksPerMs).toBeCloseTo(1.6, 1);
+        expect(note!.tick / ticksPerMs).toBeCloseTo(500, -1);
+        expect(note!.durTick / ticksPerMs).toBeCloseTo(250, -1);
+    });
+
+    it('is the 120 it goes at where somebody asked for that', () => {
+        store().setArrangement(songWith());
+        meanTempo();
+        beat(600, 8);
+        pass(4000);
+        expect(store().arrangement!.tempoBpm).toBe(120);
     });
 
     it('stays then', () => {

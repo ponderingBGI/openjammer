@@ -68,6 +68,7 @@ import { partsOf } from '../../song/sections';
 import { goTo, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { playSong } from '../../song/playInk';
 import { barOf, barToTick, meterAt, timebase } from '../../song/time';
+import { meanTempo } from '../../song/tempoSet';
 import { byWhen, planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
 
@@ -327,6 +328,8 @@ async function writeNow(binding: CoreGraphBinding, ops: readonly MusicOp[], labe
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
     });
     if (!written.ok || 'refused' in plan) return written;
+    // Asked for, it is the song's, also where the song went at that already.
+    if (ops.some(({ op }) => op === 'tempo')) meanTempo();
     const { then, brings, click, keys, sends, moves } = plan as PlannedMusic;
     if (then && 'play' in then) {
         if (then.play && then.from !== undefined) store.seek(then.from);

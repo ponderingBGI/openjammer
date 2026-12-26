@@ -1,6 +1,7 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { beginSong, firstLane, inHands, laneOf, laneTrack, sungInto, type OpenLane } from './beginSong';
 import { hearsOthers } from './groups';
+import { endTake } from './hands';
 import { useInk } from './ink';
 
 /** The tracks Record armed by itself: the next take asks anew what the hands play. */
@@ -12,9 +13,10 @@ let own: ReadonlySet<string> = new Set();
  * the tracks the keyboards play now, or into a new one for an instrument that
  * has none, never over the part of another. A microphone is one of these when it
  * is chosen, was sung into last, or is all there is. `instrument` is recorded alone.
- * Pressed while recording, it ends the take.
+ * Pressed while recording, it ends the take, also the one that is kept without it (`hands.ts`).
  */
 export function recordNow(instrument?: string): void {
+    if (instrument === undefined && endTake()) return;
     const { isRecording, armedTrackIds, armTrack } = useArrangementStore.getState();
     if (!isRecording && (instrument !== undefined || armedTrackIds.every((id) => own.has(id)))) {
         const into = takesOf(instrument === undefined ? [...sungInto(), ...inHands()] : [instrument]);

@@ -43,7 +43,8 @@ import { useFollowsDock } from '../Dock/dockMotion';
 import { beginSong } from '../../song/beginSong';
 import { emptySong } from '../../song/emptySong';
 import { recordNow } from '../../song/recordNow';
-import { endTake, handsTick, useHands } from '../../song/hands';
+import { meanTempo } from '../../song/tempoSet';
+import { handsTick, useHands } from '../../song/hands';
 import { releaseChromeFocus } from './chromeFocus';
 import { useDevices } from '../../midi/deviceStore';
 import { usePressedBy } from './usePressedBy';
@@ -260,7 +261,9 @@ export function TransportPillHost() {
     );
     // By name (`songCommands.ts`): the tempo said, or its number opened to be typed.
     const openTempo = useRef<(() => void) | null>(null);
-    const setTempo = tempo?.onCommit;
+    const commitTempo = tempo?.onCommit;
+    // Said, typed or tapped, it is meant, also where it is the one the song goes at anyway.
+    const setTempo = useMemo(() => commitTempo && ((bpm: number) => { commitTempo(bpm); meanTempo(); }), [commitTempo]);
     const shownTempo = tempo?.value;
     useEffect(() => {
         const heard = (event: Event) => {
@@ -274,7 +277,9 @@ export function TransportPillHost() {
             if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 document.querySelector('.oj-transport-host .oj-transport__tempo')?.animate([{ transform: 'scale(1.25)' }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
             }
-            if (bpm && Math.round(shownTempo ?? 0) !== bpm) setTempo?.(bpm);
+            if (!bpm) return;
+            if (Math.round(shownTempo ?? 0) !== bpm) setTempo?.(bpm);
+            else meanTempo();
         };
         window.addEventListener('openjammer:tempo', heard);
         window.addEventListener('openjammer:tap', tapped);
@@ -320,13 +325,13 @@ export function TransportPillHost() {
                     recording: takes || (isRecording && !recordStarting),
                     outsidePunch,
                     onToggle: () => {
-                        if (takes) endTake();
-                        else if (!recordStarting) recordNow();
+                        // A press that comes while its start is on its way would end the take before it began.
+                        if (!recordStarting) recordNow();
                     },
                 }}
                 position={position}
                 positionRef={positionRef}
-                tempo={tempo && { ...tempo, openRef: openTempo }}
+                tempo={tempo && { ...tempo, ...(setTempo && { onCommit: setTempo }), onConfirm: meanTempo, openRef: openTempo }}
                 loop={loops || learning ? { on: loopEnabled, onToggle: toggleLoop } : undefined}
                 metronome={
                     arrangement || learning

@@ -91,6 +91,20 @@ describe('TransportPill', () => {
             });
         }
 
+        it('says that Enter confirmed the number as it stood, and leaving it does not', () => {
+            const [onCommit, onConfirm] = [vi.fn(), vi.fn()];
+            render(<TransportPill playing={false} onPlayToggle={() => {}} tempo={{ value: 120, onCommit, onConfirm }} />);
+            const open = () => {
+                fireEvent.keyDown(screen.getByRole('button', { name: 'Tempo 120 BPM' }), { key: 'Enter' });
+                return screen.getByRole('spinbutton');
+            };
+            fireEvent.blur(open());
+            expect(onConfirm).not.toHaveBeenCalled();
+            fireEvent.keyDown(open(), { key: 'Enter' });
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+            expect(onCommit).not.toHaveBeenCalled();
+        });
+
         it('commits exactly ONE setTempo per drag, at 3px per BPM', () => {
             const onCommit = vi.fn();
             render(<Host onCommit={onCommit} />);

@@ -67,7 +67,8 @@ export function hearTempo(): void {
     if (!beat) return;
     meanTempo();
     const ticksPerMs = (beat.bpm * (song?.ppq ?? DEFAULT_PPQ)) / 60_000;
-    useInk.getState().retime(all.map(({ id }) => id), ticksPerMs);
+    // Another instrument's part, not in the song yet, stays as fast as it was too.
+    useInk.getState().retime(useInk.getState().phrases.filter(({ kept, keeping }) => !kept && !keeping).map(({ id }) => id), ticksPerMs);
     if (beat.bpm === UNSET_BPM) return;
     beginSong();
     const { setTempo, seek, playheadTick } = useArrangementStore.getState();
@@ -77,10 +78,12 @@ export function hearTempo(): void {
     window.dispatchEvent(new CustomEvent('openjammer:tap'));
 }
 
-/** Record was pressed while they play: this is the take, and what comes now is another. */
-export function endTake(): void {
+/** Record, pressed while they play and its light is on for that: this is the take, and what comes now is another. Whether it was. */
+export function endTake(): boolean {
+    if (!useHands.getState().playing || useArrangementStore.getState().isRecording) return false;
     hearTempo();
     keepLatest();
+    return true;
 }
 
 /** Take out of the song what a phrase put there; the clip too, where nothing else is in it. */
