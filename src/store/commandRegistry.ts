@@ -90,6 +90,8 @@ export interface Action {
     plays?: boolean;
     /** The kind it adds, for its picture. */
     kind?: string;
+    /** Where it is looked for: `instruments/brass` (`core/families.ts`). */
+    place?: string;
     /** Stable key for frecency learning (defaults to `id` on normalisation). */
     frecencyKey?: string;
     /** Target kinds this action applies to (must intersect the context's). */

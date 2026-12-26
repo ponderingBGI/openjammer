@@ -12,6 +12,7 @@
 import type { Action, ActionCtx } from '../store/commandRegistry';
 import { REPLACED_KINDS } from './corePictures';
 import { JOINT_KINDS } from './joins';
+import { placeOf } from './families';
 import { isInstrument } from './keyboardInHand';
 import { readyOf, wordsForKind, type Ready } from './kindWords';
 import { kindTitle } from './projection';
@@ -92,6 +93,7 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
         return {
             id: kindActionId(kind.id),
             kind: kind.id,
+            place: placeOf(kind),
             title: `Add ${kindTitle(kind)}`,
             group,
             keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? []), ...(more?.keywords ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...ports, 'add', 'node', 'create'],

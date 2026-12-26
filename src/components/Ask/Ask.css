@@ -176,6 +176,34 @@
     translate: 0 -50%;
 }
 
+/* ---- what the search can be made smaller to: words to press ---- */
+
+.ask-scopes { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px 10px; }
+.ask-scopes button { padding: 5px 11px; font: inherit; font-size: var(--text-sm); line-height: 18px; color: var(--text-secondary); cursor: pointer; background: var(--bg-secondary); border: 0; border-radius: 14px; transition: background-color var(--motion-fast), color var(--motion-fast); }
+.ask-scopes button:hover { color: var(--text-primary); background: var(--bg-tertiary); }
+.ask-scopes button[aria-pressed='true'] { color: var(--bg-node); background: var(--text-primary); }
+p.ask-field__none { padding: 0 16px 14px; margin: 0; font-size: var(--text-md); color: var(--text-muted); }
+
+/* ---- the settings: tiles that are flicked ---- */
+
+.ask-field__inside:has(.ask-tiles, .ask-scopes) { width: 526px; max-width: calc(100vw - 24px); }
+.ask-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 12px 12px; margin: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; scrollbar-width: none; }
+.ask-tiles li { display: flex; flex-direction: column; gap: 6px; justify-content: space-between; min-height: 62px; padding: 9px 12px 10px; cursor: pointer; user-select: none; background: var(--bg-secondary); border-radius: 14px; transition: background-color var(--motion-fast); }
+.ask-tiles li[aria-selected='true'] { background: var(--bg-tertiary); }
+.ask-tiles li[data-is='level'] { cursor: default; }
+.ask-tiles__name { font-size: var(--text-sm); line-height: 16px; color: var(--text-secondary); }
+.ask-tiles__now { display: flex; gap: var(--space-sm); align-items: center; justify-content: space-between; min-width: 0; min-height: 20px; font-size: var(--text-md); font-weight: 600; }
+.ask-tiles__now .oj-slider { flex: 1; min-width: 0; }
+.ask-tiles__now output { font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ask-tiles__now svg { flex: none; color: var(--text-muted); }
+/* What was found, a part under the other. */
+.ask-found { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ask-found > :is(.ask-shelf, .ask-tiles, .ask-field__fitting) { max-height: none; overflow: visible; }
+.ask-found h3 { padding: 6px 16px 4px; margin: 0; font-size: var(--text-sm); font-weight: 600; line-height: 18px; color: var(--text-secondary); }
+.ask-tiles__value [data-other] { font-weight: 400; color: var(--text-muted); }
+.ask-tiles__value > span + span { margin-left: var(--space-sm); }
+.ask-tiles__value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* ---- the shelf: what can be added, each as a picture of itself ---- */
 
 .ask-field__inside:has(.ask-shelf) {
@@ -198,6 +226,9 @@
 }
 
 .ask-shelf li {
+    /* There are hundreds of plugins: those out of sight cost nothing. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 85px;
     display: grid;
     gap: 6px;
     justify-items: center;

@@ -252,6 +252,9 @@ const keysOf = ({ id, label }: (typeof keybindingActions)[number]): Listed => ({
     },
 });
 
+/** The keys of all the app does, as actions. */
+export const allShortcuts = (): Action[] => keybindingActions.map((action) => actionOf(keysOf(action)));
+
 /** All of them, those there is nothing to set of now too. */
 export const allSettings = (): readonly Listed[] => [...SETTINGS, ...keybindingActions.map(keysOf)];
 

@@ -15,7 +15,10 @@ import { dialSaid } from './dialCommands';
 import { keysSaid } from './keysCommands';
 import { soundCommands } from './soundCommands';
 import { keySaid, panSaid, timeSaid } from './songCommands';
-import { shortcutActions } from '../Settings/settings';
+import { allShortcuts, shortcutActions } from '../Settings/settings';
+import { orderOf } from '../../core/families';
+import { CATEGORIES } from '../../store/setting';
+import { actionsIn, placeIn, scopeSaid, SCOPES, type Scope, type Scoped } from './narrower';
 
 /** How many are shown at once. */
 const MOST = 5;
@@ -321,6 +324,56 @@ export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
     }
     return undefined;
 }
+
+/** How many sounds of plugins stand with the instruments that are meant. */
+const SOUNDS_WITH = 20;
+
+/** "trumpets": all there is of one instrument. */
+const single = (word: string) => plain(word).replace(/(?<=[a-z]{3})s$/, '');
+
+/** What the words make the search smaller to: the name of a group of things ("settings", "brass"), or many of one instrument ("trumpets"). */
+export function scopeOf(text: string, ctx: ActionCtx): Scoped | undefined {
+    const said = scopeSaid(text);
+    if (said) return said;
+    const one = single(text);
+    if (one === plain(text)) return undefined;
+    const meant = queryActions(ctx, { surface: 'palette' }).find((action) => !action.away && placeIn(action).startsWith('instruments/') && whole(one, action));
+    const [instruments] = SCOPES;
+    const family = meant && instruments!.parts.find(({ place }) => place === placeIn(meant));
+    return family && { path: [instruments!, family], rest: one };
+}
+
+/** Some of what was found, under a name of its own. */
+export interface Section {
+    name?: string;
+    as: 'pictures' | 'rows' | 'tiles';
+    things: Fitting[];
+}
+
+const isPlugin = ({ kind = '' }: Action) => /^(clap|vst3|au)\./.test(kind);
+
+/** All that is in it and fits the rest of the words, in the order it is offered: what comes with the app as pictures, by family, then plugins, then their sounds. */
+export function sectionsIn(scoped: Scoped, ctx: ActionCtx): Section[] {
+    const { path, rest } = scoped;
+    const [top, part] = path as [Scope, Scope?];
+    const { place } = part ?? top;
+    const all = place === 'settings/keys' ? allShortcuts() : actionsIn(scoped, ctx);
+    const worth = (action: Action) => (rest ? Math.max(names(rest, action), calledSo(rest, action), isSuch(rest, action) ? 0.5 : 0) : 1);
+    const things = all.map((action) => ({ action, worth: worth(action) })).filter((one) => one.worth > 0)
+        .sort((a, b) => b.worth - a.worth || orderOf(a.action.kind) - orderOf(b.action.kind)).map(({ action }) => ({ action, named: true }));
+    if (top.id === 'settings') {
+        const order = CATEGORIES.map(({ id }) => `settings/${id}`);
+        return sections({ as: part?.id === 'keys' ? 'rows' : 'tiles', things: rest ? things : things.sort((a, b) => order.indexOf(placeIn(a.action)) - order.indexOf(placeIn(b.action))) });
+    }
+    if (!things.every(({ action }) => action.kind)) return sections({ as: 'rows', things });
+    const own = things.filter(({ action }) => !isPlugin(action));
+    const families = part || rest || !top.parts.length ? [{ as: 'pictures' as const, things: own }]
+        : top.parts.map(({ name, place }) => ({ name, as: 'pictures' as const, things: own.filter(({ action }) => placeIn(action) === place) }));
+    const sounds = top.id === 'instruments' && (rest || part) ? soundCommands(rest || single(part!.name), ctx, true, SOUNDS_WITH) : [];
+    return sections(...families, { name: 'Plugins', as: 'rows', things: things.filter(({ action }) => isPlugin(action)) }, { name: 'Sounds of your plugins', as: 'rows', things: sounds });
+}
+
+const sections = (...all: Section[]) => all.filter(({ things }) => things.length);
 
 export function pickCommand(action: Action, ctx: ActionCtx, query: string): void {
     // Learnt before it runs: running may leave this place.

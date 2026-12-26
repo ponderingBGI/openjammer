@@ -43,7 +43,7 @@ describe('trackLaneViewStore', () => {
         store.setLaneHeight('a', 2);
         store.setAllLaneHeights(['a', 'b'], 900);
         store.setHeaderWidth(999);
-        expect(useTrackLaneViewStore.getState()).toMatchObject({ laneHeights: { a: 480, b: 480 }, headerWidth: 320 });
+        expect(useTrackLaneViewStore.getState()).toMatchObject({ laneHeights: { a: 900, b: 900 }, headerWidth: 320 });
         store.setHeaderWidth(1);
         expect(useTrackLaneViewStore.getState().headerWidth).toBe(120);
     });

@@ -8,15 +8,18 @@
  */
 
 import { dismissHint, IconCheck, IconDownload } from '@openjammer/oj-ui';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import { announce } from '../../a11y/announce';
 import type { Control, Setting } from '../../store/setting';
 import { followSettings } from '../Settings/settings';
-import { firstCommands, fittingCommands, nameOf, optionSaid, pickCommand, type Fitting } from './commands';
+import { firstCommands, fittingCommands, scopeOf, sectionsIn, type Section, nameOf, optionSaid, pickCommand, type Fitting } from './commands';
 import { fits } from './fits';
 import { SettingControl } from './SettingControl';
 import { flips, valueOf } from './settingWords';
+import { nextScope } from './narrower';
+import { Scopes } from './ScopeWords';
+import { SettingTiles } from './SettingTiles';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
 import { Strand } from './Strand';
 import { HELD_AFTER_MS } from './useHold';
@@ -107,6 +110,9 @@ export function AskField({ from, place, start, words, offer, context, onAsk, onC
 /** Where the arrows go: along a row, or from one to the next. */
 const STEPS: Readonly<Record<string, { by: 1 | -1; row?: true }>> = { ArrowDown: { by: 1, row: true }, ArrowUp: { by: -1, row: true }, ArrowRight: { by: 1 }, ArrowLeft: { by: -1 } };
 
+/** How much of the room the words to press take, at two lines. */
+const UNDER_WORDS = 70;
+
 function Words({ text, offer, onText, context, onAsk, onClose }: { text: string; offer: boolean; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
     const list = useId();
     const input = useRef<HTMLTextAreaElement>(null);
@@ -121,10 +127,14 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     /** Before a word is typed there is a shelf of things to take. */
     const [opened, setOpened] = useState<{ words: string; setting: Setting; row: number } | null>(null);
     const shelf = offer && !text.trim() && !opened;
-    const fitting = useMemo(() => {
+    /** What the words make it smaller to. */
+    const scoped = useMemo(() => (opened ? undefined : scopeOf(text, ctx)), [text, opened, ctx]);
+    /** What was found: under names of their own where it was made smaller, else in one piece. */
+    const parts = useMemo((): readonly Section[] => {
         void learnt;
-        return shelf ? firstCommands(ctx) : fittingCommands(text, ctx);
-    }, [text, shelf, ctx, learnt]);
+        return scoped ? sectionsIn(scoped, ctx) : [shelf ? { as: 'pictures', things: firstCommands(ctx) } : { as: 'rows', things: fittingCommands(text, ctx) }];
+    }, [text, scoped, shelf, ctx, learnt]);
+    const fitting = useMemo(() => parts.flatMap(({ things }) => things), [parts]);
     // -1 is the ask itself: what the person typed, not a command. Moved by hand, it stays until the words change.
     const [moved, setMoved] = useState<{ text: string; to: number } | null>(null);
     const openControl = opened?.setting.read();
@@ -132,6 +142,11 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     // Of the options it is the one there is now, also when more of them come in.
     const now = options && !text && openControl?.is === 'choice' ? options.findIndex(({ value }) => value === openControl.value) : -1;
     const chosen = moved?.text === text ? moved.to : opened || fitting[0]?.named ? Math.max(0, now) : -1;
+    const say = (words: string) => {
+        onText(words);
+        setPlucked((n) => n + 1);
+        input.current?.focus({ preventScroll: true });
+    };
     const settings = shelf ? '' : fitting.flatMap(({ action }) => action.setting?.id ?? []).join(' ');
     const looked = useRef(new Set<string>());
     useEffect(() => {
@@ -158,6 +173,21 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         field.style.height = `${field.scrollHeight}px`;
     }, [text]);
 
+    /** The one over or under it, by where they stand: some are side by side, some are rows. */
+    const beyond = (at: number, by: 1 | -1): number => {
+        const here = rowAt(at)?.getBoundingClientRect();
+        if (!here?.height) return at + by * (shelf ? SHELF_COLUMNS : 1);
+        const middle = here.left + here.width / 2;
+        let best: { to: number; row: number; off: number } | undefined;
+        for (let to = at + by; to >= 0 && to < fitting.length; to += by) {
+            const there = rowAt(to)?.getBoundingClientRect();
+            if (!there || (by > 0 ? there.top < here.bottom - 1 : there.bottom > here.top + 1)) continue;
+            if (best && Math.abs(there.top - best.row) > 1) break;
+            const off = Math.max(0, there.left - middle, middle - there.right);
+            if (!best || off < best.off) best = { to, row: there.top, off };
+        }
+        return best?.to ?? (shelf && by < 0 ? -1 : at);
+    };
     const rowAt = (at: number) => document.getElementById(`${list}-${at}`) ?? undefined;
     const tell = (setting: Setting) => {
         const now = setting.read();
@@ -246,17 +276,24 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         const here = fitting[chosen]?.action.setting;
         // Before it was gone to, the arrows are still about the words.
         const atEnd = event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.selectionStart === text.length;
-        if (step && !step.row && here && !shelf && (moved?.text === text || (step.by > 0 && atEnd))) {
+        if (event.key === 'Tab') {
+            // The next group, or part of one: from the words, with no hand on the mouse.
+            event.preventDefault();
+            const next = nextScope(scoped, event.shiftKey ? -1 : 1);
+            if (next !== undefined && (shelf || scoped)) say(next);
+            return;
+        }
+        if (step && !step.row && here && !shelf && !(scoped && here.read()?.is !== 'level') && (moved?.text === text || (step.by > 0 && atEnd))) {
             event.preventDefault();
             setMoved({ text, to: chosen });
             return nudge(here, step.by, chosen);
         }
-        if (step && fitting.length && (shelf || step.row)) {
+        if (step && fitting.length && (shelf || step.row || (scoped && (moved?.text === text || (step.by > 0 && atEnd))))) {
             event.preventDefault();
-            if (shelf) {
+            if (shelf || scoped) {
                 // On the shelf a step up from the first row is back at the words.
-                const to = chosen < 0 ? (step.by > 0 ? 0 : -1) : chosen + step.by * (step.row ? SHELF_COLUMNS : 1);
-                setMoved({ text, to: Math.max(-1, to < fitting.length ? to : chosen) });
+                const to = !step.row ? chosen + step.by : chosen < 0 ? 0 : beyond(chosen, step.by);
+                setMoved({ text, to: Math.max(shelf ? -1 : 0, Math.min(fitting.length - 1, to)) });
                 return;
             }
             const ways = fitting.length + 1;
@@ -268,6 +305,40 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
             else if (text.trim()) void onAsk(text);
         }
     };
+
+    /** One under the other: its picture, its name, and what there is to say or set at its end. */
+    const rows = (things: readonly Fitting[], start: number) => (
+                <ul id={scoped ? undefined : list} className="ask-field__fitting" role={scoped ? 'group' : 'listbox'} aria-label="Commands" style={{ maxHeight: room }}>
+                    {things.map((fit, n) => {
+                        const i = start + n;
+                        const { setting } = fit.action;
+                        const control = setting?.read();
+                        const said = control?.is === 'choice' && !control.careful ? optionSaid(text, control.options) : undefined;
+                        const meant = control?.is === 'choice' && said?.value !== control.value ? said : undefined;
+                        return <li
+                            key={fit.action.id}
+                            id={`${list}-${i}`}
+                            role="option"
+                            aria-selected={i === chosen}
+                            aria-label={control ? `${nameOf(fit.action)}, ${valueOf(control)}${meant ? `, to ${meant.label}` : ''}` : undefined}
+                            data-setting={control?.is}
+                            ref={i === chosen ? (row) => row?.scrollIntoView?.({ block: 'nearest' }) : undefined}
+                            onPointerMove={() => i !== chosen && !openControl && setMoved({ text, to: i })}
+                            // What is typed keeps the focus, but for a level, which is pulled.
+                            onPointerDown={(event) => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault(); }}
+                            onPointerUp={() => control && input.current?.focus({ preventScroll: true })}
+                            onClick={() => run(fit)}
+                        >
+                            {fit.action.kind && <span className="ask-field__picture"><Picture action={fit.action} lively={i === chosen} /></span>}
+                            <span>{nameOf(fit.action)}</span>
+                            {/* Else said only where two have one name. */}
+                            {!control && (fit.action.from || things.some((other) => other !== fit && other.action.title === fit.action.title)) && <small>{fit.action.from ?? fit.action.group}</small>}
+                            {fit.action.away && <IconDownload size={13} aria-label="not here yet" />}
+                            {control && <SettingControl title={fit.action.title} control={control} asking={opened?.setting.id === setting?.id} meant={meant} />}
+                        </li>;
+                    })}
+                </ul>
+    );
 
     return (
         <>
@@ -292,7 +363,26 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                     onKeyDown={onKeyDown}
                 />
             </div>
-            {shelf && fitting.length > 0 && <Shelf id={list} things={fitting} chosen={chosen} onPoint={(to) => setMoved({ text, to })} onPick={run} onPulled={run} />}
+            {(shelf || scoped) && <Scopes scoped={scoped} onSay={say} />}
+            {scoped && !fitting.length && <p className="ask-field__none">Nothing is called that</p>}
+            {shelf && fitting.length > 0 && <Shelf id={list} room={room - UNDER_WORDS} things={fitting} chosen={chosen} onPoint={(to) => setMoved({ text, to })} onPick={run} onPulled={run} />}
+            {scoped && fitting.length > 0 && (
+                <div id={list} className="ask-found" role="listbox" aria-label="Found" style={{ maxHeight: room - UNDER_WORDS }}>
+                    {parts.map((part, n) => {
+                        const start = parts.slice(0, n).reduce((sum, { things }) => sum + things.length, 0);
+                        const name = part.name ?? scoped.path.at(-1)!.name;
+                        const point = (to: number) => { if (!openControl) setMoved({ text, to }); };
+                        return (
+                            <Fragment key={name}>
+                                {part.name && <h3 aria-hidden="true">{part.name}</h3>}
+                                {part.as === 'pictures' ? <Shelf id={list} name={name} start={start} things={part.things} chosen={chosen} onPoint={point} onPick={run} onPulled={run} />
+                                    : part.as === 'tiles' ? <SettingTiles id={list} things={part.things} chosen={chosen} onPoint={point} onPick={run} />
+                                    : rows(part.things, start)}
+                            </Fragment>
+                        );
+                    })}
+                </div>
+            )}
             {/* The setting stands in the field, and what it can be under it. */}
             {opened && options && (
                 <ul id={list} className="ask-field__fitting" role="listbox" aria-label={opened.setting.title} style={{ maxHeight: room }}>
@@ -314,37 +404,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                     {!options.length && <li className="ask-field__none">No match</li>}
                 </ul>
             )}
-            {!shelf && !options && fitting.length > 0 && (
-                <ul id={list} className="ask-field__fitting" role="listbox" aria-label="Commands" style={{ maxHeight: room }}>
-                    {fitting.map((fit, i) => {
-                        const { setting } = fit.action;
-                        const control = setting?.read();
-                        const said = control?.is === 'choice' && !control.careful ? optionSaid(text, control.options) : undefined;
-                        const meant = control?.is === 'choice' && said?.value !== control.value ? said : undefined;
-                        return <li
-                            key={fit.action.id}
-                            id={`${list}-${i}`}
-                            role="option"
-                            aria-selected={i === chosen}
-                            aria-label={control ? `${nameOf(fit.action)}, ${valueOf(control)}${meant ? `, to ${meant.label}` : ''}` : undefined}
-                            data-setting={control?.is}
-                            ref={i === chosen ? (row) => row?.scrollIntoView?.({ block: 'nearest' }) : undefined}
-                            onPointerMove={() => i !== chosen && !openControl && setMoved({ text, to: i })}
-                            // What is typed keeps the focus, but for a level, which is pulled.
-                            onPointerDown={(event) => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault(); }}
-                            onPointerUp={() => control && input.current?.focus({ preventScroll: true })}
-                            onClick={() => run(fit)}
-                        >
-                            {fit.action.kind && <span className="ask-field__picture"><Picture action={fit.action} lively={i === chosen} /></span>}
-                            <span>{nameOf(fit.action)}</span>
-                            {/* Else said only where two have one name. */}
-                            {!control && (fit.action.from || fitting.some((other) => other !== fit && other.action.title === fit.action.title)) && <small>{fit.action.from ?? fit.action.group}</small>}
-                            {fit.action.away && <IconDownload size={13} aria-label="not here yet" />}
-                            {control && <SettingControl title={fit.action.title} control={control} asking={opened?.setting.id === setting?.id} meant={meant} />}
-                        </li>;
-                    })}
-                </ul>
-            )}
+            {!shelf && !scoped && !options && fitting.length > 0 && rows(fitting, 0)}
         </>
     );
 }
