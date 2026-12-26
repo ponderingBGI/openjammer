@@ -29,6 +29,11 @@ describe('what was said', () => {
         nowSaid(said('softer', 'codex a'), undone);
         const later = saidBefore().map((one) => ({ ...one, undone: one.words === 'louder' }));
         expect(unheard(later, 'codex a').map(({ words }) => words)).toEqual(['by claude']);
+        // Put back again that is news, and so is the next time they take it back.
+        expect(unheard(saidBefore(), 'codex a').map(({ words }) => words)).toEqual(['louder', 'by claude']);
+        nowSaid(said('and now', 'codex a'), saidBefore());
+        expect(unheard(saidBefore(), 'codex a').map(({ words }) => words)).toEqual(['by claude']);
+        expect(unheard(saidBefore().map((one) => ({ ...one, undone: one.words === 'louder' })), 'codex a').map(({ words }) => words)).toEqual(['louder', 'by claude']);
     });
 
     it('is taken back after a new start too, when that was the last thing they did', async () => {

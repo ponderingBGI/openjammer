@@ -37,8 +37,8 @@ export const saidBefore = (): AskBefore[] => now().map(({ deed: _, ...one }) => 
 
 /** Something was asked and is done, in the conversation called `where` when that goes on. `told` is how it stood as that one was asked. */
 export function nowSaid(one: Said, told: readonly AskBefore[] = []): void {
-    const undone = new Set(told.filter((before) => before.undone).map(same));
-    const before = read().map((old) => (old.in === one.in && undone.has(same(old)) ? { ...old, toldUndone: true } : old));
+    const undone = new Map(told.map((before) => [same(before), before.undone]));
+    const before = read().map((old) => (old.in === one.in && undone.has(same(old)) ? { ...old, toldUndone: undone.get(same(old)) } : old));
     all = [...before, one].slice(-MOST);
     sinceNote++;
     write();

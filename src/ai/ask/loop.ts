@@ -42,7 +42,7 @@ export interface AskBefore {
     undone?: boolean;
     /** The conversation it was asked in, which knows it. */
     in?: string;
-    /** That it was taken back was said there. */
+    /** Whether it was taken back as far as was said there: taken back and put back again, it is news both times. */
     toldUndone?: boolean;
 }
 
@@ -101,7 +101,7 @@ ${kinds}`;
 type Now = Pick<LoopWork, 'patch' | 'before' | 'known' | 'inSong' | 'played' | 'keeps'>;
 
 /** What was asked before that the conversation called `name` does not know yet, or does not know to be undone. */
-export const unheard = (before: readonly AskBefore[], name: string | undefined): AskBefore[] => before.filter((one) => !name || one.in !== name || (one.undone && !one.toldUndone));
+export const unheard = (before: readonly AskBefore[], name: string | undefined): AskBefore[] => before.filter((one) => !name || one.in !== name || !!one.undone !== !!one.toldUndone);
 
 /** `text`, or that it is what they were told last. */
 function news(told: Map<string, string> | undefined, about: string, text: string): string {
@@ -118,7 +118,7 @@ export function stateText({ patch, ask, before, known, inSong, played, keeps }: 
     const parts = [`<patch>\n${news(told, 'patch', patch || '(empty)')}\n</patch>`];
     parts.unshift(`<known>\n${known || '(nothing yet: `remember` what you learn of them)'}\n</known>`);
     if (before.length) {
-        parts.push(`<before>\n${before.map((one) => `"${one.words}" - ${one.undone ? 'They took this back: ' : ''}${one.answer || 'done'}${one.touched.length ? ` (${one.touched.join(', ')})` : ''}`).join('\n')}\n</before>`);
+        parts.push(`<before>\n${before.map((one) => `"${one.words}" - ${one.undone ? 'They took this back: ' : one.toldUndone ? 'They put this back again: ' : ''}${one.answer || 'done'}${one.touched.length ? ` (${one.touched.join(', ')})` : ''}`).join('\n')}\n</before>`);
     }
     const chosen = (ask.chosen ?? []).filter((id) => id !== ask.pointing);
     if (ask.inside) parts.push(`They are inside the group ${ask.inside}: what they ask for is about what is in there, and what you add goes there, as ${ask.inside}/<id>`);
