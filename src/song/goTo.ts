@@ -18,7 +18,7 @@ const spansNow = (arrangement = song().arrangement): SectionSpan[] => {
     return arrangement ? sectionSpans(arrangement.locations ?? [], arrangementLengthTicks(arrangement)) : [];
 };
 
-const spanAt = (tick: number): SectionSpan | undefined => spansNow().filter(({ fromTick, toTick }) => fromTick <= tick && tick < toTick).at(-1);
+export const spanAt = (tick: number): SectionSpan | undefined => spansNow().filter(({ fromTick, toTick }) => fromTick <= tick && tick < toTick).at(-1);
 
 /** The part a jump asked for here goes to: the loop goes there with it. */
 let bound: string | null = null;

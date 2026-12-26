@@ -14,6 +14,7 @@
 //! one that is pulled out goes on when it is back.
 
 use crate::midi::{plain, Midi, Opened, Out};
+use crate::pads::Lit;
 use crate::transport::{Command, Lead, Motion, Pulse, Pulses, Transport, PER_BEAT};
 use oj_core::Const;
 use oj_notes::out::{at_rest, silence, Said, WHEEL};
@@ -248,6 +249,8 @@ pub struct Clock {
     to: BTreeSet<String>,
     /// The machines that `midi.out` nodes play, by plain name.
     plays: BTreeSet<String>,
+    /// The controllers whose lights somebody sets, by plain name.
+    lit: BTreeSet<String>,
     /// Whether the transport follows the machine that leads now.
     leads: bool,
     /// Whether the machine paused the transport, which then begins anew when
@@ -349,6 +352,17 @@ impl Clock {
         }
     }
 
+    /// Set lights of the device of this plain name, there or not.
+    pub fn light(&mut self, name: &str, lights: Vec<Vec<u8>>, midi: &Midi) {
+        if self.lit.insert(name.to_string()) {
+            self.open(midi);
+        }
+        if let Some(outs) = &self.sender {
+            let _ = outs.opened.send(Opened::Lights(name.to_string(), lights));
+            outs.thread.thread().unpark();
+        }
+    }
+
     /// Have every machine that is sent something open, and no other.
     fn open(&mut self, midi: &Midi) {
         if self.sender.is_none() {
@@ -361,7 +375,8 @@ impl Clock {
                 .send(Opened::For(self.to.clone(), self.plays.clone()));
             outs.thread.thread().unpark();
         }
-        midi.open(self.to.union(&self.plays).cloned().collect(), opened);
+        let played = self.to.union(&self.plays);
+        midi.open(played.chain(&self.lit).cloned().collect(), opened);
     }
 
     /// The machine that leads, there or not.
@@ -656,6 +671,7 @@ struct Machines {
     known: BTreeMap<String, Known>,
     clocked: BTreeSet<String>,
     played: BTreeSet<String>,
+    lit: BTreeMap<String, Lit>,
 }
 
 /// A machine is to be sent notes: it lets go of what an engine that ended in
@@ -673,6 +689,9 @@ impl Machines {
             Opened::Out(id, name, mut out) => {
                 if self.played.contains(&name) {
                     begin(&mut out, self.known.get(&name));
+                }
+                for light in self.lit.get(&name).iter().flat_map(|lit| lit.all()) {
+                    out(light);
                 }
                 self.open.push(Machine {
                     id,
@@ -708,6 +727,13 @@ impl Machines {
                     }
                 }
                 (self.clocked, self.played) = (clocked, played);
+            }
+            Opened::Lights(name, lights) => {
+                for machine in self.open.iter_mut().filter(|m| m.name == name) {
+                    lights.iter().for_each(|light| (machine.out)(light));
+                }
+                let lit = self.lit.entry(name).or_default();
+                lights.iter().for_each(|light| lit.hear(light));
             }
         }
     }
