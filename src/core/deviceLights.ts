@@ -16,7 +16,8 @@ import { hearsPort, onHeard, useDevices } from '../midi/deviceStore';
 import { deviceOf, portNamed, readSource } from '../midi/devices';
 import { readDoes } from '../midi/does';
 import { useArrangementStore } from '../store/arrangementStore';
-import { useGraphStore } from '../store/graphStore';
+import { followToday, graphToday } from '../steps/look';
+import { playedFrom } from '../song/beginSong';
 import { sectionOf, spanAt } from '../song/goTo';
 import type { Arrangement } from '../song/types';
 import { parseNote } from './coreLive';
@@ -25,6 +26,7 @@ import { micIsOn, talksAside, useTooLoud } from './microphones';
 import { useCoreClock } from './coreClock';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { quoteText } from './protocol';
+import { isTriedOut } from './tryOut';
 import type { CoreSession } from './CoreSession';
 import type { CoreValueHub } from './coreValues';
 
@@ -152,7 +154,7 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
 
     /** The first card with a lane that `output` of `id` leads to. */
     const led = (id: string, output: string): { card: string; talks: boolean } | undefined => {
-        const { nodes, connections } = useGraphStore.getState();
+        const { nodes, connections } = graphToday();
         const from = new Map<string, string[]>();
         for (const wire of connections.values()) if (wire.sourceNodeId !== id || wire.sourcePortId === output) from.set(wire.sourceNodeId, [...(from.get(wire.sourceNodeId) ?? []), wire.targetNodeId]);
         const seen = new Set([id]);
@@ -178,7 +180,7 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
         const { library, here } = useDevices.getState();
         const outputs = useCoreClock.getState().machines.map(({ port }) => port);
         const now: Lit[] = [];
-        for (const node of useGraphStore.getState().nodes.values()) {
+        for (const node of graphToday().nodes.values()) {
             const { name, map = '', does = '' } = node.data as { name?: unknown; map?: string; does?: string };
             if (node.data[CORE_KIND_KEY] !== 'midi.in' || typeof name !== 'string') continue;
             const device = deviceOf(library, name);
@@ -206,7 +208,14 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
             const before = lit.find((one) => one.port === port);
             now.push({ port, name, lights, jobs, knobs, drums: device.controls.some(([type]) => type === 'keys'), said: before?.said ?? new Map() });
         }
-        for (const one of lit) if (!now.some(({ port }) => port === one.port)) letGo(one);
+        for (const one of lit) if (!now.some(({ port }) => port === one.port)) {
+            letGo(one);
+            // Pulled out with a pad down, it never says that this came up.
+            for (const light of [...held, ...struck.keys()]) if (light.startsWith(`${one.port} `)) {
+                held.delete(light);
+                struck.delete(light);
+            }
+        }
         lit = now;
         follow();
         draw();
@@ -303,7 +312,8 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
             }
             if (more.length) tell(one.port, more);
         }
-        timer = setTimeout(draw, now.moves || flashes ? FRAME_MS : CALM_MS);
+        // With no device that has lights there is nothing to look after.
+        if (lit.length) timer = setTimeout(draw, now.moves || flashes ? FRAME_MS : CALM_MS);
     };
 
     /** A note of a card is heard: it is seen on the pad that would play it. */
@@ -329,10 +339,23 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
         struck.set(light, { t: performance.now(), hard: 0.4 + 0.6 * hard });
         draw();
     };
+    /** A note somebody plays on `node`: a card, or a keyboard that plays one. */
+    const noted = (node: string, words: readonly string[]) => {
+        const note = parseNote([...words]);
+        if (note?.what !== 'on' || !note.velocity || isTriedOut(node)) return;
+        const cards = [node, ...playedFrom(node).map(({ instrument }) => instrument)];
+        const one = lit.find(({ jobs }) => [...jobs.values()].some(({ plays }) => plays !== undefined && cards.includes(plays)));
+        const card = one && [...one.jobs.values()].find(({ plays }) => plays !== undefined && cards.includes(plays))!.plays!;
+        if (!one || !card) return;
+        if (last && performance.now() - last.t < SAME_MS) {
+            padOf.set(`${card} ${note.key}`, last.pad);
+            last = null;
+        } else heard(one, card, note.key!, note.velocity);
+    };
     const offs = [
         useDevices.subscribe((now, before) => { if (now.here !== before.here || now.library !== before.library) look(); }),
         useCoreClock.subscribe(look),
-        useGraphStore.subscribe((now, before) => { if (now.nodes !== before.nodes || now.connections !== before.connections) look(); }),
+        followToday(look),
         useArrangementStore.subscribe((now, before) => {
             if (now.arrangement !== before.arrangement) look();
             else if (now.isPlaying !== before.isPlaying || now.isRecording !== before.isRecording || now.loopEnabled !== before.loopEnabled || now.clickEnabled !== before.clickEnabled) draw();
@@ -360,17 +383,11 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
             if (heard.what === 'note') last = { pad: light, t: performance.now() };
             strike(light, heard.value);
         }),
-        // Played by somebody else, or by the keys of the computer.
-        session.on('played', (node, words) => {
-            const note = parseNote(words.split(' '));
-            if (note?.what !== 'on' || !note.velocity) return;
-            const one = lit.find(({ jobs }) => [...jobs.values()].some(({ plays }) => plays === node));
-            if (!one) return;
-            const key = `${node} ${note.key}`;
-            if (last && performance.now() - last.t < SAME_MS) {
-                padOf.set(key, last.pad);
-                last = null;
-            } else heard(one, node, note.key!, note.velocity);
+        // Played elsewhere, and here: on a card, or by the keys of the computer.
+        session.on('played', (node, words) => noted(node, words.split(' '))),
+        session.on('noted', (line) => {
+            const [, node, ...words] = line.split(/\s+/);
+            if (node) noted(node, words);
         }),
         // Another engine does not know what they are.
         session.on('loaded', () => {

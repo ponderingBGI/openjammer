@@ -8,13 +8,14 @@
 
 import { renderCurrentSong, renderSongInPage } from '../../components/Export/coreSongExport';
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import { isComparing } from '../../core/compare';
 import { fetchRender, type RenderAsk, type RenderOutcome } from '../../core/coreRender';
 import { inWebCore } from '../../core/coreSwitch';
 import { readSound } from '../../core/readSound';
 import { sectionNamed } from '../../song/goTo';
 import { heardOf } from '../../song/rounds';
 import { sectionSpans } from '../../song/sections';
-import { arrangementLengthTicks, barStart, barToTick, formatBarBeat, tickToBarBeat, tickToSeconds, timebase } from '../../song/time';
+import { arrangementLengthTicks, barStart, barToTick, formatBarBeat, meterAt, tickToBarBeat, tickToSeconds, timebase } from '../../song/time';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { asMusic, atRate } from '../voice/ear';
@@ -61,7 +62,7 @@ function place(song: Arrangement, said: string): { from: number; to: number } | 
     const [, bar, beat] = /^(\d+)(?:\.(\d+(?:\.\d+)?))?$/.exec(said.trim()) ?? [];
     if (bar) {
         const start = barToTick(tb, Number(bar));
-        const from = start + (beat ? (Number(beat) - 1) * tb.ticksPerBeat : 0);
+        const from = start + (beat ? (Number(beat) - 1) * meterAt(tb, start).ticksPerBeat : 0);
         return Number(bar) >= 1 ? { from, to: beat ? from : barToTick(tb, Number(bar) + 1) } : null;
     }
     const id = sectionNamed(said, song);
@@ -184,26 +185,32 @@ async function sounds(binding: CoreGraphBinding, song: Arrangement, from: number
 
 async function listenNow(binding: CoreGraphBinding, seconds: number): Promise<Heard> {
     const { patch } = binding.model();
-    const outs = [...patch.nodes].flatMap(([id, { kind }]) => (kind === SINK_KIND ? patch.wires.get(`${id}.audio`) ?? [] : []));
+    // As loud as each speaker lets it out.
+    const outs = [...patch.nodes].flatMap(([id, { kind, sets }]) => {
+        const ref = kind === SINK_KIND ? patch.wires.get(`${id}.audio`) : undefined;
+        return ref ? [{ ref, loud: Number(sets.get('mute') ?? 0) >= 0.5 ? 0 : Number(sets.get('volume') ?? 1) }] : [];
+    });
     if (!outs.length) return no('nothing is wired to an audio.out, so nothing is heard.');
     const pieces = outs.map(() => [] as Float32Array[]);
     const next = new Map<string, number>();
     let rate = 48_000;
     const until = performance.now() + seconds * 1_000;
     while (performance.now() < until) {
-        for (const [at, ref] of outs.entries()) {
-            const piece = await binding.session.tap(ref, next.get(ref));
+        for (const [at, { ref }] of outs.entries()) {
+            // Two speakers may play one sound.
+            const one = `${at} ${ref}`;
+            const piece = await binding.session.tap(ref, next.get(one));
             if (!piece) continue;
             rate = piece.rate;
-            next.set(ref, piece.frame + piece.samples.length / piece.channels);
+            next.set(one, piece.frame + piece.samples.length / piece.channels);
             pieces[at]!.push(mono(Array.from({ length: Math.min(2, piece.channels) }, (_, side) => piece.samples.filter((_, i) => i % piece.channels === side))));
         }
         await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
     }
     const heard = new Float32Array(Math.max(...pieces.map((some) => some.reduce((sum, { length }) => sum + length, 0))));
-    for (const some of pieces) {
+    for (const [n, some] of pieces.entries()) {
         let at = 0;
-        for (const piece of some) for (const sample of piece) heard[at++]! += sample;
+        for (const piece of some) for (const sample of piece) heard[at++]! += sample * outs[n]!.loud;
     }
     if (!heard.length) return no('the engine gave no sound.');
     const how = measured([heard], rate);
@@ -253,14 +260,17 @@ async function listenToEach(binding: CoreGraphBinding, song: Arrangement, tracks
 
 export async function listenToSong(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<Heard> {
     if (args.now === true) return listenNow(binding, NOW_S);
+    // Another one is heard in place of it, and what plays is not to change for a listener.
+    if (isComparing()) return no('they compare the song with a finished one, and that is what is heard. `now` hears it too; the song itself can be listened to once they are back at it.');
     const song = useArrangementStore.getState().arrangement;
     const end = song ? arrangementLengthTicks(song) : 0;
     if (!song || !end) return no('there is no music on the timeline. `now` hears what comes out at the moment.');
     const word = (key: string) => (args[key] === undefined || args[key] === '' ? undefined : String(args[key]));
     const [first, last] = [word('from'), word('to')];
-    const start = first === undefined ? { from: 0, to: end } : place(song, first);
+    // One of them alone, whichever, is that place.
+    const start = first === undefined && last === undefined ? { from: 0, to: end } : place(song, (first ?? last)!);
     const stop = last === undefined ? start : place(song, last);
-    if (!start || !stop) return no(`there is no ${String(!start ? first : last)}: a place is a bar (5), a beat of it (5.3) or a section by its name.`);
+    if (!start || !stop) return no(`there is no ${String(!start ? (first ?? last) : last)}: a place is a bar (5), a beat of it (5.3) or a section by its name.`);
     const from = start.from;
     // One place is that bar or section; a beat alone is from there on.
     const to = Math.min(end, stop.to > from ? stop.to : end);
@@ -275,7 +285,7 @@ export async function listenToSong(binding: CoreGraphBinding, args: Record<strin
         if (!track) return no(`there is no track ${name}: they are ${there.map(called).join(', ')}.`);
         only.push(track);
     }
-    if (args.each === true) return listenToEach(binding, song, only.length ? only : there, { from, to }, first !== undefined);
+    if (args.each === true) return listenToEach(binding, song, only.length ? only : there, { from, to }, first !== undefined || last !== undefined);
     const takes = (tick: number) => tickToSeconds(song, tick) - tickToSeconds(song, from);
     let until = to;
     // Whole bars of it, where that is more than fits.

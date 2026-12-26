@@ -4733,6 +4733,9 @@ impl Service {
                     if let Some(before) = before.filter(|file| *file != done.file) {
                         let _ = std::fs::remove_file(before);
                     }
+                } else if self.passing.as_ref() == Some(&done.file) {
+                    // Somebody wanted it to keep: it is no longer only listened to.
+                    self.passing = None;
                 }
                 for note in &done.notes {
                     self.tell_all(&format!("render {id} note {}", Const::Text(note.clone())));

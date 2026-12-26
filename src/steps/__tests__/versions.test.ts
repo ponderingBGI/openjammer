@@ -96,6 +96,16 @@ describe('the versions of a project', () => {
         expect(recipe.saidAgain(1, 'set lp.cutoff 1', 1)?.id).toBe(2);
     });
 
+    it('say that a step of another one, which an older Openjammer did again in this one, is on', () => {
+        const { recipe, stand, add } = forked();
+        add({ k: 'off', ids: [4] });
+        stand(1);
+        const off = () => recipe.steps.find(({ id }) => id === 4)!.off;
+        expect(off()).toBe(true);
+        add({ k: 'on', ids: [4] });
+        expect([off(), ids(recipe)]).toEqual([false, [1, 2, 3, 4]]);
+    });
+
     it('write down these notes', () => {
         expect(readNotes(forked().lines).notes.slice(5)).toEqual([
             { k: 'strand', id: 2, t: 1000, from: 1, parent: 1 },

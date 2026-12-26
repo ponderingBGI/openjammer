@@ -230,6 +230,17 @@ it('goes on in one conversation, and is told only what it does not know', async 
     expect(three).toContain('They took this back');
 });
 
+it('is another conversation in another folder, and the same one again back in the first', async () => {
+    let folder = '/a';
+    let count = 0;
+    codex({ assistant_state: () => ({ here: ['codex'], folder, unasked: false }), assistant_open: () => ({ id: ++count, on: count > 2 }) });
+    const [a, b] = [await run(work('codex')), (folder = '/b', await run(work('codex')))];
+    folder = '/a';
+    const again = await run(work('codex'));
+    expect(b.in).not.toBe(a.in);
+    expect(again.in).toBe(a.in);
+});
+
 it('asks one beside it while it is at something', async () => {
     let go = () => {};
     const here = codex({}, () => new Promise<void>((resolve) => { const last = go; go = () => (last(), resolve()); }));
@@ -253,6 +264,34 @@ it('begins anew where the last conversation is gone', async () => {
     const { in: name } = await run(work('codex'));
     expect(opened(here)).toEqual(['on', 'anew']);
     expect(name).not.toBe('codex old');
+});
+
+it('is ended where it never comes up and they do not wait for it any more', async () => {
+    let up = false;
+    const here = app((line, write) => {
+        if (line.method === 'thread/start' && up) write({ line: { id: line.id, result: { thread: { id: 't' } } } });
+        if (line.method === 'turn/start') write({ line: { method: 'turn/completed', params: { turn: { status: 'completed' } } } });
+    }, { assistant_open: () => ({ id: up ? 2 : 1, on: true }) });
+    const stop = new AbortController();
+    const done = run(work('codex', { signal: stop.signal }));
+    await vi.waitFor(() => expect(here.said().at(-1)?.method).toBe('thread/start'));
+    stop.abort();
+    await expect(done).rejects.toMatchObject({ name: 'AbortError' });
+    expect(here.did).toContainEqual(['assistant_close', { id: 1 }]);
+    // The next ask is not kept waiting by it, and goes on in the same one.
+    up = true;
+    await run(work('codex'));
+    expect(opened(here)).toEqual(['on', 'on']);
+});
+
+it('does not wait for one that stood by and never came up', async () => {
+    const here = app((line, write) => {
+        if (line.type === 'user') write({ line: { type: 'result', subtype: 'success', is_error: false, result: 'Yes.' } });
+    });
+    await conversation.readyAssistant(work('codex').account, '', work('codex').tools);
+    await vi.waitFor(() => expect(here.said().at(-1)?.method).toBe('thread/start'));
+    expect((await run(work('claudecode'))).text).toBe('Yes.');
+    expect(here.did).toContainEqual(['assistant_close', { id: 1 }]);
 });
 
 it('starts again where it was after it was stopped in the middle', async () => {

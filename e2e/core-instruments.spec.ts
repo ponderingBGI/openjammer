@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
-import { bootCore, loudness, showArrangement, showCanvas } from './journeys/coreSupport';
+import { bootCore, endPlaying, loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
  * A recorded instrument the way a person comes by it: its name typed on the
@@ -167,6 +167,7 @@ test('a guitar is strummed on its card with no keyboard, what is played is drawn
     await expect(strings.locator('text')).toHaveCount(0);
     await expect.poll(() => glow(page, id), { timeout: 10_000 }).toBeLessThan(0.05);
     // Played back, the same strings swing.
+    await endPlaying(page);
     await page.keyboard.press('Space');
     await expect.poll(() => glow(page, id)).toBeGreaterThan(0.3);
     await page.keyboard.press('Space');

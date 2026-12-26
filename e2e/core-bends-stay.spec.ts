@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { installWebMidiShim, VirtualMidiInput } from './helpers/midi';
-import { needsPageCore, showArrangement } from './journeys/coreSupport';
+import { endPlaying, needsPageCore, showArrangement } from './journeys/coreSupport';
 
 /** The pitch strip of a MIDI keyboard, pushed while a key is held, is heard again when the song plays it. */
 
@@ -45,6 +45,7 @@ test('a bend that was played is in the song, and leaves the instrument in tune',
     await midi.bend(1, 0);
 
     // Playing the song takes along what was played.
+    await endPlaying(page);
     const seen: number[] = [];
     await page.keyboard.press('Space');
     await expect.poll(() => bends(page)).toContainEqual(expect.stringMatching(/:1 /));

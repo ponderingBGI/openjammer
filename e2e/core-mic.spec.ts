@@ -28,7 +28,28 @@ test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-
 const edit = (page: Page, lines: string[]) =>
     page.evaluate((lines) => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }> } }).__openjammerE2E.agentTool('edit', { lines }), lines.join('\n'));
 
-test('what is sung stands in the timeline, and one press keeps it there', async ({ page }) => {
+/** Something was sung while the song stood: it is over, in no lane, and fetched by its words. */
+async function fetchSung(page: Page) {
+    const fetched = page.getByRole('option', { name: 'Get back what I just sang' });
+    await expect(async () => {
+        await page.keyboard.press('Control+k');
+        await page.keyboard.type('get back what i just sang');
+        try {
+            await expect(fetched).toBeVisible({ timeout: 500 });
+        } finally {
+            await page.keyboard.press('Escape');
+        }
+    }).toPass({ timeout: 20_000 });
+    // Two seconds of voice, and three of silence that end it.
+    await page.waitForTimeout(5500);
+    await expect(page.getByTestId('ink')).toHaveCount(0);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('get back what i just sang');
+    await expect(fetched).toBeVisible();
+    await page.keyboard.press('Enter');
+}
+
+test('what is sung while the song stands is in nobody\'s way, is fetched into the timeline, and one press keeps it there', async ({ page }) => {
     // This browser's microphone was shut last time: it opens with a pluck, not by itself.
     await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
     await page.goto('/?core=web');
@@ -41,8 +62,9 @@ test('what is sung stands in the timeline, and one press keeps it there', async 
     await expect(card.getByRole('img', { name: /hears$/ })).toBeVisible();
 
     const ink = page.getByTestId('ink');
-    await expect(ink).toBeVisible({ timeout: 15_000 });
-    // Two seconds are a bar, and it stands still once the voice is over.
+    await fetchSung(page);
+    await expect(ink).toBeVisible();
+    // Two seconds are a bar, and it stands still: the voice is over.
     const bar = await page.locator('.oj-time-ruler__mark.is-bar').evaluateAll((marks) => marks[1]!.getBoundingClientRect().x - marks[0]!.getBoundingClientRect().x);
     const width = async () => (await ink.boundingBox())!.width / bar;
     await expect.poll(width, { timeout: 15_000 }).toBeGreaterThan(1);
@@ -59,10 +81,12 @@ test('what is sung stands in the timeline, and one press keeps it there', async 
     expect(Math.abs(kept.width - sung.width)).toBeLessThan(4);
     if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT });
 
-    // Taken back, it is what was just sung again.
+    // One step back and forth. Undone it is out of sight, or the next Play would bring it back.
     await page.keyboard.press('Control+z');
     await expect(clip).toHaveCount(0);
-    await expect(ink).toHaveCount(1);
+    await expect(ink).toHaveCount(0);
+    await page.keyboard.press('Control+Shift+z');
+    await expect(clip).toHaveCount(1);
 });
 
 test('what is sung to the song stays on its beats when the song gets another tempo', async ({ page }) => {
@@ -116,7 +140,8 @@ test('what was sung is still there after a reload, and is kept from there', asyn
     expect((await edit(page, ['node mic audio.in'])).ok).toBe(true);
     await page.locator('[data-canvas-node-root="mic"]').getByRole('button', { name: /^Listen with/ }).click();
     const ink = page.getByTestId('ink');
-    await expect(ink).toBeVisible({ timeout: 15_000 });
+    await fetchSung(page);
+    await expect(ink).toBeVisible();
     // It is written once it is over.
     const written = () => page.evaluate(() => new Promise<number>((resolve) => {
         const open = indexedDB.open('openjammer-ink', 1);

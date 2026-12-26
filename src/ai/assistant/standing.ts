@@ -17,6 +17,8 @@ import { openAssistant, type FromAssistant, type Mind, type Pipe, type Program }
 /** What makes one another: who it is, how far it reaches, what it is told and what it can do. */
 export interface Way {
     who: Program;
+    /** The folder it works in, which has a conversation of its own; null when it has Openjammer alone. */
+    folder: string | null;
     key: string;
     mind: Mind;
     instructions: string;
@@ -36,22 +38,23 @@ export interface Standing {
     back: (whole: boolean) => void;
 }
 
-/** The name the conversation of each program has, over a new start of the app too. */
+/** The name the conversation of each program has in each folder, as the shell tells them apart, over a new start of the app too. */
 const NAMED = 'openjammer.assistant.talk';
-const nameOf = (who: Program, on: boolean): string => {
-    const kept = localStorage.getItem(`${NAMED}.${who}`);
+const nameOf = ({ who, folder }: Way, on: boolean): string => {
+    const at = `${NAMED}.${who}${folder ? ` ${folder}` : ''}`;
+    const kept = localStorage.getItem(at);
     if (on && kept) return kept;
     const name = `${who} ${crypto.randomUUID()}`;
-    localStorage.setItem(`${NAMED}.${who}`, name);
+    localStorage.setItem(at, name);
     return name;
 };
 
-let main: { key: string; busy: boolean; begun: Promise<Standing> } | undefined;
+let main: { key: string; level: string; busy: boolean; begun: Promise<Standing>; stop: () => void } | undefined;
 /** The one before it is still ending. */
 let leaving: Promise<unknown> = Promise.resolve();
 let anew = false;
 
-async function begin(way: Way, how: 'on' | 'anew' | 'aside', back: Standing['back']): Promise<Standing> {
+async function begin(way: Way, how: 'on' | 'anew' | 'aside', back: Standing['back'], stop: AbortSignal): Promise<Standing> {
     const { who, mind, instructions, tools } = way;
     const dialect = DIALECTS[who]();
     let to: Parameters<Standing['hear']>[0] | undefined;
@@ -76,18 +79,24 @@ async function begin(way: Way, how: 'on' | 'anew' | 'aside', back: Standing['bac
     const pipe = await openAssistant(who, mind, instructions, tools, how, take);
     open.pipe = pipe;
     early.splice(0).forEach(take);
+    if (stop.aborted) {
+        void pipe.close();
+        stop.throwIfAborted();
+    }
     dialect.begin(instructions, tools, mind).forEach(pipe.say);
     // Codex says whether it has a thread; the others are up as they are.
     if (dialect.thread) {
+        stop.addEventListener('abort', () => settle!.no(stop.reason as Error), { once: true });
         await up.catch((error: unknown) => {
             void pipe.close();
+            stop.throwIfAborted();
             // What it was in is gone, or not to be read any more.
             if (pipe.on) return Promise.reject(new Gone());
             throw error;
         });
     }
     return {
-        name: how === 'aside' ? '' : nameOf(who, pipe.on),
+        name: how === 'aside' ? '' : nameOf(way, pipe.on),
         pipe,
         dialect,
         hear: (listener) => {
@@ -104,9 +113,12 @@ class Gone extends Error {}
 function stand(way: Way): NonNullable<typeof main> {
     const how = anew ? 'anew' : 'on';
     anew = false;
+    const stop = new AbortController();
     const mine: NonNullable<typeof main> = {
         key: way.key,
+        level: way.mind.level,
         busy: false,
+        stop: () => stop.abort(),
         begun: leaving.then(() => {
             const back = (whole: boolean) => {
                 mine.busy = false;
@@ -116,8 +128,8 @@ function stand(way: Way): NonNullable<typeof main> {
                     stand(way);
                 } else void mine.begun.then(watch);
             };
-            return begin(way, how, back).catch((error: unknown) => {
-                if (error instanceof Gone) return begin(way, 'anew', back);
+            return begin(way, how, back, stop.signal).catch((error: unknown) => {
+                if (error instanceof Gone) return begin(way, 'anew', back, stop.signal);
                 throw error;
             });
         }),
@@ -142,26 +154,37 @@ export function ready(way: Way): void {
 export function letGo(): void {
     const was = main;
     main = undefined;
-    // One that is at something is closed as it is given back.
-    if (was && !was.busy) leaving = Promise.all([leaving, was.begun.then(({ pipe }) => pipe.close(), () => {})]);
+    // One that is at something is closed as it is given back. One that is not up yet may never be: nobody waits for it.
+    if (!was || was.busy) return;
+    was.stop();
+    leaving = Promise.all([leaving, was.begun.then(({ pipe }) => pipe.close(), () => {})]);
 }
 
-/** The assistant, for something they want. */
-export async function take(way: Way): Promise<Standing> {
+/**
+ * The assistant, for something they want, until `signal` says that they do not
+ * want it any more: one that never comes up is ended then. A call has it think
+ * as long as it was begun with, so `call` begins it again where that is another.
+ */
+export async function take(way: Way, { signal, call }: { signal?: AbortSignal; call?: boolean } = {}): Promise<Standing> {
+    signal?.throwIfAborted();
     if (main?.busy) {
-        const beside: Standing = await begin(way, 'aside', () => void beside.pipe.close());
+        const beside: Standing = await begin(way, 'aside', () => void beside.pipe.close(), signal ?? new AbortController().signal);
         return beside;
     }
-    if (main && main.key !== way.key) letGo();
+    if (main && (main.key !== way.key || (call && main.level !== way.mind.level))) letGo();
     const mine = main ?? stand(way);
     mine.busy = true;
+    signal?.addEventListener('abort', mine.stop, { once: true });
     try {
         const one = await mine.begun;
         one.dialect.think?.(way.mind.level);
         return one;
     } catch (error) {
         if (main === mine) main = undefined;
+        signal?.throwIfAborted();
         throw error;
+    } finally {
+        signal?.removeEventListener('abort', mine.stop);
     }
 }
 

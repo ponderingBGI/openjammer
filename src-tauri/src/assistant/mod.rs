@@ -314,6 +314,8 @@ pub struct Opened {
 /// Start one. `tools` is what Openjammer lets it do, as the page describes it;
 /// each use of one comes to the page as an event and waits for
 /// [`assistant_answer`].
+// Each is what the page says by its name.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn assistant_open(
     app: AppHandle,
@@ -411,10 +413,10 @@ pub async fn assistant_open(
                 for line in lines(out) {
                     // Some print a word of greeting before they speak JSON.
                     if let Ok(line @ Value::Object(_)) = serde_json::from_str(&line) {
-                        if who == Who::Codex {
-                            if let Some(id) = line["result"]["thread"]["id"].as_str() {
-                                talk.keep(id);
-                            }
+                        if who == Who::Codex
+                            && let Some(id) = line["result"]["thread"]["id"].as_str()
+                        {
+                            talk.keep(id);
                         }
                         let answer = (who == Who::Agy)
                             .then(|| guard::answered(folder.as_deref(), &line))

@@ -448,6 +448,21 @@ describe('music lines', () => {
             ]) expect(plan(keys + line), line).toMatchObject({ refused: expect.stringContaining(why!) });
         });
 
+        it('drums written anew in one of two clips that play the same notes are heard in that one alone', () => {
+            const { song } = write(`${beat}drums beat 1 | kick x--- hat xoxo`);
+            const [clip] = song.tracks[0]!.clips;
+            const twice: Arrangement = { ...song, tracks: [{ ...song.tracks[0]!, clips: [clip!, { ...clip!, id: 'again', startTick: 3840 }] }] };
+            const keys = (now: Arrangement, at: number) => {
+                const source = now.sources![now.tracks[0]!.clips.find(({ startTick }) => startTick === at)!.sourceId]!;
+                return source.kind === 'midi' ? source.notes.map(({ pitch }) => pitch).sort() : [];
+            };
+            const before = keys(twice, 0);
+            for (const [line, there] of [['clear beat.hat 2', [36]], ['drums beat 2 | hat x---', [36, 42]], ['drums beat 2 | snare x---', [...before, 38].sort()]] as const) {
+                const { song: now } = write(line, twice);
+                expect([keys(now, 0), keys(now, 3840)], line).toEqual([before, [...there]]);
+            }
+        });
+
         it('drums are a grid of the bar, and take the place of the same drums alone', () => {
             const { song } = write(`${beat}drums beat 1 x2 | kick x--xx--- snare --X---x- hat xoxo xoxo`);
             expect(notes(print(song).join('\n'))).toEqual(expect.arrayContaining(['notes beat 1 x2 hat:0.5 hat!60 hat hat!60 hat hat!60 hat hat!60', 'notes beat 1 x2 kick:0.5 -:1 kick:0.5 kick -:1.5']));

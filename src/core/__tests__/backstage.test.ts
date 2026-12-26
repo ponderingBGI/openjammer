@@ -49,6 +49,21 @@ describe('the timeline behind the canvas', () => {
         expect(ends(after)).toEqual(ends(before));
     });
 
+    it('has a clock that was in the patch before the song wait for Play, unless somebody said how it begins', () => {
+        const clocked = (...clock: string[]) => docFromLines([...PLAYED, ...clock]);
+        const autoplay = (patch: CoreDoc) => patch.nodes.get('beat')?.sets.get('autoplay');
+        const lines = (patch: CoreDoc, ...tracks: { id: string; ref: string }[]) => trackPatchLines(song(...tracks), patch, new Set(), undefined, KINDS).lines.filter((line) => line.startsWith('set beat.'));
+
+        const patch = clocked('node beat ctl.transport');
+        expect(lines(patch, { id: 't1', ref: 'synth' }, { id: 't2', ref: 't2' })).toEqual(['set beat.autoplay 0']);
+        expect(autoplay(track(patch))).toBe('0');
+        // The song has it now. Whoever has it begin by itself after all is not overruled by the next track.
+        change(patch, ['unset beat.autoplay']);
+        expect(lines(patch, { id: 't1', ref: 'synth' }, { id: 't2', ref: 't2' })).toEqual([]);
+
+        expect(lines(clocked('node beat ctl.transport autoplay=1'), { id: 't1', ref: 'synth' })).toEqual([]);
+    });
+
     it('knows each cable by the wire that goes when it is pulled out', () => {
         const patch = track(docFromLines(PLAYED));
         expect(throughCables(patch, backstage(patch))).toEqual(expect.arrayContaining([

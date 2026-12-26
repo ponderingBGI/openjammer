@@ -15,7 +15,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { transportNow, transportRolling, useCoreTransport } from './coreTransport';
 import { CORE_DRIVEN_KEY } from './nodeKeys';
 import { formatNumber } from './protocol';
-import { toggleTransport } from './toggleTransport';
+import { playNow } from './toggleTransport';
 import { isWords, leaveWords } from './wordsStay';
 
 interface WordsOpen {
@@ -71,7 +71,7 @@ export async function startTapping(): Promise<void> {
     const next = nextToTime(text, now.position, time) ?? nextToTime(text, 0, time);
     if (next === null) return;
     useWordsOpen.setState({ tapping: { on: node.id, text, next, last: null } });
-    if (!transportRolling(useCoreTransport.getState())) toggleTransport();
+    if (!transportRolling(useCoreTransport.getState())) playNow();
 }
 
 /** What was tapped is on the card, as one step back. */

@@ -65,7 +65,7 @@ beforeEach(async () => {
     ({ holdCall } = await import('../call'));
     ({ readyAssistant } = await import('../conversation'));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 it('hands on what is to be done, and says what came of it', async () => {
     const { said, thread, codex, line, invoked } = app();
@@ -108,6 +108,26 @@ it('gives what a tool heard as sound to the one who does the work', async () => 
     codex({ id: 3, method: 'item/tool/call', params: { tool: 'listen', arguments: {} } });
     await vi.waitFor(() => expect(said.at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 't', input: [{ type: 'text' }, { type: 'audio', url: 'data:audio/wav;base64,AA' }] } }));
     expect((said.at(-2)!.result as { contentItems: Array<{ text: string }> }).contentItems[0]!.text).toMatch(/^You hear this yourself.*\nBars 1 to 8\.$/);
+});
+
+it('thinks in a call as long as they chose last, though it stood by before', async () => {
+    const { said, codex, invoked } = app();
+    const doing = work();
+    const { signIn, thinkAt } = await import('../../ask/account');
+    signIn(doing.account);
+    const { useModels } = await import('../models');
+    useModels.setState({ of: { codex: [{ id: 'astra', name: 'Astra', levels: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] }] } });
+    const starts = () => said.filter(({ method }) => method === 'thread/start') as { id: number; params: { config: unknown } }[];
+    await readyAssistant(doing.account, doing.system, doing.tools);
+    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+    codex({ id: starts()[0]!.id, result: { thread: { id: 't' } } });
+    thinkAt(doing.account, 'high');
+    const held = holdCall(doing);
+    await vi.waitFor(() => expect(starts()).toHaveLength(2));
+    codex({ id: starts()[1]!.id, result: { thread: { id: 't' } } });
+    await held;
+    expect(starts()[1]!.params.config).toEqual({ model_reasoning_effort: 'high' });
+    expect(invoked).toContain('assistant_close');
 });
 
 it('says what each of the two says as it is said', async () => {

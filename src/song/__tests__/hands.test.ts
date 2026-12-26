@@ -3,6 +3,7 @@
  * the hands, the first thing played sets the tempo, and Escape drops it.
  */
 
+import { tempoAt } from '../tempoMap';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachCoreInk } from '../../core/coreInk';
 import type { CoreSession } from '../../core/CoreSession';
@@ -297,6 +298,45 @@ describe('Escape', () => {
         expect(notes().length).toBe(2);
     });
 
+    it('gives back the pitch strip of the clip it went into, unless that was changed since', () => {
+        const bend = [{ tick: 0, value: 0 }, { tick: 3000, value: 0.5 }, { tick: 3840, value: 0 }];
+        const played = () => {
+            store().setArrangement(songWith({
+                tracks: [{ id: 'track-1', ref: 'synth', name: 'Synth', clips: [{ id: 'clip', sourceId: 'src', startTick: 0, lengthTick: BAR }] }],
+                sources: { src: { id: 'src', kind: 'midi', name: 'Synth', notes: [{ id: 'one', tick: 0, durTick: 100, pitch: 48, vel: 0.8 }], bend, lengthTick: BAR } },
+            }));
+            useInk.setState({ phrases: [{ id: 1, node: 'keys', on: 'synth', startTick: 960, along: true, startedAt: now, ticksPerMs: PER_MS, notes: [{ pitch: 60, vel: 1, tick: 0, durTick: 192 }], strips: { bend: [{ tick: 0, value: 0 }, { tick: 192, value: 1 }] } } as Phrase] });
+            pass(200);
+            playSong();
+        };
+        const line = () => { const source = store().arrangement!.sources!.src!; return source.kind === 'midi' ? source.bend : undefined; };
+        played();
+        expect(line()).not.toEqual(bend);
+        expect(dropPlayed()).toBe(true);
+        expect(line()).toEqual(bend);
+        useHistoryStore.getState().undo();
+        expect(line()).not.toEqual(bend);
+
+        played();
+        store().apply({ kind: 'setSourceStrip', sourceId: 'src', strip: 'bend', points: [{ tick: 0, value: 0.1 }] });
+        expect(dropPlayed()).toBe(true);
+        expect(line()![0], 'theirs, but for where its notes were').toEqual({ tick: 0, value: 0.1 });
+    });
+
+    it('waits for a drag to be over, and is one step then', async () => {
+        store().setArrangement(songWith());
+        strike(60);
+        playSong();
+        store().beginGesture('Move');
+        expect(dropPlayed()).toBe(true);
+        expect(pitches(), 'nothing half gone').toEqual([60]);
+        store().abortGesture();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(pitches()).toEqual([]);
+        useHistoryStore.getState().undo();
+        expect(pitches()).toEqual([60]);
+    });
+
     it('leaves what was played long ago', () => {
         store().setArrangement(songWith());
         strike(60);
@@ -396,6 +436,22 @@ describe('a tempo that follows', () => {
         expect(store().arrangement!.tempos).toEqual(tempos);
     });
 
+    it('leaves a tempo that is on its way to another one as it was, up to there', () => {
+        store().setArrangement(songWith({ tempoBpm: 100 }));
+        beat(600, 8);
+        pass(3100);
+        keepLatest();
+        const [first] = clips();
+        store().apply({ kind: 'setTempos', tempos: [{ tick: 0, bpm: 100, glide: true }, { tick: 96_000, bpm: 60 }] });
+        const at = () => [0, first!.lengthTick / 2, first!.startTick + first!.lengthTick - 2].map((tick) => tempoAt(store().arrangement!, tick));
+        const was = at();
+        slower(130, 100, 32);
+        pass(3100);
+        keepLatest();
+        expect(store().arrangement!.tempos!.at(-1)!.tick).toBeLessThan(96_000);
+        at().forEach((bpm, i) => expect(bpm).toBeCloseTo(was[i]!, 2));
+    });
+
     it('goes on behind what is there, which keeps its own', () => {
         store().setArrangement(songWith({ tempoBpm: 100 }));
         beat(600, 8);
@@ -413,6 +469,36 @@ describe('a tempo that follows', () => {
         expect(tempos![1]!.tick).toBe(at);
         expect(tempos![1]!.bpm).toBeGreaterThan(120);
         heardAt().forEach((ms, i) => expect(Math.abs(ms - when[i]!)).toBeLessThan(3));
+    });
+
+    it('keeps how long a note was that is still held as it is kept', () => {
+        store().setArrangement(songWith());
+        slower(120, 84, 32);
+        pass(257);
+        said.get('noted')!('note keys on 72 0.8');
+        pass(2000);
+        endTake();
+        const { arrangement } = store();
+        const map = buildTempoMap(arrangement!);
+        const clip = clips().at(-1)!;
+        const source = arrangement!.sources![clip.sourceId]!;
+        const last = source.kind === 'midi' ? source.notes.find(({ pitch }) => pitch === 72)! : undefined;
+        const [from, to] = [last!.tick, last!.tick + last!.durTick].map((tick) => tickToSeconds(map, clip.startTick + tick) * 1000);
+        expect(Math.abs(to! - from! - 2000)).toBeLessThan(15);
+    });
+
+    it('leaves with a take that is dropped once Play took it along', () => {
+        store().setArrangement(songWith({ tempoBpm: 100 }));
+        slower(130, 100, 32);
+        pass(3100);
+        playSong();
+        const { tempos } = store().arrangement!;
+        expect(tempos!.length).toBeGreaterThan(1);
+        expect(dropPlayed()).toBe(true);
+        expect(store().arrangement).toMatchObject({ tempoBpm: 100 });
+        expect(store().arrangement!.tempos).toBeUndefined();
+        useHistoryStore.getState().undo();
+        expect(store().arrangement!.tempos).toEqual(tempos);
     });
 
     it('leaves the song its beat where something else goes on there', () => {

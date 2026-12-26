@@ -1,4 +1,4 @@
-import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationPoint, MidiSource } from './types';
+import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationPoint, MidiSource, SongTempo } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
 import { loosened, swung } from './feel';
@@ -8,7 +8,7 @@ import { replaceInLine } from './lines';
 import { withTakes } from './takes';
 import { sectionSpans } from './sections';
 import { bendsAlong } from './bendsAlong';
-import { begun } from './strips';
+import { begun, type Strip } from './strips';
 import { throughOn } from './through';
 import { arrangementLengthTicks, barEnd, sourceDelta, timebase } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
@@ -16,7 +16,13 @@ import type { CutBuffer } from '../store/clipboardStore';
 /** A note that made room for another, as it was before and is now; gone where there is no `after`. */
 export interface GaveWay { sourceId: string; before: ArrangementNote; after?: ArrangementNote }
 
-export interface OpResult { gaveWay?: GaveWay[]; verbs: Verb[]; selectedClipIds?: string[]; selectedNoteIds?: string[]; skipped?: string[]; rejected?: string }
+/** A strip of a source that a take wrote on, as it was before and is now. */
+export interface Bent { sourceId: string; strip: Strip; before?: MidiSource[Strip]; after: MidiSource[Strip] }
+
+/** The tempos of a song that a take brought its own into. */
+export interface TurnedTempo { before: SongTempo[]; after: SongTempo[] }
+
+export interface OpResult { gaveWay?: GaveWay[]; bent?: Bent[]; turnedTempo?: TurnedTempo; verbs: Verb[]; selectedClipIds?: string[]; selectedNoteIds?: string[]; skipped?: string[]; rejected?: string }
 
 export const EDIT_OPS = [
     'createClip', 'addMarker', 'moveClips', 'trimClip', 'splitAt', 'duplicateClips', 'deleteClips', 'setGrid', 'nudge', 'deleteTime', 'insertTime', 'moveTime', 'addSection',

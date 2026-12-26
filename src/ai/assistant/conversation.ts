@@ -62,7 +62,7 @@ export function wayOf(account: Account, system: string, all: readonly AskTool[])
     const mind = mindOf(account);
     // Codex is told how long to think with each thing it is asked.
     const key = JSON.stringify([who, mind.model, who === 'codex' ? '' : mind.level, folder, unasked, instructions, tools.map(({ name }) => name)]);
-    return { who, key, mind, instructions, tools };
+    return { who, folder, key, mind, instructions, tools };
 }
 
 /** What it runs on now. */
@@ -81,12 +81,13 @@ useAccount.subscribe(({ account }, before) => {
     if (account?.service !== before.account?.service) letGo();
 });
 
-export async function talkWithAssistant(account: Account, system: string, tools: readonly AskTool[]): Promise<Conversation> {
+export async function talkWithAssistant(account: Account, system: string, tools: readonly AskTool[], signal?: AbortSignal): Promise<Conversation> {
     // How far it may reach is asked each time: it is the app that knows.
     await lookForAssistants();
     const way = wayOf(account, system, tools);
     const { who } = way;
-    const standing = await take(way).catch((error: unknown) => {
+    const standing = await take(way, { signal }).catch((error: unknown) => {
+        signal?.throwIfAborted();
         throw whyNot(who, error instanceof Error ? error.message : String(error));
     });
     const { pipe, dialect } = standing;

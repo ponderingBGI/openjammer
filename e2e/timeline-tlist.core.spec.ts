@@ -39,7 +39,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
 import { installWebMidiShim, VirtualMidiInput } from './helpers/midi';
 import { keyboardOn } from './helpers/keyboardOn';
-import { laneHead, laneTool } from './helpers/laneHead';
+import { laneHead } from './helpers/laneHead';
 import {
     askEngine,
     bootCore,
@@ -57,6 +57,7 @@ import {
     goInsideClip,
     historyLength,
     insideClip,
+    endPlaying,
     isRolling,
     loudness,
     loadCoreFixture,
@@ -76,6 +77,8 @@ import {
     zoomIn,
     zoomToBarWidth,
     type FieldMetrics,
+    startRecording,
+    stopRecording,
 } from './journeys/coreSupport';
 
 needsPageCore();
@@ -796,17 +799,16 @@ test.describe('W6-E2E §7 — transport (core)', () => {
         await expect.poll(bpmNow).toBe(before);
     });
 
-    test('T29 — Record arms what it records into', async ({ page }) => {
+    test('T29 — Record finds what it records into, and nothing is to be armed', async ({ page }) => {
         await openCorePaperSketch(page);
-        const armed = laneHead(page).getByRole('button', { name: /^Disarm/ });
-        await expect(armed).toHaveCount(0);
-        // What is played is kept anyway, so Record stands there only for a track that was armed for it.
-        await expect(page.locator('.oj-transport__record')).toHaveCount(0);
-        await laneTool(page, laneHead(page), 'Record into it');
-        await expect(page.locator('.oj-transport__record')).toBeVisible();
-        await expect(armed).toHaveAttribute('aria-pressed', 'true');
+        const buttons = page.getByRole('group', { name: 'Transport' }).or(laneHead(page)).getByRole('button', { name: /record|arm/i });
+        // What is played is kept anyway, so there is no button for it.
+        await expect(buttons).toHaveCount(0);
+        await startRecording(page);
+        await expect(buttons).toHaveCount(0);
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect(page.getByRole('alert')).toHaveCount(0);
+        await stopRecording(page);
     });
 });
 
@@ -845,13 +847,11 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
             };
             return {
                 play: running(document.querySelector('.oj-transport__play')),
-                dot: running(document.querySelector('.oj-transport__record-dot')),
                 snap: running(document.querySelector('.arrangement-snap-indicator')),
             };
         });
         expect(motion.play, 'the attention pulse is a static ring under reduced motion').toBeTruthy();
         expect(motion.play!.name === 'none' || motion.play!.duration === '0s').toBe(true);
-        if (motion.dot) expect(motion.dot.name === 'none' || motion.dot.duration === '0s').toBe(true);
     });
 
     test('T32 — An empty timeline is the timeline', async ({ page }) => {
@@ -918,6 +918,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         }
         await expect(ink.locator('i')).toHaveCount(3);
         await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+        await endPlaying(page);
         await page.keyboard.press('Space');
         await expect(ink).toHaveCount(0);
         await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
@@ -932,6 +933,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await page.keyboard.up('v');
         await expect(ink.locator('i')).toHaveCount(1);
         await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+        await endPlaying(page);
         await page.keyboard.press('Space');
         await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
         expect(await clipCount(page)).toBe(2);
@@ -1087,6 +1089,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await device.turn(FADER, 40, 60, 100);
         await expect(tag).toHaveCount(0);
 
+        await endPlaying(page);
         await page.keyboard.press('Space');
         await expect.poll(() => isRolling(page)).toBe(true);
         await device.turn(FADER, 60, 120);

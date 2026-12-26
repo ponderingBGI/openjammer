@@ -4,7 +4,7 @@
  * assistant that runs on another program from now on knows what was going on.
  */
 
-import { wasUndone } from '../../store/historyStore';
+import { useHistoryStore, wasUndone } from '../../store/historyStore';
 import type { AskBefore } from './loop';
 
 const KEPT = 'openjammer.assistant.said';
@@ -29,20 +29,27 @@ function read(): Said[] {
     return all;
 }
 
-const same = ({ words, answer }: AskBefore) => `${words}\n${answer}`;
-
 const now = (): Said[] => read().map((one) => ({ ...one, undone: one.undone || (one.deed !== undefined && wasUndone(one.deed)) }));
 
 export const saidBefore = (): AskBefore[] => now().map(({ deed: _, ...one }) => one);
 
 /** Something was asked and is done, in the conversation called `where` when that goes on. `told` is how it stood as that one was asked. */
 export function nowSaid(one: Said, told: readonly AskBefore[] = []): void {
-    const undone = new Set(told.filter((before) => before.undone).map(same));
-    const before = read().map((old) => (old.in === one.in && undone.has(same(old)) ? { ...old, toldUndone: true } : old));
-    all = [...before, one].slice(-MOST);
+    const undone = new Map(told.map((before) => [before.id, before.undone]));
+    const before = read().map((old) => (old.id && old.in === one.in && undone.has(old.id) ? { ...old, toldUndone: undone.get(old.id) } : old));
+    all = [...before, { ...one, id: crypto.randomUUID() }].slice(-MOST);
     sinceNote++;
-    localStorage.setItem(KEPT, JSON.stringify(now().map(({ deed: _, ...rest }) => rest)));
+    write();
 }
+
+function write(): void {
+    const kept = JSON.stringify(saidBefore());
+    if (kept !== localStorage.getItem(KEPT)) localStorage.setItem(KEPT, kept);
+}
+// What they take back is so after a new start too, when nobody can tell any more by the history.
+useHistoryStore.subscribe(({ cursor }, before) => {
+    if (cursor !== before.cursor && all?.some(({ deed }) => deed)) write();
+});
 
 /** It kept a note. */
 export const noteKept = (): void => void (sinceNote = 0);

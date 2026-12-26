@@ -29,31 +29,55 @@ export function showMarked(ids: readonly string[]): (() => void) | undefined {
     return () => { if (useCanvasStore.getState().pan === there) panBy({ x: -by.x, y: -by.y }); };
 }
 
-const PRESSES = ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu'] as const;
+const PRESSES = ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu', 'dragenter', 'dragover', 'drop'] as const;
 /** Keys that look or listen, and change nothing. */
-const FREE = new Set(['Escape', 'ArrowLeft', 'ArrowRight', 'Enter', 'Tab', ' ']);
+const FREE = new Set(['Escape', 'Enter', 'Tab', ' ']);
+/** What is drawn as it was. */
+const DRAWN = '.node-canvas, .arrangement-surface';
 
 /** A press on the canvas or the timeline picks what is there, and does nothing else. Returns what lets the hands in again. */
 export function shield(pick: (id: string | null) => void): () => void {
     const press = (event: Event) => {
         const target = event.target as Element;
         // The middle button and the wheel move the canvas about, as ever.
-        if (!target.closest?.('.node-canvas, .arrangement-surface') || (event as MouseEvent).button === 1) return;
+        if (!target.closest?.(DRAWN) || (event as MouseEvent).button === 1) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.type === 'dragover' && (event as DragEvent).dataTransfer) (event as DragEvent).dataTransfer!.dropEffect = 'none';
         if (event.type !== 'click') return;
         pick(target.closest<HTMLElement>('[data-clip-id]')?.dataset.clipId ?? target.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot ?? null);
     };
     const key = (event: KeyboardEvent) => {
-        if ((event.target as Element).closest?.('input, textarea, [contenteditable]')) return;
-        if (FREE.has(event.key) && !event.ctrlKey && !event.metaKey) return;
+        const target = event.target as Element;
+        if (target.closest?.('input, textarea, [contenteditable]')) return;
+        // The line of steps goes by the arrows; elsewhere they move and turn what is chosen.
+        const free = FREE.has(event.key) || (event.key.startsWith('Arrow') && target.closest?.('.oj-steps'));
+        if (free && !event.ctrlKey && !event.metaKey) return;
         event.stopPropagation();
         if (event.key === 'Delete' || event.key === 'Backspace') event.preventDefault();
     };
+    // Over a card some values turn with the wheel, held or not: there it is the canvas's, as beside it.
+    const wheel = (event: WheelEvent) => {
+        const canvas = (event.target as Element).closest?.('[data-canvas-node-root]')?.closest('.node-canvas');
+        if (!canvas) return;
+        event.preventDefault();
+        event.stopPropagation();
+        canvas.dispatchEvent(new WheelEvent('wheel', event));
+    };
+    // No dial or field in there is held: keys and the wheel would turn today's by what it was then.
+    const hold = () => {
+        const held = document.activeElement;
+        if (held instanceof HTMLElement && held.closest(DRAWN)) held.blur();
+    };
+    hold();
     for (const kind of PRESSES) window.addEventListener(kind, press, true);
     window.addEventListener('keydown', key, true);
+    window.addEventListener('focusin', hold, true);
+    window.addEventListener('wheel', wheel, { capture: true, passive: false });
     return () => {
         for (const kind of PRESSES) window.removeEventListener(kind, press, true);
         window.removeEventListener('keydown', key, true);
+        window.removeEventListener('focusin', hold, true);
+        window.removeEventListener('wheel', wheel, true);
     };
 }

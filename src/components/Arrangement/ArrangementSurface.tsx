@@ -118,6 +118,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const today = useArrangementStore((state) => (state.arrangement?.tracks.length ? state.arrangement : null));
     const then = useLook((state) => state.looked?.song);
     const song = then ? (then.tracks.length ? then : null) : today;
+    /** Another moment is only looked at: the view, and the clip that is open, stay today's. */
+    const looksBack = then !== undefined;
     /*
      * Before there is a song the timeline is already the one it will be: the
      * same ruler, the same grid, and the first track under the name of the
@@ -174,13 +176,13 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const wasEmpty = useRef(empty);
     useEffect(() => {
         // Closed, the timeline has no width: it is seen once it opens.
-        if (field <= 1) return;
+        if (field <= 1 || looksBack) return;
         if (wasEmpty.current && !empty && !useArrangementStore.getState().isPlaying) seeAll(0, lengthTicks);
         wasEmpty.current = empty;
-    }, [empty, field, lengthTicks, seeAll]);
+    }, [empty, field, lengthTicks, seeAll, looksBack]);
     useEffect(() => {
-        if (isBlank) useEditingContextStore.getState().setViewport('arrangement', { leftTick: 0, pxPerTick: field / (FIRST_BARS * tb.ticksPerBar) });
-    }, [isBlank, field, tb.ticksPerBar]);
+        if (isBlank && !looksBack) useEditingContextStore.getState().setViewport('arrangement', { leftTick: 0, pxPerTick: field / (FIRST_BARS * tb.ticksPerBar) });
+    }, [isBlank, field, tb.ticksPerBar, looksBack]);
     const { ring, ...rightButton } = useTimelineRing(scrollRef);
     const { clipIds, noteIds } = viewport.selection;
     // What an edit or an undo leaves chosen is seen, unless the view is on its way with the music.
@@ -298,7 +300,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const shown = trackIds.map((trackId) => inSight(arrangement.tracks, trackId, folds));
     const heights = trackIds.map((trackId, at) => (laneHeight(trackId) + heightUnder(trackId)) * shown[at]!);
     useClipFlight({
-        arrangement: song, field, glideTo,
+        arrangement: today, field, glideTo,
         topOf: (trackId) => trackIds.slice(0, trackIds.indexOf(trackId)).reduce((top, id, at) => top + (closedHeight(id) + heightUnder(id)) * shown[at]!, 0),
     });
     const entered = inside && song?.tracks.flatMap((track) => track.clips).find((clip) => clip.id === inside.clipId);
@@ -502,7 +504,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                 >
                     <RulerStack
                         fieldWidth={field} contentWidth={contentWidth} scrollLeft={view.left} scrollRef={scrollRef} pxPerTick={viewport.pxPerTick}
-                        timebase={tb} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
+                        timebase={tb} tempos={arrangement.tempos} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
                         sections={sections} songEnd={lengthTicks} loop={loop} punch={punch}
                         onZoom={zoomBy} onFit={fitAll} onUnrolled={onUnrolled} onOpening={setOpening}
                         corner={<>

@@ -16,7 +16,7 @@
 import { create } from 'zustand';
 import { tempoIsShared } from '../core/coreClock';
 import { toast } from 'sonner';
-import { useArrangementStore } from '../store/arrangementStore';
+import { gestureOver, useArrangementStore } from '../store/arrangementStore';
 import { registerHistoryDriver, useHistoryStore } from '../store/historyStore';
 import { beginSong, laneOf } from './beginSong';
 import { PHRASE_GAP_MS, keepLatest, phraseEnd, phraseWindow, useInk, type Phrase } from './ink';
@@ -70,7 +70,7 @@ function paced(all: readonly Phrase[], song: Arrangement | null): Pace | null {
     const at = Math.max(...all.map((phrase) => phraseWindow(phrase, song?.tracks.find((track) => (track.id ?? track.ref) === laneOf(phrase.on)), tb).notesAt));
     if (song?.tracks.some(({ clips }) => clips.some((clip) => clip.startTick + clip.lengthTick > at))) return null;
     const pace = paceOf(all.flatMap(({ startedAt, ticksPerMs, notes }) => notes.map(({ tick }) => startedAt - since + tick / ticksPerMs)), tb.ppq);
-    if (pace) useInk.getState().pace(all.map(({ id }) => id), pace, since, at);
+    if (pace) useInk.getState().pace(all.map(({ id }) => id), pace, since, at, performance.now());
     return pace;
 }
 
@@ -144,6 +144,20 @@ function takeOut(phrases: readonly Phrase[]): void {
         notes.push(verb);
         ({ next } = applyVerbs(next, [verb]));
     }
+    // So are the strips, all of them: without its notes what they wrote is only level.
+    const lines = new Map<string, Verb & { kind: 'setSourceStrip' }>();
+    for (const { sourceId, strip, before, after } of [...phrases].reverse().flatMap(({ bent }) => bent ?? [])) {
+        const source = arrangement.sources?.[sourceId];
+        const key = `${sourceId} ${strip}`;
+        const is = lines.has(key) ? lines.get(key)!.points : source?.kind === 'midi' ? source[strip] : undefined;
+        if (source?.kind === 'midi' && JSON.stringify(is ?? []) === JSON.stringify(after ?? [])) lines.set(key, { kind: 'setSourceStrip', sourceId, strip, points: before });
+    }
+    notes.push(...lines.values());
+    // And the song goes at its tempo again, where the take had brought its own.
+    let tempos = arrangement.tempos ?? [{ tick: 0, bpm: arrangement.tempoBpm }];
+    const were = tempos;
+    for (const { turnedTempo: turned } of [...phrases].reverse()) if (turned && JSON.stringify(turned.after) === JSON.stringify(tempos)) tempos = turned.before;
+    if (tempos !== were) notes.push({ kind: 'setTempos', tempos });
     const { sources } = next;
     const empty = holding.flatMap((clip): Verb[] => {
         const source = sources?.[clip.sourceId];
@@ -161,6 +175,11 @@ export const canDrop = (): boolean => playedJustNow(performance.now()).length > 
 /** Drop what is played now or was just played. Whether there was something. */
 export function dropPlayed(now = performance.now()): boolean {
     const all = playedJustNow(now);
+    // An edit waits for a drag to be over, and what is drawn goes with it.
+    if (all.length && useArrangementStore.getState().isGestureOpen()) {
+        void gestureOver().then(() => dropPlayed());
+        return true;
+    }
     const ends = (phrase: Phrase) => phraseEnd(phrase, now);
     const last = all.reduce<Phrase | undefined>((latest, phrase) => (latest && ends(latest) > ends(phrase) ? latest : phrase), undefined);
     if (!last) return false;

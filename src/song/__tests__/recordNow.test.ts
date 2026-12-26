@@ -5,7 +5,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useGraphStore } from '../../store/graphStore';
 import { emptySong } from '../emptySong';
 import { useInk } from '../ink';
-import { recordNow } from '../recordNow';
+import { readyFor, recordNow } from '../recordNow';
 import { Take } from '../soundInk';
 
 describe('recordNow', () => {
@@ -31,6 +31,17 @@ describe('recordNow', () => {
         recordNow();
         expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-1']);
         expect(record).toHaveBeenCalledOnce();
+    });
+
+    it('takes the track that was made ready for it, once', () => {
+        const song = emptySong();
+        useArrangementStore.getState().setArrangement({ ...song, tracks: [...song.tracks, { id: 'track-2', ref: 'track-2', clips: [] }] });
+        useArrangementStore.setState({ armedTrackIds: ['track-2'] });
+        readyFor('track-2');
+        recordNow();
+        expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-2']);
+        recordNow();
+        expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-1']);
     });
 
     describe('with instruments on the canvas', () => {
