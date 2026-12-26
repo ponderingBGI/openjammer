@@ -10854,7 +10854,8 @@ impl Service {
     /// Playing is not editing, as for a note.
     /// Have an instrument under the keys of the devices without putting it in
     /// the patch: `off`, or its kind, `pads` when they play it too, how loud
-    /// it is and what its inputs are set to.
+    /// it is and what its inputs are set to; after `through` stands an effect
+    /// it is heard through, with its own.
     fn trial(&mut self, client: u64, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
         let (kind, sets) = match words {
             ["off"] => {
@@ -10866,7 +10867,7 @@ impl Service {
             [kind, sets @ ..] if !kind.contains('=') => (*kind, sets),
             _ => {
                 return Err(vec![
-                    "expected trial <kind> [pads] [level=<n>] [<input>=<value> ...], or trial off"
+                    "expected trial <kind> [pads] [level=<n>] [<input>=<value> ...] [through <kind> [<input>=<value> ...]], or trial off"
                         .into(),
                 ])
             }
@@ -10888,11 +10889,24 @@ impl Service {
             }
             _ => (1.0, sets),
         };
+        let (sets, through) = match sets.iter().position(|word| *word == "through") {
+            Some(at) => (&sets[..at], Some(&sets[at + 1..])),
+            None => (sets, None),
+        };
+        let through = match through {
+            Some([effect, sets @ ..]) => Some((*effect, sets.join(" "))),
+            Some([]) => return Err(vec!["through what kind?".into()]),
+            None => None,
+        };
+        let through = through
+            .as_ref()
+            .map(|(effect, sets)| (*effect, sets.as_str()));
         let rate = self.stage.rate;
         // It is made ready while the patch plays on.
         self.stage.leave();
         let how = (pads, level);
-        let made = Trial::new(&self.library, &self.path, rate, kind, &sets.join(" "), how)?;
+        let sets = sets.join(" ");
+        let made = Trial::new(&self.library, &self.path, rate, kind, &sets, through, how)?;
         self.open_midi();
         self.leave_trial();
         self.clear_trials();

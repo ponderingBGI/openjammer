@@ -19,11 +19,12 @@ import { fits } from './fits';
 import { SettingControl } from './SettingControl';
 import { flips, percent, valueOf } from './settingWords';
 import { hush, stopHearing, useHearing } from '../../core/audition';
+import type { CoreSession } from '../../core/CoreSession';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { hearKind, phraseId } from '../../core/heardKinds';
 import { kindActionId } from '../../core/kindActions';
 import { placeFor, takePlace } from '../../core/replaceKind';
-import { canTry, leaveTrial, tryKind, useTrial } from '../../core/trial';
+import { canTry, heardOn, isEffect, leaveTrial, tryKind, useTrial } from '../../core/trial';
 import { onHeard, useDevices } from '../../midi/deviceStore';
 import { readKey } from '../../core/songKeys';
 import { keyName } from '../../music/key';
@@ -268,21 +269,22 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     const hearable = (fit: Fitting | undefined): boolean => Boolean(fit?.sound ? fit.sound.kept?.blob.where !== 'missing' : fit?.say === undefined && fit?.action.id === kindActionId(fit?.action.kind ?? '') && phraseId(fit.action.kind));
     /** The arrow to the side plays it, where that does not go to the next picture. */
     const byArrow = (at: number): boolean => hearable(fitting[at]) && partAt(at)?.as !== 'pictures';
+    const onKeys = (session: CoreSession, kind: string) => tryKind(session, kind, isEffect(session.kinds.get(kind)) ? heardOn(session, ctx.node?.id) : undefined);
     const listen = (at: number) => {
         const fit = fitting[at];
         if (!fit || !binding || !hearable(fit)) return;
-        if (!fit.sound && tried === fit.action.kind && hasKeys) void tryKind(binding.session, tried!);
+        if (!fit.sound && tried === fit.action.kind && hasKeys) void onKeys(binding.session, tried!);
         void (fit.sound ? hearRow(binding.session, fit.sound) : hearKind(fit.action.kind!)).catch(() => undefined);
     };
     // An instrument they look at is under their keys, without being in the song: the song's own are again as soon as they look elsewhere. While the song plays their keys may be what is heard of it, so it is asked for by the arrow.
     const session = binding?.session;
     const looksAt = fitting[chosen];
-    const tried = looksAt && looksAt.say === undefined && !looksAt.sound && looksAt.action.id === kindActionId(looksAt.action.kind ?? '') && canTry(session?.kinds.get(looksAt.action.kind!)) ? looksAt.action.kind! : undefined;
+    const tried = looksAt && looksAt.say === undefined && !looksAt.sound && looksAt.action.id === kindActionId(looksAt.action.kind ?? '') && [canTry, isEffect].some((can) => can(session?.kinds.get(looksAt.action.kind!))) ? looksAt.action.kind! : undefined;
     const under = useTrial((state) => state.kind !== null && state.kind === tried);
     const hasKeys = useDevices((state) => state.here.length > 0);
     useEffect(() => {
         if (!session || !tried || !hasKeys || useArrangementStore.getState().isPlaying) return;
-        const rests = setTimeout(() => void tryKind(session, tried), RESTS_MS);
+        const rests = setTimeout(() => void onKeys(session, tried), RESTS_MS);
         return () => { clearTimeout(rests); leaveTrial(session); };
     }, [session, tried, hasKeys]);
     // Their own hand is heard, and not the phrase under it.
@@ -540,7 +542,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         const control = at.action.setting?.read();
         if (at.say !== undefined) return { keys: [{ key: '↵', does: 'Show them' }] };
         if (at.sound) return { about: 'Drag it to a pad, a track or the canvas', keys: [{ key: '→', does: heard ? 'Stop' : 'Hear it' }, { key: '↵', does: 'Bring it in' }] };
-        if (!control) return { about: under ? 'On your keys' : undefined, keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), ...(instead ? [{ key: 'Ctrl ↵', does: `In place of ${instead}` }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
+        if (!control) return { about: under ? (isEffect(session?.kinds.get(tried!)) ? 'On what you play' : 'On your keys') : undefined, keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), ...(instead ? [{ key: 'Ctrl ↵', does: `In place of ${instead}` }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
         const { about } = at.action.setting!;
         if (at.level !== undefined) return { about, keys: [{ key: '↵', does: `Set to ${percent(at.level)}` }] };
         if (control.is === 'level') return { about, keys: [{ key: '← →', does: 'Less, more' }] };

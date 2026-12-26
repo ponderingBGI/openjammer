@@ -1,5 +1,5 @@
-//! An instrument that is played before it is in the patch: whoever looks for
-//! one has it under their keys. It runs beside the patch and is laid over what
+//! An instrument that is played before it is in the patch, or an effect that
+//! one is played through: whoever looks for one has it under their keys. It runs beside the patch and is laid over what
 //! the patch makes. Nothing of it is written, recorded or said to others.
 
 use crate::blobs::Store;
@@ -31,7 +31,8 @@ pub struct Trial {
 }
 
 impl Trial {
-    /// Make `kind` ready to be played, with its inputs `sets` (`name=value`).
+    /// Make `kind` ready to be played, with its inputs `sets` (`name=value`),
+    /// and what it is heard `through`, with its own.
     /// It takes a while: no sound waits for it.
     pub fn new(
         library: &Library,
@@ -39,12 +40,19 @@ impl Trial {
         rate: u32,
         kind: &str,
         sets: &str,
+        through: Option<(&str, &str)>,
         (pads, level): (bool, f32),
     ) -> Result<Trial, Vec<String>> {
         let mut text = format!(
             "node keys midi.in\nnode it {kind} {sets}\nnode out audio.out\n\
-             wire keys.notes -> it.notes\nwire it.audio -> out.audio\n"
+             wire keys.notes -> it.notes\n"
         );
+        text += &match through {
+            Some((effect, sets)) => format!(
+                "node by {effect} {sets}\nwire it.audio -> by.audio\nwire by.audio -> out.audio\n"
+            ),
+            None => "wire it.audio -> out.audio\n".into(),
+        };
         let specs = library.shared_specs();
         // The hands that are not on the keys, where it has a place for them.
         let takes = |port: &str| {

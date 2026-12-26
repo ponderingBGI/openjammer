@@ -755,6 +755,10 @@ fn an_instrument_that_is_tried_has_the_keys_and_leaves_the_patch_as_it_was() {
     strikes(69);
     client.told.clear();
     client.does("trial off");
+    // Through an effect that lets nothing by, the keys are silent.
+    client.does("trial instrument.trumpet transpose=12 through audio.gain gain=0");
+    strikes(69);
+    client.does("trial off");
     strikes(69);
     // One that leaves with a trial on gives the keys back.
     let mut other = Client::new(&patch);
@@ -774,7 +778,12 @@ fn an_instrument_that_is_tried_has_the_keys_and_leaves_the_patch_as_it_was() {
         .collect();
     assert_eq!(strikes.len(), 2, "{own:.3?}");
     // The patch was silent under the first key, and the trumpet was not.
-    let before = &heard[(strikes[0] - 40) * RATE / 50..(strikes[0] - 2) * RATE / 50];
-    let loudest = before.iter().fold(0.0f32, |most, s| most.max(s.abs()));
-    assert!(loudest > 0.02, "{loudest}");
+    let loudest = |from: usize, to: usize| {
+        let some =
+            &heard[(strikes[0].saturating_sub(from)) * RATE / 50..(strikes[0] - to) * RATE / 50];
+        some.iter().fold(0.0f32, |most, s| most.max(s.abs()))
+    };
+    assert!(loudest(100, 42) > 0.02, "{}", loudest(100, 42));
+    // Nor was anything heard through what lets nothing by.
+    assert!(loudest(30, 2) < 0.001, "{}", loudest(30, 2));
 }
