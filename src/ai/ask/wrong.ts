@@ -39,21 +39,26 @@ const RUBS = new Set([1, 13]);
 const short = (value: number) => String(Math.round(value * 100) / 100);
 const inBars = (bars: readonly number[]) => (bars.length === 1 ? `Bar ${bars[0]}` : `Bars ${bars.slice(0, MOST_BARS).join(', ')}${bars.length > MOST_BARS ? ` and ${bars.length - MOST_BARS} more` : ''}`);
 
-/** The bars of a line that its `|` make longer or shorter than the meter. `lines` are where they stand, in beats from its start. */
-export function unevenBars(tb: Timebase, track: string, op: { bar: number; beat: number; times: number; lines?: readonly number[] }, beats: number): string[] {
+/** The bars of a line that its `|` make longer or shorter than the meter. `lines` are before which notes they stand, and `starts` where each of those begins, in beats, and the last ends. */
+export function unevenBars(tb: Timebase, track: string, op: { bar: number; beat: number; times: number; lines?: readonly number[] }, starts: readonly number[]): string[] {
     if (!op.lines) return [];
+    const beats = starts.at(-1)!;
     const { ticksPerBeat } = meterAt(tb, barToTick(tb, op.bar));
     const long = (bar: number) => (barToTick(tb, bar + 1) - barToTick(tb, bar)) / ticksPerBeat;
     const wrong: string[] = [];
     let [from, bar] = [1 - op.beat, op.bar];
-    for (const line of [...op.lines, beats]) {
-        const [has, wants] = [line - from, long(bar)];
+    for (const line of [...op.lines.map((at) => starts[at]!), beats]) {
+        const has = line - from;
+        // A note that is held over a bar line leaves none between the bars, so two may stand as one.
+        let [wants, bars] = [long(bar), 1];
+        while (has > wants + 0.01) wants += long(bar + bars++);
         // Two in a row, and one at either end, stand around the music. What comes behind the last may be the start of a bar, unless it comes again.
         if (line <= Math.max(0, from)) continue;
         const open = line === beats && op.times === 1;
-        if (has > wants + 0.01 || (has < wants - 0.01 && !open)) wrong.push(`bar ${bar} has ${short(has)} beats`);
+        const fits = has > wants - 0.01 || (open && bars === 1);
+        if (!fits) wrong.push(`bar ${bar} has ${short(has)} beats`);
         from = line;
-        bar++;
+        bar += fits ? bars : 1;
     }
     return wrong.length ? [`${track}: ${wrong.slice(0, MOST_BARS).join(', ')}, and the meter ${short(long(op.bar))}.`] : [];
 }

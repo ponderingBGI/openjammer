@@ -27,6 +27,7 @@ import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { listenToSong } from './hear';
+import { lineHelp } from './lineHelp';
 import { levelOf, lookAtNode, lookAtSound, saysNow, unseen } from './listen';
 import { lookAtMix } from './mix';
 import { piecesSaid } from './pieces';
@@ -44,6 +45,7 @@ import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './m
 import { printPlayed, takePlayed } from './played';
 import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
 import { madeBy, takeBack } from './takeBack';
+import { barsAsked, barsOfSections } from './sectionBars';
 import { isAskToolName } from './toolbox';
 import { WRITE, writeNode } from './writeNode';
 
@@ -379,6 +381,17 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
     switch (what) {
         case 'patch':
             return { ok: true, text: [printAll(binding) || 'The canvas is empty.', chosenNow(binding)].filter(Boolean).join('\n') };
+        case 'song': {
+            const { arrangement, loopEnabled } = useArrangementStore.getState();
+            if (!arrangement?.tracks.length) return { ok: true, text: 'There is no music on the timeline yet.' };
+            const bars = of ? barsAsked(of, barsOfSections(arrangement)) : undefined;
+            if (typeof bars === 'string') return no(`look: ${bars}`);
+            return { ok: true, text: printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind, sendsOf(model.patch), bars) };
+        }
+        case 'lines': {
+            const help = lineHelp(of);
+            return 'refused' in help ? no(`look: ${help.refused}`) : { ok: true, text: help.text };
+        }
         case 'kinds': {
             const words = of.toLowerCase().split(/\s+/).filter(Boolean);
             if (!words.length) return { ok: true, text: `${KINDS_LEGEND}\n\n${printKinds(model.kinds)}` };
@@ -404,7 +417,7 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
         case 'sound':
             return said(await lookAtSound(binding));
         default:
-            return no('look: what is patch, kinds, node, mix or sound.');
+            return no('look: what is patch, song, lines, kinds, node, mix or sound.');
     }
 }
 
