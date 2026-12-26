@@ -800,8 +800,8 @@ test.describe('W6-E2E §7 — transport (core)', () => {
         await openCorePaperSketch(page);
         const armed = laneHead(page).getByRole('button', { name: /^Disarm/ });
         await expect(armed).toHaveCount(0);
-        // What is played is kept anyway, so Record stands there only for a track that was armed for it.
-        await expect(page.locator('.oj-transport__record')).toHaveCount(0);
+        // Its light is on while something is played, so it is always there.
+        await expect(page.locator('.oj-transport__record')).toHaveAttribute('aria-pressed', 'false');
         await laneTool(page, laneHead(page), 'Record into it');
         await expect(page.locator('.oj-transport__record')).toBeVisible();
         await expect(armed).toHaveAttribute('aria-pressed', 'true');
