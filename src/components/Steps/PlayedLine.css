@@ -1,5 +1,5 @@
-/* What was played, under the steps. */
-:root:has(.oj-played) { --oj-steps-height: 118px; }
+/* What was played, under the steps, which say a lower height of their own. */
+:root:has(.oj-steps):has(.oj-played) { --oj-steps-height: 118px; }
 
 .oj-played {
     display: flex;

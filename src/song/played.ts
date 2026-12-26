@@ -19,8 +19,9 @@ import { Take } from './soundInk';
 const log = logger('played');
 const NAME = 'openjammer-played';
 const [TAKES, SOUNDS] = ['takes', 'sounds'];
-/** Written once nothing was played for so long. */
+/** Written once nothing was played for so long, and in between where somebody plays on and on. */
 const REST_MS = 1200;
+const AT_MOST_MS = 10_000;
 /** So much sound that is not in the song is kept for a project: three quarters of an hour of one microphone. */
 const SAMPLES_KEPT = 48_000 * 60 * 45;
 /** How many heights the picture of a sound has. */
@@ -97,11 +98,13 @@ export function followPlayed(key: string): () => void {
     let base: IDBDatabase | undefined;
     let gone = false;
     let waits: ReturnType<typeof setTimeout> | undefined;
+    /** Since when something was played that nobody looked at yet. */
+    let since: number | undefined;
     const failed = (error: unknown) => log.warn('what is played is not written down', { error: error instanceof Error ? error.message : String(error) });
 
     const settle = () => {
         clearTimeout(waits);
-        waits = undefined;
+        waits = since = undefined;
         if (!base) return;
         const now = performance.now();
         const { phrases, aside } = useInk.getState();
@@ -173,7 +176,9 @@ export function followPlayed(key: string): () => void {
     const unfollow = useInk.subscribe((state, before) => {
         if (state.phrases === before.phrases && state.aside === before.aside) return;
         clearTimeout(waits);
-        waits = setTimeout(settle, REST_MS);
+        const now = performance.now();
+        since ??= now;
+        waits = setTimeout(settle, Math.max(0, Math.min(REST_MS, since + AT_MOST_MS - now)));
     });
     window.addEventListener('pagehide', settle);
     return () => {

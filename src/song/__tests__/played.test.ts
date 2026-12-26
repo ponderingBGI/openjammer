@@ -70,6 +70,12 @@ describe('what was played', () => {
         expect(takes()).toMatchObject([{ node: 'keys', on: 'synth', notes: [{ pitch: 60 }, { pitch: 64 }] }]);
     });
 
+    it('is written while somebody plays on and on', async () => {
+        await strike(60);
+        for (let i = 0; i < 14; i++) { await strike(40, 'bass'); await pass(900); }
+        expect(takes()).toMatchObject([{ on: 'synth', notes: [{ pitch: 60 }] }]);
+    });
+
     it('is had back after it was dropped, from the playhead on, and is written once', async () => {
         await strike(60);
         ink().wipeAll(ink().phrases.map(({ id }) => id), true);
