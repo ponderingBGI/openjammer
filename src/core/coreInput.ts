@@ -10,6 +10,7 @@
  * allowed that before.
  */
 
+import { isLooking } from '../steps/look';
 import { useGraphStore } from '../store/graphStore';
 import type { CoreSession } from './CoreSession';
 import { changeAudio, useCoreAudioSettings } from './coreAudioSettings';
@@ -119,7 +120,7 @@ export function attachPageInput(session: CoreSession): () => void {
     let count = -1;
     const look = () => {
         const { nodes } = useGraphStore.getState();
-        if (nodes.size === count) return;
+        if (nodes.size === count || isLooking()) return;
         count = nodes.size;
         const now = [...nodes.values()].some((node) => (node.data as Record<string, unknown>)[CORE_KIND_KEY] === AUDIO_IN_KIND);
         if (now === taken) return;

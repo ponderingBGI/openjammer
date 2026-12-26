@@ -27,6 +27,7 @@ import { ABOVE_OPEN, useClipFlight } from './useClipFlight';
 import { addMarker, createClip, loopRangeForEdge } from '../../song/ops';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { useLook } from '../../steps/look';
 import { useGraphStore } from '../../store/graphStore';
 import { pressSpace } from '../../core/toggleTransport';
 import type { Arrangement } from '../../song/types';
@@ -111,7 +112,9 @@ function leaveWithNothingChosen(): boolean {
 export function ArrangementSurface({ active, visible = active, songNodeId }: { active: boolean; visible?: boolean; songNodeId: string | null }) {
     const exporting = useExportPress();
     /** A song that has no track, as one all of them were taken out of, is the empty timeline again. */
-    const song = useArrangementStore((state) => (state.arrangement?.tracks.length ? state.arrangement : null));
+    const today = useArrangementStore((state) => (state.arrangement?.tracks.length ? state.arrangement : null));
+    const then = useLook((state) => state.looked?.song);
+    const song = then ? (then.tracks.length ? then : null) : today;
     /*
      * Before there is a song the timeline is already the one it will be: the
      * same ruler, the same grid, and the first track under the name of the

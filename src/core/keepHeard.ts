@@ -5,6 +5,7 @@
  */
 
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { isLooking } from '../steps/look';
 import { useGraphStore } from '../store/graphStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { stepBackForCards } from '../utils/stepBack';
@@ -139,7 +140,7 @@ async function keepByHand(binding: CoreGraphBinding, speaker: string, most: numb
         // Undo leaves it as it was played, and redo takes it again.
         let there = true;
         const off = useGraphStore.subscribe(({ nodes }) => {
-            if (nodes.has(id) === there) return;
+            if (nodes.has(id) === there || isLooking()) return;
             there = !there;
             if (useInk.getState().phrases.some((phrase) => round.phrases.includes(phrase.id))) taken(there);
             else off();
