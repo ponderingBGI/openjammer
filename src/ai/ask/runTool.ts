@@ -27,6 +27,7 @@ import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { listenToSong } from './hear';
+import { lineHelp } from './lineHelp';
 import { levelOf, lookAtNode, lookAtSound, saysNow, unseen } from './listen';
 import { lookAtMix } from './mix';
 import { piecesSaid } from './pieces';
@@ -43,6 +44,8 @@ import { CUE_KIND } from '../../core/cue';
 import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { printPlayed, takePlayed } from './played';
 import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
+import { madeBy, takeBack } from './takeBack';
+import { barsAsked, barsOfSections } from './sectionBars';
 import { isAskToolName } from './toolbox';
 import { WRITE, writeNode } from './writeNode';
 
@@ -104,7 +107,9 @@ export async function runAskTool(name: string, args: unknown, place: ToolPlace =
     } finally {
         // What the person did meanwhile is their own step.
         const ours = (label: string) => label === (place.label ?? 'Ask') || label === EDIT_SONG || label.startsWith(WRITE);
-        partsOfDeed(useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && ours(entry.label)), place);
+        const those = useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && ours(entry.label));
+        partsOfDeed(those, place);
+        madeBy(place.label ?? 'Ask', those);
     }
 }
 
@@ -162,8 +167,21 @@ const levelInSight = () => useCanvasNavigationStore.getState().currentViewNodeId
 let changedAt = -Infinity;
 const HEARD_AFTER_MS = 400;
 
-/** An edit, after what they have just played where it says so: the rest may build on that. */
+/** An edit, after its own last change is taken back where it begins with that. */
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
+    if (!UNDO.test(lines)) return /^\s*undo\s*(#.*)?$/m.test(lines) ? no('Nothing was changed: `undo` is the first line of an edit, and what comes after it is written anew') : editOn(binding, lines, place);
+    const back = await takeBack(binding, place.label ?? 'Ask');
+    if (!back.ok) return no(`Nothing was changed: ${back.summary}`);
+    const rest = lines.replace(UNDO, '');
+    if (!rest.trim()) return { ok: true, text: back.summary, changed: true };
+    const answer = await editOn(binding, rest, place);
+    return { ...answer, changed: true, text: answer.ok ? answer.text : `Your last change is taken back, so leave out that line. The rest: ${answer.text}` };
+}
+
+const UNDO = /^\s*undo[ \t]*(?:#.*)?(?:\n|$)/;
+
+/** After what they have just played where it says so: the rest may build on that. */
+async function editOn(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     const played = [...lines.matchAll(PLAYED)];
     if (!played.length) return change(binding, lines, place);
     const why = await takePlayed(place.asked ?? performance.now(), played.some(([, looped]) => looped));
@@ -203,7 +221,7 @@ async function change(binding: CoreGraphBinding, lines: string, place: ToolPlace
 
 /** What plays the tracks that a change of some bars is about. */
 const playersIn = (song: Arrangement | null, bars: Extract<MusicOp, { op: 'chosen' }>['bars']) =>
-    (bars && song ? song.tracks.filter((track) => !bars.tracks.length || bars.tracks.some((word) => isCalled(track, word))).map(({ ref }) => ref) : []);
+    (bars && song ? song.tracks.filter((track) => !bars.tracks.length || bars.tracks.some((word) => isCalled(track, word.replace(/\.[^.]+$/, '')) || isCalled(track, word))).map(({ ref }) => ref) : []);
 
 /**
  * A track is in the patch once the music is written: the wires from one the
@@ -363,6 +381,17 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
     switch (what) {
         case 'patch':
             return { ok: true, text: [printAll(binding) || 'The canvas is empty.', chosenNow(binding)].filter(Boolean).join('\n') };
+        case 'song': {
+            const { arrangement, loopEnabled } = useArrangementStore.getState();
+            if (!arrangement?.tracks.length) return { ok: true, text: 'There is no music on the timeline yet.' };
+            const bars = of ? barsAsked(of, barsOfSections(arrangement)) : undefined;
+            if (typeof bars === 'string') return no(`look: ${bars}`);
+            return { ok: true, text: printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind, sendsOf(model.patch), bars) };
+        }
+        case 'lines': {
+            const help = lineHelp(of);
+            return 'refused' in help ? no(`look: ${help.refused}`) : { ok: true, text: help.text };
+        }
         case 'kinds': {
             const words = of.toLowerCase().split(/\s+/).filter(Boolean);
             if (!words.length) return { ok: true, text: `${KINDS_LEGEND}\n\n${printKinds(model.kinds)}` };
@@ -388,7 +417,7 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
         case 'sound':
             return said(await lookAtSound(binding));
         default:
-            return no('look: what is patch, kinds, node, mix or sound.');
+            return no('look: what is patch, song, lines, kinds, node, mix or sound.');
     }
 }
 

@@ -18,6 +18,7 @@ import { freeId } from '../../core/projection';
 import { KEYS_KIND } from '../../core/keysModes';
 import { sendLines, sendsOf } from '../../core/sends';
 import { effectOf } from '../../core/passes';
+import { recordedOf } from '../../core/recorded';
 import type { CoreDoc, Kind } from '../../core/protocol';
 import type { ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
@@ -194,6 +195,14 @@ function placeOf(song: Arrangement, when: number | string): number | string {
 
 const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): Players => ({
     chosen, kindOf: (node) => patch.nodes.get(node)?.kind,
+    reach: (node) => {
+        const at = patch.nodes.get(node);
+        const known = recordedOf(at?.kind);
+        // A wire can move how far it is transposed.
+        if (!at || !known || patch.wires.has(`${node}.transpose`)) return undefined;
+        const by = Number(at.sets.get('transpose') ?? 0);
+        return { name: known.name.toLowerCase(), low: Math.max(0, known.keys[0] - by), high: Math.min(127, known.keys[1] - by) };
+    },
     whyNot: (node) => whyNoTrack(patch, node, kinds), instruments: () => [...patch.nodes.keys()].filter((node) => !whyNoTrack(patch, node, kinds)), taken: (id) => patch.nodes.has(id),
     whyNoLane: (node, port, values) => whyNoLane(patch, kinds, node, port, values),
     shared: (kind, sets) => sharedVoice(kinds, kind, sets),

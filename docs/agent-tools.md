@@ -29,7 +29,7 @@ There are two ways in, and one toolbox behind both.
 | Tool | What it is for |
 | --- | --- |
 | `edit` | change the patch and write music on the timeline: lines, taken whole or refused whole |
-| `look` | read the patch, the kinds, one node (with how loud it is), how loud everything is in the mix, or the sound card and whether the letters of the computer play (`keys on` in an `edit` lets them, for somebody who wants to play now) |
+| `look` | read the patch, the music or some bars of it, all about a line of `edit`, the kinds, one node (with how loud it is), how loud everything is in the mix, or the sound card and whether the letters of the computer play (`keys on` in an `edit` lets them, for somebody who wants to play now) |
 | `transport` | play, stop, go to a place, set the tempo, press a button of a card (`looper.record`) and read what it says then; never one whose run costs something |
 | `devices` | the MIDI devices plugged in: what each control turns, join controls to dials, draw a device no one has drawn ([devices.md](devices.md)); a drawing is not part of undo |
 | `read_song`, `edit_song` | the clips of the timeline, by id and tick ([timeline.md](timeline.md)) |
@@ -83,9 +83,52 @@ tempo 1=96 31=96 33=70
 loop 1 4
 ```
 
+Chords and drums have lines of their own, which go bar by bar (`src/ai/ask/barLines.ts`):
+
+```
+chords keys 1 1.5!78 1!66 1.5!72 | Dm9 | Bbmaj7 | F/A C7 | =1
+drums beat 1 x4 | kick x--xx--- snare --x---x- hat xoxoxoxo
+notes lead 5 A4:0.5 G4:1 A4:0.5 C5:1 D5 | E5:3 -:1 | =5
+```
+
+Before the first `|` of `chords` stands the rhythm of every bar; without one the chords are held. Each is played near
+the one before it (`voiced` in `src/music/chord.ts`), and `Dm9=F3+A3+C4+E4` says its keys. A grid of `drums` is one bar
+in even steps: `x` a hit, `o` a soft one, `X` an accent. Both take the place of what is there, `drums` of the drums it
+names alone; `notes` come on top. `=5` is the same as bar 5, in any of the three. Chords over one rhythm are read back
+as such a line, by their keys.
+
+The description of `edit` has each line with one example and stays under 4,000 characters, for it goes with every ask
+and some agents read no more of it. The rest is in `src/ai/ask/lineHelp.ts`, and an agent asks for it:
+`look` at `lines` `of` `share at`.
+
 `tempo 96` alone is one tempo for the whole song; places after it change it on the way, as above for
 one that slows down over its last two bars. So does a meter: `meter 1=4/4 9=7/8 10=4/4` has one bar of
 seven.
+
+An agent does not hear what it wrote, so the answer to an `edit` says what looks wrong, and nothing of what is
+right (`src/ai/ask/wrong.ts`): bars that do not add up where the line has `|` between them
+(`lead: bar 3 has 4.5 beats, and the meter 4.`), two tracks a semitone apart for a beat or more, keys the
+instrument does not have, and a line that runs on into the next section. None of it is refused, for it may be
+meant. A line that is refused shows the shapes that begin with its word.
+
+`key D minor` sets the key of the song, as the person can in the piano roll. An agent reads it with the patch and
+reads the notes by their names in it (Bb, not A#), and `bars 13 14 lead -2 steps` moves a tune in it. While none is
+set, both go by the key the notes are in. Where a line asks for bars it takes the name of a section too
+(`clear lead Verse`, `bars Verse copy Chorus`, `src/ai/ask/sectionBars.ts`), and `beat.hat` is one drum of a track:
+`bars 1 8 beat.hat swing 60`.
+
+`look` at `song` reads the music alone, and with `of` some bars of it (`5 8`, or a section). Notes are read four bars
+a line with `|` between the bars, and bars that come again once (`x4`). A track that was played by a hand, or that
+`loose` made uneven, is read as it is meant (`src/ai/ask/straight.ts`): on the beat, chords struck together, and as
+hard as it mostly is at that place of the bar. A line behind the tracks says which are read so, how far off the beat
+they are and how they swing. In the song nothing is made straight: an edit changes the bars it names, and the others
+stay as they were played. `read_song` has each note as it is.
+
+`undo` as the first line of an `edit` takes back what the last call of that agent changed
+(`src/ai/ask/takeBack.ts`). What the person or another agent did after it stays, and the answer says what that was.
+
+A hand is early as often as late, so a note that begins a little before a bar line (up to a thirty-second) and
+sounds on past it belongs to the bar behind the line: `clear` and `bars` take it with that bar.
 
 An effect that several tracks share is one line too: `share room audio.reverb size=0.7 <- lead=0.25 beat=0.1`
 makes it on a lane of its own, `share room <- lead=0.4` changes how much goes there, and

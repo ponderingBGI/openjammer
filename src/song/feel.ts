@@ -12,6 +12,13 @@ export function swung(tick: number, step: number, share: number): number {
     return pair + Math.round(2 * step * (at < 1 ? at * share : share + (at - 1) * (1 - share)));
 }
 
+/** Where a place that {@link swung} moved had been. */
+export function unswung(tick: number, step: number, share: number): number {
+    const pair = Math.floor(tick / (step * 2)) * step * 2;
+    const at = (tick - pair) / (step * 2);
+    return pair + step * (at < share ? at / share : 1 + (at - share) / (1 - share));
+}
+
 /** A shuffle: the first of two is twice as long as the second. */
 export const SHUFFLE = 2 / 3;
 
