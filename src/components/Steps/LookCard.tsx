@@ -53,7 +53,7 @@ export function LookCard({ keeper, step, says, version, head, turn, kept, picked
         const all = [...cards, ...song];
         if (!all.length) return null;
         const gone = all.some((id) => (stands.cards.get(id) ?? stands.song.get(id)) === 'gone');
-        const name = all.length > 1 ? 'them' : cards.length ? nodeName(nodes.get(cards[0]!)!) : 'it';
+        const name = all.length > 1 ? 'them' : cards.length && nodes.has(cards[0]!) ? nodeName(nodes.get(cards[0]!)!) : 'it';
         return { cards, song, label: gone ? `Bring ${name} ${version.id === recipe.version ? 'back' : 'here'}` : version.id === recipe.version ? `Set ${name} back to this` : `Set ${name} to this` };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- the recipe changes in place; `turn` says when
     }, [kept, recipe, says, version.id, picked, turn, nodes]);
