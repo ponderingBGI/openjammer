@@ -54,7 +54,11 @@ export function straightened(tb: Timebase, notes: readonly HeardNote[], drums: b
     if (between.size <= PLACES && ![...voices.values()].some(uneven)) return null;
     const offs: number[] = [];
     let swing: Straight['swing'];
-    const straight = [...voices.values()].flatMap((voice) => {
+    const written: HeardNote[] = [];
+    const straight = [...voices.values()].flatMap((all) => {
+        const { exact, voice } = apart(tb, all);
+        written.push(...exact);
+        if (!voice.length) return [];
         const places = voice.map(({ tick }) => tick - barStart(tb, tick));
         const swings = swingOf(places, ppq);
         if (swings) swing = { share: swings.share, step: swings.step / ppq };
@@ -84,7 +88,15 @@ export function straightened(tb: Timebase, notes: readonly HeardNote[], drums: b
         const vel = Math.round((Math.abs(note.vel - usual) <= EVEN ? usual : note.vel) / 5) * 5;
         return Math.abs(vel - PLAIN) <= EVEN / 2 ? PLAIN : Math.max(1, Math.min(127, vel));
     };
-    return { notes: straight.map((note) => ({ ...note, vel: evenly(note) })), off, ...(swing ? { swing } : {}) };
+    return { notes: [...straight.map((note) => ({ ...note, vel: evenly(note) })), ...written].sort((a, b) => a.tick - b.tick), off, ...(swing ? { swing } : {}) };
+}
+
+/** The bars somebody wrote anew into a part that is played, which lie on their beats to the tick: they are read as they are, and say nothing of the hand. */
+function apart(tb: Timebase, notes: readonly HeardNote[]): { exact: HeardNote[]; voice: HeardNote[] } {
+    // One just before a line is the first of the next bar, struck early.
+    const barOf = ({ tick }: HeardNote) => barStart(tb, tick + tb.ppq / 16);
+    const played = new Set(notes.filter((note) => { const at = note.tick - barOf(note); return at < 0 || asWritten(at, tb.ppq) !== at; }).map(barOf));
+    return { exact: notes.filter((note) => !played.has(barOf(note))), voice: notes.filter((note) => played.has(barOf(note))) };
 }
 
 /** How the second of each two steps lies late, eighths or sixteenths, where the notes lie on the beat once that is taken out. */

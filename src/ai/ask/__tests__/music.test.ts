@@ -663,6 +663,7 @@ describe('chosen on the timeline', () => {
         expect(bars('bars 5 5 del')).toEqual(['notes lead 2 C4 E4', 'notes beat 1 x4 kick:4']);
         expect(plan('bars 7 8 +2', whole)).toEqual({ refused: 'there is nothing in bars 7 to 8 of any track' });
         expect(plan('bars 1 2 organ +2', whole)).toEqual({ refused: expect.stringContaining('there is no track organ') });
+        expect(plan('bars 1 2 hat swing 60', whole)).toEqual({ refused: expect.stringContaining('one drum of a track is said with it: beat.hat') });
         for (const line of ['bars 1 2', 'bars 2 1 +2', 'bars 1 +2', 'bars 1 2 lead', 'bars 1 2 +2 lead']) expect(typeof parseMusic(line), line).toBe('string');
     });
 
