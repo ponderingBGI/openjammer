@@ -388,7 +388,7 @@ describe('music lines', () => {
             ['a last bar that comes again too short', `${keys}notes keys 1 x2 C4:4 | D4:3`, ['keys: bar 2 has 3 beats, and the meter 4.']],
             ['a bar of seven', `meter 7/8\n${keys}notes keys 1 C4:7 | D4:4 E4:4 |`, ['keys: bar 2 has 8 beats, and the meter 7.']],
             ['a key it does not have', `${low}notes low 1 E1:2 C6 D6 C6`, ['C6, D6 in low: the bass goes from B0 to C5.']],
-            ['two tracks a semitone apart', `${keys}${low}notes keys 1 x2 A#4:4 | D4:4\nnotes low 1 x2 A3:4 | D3:4`, ['Bars 1, 3: A3 in low against A#4 in keys for up to 4 beats.']],
+            ['two tracks a semitone apart', `${keys}${low}notes keys 1 x2 A#4:4 | D4:4\nnotes low 1 x2 A3:4 | D3:4`, ['Bars 1, 3: A3 in low against Bb4 in keys for up to 4 beats.']],
             ['a passing note, and a seventh', `${keys}${low}notes keys 1 F4:0.5 E4:3.5 B4:4\nnotes low 1 E3:4 C4:4`, []],
             ['a line that ends too late', `${keys}section 1 2 Verse\nsection 3 4 Chorus\nnotes keys 2 C4:4 D4:1.5`, ['keys runs on into Chorus, 1.5 beats of bar 3.']],
             ['a line for both sections', `${keys}section 1 2 Verse\nsection 3 4 Chorus\nnotes keys 1 x3 C4:4`, []],
@@ -413,6 +413,51 @@ describe('music lines', () => {
         // Copied to where nothing is, it begins with its clip instead of in a bar before it.
         const copied = write('bars 2 2 copy 5', song).song.tracks[0]!.clips;
         expect(copied.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 11_520], [15_360, 3840]]);
+    });
+
+    it('set the key, name the notes by it, and go up and down in it', () => {
+        const { song } = write('key D minor\ntrack keys -> piano\nnotes keys 1 A#4 C#5 D5 F5');
+        expect(song.key).toBe('D minor');
+        expect(print(song)).toEqual(['tempo 120', 'key D minor', 'track keys -> piano', 'notes keys 1 Bb4 C#5 D5 F5']);
+        expect(print(write('notes keys 2 E5 G5 A5\nbars 2 2 keys -2 steps', song).song).at(-1)).toBe('notes keys 1 Bb4 C#5 D5 F5 C5 E5 F5');
+        for (const [line, key] of [['key Bbm', 'B♭ minor'], ['key f# minor', 'F♯ minor'], ['key Eb', 'E♭ major'], ['key G mixolydian', 'G mixolydian']]) expect(write(line!).song.key, line).toBe(key);
+        expect(write('key off', song).song.key).toBeUndefined();
+        expect(parseMusic('key loud')).toContain('a key is like D minor');
+        // Not set, it is the one the notes are in, and that is said. Too few of them say nothing.
+        const found = write('track keys -> piano\nnotes keys 1 F4 A4 C5 Bb4').song;
+        const up = write('bars 1 1 +1 steps', found);
+        expect(print(up.song).at(-1)).toBe('notes keys 1 G4 Bb4 D5 C5');
+        expect(up.said).toEqual(['The song has no key set, so the steps are those of F major, which its notes are in.']);
+        expect(plan('bars 1 1 +1 step', write('track keys -> piano\nnotes keys 1 F4').song)).toEqual({ refused: expect.stringContaining('key D minor') });
+    });
+
+    it('take one drum of a track by its name', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x2 kick kick kick kick\nnotes beat 1 x2 hat:0.5 hat hat hat hat hat hat hat\nnotes beat 1 x2 snare:4');
+        const of = (one: Arrangement, key: number) => notesOf(one).filter(([, , pitch]) => pitch === key).map(([tick]) => tick);
+        const swung = write('bars 1 2 beat.hat swing 60', song).song;
+        expect(of(swung, 42).slice(0, 4)).toEqual([0, 576, 960, 1536]);
+        expect(of(swung, 36)).toEqual(of(song, 36));
+        const less = write('clear beat.hat 2\nbars 1 1 beat.kick del', song).song;
+        expect([of(less, 42).length, of(less, 36), of(less, 38)]).toEqual([8, [3840, 4800, 5760, 6720], [0, 3840]]);
+        const more = write('bars 1 1 beat.snare copy 4', song).song;
+        expect(print(more).filter((line) => line.includes('snare'))).toEqual(['notes beat 1 x2 snare:4', 'notes beat 4 snare:4']);
+        expect(plan('clear beat.hut', song)).toMatchObject({ refused: expect.stringContaining('no track beat.hut') });
+        // A clip that plays the notes of another changes alone, and keeps its other drums.
+        const [clip] = song.tracks[0]!.clips;
+        const twice = applyVerbs(song, [{ kind: 'addClip', trackId: 'beat', clip: { ...clip!, id: 'again', startTick: 7680 } }]).next;
+        const apart = print(write('bars 3 4 beat.hat !40', twice).song);
+        expect(apart).toContain('notes beat 1 x4 kick kick kick kick');
+        expect(apart.filter((line) => line.includes('hat'))).toEqual(['notes beat 1 x2 hat:0.5 hat hat hat hat hat hat hat', 'notes beat 3 x2 hat:0.5!40 hat!40 hat!40 hat!40 hat!40 hat!40 hat!40 hat!40']);
+    });
+
+    it('take a section by its name where bars are asked for', () => {
+        const { song } = write('track keys -> piano\nsection 1 2 Verse\nsection 3 4 Last Chorus\nsection 5 6 Bridge 1\nsection 7 8 Bridge 2\nnotes keys Verse x2 C4:4\nloop last chorus');
+        expect(print(song, true)).toEqual(expect.arrayContaining(['loop 3 4', 'notes keys 1 x2 C4:4']));
+        expect(print(write('bars Verse keys copy Chorus +12', song).song).slice(-2)).toEqual(['notes keys 1 x2 C4:4', 'notes keys 3 x2 C5:4']);
+        expect(write('clear keys Verse', song).song.tracks[0]!.clips).toEqual([]);
+        expect(write('play Bridge 2', song).then).toEqual({ play: true, from: 6 * 3840 });
+        expect(plan('clear keys Bridge', song)).toEqual({ refused: 'line 1, clear keys Bridge: there are several of that name: Bridge 1 is bars 5 to 6, Bridge 2 is bars 7 to 8' });
+        expect(plan('clear keys Outro', song)).toEqual({ refused: expect.stringContaining('there is no section Outro; there are Verse, Last Chorus') });
     });
 
     it('a refused line shows the lines that begin with its word, and all where there is none', () => {

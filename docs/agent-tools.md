@@ -93,6 +93,15 @@ right (`src/ai/ask/wrong.ts`): bars that do not add up where the line has `|` be
 instrument does not have, and a line that runs on into the next section. None of it is refused, for it may be
 meant. A line that is refused shows the shapes that begin with its word.
 
+`key D minor` sets the key of the song, as the person can in the piano roll. An agent reads it with the patch and
+reads the notes by their names in it (Bb, not A#), and `bars 13 14 lead -2 steps` moves a tune in it. While none is
+set, both go by the key the notes are in. Where a line asks for bars it takes the name of a section too
+(`clear lead Verse`, `bars Verse copy Chorus`, `src/ai/ask/sectionBars.ts`), and `beat.hat` is one drum of a track:
+`bars 1 8 beat.hat swing 60`.
+
+`undo` as the first line of an `edit` takes back what the last call of that agent changed
+(`src/ai/ask/takeBack.ts`). What the person or another agent did after it stays, and the answer says what that was.
+
 A hand is early as often as late, so a note that begins a little before a bar line (up to a thirty-second) and
 sounds on past it belongs to the bar behind the line: `clear` and `bars` take it with that bar.
 
