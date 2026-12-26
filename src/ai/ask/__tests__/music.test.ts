@@ -16,6 +16,7 @@ const players: Players = {
     whyNoLane: (node, port, values) => (port === 'cutoff' && values.every((value) => value <= 2000) ? null : `${node}.${port} cannot be moved`),
     shared: (kind, sets) => (kind === 'audio.reverb' ? { voice: ['audio.reverb', 'mix=1', ...sets.map((pair) => pair.join('='))].join(' ') } : { refused: `${kind} is no effect` }),
     reaches: (track, node) => track.ref === 'bass' && node === 'lp',
+    reach: (node) => (node === 'bass' ? { name: 'bass', low: 23, high: 72 } : undefined),
 };
 
 let ids = 0;
@@ -376,6 +377,47 @@ describe('music lines', () => {
     it('leave the patch its lines, but take away a track of the song', () => {
         const { song } = write('track beat -> drums');
         expect(splitMusic('# a comment\nnode drums instrument.drums\ndel beat\ndel osc\nset osc.freq 3', song)).toEqual({ ops: [{ op: 'del', track: 'beat' }], rest: 'node drums instrument.drums\ndel osc\nset osc.freq 3' });
+    });
+
+    describe('say what is wrong with what they wrote, and nothing of what is right', () => {
+        const [keys, low] = ['track keys -> piano\n', 'track low -> bass\n'];
+        it.each([
+            ['bars that add up', `${keys}notes keys 1 | C4 D4 E4 F4 | G4:2 A4 | C5:4 |`, []],
+            ['a bar begun on the way, and the last left open', `${keys}notes keys 1.4 C4 | D4:4 | E4:1`, []],
+            ['a bar too long and one too short', `${keys}notes keys 1 C4:4 | D4:1.5 E4:3 | F4:3 | G4:4`, ['keys: bar 2 has 4.5 beats, bar 3 has 3 beats, and the meter 4.']],
+            ['a last bar that comes again too short', `${keys}notes keys 1 x2 C4:4 | D4:3`, ['keys: bar 2 has 3 beats, and the meter 4.']],
+            ['a bar of seven', `meter 7/8\n${keys}notes keys 1 C4:7 | D4:4 E4:4 |`, ['keys: bar 2 has 8 beats, and the meter 7.']],
+            ['a key it does not have', `${low}notes low 1 E1:2 C6 D6 C6`, ['C6, D6 in low: the bass goes from B0 to C5.']],
+            ['two tracks a semitone apart', `${keys}${low}notes keys 1 x2 A#4:4 | D4:4\nnotes low 1 x2 A3:4 | D3:4`, ['Bars 1, 3: A3 in low against A#4 in keys for up to 4 beats.']],
+            ['a passing note, and a seventh', `${keys}${low}notes keys 1 F4:0.5 E4:3.5 B4:4\nnotes low 1 E3:4 C4:4`, []],
+            ['a line that ends too late', `${keys}section 1 2 Verse\nsection 3 4 Chorus\nnotes keys 2 C4:4 D4:1.5`, ['keys runs on into Chorus, 1.5 beats of bar 3.']],
+            ['a line for both sections', `${keys}section 1 2 Verse\nsection 3 4 Chorus\nnotes keys 1 x3 C4:4`, []],
+        ])('%s', (_, text, wrong) => expect(write(text).said).toEqual(wrong));
+
+        it('what was wrong before is not said again', () => {
+            const { song } = write(`${keys}${low}notes keys 1 A#4:4\nnotes low 1 A3:4`);
+            expect(write('notes keys 2 C5:4', song).said).toEqual([]);
+            expect(write('bars 1 1 keys copy 2\nbars 1 1 low copy 2', song).said).toEqual(['Bar 2: A3 in low against A#4 in keys for 4 beats.']);
+        });
+    });
+
+    it('a note a hand played a little early goes with the bar it was meant for', () => {
+        const loose = (text: string) => write(`track keys -> piano\n${text}`).song;
+        // The second bar comes 6 ticks early, and so does the third.
+        const song = loose('notes keys 1 C4:3.99375 D4:4 E4:4');
+        expect(notesOf(write('clear keys 2', song).song).map(([tick, , key]) => [tick, key])).toEqual([[0, 60], [7674, 64]]);
+        expect(notesOf(write('bars 2 2 +12', song).song).map(([, , key]) => key)).toEqual([60, 74, 64]);
+        // What only touches the line stays where it is, and so does what is played well before it.
+        expect(notesOf(write('clear keys 2', loose('notes keys 1 C4:3.9 D4:0.1 E4:3 F4:4')).song).map(([, , key]) => key)).toEqual([60, 62]);
+        expect(notesOf(write('clear keys 2', loose('notes keys 1 C4:3.5 D4:4')).song)).toHaveLength(2);
+        // Copied to where nothing is, it begins with its clip instead of in a bar before it.
+        const copied = write('bars 2 2 copy 5', song).song.tracks[0]!.clips;
+        expect(copied.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 11_520], [15_360, 3840]]);
+    });
+
+    it('a refused line shows the lines that begin with its word, and all where there is none', () => {
+        expect(parseMusic('loop 4')).toBe('a line is one of: loop <first bar> <last bar> | loop off');
+        expect(parseMusic('sing 4')).toContain('track <id> -> <node> | notes');
     });
 
     it.each([
