@@ -162,6 +162,8 @@ pub enum Opened {
     /// The machines that are sent the clock and those that are sent notes, by
     /// their plain names.
     For(BTreeSet<String>, BTreeSet<String>),
+    /// The lights of the device of this plain name.
+    Lights(String, Vec<Vec<u8>>),
 }
 
 impl Midi {
@@ -599,6 +601,10 @@ mod system {
                 .into_iter()
                 .filter_map(|port| {
                     let name = input.port_name(&port).ok()?;
+                    // What an engine sends a machine is there to be heard too.
+                    if name.starts_with("oj:oj ") {
+                        return None;
+                    }
                     let id = port.id();
                     let id = match super::plugged(&id, "/dev/snd".as_ref()) {
                         Some(time) => format!("{id} {time}"),
