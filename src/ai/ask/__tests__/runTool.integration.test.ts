@@ -695,6 +695,8 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await by('Pi', 'node one audio.gain');
         await by('Pi', 'node drums instrument.drums\nwire drums.audio -> out.audio\ntrack beat -> drums\nnotes beat 1 kick snare');
         expect(useArrangementStore.getState().arrangement?.tracks).toHaveLength(1);
+        expect((await tool('look', { what: 'song', of: '1' })).text).toMatch(/^tempo \d+\nsection 1 2 Riff\nnotes beat 1 kick\nnotes beat 1\.2 snare$/);
+        expect(await tool('look', { what: 'song', of: 'Bridge' })).toMatchObject({ ok: false, text: expect.stringContaining('no section Bridge') });
         expect(await by('Pi', 'undo')).toMatchObject({ ok: true, changed: true });
         expect([has('drums'), has('one')]).toEqual([false, true]);
         expect(useArrangementStore.getState().arrangement?.tracks ?? []).toHaveLength(0);

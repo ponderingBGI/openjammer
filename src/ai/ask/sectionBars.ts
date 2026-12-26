@@ -29,6 +29,15 @@ export function sectionAt(words: readonly string[], sections: readonly NamedBars
     return `there is no section ${words[0]}${sections.length ? `; there are ${sections.map(({ name }) => name).join(', ')}` : ', and no other: a section is made with section <first bar> <last bar> <Name>'}`;
 }
 
+/** The bars some words are about, first and last: `5`, `5 8`, `5-8` or a section; or why they are none. */
+export function barsAsked(said: string, sections: readonly NamedBars[]): [number, number] | string {
+    const [, first, last = first] = /^([1-9]\d{0,4})(?:\s*(?:-|to|\s)\s*([1-9]\d{0,4}))?$/.exec(said) ?? [];
+    if (first) return Number(first) <= Number(last) ? [Number(first), Number(last)] : `${said}: the first bar comes after the last`;
+    const words = said.split(/\s+/);
+    const found = sectionAt(words, sections);
+    return typeof found === 'string' ? found : found.words < words.length ? `${said} is neither bars, like 5 8, nor a section` : [found.bars.first, found.bars.last];
+}
+
 /** Where in a line bars are asked for: a stretch, or the bar one begins in. */
 function askedIn(words: readonly string[]): { at: number; whole: boolean }[] {
     const after = (what: RegExp) => words.flatMap((word, i) => (i && what.test(word) ? [{ at: i + 1, whole: false }] : []));

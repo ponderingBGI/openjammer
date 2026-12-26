@@ -29,7 +29,7 @@ There are two ways in, and one toolbox behind both.
 | Tool | What it is for |
 | --- | --- |
 | `edit` | change the patch and write music on the timeline: lines, taken whole or refused whole |
-| `look` | read the patch, the kinds, one node (with how loud it is), how loud everything is in the mix, or the sound card and whether the letters of the computer play (`keys on` in an `edit` lets them, for somebody who wants to play now) |
+| `look` | read the patch, the music or some bars of it, the kinds, one node (with how loud it is), how loud everything is in the mix, or the sound card and whether the letters of the computer play (`keys on` in an `edit` lets them, for somebody who wants to play now) |
 | `transport` | play, stop, go to a place, set the tempo, press a button of a card (`looper.record`) and read what it says then; never one whose run costs something |
 | `devices` | the MIDI devices plugged in: what each control turns, join controls to dials, draw a device no one has drawn ([devices.md](devices.md)); a drawing is not part of undo |
 | `read_song`, `edit_song` | the clips of the timeline, by id and tick ([timeline.md](timeline.md)) |
@@ -98,6 +98,13 @@ reads the notes by their names in it (Bb, not A#), and `bars 13 14 lead -2 steps
 set, both go by the key the notes are in. Where a line asks for bars it takes the name of a section too
 (`clear lead Verse`, `bars Verse copy Chorus`, `src/ai/ask/sectionBars.ts`), and `beat.hat` is one drum of a track:
 `bars 1 8 beat.hat swing 60`.
+
+`look` at `song` reads the music alone, and with `of` some bars of it (`5 8`, or a section). Notes are read four bars
+a line with `|` between the bars, and bars that come again once (`x4`). A track that was played by a hand, or that
+`loose` made uneven, is read as it is meant (`src/ai/ask/straight.ts`): on the beat, chords struck together, and as
+hard as it mostly is at that place of the bar. A line behind the tracks says which are read so, how far off the beat
+they are and how they swing. In the song nothing is made straight: an edit changes the bars it names, and the others
+stay as they were played. `read_song` has each note as it is.
 
 `undo` as the first line of an `edit` takes back what the last call of that agent changed
 (`src/ai/ask/takeBack.ts`). What the person or another agent did after it stays, and the answer says what that was.
