@@ -147,7 +147,7 @@ describe('a pad that plays a drum', () => {
             if (line.startsWith('lights ')) said.push(line);
             return { ok: true, lines: [], reasons: [], undo: [] } as never;
         });
-        off = attachDeviceLights(session);
+        off = attachDeviceLights(session, { subscribe: () => () => {} } as never);
         return { session, said };
     };
 
