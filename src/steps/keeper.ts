@@ -12,10 +12,15 @@
  * they are set, the step of undo a moment later, what the plugin holds then
  * after that. All of it is one step in the end.
  *
- * Undo and redo turn steps off and on. Going back, turning an old step off
- * and changing what it did are one edit each: the difference between the
- * project as it is and as the steps then make it, so nothing else moves and
- * what sounds goes on. That edit is a step of undo like any other.
+ * Undo and redo turn steps off and on. Going back, going on in another
+ * version, turning an old step off and changing what it did are one edit
+ * each: the difference between the project as it is and as the steps then
+ * make it, so nothing else moves and what sounds goes on. That edit is a step
+ * of undo like any other.
+ *
+ * The first change after going back begins another version, and the one that
+ * was left stays as it was. What the app or a plugin does by itself back there
+ * is no change: it waits beside the steps (`loose`), and goes with leaving.
  */
 
 import { describeHistoryEntry } from '../a11y/historyPhrase';
@@ -45,8 +50,12 @@ const FOLLOWS = 30_000;
 /** The steps of undo that a project opened again still has. */
 const KEPT_UNDO = 30;
 
+/** The project stands there: in this version, at this step of it. What says so is worked out once it is to be (`Recipe.standing`). */
+interface Stand { k: 'stand'; version: number; at: number | null }
+type Move = Note | Stand;
 /** What an entry of the history is among the steps: what its undo writes down, and its redo. */
-interface Moves { undo: Note[]; redo: Note[] }
+interface Moves { undo: Move[]; redo: Move[] }
+const isChange = ({ k }: Move) => k === 'off' || k === 'on' || k === 'edit';
 
 const nameOf = (id: string) => {
     const node = useGraphStore.getState().nodes.get(id);
@@ -114,6 +123,8 @@ export class StepKeeper {
     private acting: { label: string; moves: Moves } | null = null;
     /** The engine did not take all of the last one: what differs since is shown among the steps. */
     private missed = false;
+    /** While the project stands at an earlier step: that moment with what the app and the plugins did by themselves since. */
+    private loose: State | null = null;
     /** When a recording last stopped. */
     private recorded = 0;
     private loaded = false;
@@ -295,6 +306,7 @@ export class StepKeeper {
                 return;
             }
             for (const note of notes) this.recipe.add(note);
+            this.mend();
             // Steps with nothing they began from lead nowhere.
             if (!this.recipe.begun) this.recipe.clear();
             this.first.unshift({ k: 'base', t: Date.now(), lines: linesOf(opened) });
@@ -323,17 +335,55 @@ export class StepKeeper {
         useSteps.setState((view) => ({ turn: view.turn + 1 }));
     }
 
+    /** The end of the file that was cut off in the middle of going to another version, for who knows none. */
+    private mend(): void {
+        const notes = this.recipe.begun ? this.recipe.mended() : [];
+        if (notes.length) this.write(...notes);
+    }
+
+    /** Gives back the number of the step; 0 for none, when the app did it by itself while the project stands at an earlier one. */
     private step(says: string, lines: string[], quiet = false, instead: number[] = []): number {
+        if (this.recipe.at !== null && this.mine) {
+            if (quiet) {
+                this.loose ??= this.recipe.now();
+                for (const line of lines) take(this.loose, line);
+                return 0;
+            }
+            this.branch();
+        }
         const id = this.recipe.nextId;
-        const { at } = this.recipe;
-        this.write({ k: 'step', id, t: Date.now(), says, lines, ...(at !== null ? { after: at } : {}), ...(quiet ? { quiet } : {}), ...(instead.length ? { for: instead } : {}) });
+        this.write({ k: 'step', id, t: Date.now(), says, lines, ...(quiet ? { quiet } : {}), ...(instead.length ? { for: instead } : {}) });
         return id;
+    }
+
+    /** Before a change while later steps wait: the project goes on in a version of its own from here. */
+    private branch(): void {
+        this.write(...this.branching());
+        this.loose = null;
+    }
+
+    private branching(): Note[] {
+        const { recipe, loose } = this;
+        const notes = recipe.branch(Date.now());
+        const lines = loose && notes.length ? differs(recipe.now(), loose) : [];
+        return lines.length ? [...notes, { k: 'step', id: recipe.nextId, t: Date.now(), says: inWords(lines), lines, quiet: true }] : notes;
+    }
+
+    private get stand(): Stand {
+        return { k: 'stand', version: this.recipe.version, at: this.recipe.at };
     }
 
     /** The steps the project has in it now, without those that wait. */
     private get done(): Step[] {
-        const { steps, at } = this.recipe;
-        return at === null ? steps : steps.slice(0, this.recipe.place(at) + 1);
+        const { recipe } = this;
+        const path = recipe.path();
+        return recipe.at === null ? path : path.slice(0, path.findIndex(({ id }) => id === recipe.at) + 1);
+    }
+
+    /** Whether a line names a sound that no step has yet: a layer that was just played. */
+    private isNewSound(line: string): boolean {
+        const sounds = line.match(/blob:[0-9a-f]{64}/g) ?? [];
+        return sounds.length > 0 && !this.recipe.steps.some((step) => step.lines.some((had) => sounds.some((sound) => had.includes(sound))));
     }
 
     /** What plugins did by themselves: part of the step that had them do it, or quiet. With `before`, it is what they held all along until those steps. */
@@ -341,7 +391,7 @@ export class StepKeeper {
         for (const card of new Set(lines.map(cardOf))) {
             const its = lines.filter((line) => cardOf(line) === card);
             const step = this.done.filter((one) => !one.off && !before?.includes(one) && one.lines.some((line) => cardOf(line) === card)).at(-1);
-            if (step && (before || (!step.quiet && Date.now() - step.t < FOLLOWS))) this.write({ k: 'edit', id: step.id, lines: joined(step.lines, its) });
+            if (step && this.recipe.at === null && (before || (!step.quiet && Date.now() - step.t < FOLLOWS))) this.write({ k: 'edit', id: step.id, lines: joined(step.lines, its) });
             else this.step(inWords(its), its, true);
         }
     }
@@ -356,8 +406,11 @@ export class StepKeeper {
         if (!lines.length) return;
         const conducts = !quiet && lines.every((line) => this.isTempo(line));
         // One that conducts sets the tempo anew at every scene: the first time is a step, and the others go on with it.
-        const goesOn = conducts && lines.every((line) => this.conducted.has(this.done.filter((step) => !step.off && step.lines.some((one) => aimOf(one) === aimOf(line))).at(-1)?.id ?? 0));
+        // While a person looks at an earlier moment it changes nothing there.
+        const looks = this.recipe.at !== null && this.conducted.size > 0;
+        const goesOn = conducts && (looks || lines.every((line) => this.conducted.has(this.done.filter((step) => !step.off && step.lines.some((one) => aimOf(one) === aimOf(line))).at(-1)?.id ?? 0)));
         const id = this.step(inWords(lines), lines, quiet || goesOn);
+        if (!id) return;
         if (conducts) this.conducted.add(id);
         const card = cardOf(lines[0]!);
         if (card !== undefined && lines.every((line) => cardOf(line) === card)) this.early.set(card, [...(this.early.get(card) ?? []), id]);
@@ -365,6 +418,11 @@ export class StepKeeper {
 
     /** What a plugin did, as one step: with what of it was written down before, and what the step of undo it takes the place of did. */
     private plugins(entry: HistoryEntry, replaced: HistoryEntry | null, lines: string[]): number | null {
+        // What of it is in steps already is so in the version that waits, too: that one keeps it.
+        if (this.recipe.at !== null && this.mine) {
+            if (!lines.length) return null;
+            this.branch();
+        }
         const linesOf = (verbs: HistoryEntry['verbs']) => verbs.flatMap((verb) => (verb.domain === 'core' ? verb.verb.lines : []));
         const back = new Map(linesOf(entry.inverse).map((line) => [aimOf(line), line]));
         const cards = new Set(linesOf(entry.verbs).map(cardOf));
@@ -431,7 +489,8 @@ export class StepKeeper {
         if (!this.whole) return;
         const { byOthers } = this.touched;
         const [alone, lines] = this.parted(() => this.diff());
-        this.others(lines, !byOthers && !lines.some((line) => /^(?:(?:song )?del |song node \S+ (?:track|clip)\b)/.test(line)));
+        const played = this.recipe.at !== null && lines.some((line) => this.isNewSound(line));
+        this.others(lines, !byOthers && !played && !lines.some((line) => /^(?:(?:song )?del |song node \S+ (?:track|clip)\b)/.test(line)));
         this.follow(alone);
     }
 
@@ -463,19 +522,49 @@ export class StepKeeper {
             await songEditsSent();
             this.stepApart(this.parted(() => this.apart()));
             this.diff();
-            for (const entry of undone) this.move(entry, 'undo', 'redo');
-            for (const entry of redone) this.move(entry, 'redo', 'undo');
+            for (const entry of undone) this.move(entry, 'undo');
+            for (const entry of redone) this.move(entry, 'redo');
             this.check();
         });
     }
 
-    /** An entry was undone, or done again. The way back from there also leads to where the project stood. */
-    private move(entry: HistoryEntry, way: 'undo' | 'redo', back: 'undo' | 'redo'): void {
+    /** An entry was undone, or done again. */
+    private move(entry: HistoryEntry, way: 'undo' | 'redo'): void {
         const moves = this.moves.get(entry);
         if (!moves || !this.mine) return;
-        const { at } = this.recipe;
-        this.write(...moves[way]);
-        if (this.recipe.at !== at) this.moves.set(entry, { ...moves, [back]: [...moves[back].filter(({ k }) => k !== 'at'), { k: 'at', id: at }] } as Moves);
+        const from = this.stand;
+        for (const note of this.say(moves[way])) this.log.add(note);
+        this.moves.set(entry, this.wayBack(from, moves, way));
+        useSteps.setState((view) => ({ turn: view.turn + 1 }));
+    }
+
+    /** Have the steps say this. Gives back the notes to write down for it. A change where later steps wait begins another version. */
+    private say(moves: readonly Move[]): Note[] {
+        const { recipe } = this;
+        const from = this.stand;
+        const said = recipe.at !== null && moves.some(isChange) ? this.branching() : [];
+        for (const note of said) recipe.add(note);
+        for (const move of moves) {
+            for (const note of move.k === 'stand' ? recipe.standing(move.version, move.at) : [move]) {
+                recipe.add(note);
+                said.push(note);
+            }
+        }
+        if (recipe.at !== from.at || recipe.version !== from.version) this.loose = null;
+        return said;
+    }
+
+    /** The moves of an entry once it went its `way`: back from there leads to where the project stood. */
+    private wayBack(from: Stand, moves: Moves, way: 'undo' | 'redo'): Moves {
+        const { version, at } = this.recipe;
+        if (version === from.version && at === from.at) return moves;
+        const back = way === 'undo' ? 'redo' : 'undo';
+        // A change that began a version is there and stays so: there is only going to it, and back.
+        const began = version !== from.version && moves[way].some(isChange);
+        return {
+            [way]: began ? [] : moves[way],
+            [back]: [...(began ? [] : moves[back].filter(({ k }) => k !== 'stand')), from],
+        } as unknown as Moves;
     }
 
     /** A step of undo came: it is a step here too. */
@@ -530,8 +619,9 @@ export class StepKeeper {
     private catchUp(): void {
         if (!this.whole || !this.recipe.begun) return;
         const now = this.docs();
-        const lines = differs(withLoose(this.recipe.now(), now), now);
-        if (lines.length) this.step(inWords(lines), lines, !this.missed);
+        const lines = differs(withLoose(this.loose ? fork(this.loose) : this.recipe.now(), now), now);
+        // What going back itself left behind is no change made there.
+        if (lines.length) this.step(inWords(lines), lines, !this.missed || this.recipe.at !== null);
         this.missed = false;
     }
 
@@ -549,11 +639,13 @@ export class StepKeeper {
             const looked = chosen === null ? undefined : this.recipe.step(chosen);
             this.recipe.clear();
             for (const note of notes) this.recipe.add(note);
+            this.loose = null;
+            this.mend();
             // Steps by the same numbers may be other ones now.
             this.moves = new WeakMap();
             this.early.clear();
             this.conducted.clear();
-            const still = !looked || this.has(looked);
+            const still = !looked || this.recipe.step(looked.id)?.t === looked.t;
             useSteps.setState((view) => ({ turn: view.turn + 1, chosen: still ? view.chosen : null }));
             if (this.mine) this.check();
         });
@@ -563,7 +655,7 @@ export class StepKeeper {
     private undoAgain(): void {
         if (useHistoryStore.getState().entries.length || !this.mine) return;
         const { recipe } = this;
-        const last = recipe.steps.slice(0, this.recipe.at === null ? undefined : this.recipe.place(this.recipe.at) + 1).filter((step) => !step.off && !step.quiet).slice(-KEPT_UNDO);
+        const last = this.done.filter((step) => !step.off && !step.quiet).slice(-KEPT_UNDO);
         const now = recipe.now();
         const undoing = recipe.undoing(last.map(({ id }) => id));
         const entries = last.flatMap((step, n): HistoryEntry[] => {
@@ -584,9 +676,10 @@ export class StepKeeper {
      * Write something down about the steps, and make the project what they
      * lead to then. What that is, and the way back from it, is worked out once
      * everything asked before is done; null when there is nothing to do. False
-     * when it cannot be now.
+     * when it cannot be now. Where the project stood is on the way back without
+     * being said.
      */
-    private act(what: () => ({ label: string } & Moves) | null): Promise<boolean> {
+    private act(what: () => ({ label: string } & Moves) | null | false): Promise<boolean> {
         return this.run(async () => {
             const barred = () => this.stopped || !this.mine || useArrangementStore.getState().isRecording;
             if (barred()) return false;
@@ -601,21 +694,29 @@ export class StepKeeper {
             const { recipe } = this;
             if (!this.whole || !recipe.begun) return false;
             const asked = what();
-            if (!asked) return true;
+            if (!asked) return asked === null;
             const { label, redo, undo } = asked;
-            for (const note of redo) recipe.add(note);
-            const back = () => { for (const note of undo) recipe.add(note); };
+            const [from, before] = [this.stand, new Set(recipe.versions.map(({ id }) => id))];
+            const said = this.say(redo);
+            const moves = this.wayBack(from, { undo, redo }, 'redo');
+            const back = () => {
+                const { version } = recipe;
+                this.say(moves.undo);
+                if (!before.has(version)) recipe.drop(version);
+            };
             const is = this.docs();
             const lines = differs(is, withLoose(recipe.now(), is), true);
-            this.acting = { label, moves: { undo, redo } };
+            this.acting = { label, moves };
             try {
-                const said = lines.length ? await this.binding.applyEdit(() => lines, label, { exact: true, quiet: true }) : { ok: true, gone: false };
-                if (said.gone) {
+                const answer = lines.length ? await this.binding.applyEdit(() => lines, label, { exact: true, quiet: true }) : { ok: true, gone: false };
+                if (answer.gone) {
                     back();
                     return false;
                 }
+                // Nothing is otherwise, and still it is a step of undo: the ones before it are about where the project stood.
+                if (!lines.length) useHistoryStore.getState().record([{ domain: 'core', verb: { lines: [] } }], [{ domain: 'core', verb: { lines: [] } }], label, 'graph');
                 // What the engine does not take whole it takes line by line: as much of it as there can be.
-                if (!said.ok) {
+                if (!answer.ok) {
                     const refused = await this.binding.applyEach(lines, label);
                     this.missed = refused.length > 0;
                     for (const { line, why } of refused) console.warn(`[steps] ${label}: ${line}: ${why}`);
@@ -624,7 +725,7 @@ export class StepKeeper {
             } finally {
                 this.acting = null;
             }
-            for (const note of redo) this.log.add(note);
+            for (const note of said) this.log.add(note);
             this.diff();
             useSteps.setState((view) => ({ turn: view.turn + 1 }));
             this.check();
@@ -632,46 +733,68 @@ export class StepKeeper {
         });
     }
 
-    /** Go to a step (0: before the first): the project is as it was then, and the later ones wait. With null they all apply again. */
-    go(id: number | null): Promise<boolean> {
+    /**
+     * Go to a step (0: before the first): the project is as it was then, and
+     * the later ones wait. With null they all apply again. A step of another
+     * version is gone to in that one.
+     */
+    go(id: number | null, version?: number): Promise<boolean> {
         return this.act(() => {
             const { recipe } = this;
-            const was = recipe.at;
-            const to = id !== null && recipe.place(id) === recipe.steps.length - 1 ? null : id;
-            if (to === was) return null;
-            return { label: to === null ? 'Back to now' : `Go back to ${recipe.step(to)?.says ?? 'the start'}`, redo: [{ k: 'at', id: to }], undo: [{ k: 'at', id: was }] };
+            const on = version ?? (id === null ? recipe.version : recipe.versionOf(id));
+            if (!recipe.versions.some((one) => one.id === on) || (id && !recipe.has(id, on))) return false;
+            // With nothing to wait but what was undone, or what the app did by itself, that is the last moment.
+            const path = recipe.path(on);
+            const to = id === null || path.slice(path.findIndex((step) => step.id === id) + 1).every((step) => step.off || step.quiet) ? null : id;
+            if (to === recipe.at && on === recipe.version) return null;
+            const label = to !== null ? `Go back to ${recipe.step(to, on)?.says ?? 'the start'}` : on === recipe.version ? 'Back to now' : this.switching(on);
+            return { label, redo: [{ k: 'stand', version: on, at: to }], undo: this.fetched(on) };
         });
     }
 
-    /** Turn a step off, as if it had never been done, or on again. */
+    /** Go on in another version, where that one is by now. This one stays as it is, to be gone back to. */
+    switchTo(version: number): Promise<boolean> {
+        return this.go(null, version);
+    }
+
+    private switching(version: number): string {
+        return `Switch to ${this.recipe.versions.find(({ id }) => id === version)?.name ?? `Version ${version}`}`;
+    }
+
+    /** One that was put away is out again once the project is in it. The way back puts it away. */
+    private fetched(version: number): Note[] {
+        return this.recipe.versions.find(({ id }) => id === version)?.away ? [{ k: 'strand', id: version, away: true }] : [];
+    }
+
+    /** Turn a step off, as if it had never been done, or on again, in the version the project is in. */
     turn(step: Step, on: boolean): Promise<boolean> {
         const ids = [step.id];
-        return this.act(() => (this.recipe.step(step.id)?.off !== on ? null
+        return this.act(() => (!this.has(step) ? false : this.recipe.step(step.id)!.off !== on ? null
             : { label: `${on ? 'Put back' : 'Take out'} ${step.says}`, redo: [{ k: on ? 'on' : 'off', ids }], undo: [{ k: on ? 'off' : 'on', ids }] }));
     }
 
-    /** Whether a step is one of this project still, and not another one by its number. */
+    /** Whether a step is one of the version the project is in, and not another one by its number. */
     private has({ id, t }: Step): boolean {
-        return this.recipe.step(id)?.t === t;
+        return this.recipe.has(id) && this.recipe.step(id)?.t === t;
     }
 
-    /** Change what a step did: its line `at` says `line` from now on. */
+    /** Change what a step did, in the version the project is in: its line `at` says `line` from now on. */
     edit(step: Step, at: number, line: string): Promise<boolean> {
         const { id } = step;
         return this.act(() => {
-            if (!this.has(step)) return null;
+            if (!this.has(step)) return false;
             const was = this.recipe.step(id)!.lines;
             return { label: `Change ${step.says}`, redo: [{ k: 'edit', id, lines: was.map((had, n) => (n === at ? line : had)) }], undo: [{ k: 'edit', id, lines: was }] };
         });
     }
 
-    /** Take something from the moment after step `id` into the project as it is: a step like any other. False when nothing came. */
-    bring(id: number, wanted: Wanted, label: string): Promise<boolean> {
+    /** Take something from the moment after step `id`, of any version, into the project as it is: a step like any other. False when nothing came. */
+    bring(id: number, wanted: Wanted, label: string, version?: number): Promise<boolean> {
         return this.run(async () => {
             if (useArrangementStore.getState().isRecording) return false;
             await this.settle();
             const now = this.docs();
-            const lines = differs(now, bring(now, this.recipe.after(id), wanted, this.session.kinds), true);
+            const lines = differs(now, bring(now, this.recipe.after(id, version), wanted, this.session.kinds), true);
             return lines.length > 0 && (await this.binding.applyEdit(() => lines, label, { exact: true })).ok;
         });
     }
@@ -679,6 +802,21 @@ export class StepKeeper {
     /** Give this moment a name, or by none take it away. */
     name(step: Step, name: string): void {
         this.write({ k: 'name', id: step.id, name: name.trim().slice(0, 60) });
+    }
+
+    /** Give a version a name, or by none take it away. */
+    nameVersion(version: number, name: string): void {
+        this.about({ k: 'strand', id: version, name: name.trim().slice(0, 60) });
+    }
+
+    /** Put a version away, or have it out again. Not the one the project is in. */
+    putAway(version: number, away: boolean): void {
+        if (version !== this.recipe.version) this.about({ k: 'strand', id: version, away });
+    }
+
+    private about(note: Note & { k: 'strand' }): void {
+        // An older Openjammer gives the number of a last line it does not know to its own next one: the empty note is one it knows.
+        if (this.recipe.versions.some(({ id }) => id === note.id)) this.write(note, { k: 'on', ids: [] });
     }
 }
 

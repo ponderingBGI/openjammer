@@ -71,6 +71,7 @@ const PAST_TENSE: Record<string, string> = {
     group: 'Grouped',
     insert: 'Inserted',
     set: 'Set',
+    switch: 'Switched',
     ungroup: 'Ungrouped',
 };
 
