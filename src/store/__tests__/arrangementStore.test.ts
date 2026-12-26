@@ -583,6 +583,28 @@ describe('arrangementStore — playing and recording on the core transport', () 
         expect(store().currentTick()).toBeGreaterThanOrEqual(5760);
     });
 
+    it('was at the end of the loop a moment before it came round, and in front of it only where it came from there', () => {
+        store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 3840, endTick: 7680 }] });
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });
+        store().play();
+        at(3800);
+        at(3840 + 38.4);
+        expect(store().currentTick(store().transportFrameAtMs! - 40)).toBeCloseTo(3801.6, 0);
+        at(7600);
+        at(3840 + 38.4);
+        expect(store().currentTick(store().transportFrameAtMs! - 40)).toBeCloseTo(7641.6, 0);
+        expect(store().currentTick(store().transportFrameAtMs! - 10)).toBeCloseTo(3859.2, 0);
+    });
+
+    it('was at the end of a loop from the start of the song too', () => {
+        store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 3840 }] });
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });
+        store().play();
+        at(3800);
+        at(38.4);
+        expect(store().currentTick(store().transportFrameAtMs! - 40)).toBeCloseTo(3801.6, 0);
+    });
+
     it('plays on without its loop once the punch takes it away', () => {
         store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 1920 }, { id: 'punch', name: 'Punch', kind: 'punch', startTick: 0, endTick: 960 }] });
         store().setLoopEnabled(true);

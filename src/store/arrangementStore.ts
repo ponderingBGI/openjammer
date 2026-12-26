@@ -57,6 +57,8 @@ let transportGeneration = 0;
  * show Stop over a dead transport — the worst lie it can tell.
  */
 let playCommandSample = -1;
+/** The loop began again since the song came to it: right before its start was its end. */
+let cameRound = false;
 let documentGeneration = 0;
 const GESTURE_WATCHDOG_MS = 5_000;
 const activePointers = new Set<number>();
@@ -1216,6 +1218,9 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             if (!arr) return;
             const map = buildTempoMap(arr);
             const tick = Math.max(0, sampleToTick(map, frame.sample));
+            const went = !pending && state.transportMotion === 1 && frame.motion === 1;
+            if (!went || !frame.loop_on) cameRound = false;
+            else if (frame.sample < state.transportSample) cameRound = true;
             // This frame post-dates the command, so the send -> first-ack window
             // is over and the stale-frame guard has done its whole job. Left
             // armed it would go on dropping every later `motion: 0` at that
@@ -1245,12 +1250,16 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const map = buildTempoMap(arrangement);
             // A moment ago the song may not have been where the engine last said it is.
             const elapsedSamples = (at === undefined ? Math.max(0, visualNow() - transportFrameAtMs) : at - transportFrameAtMs) * map.sample_rate / 1000;
-            const tick = sampleToTick(map, state.transportSample + elapsedSamples);
+            const sample = state.transportSample + elapsedSamples;
+            const tick = sampleToTick(map, sample);
             const next = state.comesNext;
             if (next && playheadTick < next.atTick && tick >= next.atTick) return next.toTick + tick - next.atTick;
             // Between two words of the engine the loop comes round too.
             const loop = state.loopOn ? arrangement.locations?.find((location) => location.kind === 'loop') : undefined;
-            if (loop?.endTick === undefined || loop.endTick <= loop.startTick || playheadTick >= loop.endTick || tick < loop.endTick) return tick;
+            if (loop?.endTick === undefined || loop.endTick <= loop.startTick || playheadTick >= loop.endTick) return tick;
+            // Before it came round, the song was at the end of the loop and not in front of it.
+            if (cameRound && playheadTick >= loop.startTick && tick < loop.startTick) return Math.max(loop.startTick, sampleToTick(map, tickToSample(map, loop.endTick) - (tickToSample(map, loop.startTick) - sample)));
+            if (tick < loop.endTick) return tick;
             return loop.startTick + ((tick - loop.endTick) % (loop.endTick - loop.startTick));
         },
     };
