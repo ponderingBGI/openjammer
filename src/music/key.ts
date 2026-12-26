@@ -32,11 +32,30 @@ export const rootName = (root: number): string => ROOTS[pitchClass(root)]!;
 /** As the song's file holds it: `C minor`, `E♭ major pentatonic`. */
 export const keyName = ({ root, mode }: Key): string => `${rootName(root)} ${MODE_NAMES[mode]}`;
 
+const LETTERS = 'CDEFGAB';
+const NATURALS = [0, 2, 4, 5, 7, 9, 11] as const;
+
+/** A key as the song's file holds it, or as somebody types it: `Bb minor`, `F# dorian`. */
 export function readKey(name: string | undefined): Key | null {
-    const [, root, words] = /^(\S+) (.+)$/.exec(name ?? '') ?? [];
-    const at = ROOTS.findIndex((item) => item === root);
+    const [, letter, bend, words] = /^([A-G])([♯♭#b]?) (.+)$/.exec(name ?? '') ?? [];
     const mode = (Object.keys(MODE_NAMES) as Mode[]).find((item) => MODE_NAMES[item] === words);
-    return at >= 0 && mode ? { root: at, mode } : null;
+    return letter && mode ? { root: pitchClass(NATURALS[LETTERS.indexOf(letter)]! + (bend ? ('♯#'.includes(bend) ? 1 : -1) : 0)), mode } : null;
+}
+
+/** How far up the letters each step of twelve lies from the root: a third is a third, whichever black key it is. */
+const LETTERS_UP = [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6] as const;
+
+/** A pitch by the name it has in a key, in plain letters: `Bb3` in D minor, where C sharp is `C#4`. */
+export function spelled(pitch: number, { root, mode }: Key): string {
+    const above = pitchClass(pitch - root);
+    // Between the root and the second lies what leads to the second, but for a scale with a low third.
+    const up = above === 1 && !INTERVALS[mode].includes(3) ? 0 : LETTERS_UP[above]!;
+    const at = LETTERS.indexOf(rootName(root)[0]!) + up;
+    const bend = ((pitch - NATURALS[at % 7]! + 6) % 12 + 12) % 12 - 6;
+    // A white key goes by its own letter.
+    const white = NATURALS.findIndex((natural) => natural === pitchClass(pitch));
+    const letter = white >= 0 ? LETTERS[white]! : Math.abs(bend) === 1 ? `${LETTERS[at % 7]}${bend > 0 ? '#' : 'b'}` : rootName(pitch).replace('♯', '#').replace('♭', 'b');
+    return `${letter}${Math.floor(pitch / 12) - 1}`;
 }
 
 export const inKey = (pitch: number, { root, mode }: Key): boolean => INTERVALS[mode].includes(pitchClass(pitch - root));

@@ -43,6 +43,7 @@ import { CUE_KIND } from '../../core/cue';
 import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { printPlayed, takePlayed } from './played';
 import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
+import { madeBy, takeBack } from './takeBack';
 import { isAskToolName } from './toolbox';
 import { WRITE, writeNode } from './writeNode';
 
@@ -104,7 +105,9 @@ export async function runAskTool(name: string, args: unknown, place: ToolPlace =
     } finally {
         // What the person did meanwhile is their own step.
         const ours = (label: string) => label === (place.label ?? 'Ask') || label === EDIT_SONG || label.startsWith(WRITE);
-        partsOfDeed(useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && ours(entry.label)), place);
+        const those = useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && ours(entry.label));
+        partsOfDeed(those, place);
+        madeBy(place.label ?? 'Ask', those);
     }
 }
 
@@ -162,8 +165,21 @@ const levelInSight = () => useCanvasNavigationStore.getState().currentViewNodeId
 let changedAt = -Infinity;
 const HEARD_AFTER_MS = 400;
 
-/** An edit, after what they have just played where it says so: the rest may build on that. */
+/** An edit, after its own last change is taken back where it begins with that. */
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
+    if (!UNDO.test(lines)) return /^\s*undo\s*(#.*)?$/m.test(lines) ? no('Nothing was changed: `undo` is the first line of an edit, and what comes after it is written anew') : editOn(binding, lines, place);
+    const back = await takeBack(binding, place.label ?? 'Ask');
+    if (!back.ok) return no(`Nothing was changed: ${back.summary}`);
+    const rest = lines.replace(UNDO, '');
+    if (!rest.trim()) return { ok: true, text: back.summary, changed: true };
+    const answer = await editOn(binding, rest, place);
+    return { ...answer, changed: true, text: answer.ok ? answer.text : `Your last change is taken back, so leave out that line. The rest: ${answer.text}` };
+}
+
+const UNDO = /^\s*undo[ \t]*(?:#.*)?(?:\n|$)/;
+
+/** After what they have just played where it says so: the rest may build on that. */
+async function editOn(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     const played = [...lines.matchAll(PLAYED)];
     if (!played.length) return change(binding, lines, place);
     const why = await takePlayed(place.asked ?? performance.now(), played.some(([, looped]) => looped));
@@ -203,7 +219,7 @@ async function change(binding: CoreGraphBinding, lines: string, place: ToolPlace
 
 /** What plays the tracks that a change of some bars is about. */
 const playersIn = (song: Arrangement | null, bars: Extract<MusicOp, { op: 'chosen' }>['bars']) =>
-    (bars && song ? song.tracks.filter((track) => !bars.tracks.length || bars.tracks.some((word) => isCalled(track, word))).map(({ ref }) => ref) : []);
+    (bars && song ? song.tracks.filter((track) => !bars.tracks.length || bars.tracks.some((word) => isCalled(track, word.replace(/\.[^.]+$/, '')) || isCalled(track, word))).map(({ ref }) => ref) : []);
 
 /**
  * A track is in the patch once the music is written: the wires from one the

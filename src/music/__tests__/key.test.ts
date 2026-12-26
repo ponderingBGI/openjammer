@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { findKey, inKey, chordFrom, invertChord, keyName, nextChord, readKey, stepInKey, stepsBetween, toKey, type Key } from '../key';
+import { findKey, inKey, chordFrom, invertChord, keyName, nextChord, readKey, spelled, stepInKey, stepsBetween, toKey, type Key } from '../key';
 
 const C: Key = { root: 0, mode: 'major' };
 const Am: Key = { root: 9, mode: 'minor' };
 const Cm: Key = { root: 0, mode: 'minor' };
 const played = (...pitches: number[]) => pitches.map((pitch) => ({ pitch, durTick: 480 }));
+
+describe('a note by its name in a key', () => {
+    const row = (words: string) => Array.from({ length: 12 }, (_, i) => spelled(60 + i, readKey(words)!)).join(' ');
+    it('is flat or sharp as the key has it', () => {
+        expect(row('D minor')).toBe('C4 C#4 D4 Eb4 E4 F4 F#4 G4 G#4 A4 Bb4 B4');
+        expect(row('E major')).toBe('C4 C#4 D4 D#4 E4 F4 F#4 G4 G#4 A4 A#4 B4');
+        expect(row('E♭ major')).toBe('C4 Db4 D4 Eb4 E4 F4 Gb4 G4 Ab4 A4 Bb4 B4');
+        expect(spelled(0, readKey('A minor')!)).toBe('C-1');
+    });
+});
 
 describe('the key of a song', () => {
     it('is found from what is heard longest', () => {
@@ -32,6 +42,7 @@ describe('the key of a song', () => {
 
     it('goes to words and back', () => {
         for (const key of [C, Am, { root: 3, mode: 'majorPentatonic' }, { root: 6, mode: 'harmonicMinor' }] as Key[]) expect(readKey(keyName(key))).toEqual(key);
+        expect(['Bb minor', 'F# dorian', 'D# minor'].map((word) => keyName(readKey(word)!))).toEqual(['B♭ minor', 'F♯ dorian', 'E♭ minor']);
         for (const word of [undefined, '', 'C', 'H minor', 'C loud']) expect(readKey(word)).toBeNull();
     });
 
