@@ -20,8 +20,9 @@ import { keepLatest, useInk, type Phrase } from '../ink';
 import { onTheBeat, setInTime } from '../inTime';
 import { playSong } from '../playInk';
 import { recordNow } from '../recordNow';
+import { setTempoFollows } from '../tempoFollow';
 import { meanTempo } from '../tempoSet';
-import { buildTempoMap, tickToSample } from '../tempoMap';
+import { buildTempoMap, tickToSample, tickToSeconds } from '../tempoMap';
 import type { Arrangement } from '../types';
 
 /** 120 bpm at 960 ticks a beat: 1.92 ticks a millisecond, a bar in 2 s. */
@@ -390,5 +391,84 @@ describe('onto the beat', () => {
         setInTime(true);
         play();
         expect(kept().at(-1)! % 240).toBe(0);
+    });
+});
+
+describe('a tempo that follows', () => {
+    beforeEach(() => setTempoFollows(true));
+    afterEach(() => setTempoFollows(false));
+
+    /** Strokes on each half beat, from one tempo to the other; when each was, from the first on. */
+    const slower = (from: number, to: number, count: number): number[] => {
+        const when = [0];
+        for (let i = 0; i < count; i++) {
+            strike(60 + (i % 12));
+            const gap = 30_000 / (from + ((to - from) * i) / count);
+            if (i < count - 1) { pass(gap - 100); when.push(when[i]! + gap); }
+        }
+        return when;
+    };
+    const heardAt = () => {
+        const { arrangement } = store();
+        const map = buildTempoMap(arrangement!);
+        const clip = clips().at(-1)!;
+        const source = arrangement!.sources![clip.sourceId]!;
+        const all = source.kind === 'midi' ? source.notes.map(({ tick }) => tickToSeconds(map, clip.startTick + tick) * 1000).sort((a, b) => a - b) : [];
+        return all.map((ms) => ms - all[0]!);
+    };
+
+    it('comes into the song with what was played, which sounds as it did, and leaves with it', () => {
+        store().setArrangement(songWith());
+        const when = slower(120, 84, 32);
+        pass(3100);
+        expect(store().arrangement!.tempos).toBeUndefined();
+        keepLatest();
+        const { tempos } = store().arrangement!;
+        expect(tempos!.length).toBeGreaterThan(2);
+        expect(tempos![0]!.bpm).toBeGreaterThan(112);
+        expect(tempos!.at(-1)!.bpm).toBeLessThan(92);
+        heardAt().forEach((ms, i) => expect(Math.abs(ms - when[i]!)).toBeLessThan(3));
+        useHistoryStore.getState().undo();
+        expect(store().arrangement!.tempos).toBeUndefined();
+        expect(clips()).toEqual([]);
+        useHistoryStore.getState().redo();
+        expect(store().arrangement!.tempos).toEqual(tempos);
+    });
+
+    it('goes on behind what is there, which keeps its own', () => {
+        store().setArrangement(songWith({ tempoBpm: 100 }));
+        beat(600, 8);
+        pass(3100);
+        keepLatest();
+        const [first] = clips();
+        const before = store().arrangement!.tempos;
+        expect(before).toBeUndefined();
+        const when = slower(130, 100, 32);
+        pass(3100);
+        keepLatest();
+        const { tempos } = store().arrangement!;
+        expect(tempos![0]).toEqual({ tick: 0, bpm: 100 });
+        const at = first!.startTick + first!.lengthTick;
+        expect(tempos![1]!.tick).toBe(at);
+        expect(tempos![1]!.bpm).toBeGreaterThan(120);
+        heardAt().forEach((ms, i) => expect(Math.abs(ms - when[i]!)).toBeLessThan(3));
+    });
+
+    it('leaves the song its beat where something else goes on there', () => {
+        store().setArrangement(songWith({ tempoBpm: 100, tracks: [...songWith().tracks, { id: 'track-2', ref: 'bass', name: 'Bass', clips: [{ id: 'long', sourceId: 'low', startTick: 0, lengthTick: 40 * BAR }] }], sources: { low: { id: 'low', kind: 'midi', name: 'Bass', notes: [], lengthTick: 40 * BAR } } }));
+        slower(120, 84, 32);
+        pass(3100);
+        keepLatest();
+        expect(store().arrangement!.tempos).toBeUndefined();
+        expect(store().arrangement!.tempoBpm).toBe(100);
+    });
+
+    it('is off at first: one that slows down is one tempo', () => {
+        setTempoFollows(false);
+        store().setArrangement(songWith());
+        slower(120, 84, 32);
+        pass(3100);
+        keepLatest();
+        expect(store().arrangement!.tempos).toBeUndefined();
     });
 });

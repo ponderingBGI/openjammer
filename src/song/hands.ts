@@ -14,6 +14,7 @@
  */
 
 import { create } from 'zustand';
+import { tempoIsShared } from '../core/coreClock';
 import { toast } from 'sonner';
 import { gestureOver, useArrangementStore } from '../store/arrangementStore';
 import { registerHistoryDriver, useHistoryStore } from '../store/historyStore';
@@ -22,7 +23,9 @@ import { PHRASE_GAP_MS, keepLatest, phraseEnd, phraseWindow, useInk, type Phrase
 import { beatHeard } from './loopInk';
 import { eraseNotes } from './ops';
 import { UNSET_BPM, followTempo, meanTempo, tempoIsSet } from './tempoSet';
+import { paceOf, useTempoFollows, type Pace } from './tempoFollow';
 import { DEFAULT_PPQ, timebase } from './time';
+import type { Arrangement } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
 /** Fewer strokes than this are somebody trying a sound, and say no tempo. */
@@ -55,22 +58,40 @@ function oneGo(): Phrase[] {
     return last ? free.filter((phrase) => phrase.node === last.node && phrase.startTick === last.startTick && phraseEnd(phrase, performance.now()) >= last.startedAt - PHRASE_GAP_MS) : [];
 }
 
+/**
+ * What was just played has a tempo of its own, slower and faster where the hands were: it stands on the beats of
+ * that, and the song has it there once this is in it. Not where the song goes on beside it, or shares its tempo:
+ * there is a beat already.
+ */
+function paced(all: readonly Phrase[], song: Arrangement | null): Pace | null {
+    if (!useTempoFollows.getState().on || tempoIsShared()) return null;
+    const since = Math.min(...all.map(({ startedAt }) => startedAt));
+    const tb = timebase(song ?? { tempoBpm: UNSET_BPM });
+    const at = Math.max(...all.map((phrase) => phraseWindow(phrase, song?.tracks.find((track) => (track.id ?? track.ref) === laneOf(phrase.on)), tb).notesAt));
+    if (song?.tracks.some(({ clips }) => clips.some((clip) => clip.startTick + clip.lengthTick > at))) return null;
+    const pace = paceOf(all.flatMap(({ startedAt, ticksPerMs, notes }) => notes.map(({ tick }) => startedAt - since + tick / ticksPerMs)), tb.ppq);
+    if (pace) useInk.getState().pace(all.map(({ id }) => id), pace, since, at);
+    return pace;
+}
+
 /** The tempo what was just played has, where the song has none yet: the song gets it, and the notes stay as they were played. */
 export function hearTempo(): void {
-    if (tempoIsSet()) return;
-    const all = oneGo();
+    const set = tempoIsSet();
+    if (set && !useTempoFollows.getState().on) return;
+    const all = oneGo().filter((phrase) => !phrase.pace);
     if (!all.length) return;
     const zero = Math.min(...all.map(({ startedAt }) => startedAt));
     const strokes = all.flatMap(({ startedAt, ticksPerMs, notes }) => notes.map(({ tick }) => ({ ms: startedAt - zero + tick / ticksPerMs })));
     if (strokes.length < STROKES) return;
     const song = useArrangementStore.getState().arrangement;
     const { ticksPerBar, ppq } = timebase(song ?? { tempoBpm: UNSET_BPM });
-    const beat = beatHeard(strokes, ticksPerBar / ppq, UNSET_BPM);
-    if (!beat) return;
+    const pace = paced(all, song);
+    const beat = pace ? pace.tempos[0]! : beatHeard(strokes, ticksPerBar / ppq, UNSET_BPM);
+    if (!beat || set) return;
     meanTempo();
     const ticksPerMs = (beat.bpm * (song?.ppq ?? DEFAULT_PPQ)) / 60_000;
     // Another instrument's part, not in the song yet, stays as fast as it was too.
-    useInk.getState().retime(useInk.getState().phrases.filter(({ kept, keeping }) => !kept && !keeping).map(({ id }) => id), ticksPerMs);
+    useInk.getState().retime(useInk.getState().phrases.filter((phrase) => !phrase.kept && !phrase.keeping && !phrase.pace).map(({ id }) => id), ticksPerMs);
     if (beat.bpm === UNSET_BPM) return;
     beginSong();
     const { setTempo, seek, playheadTick } = useArrangementStore.getState();

@@ -22,7 +22,8 @@ import { lengthOfRound, roundAt, roundsOf, tickInSource } from './rounds';
 import { MOST_SAMPLES, type Take } from './soundInk';
 import { begun, from as linesFrom, moved, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
 import { barEnd, barStart, meterAt, timebase, type Timebase } from './time';
-import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
+import type { Pace } from './tempoFollow';
+import type { Arrangement, ArrangementClip, ArrangementTrack, SongTempo } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
 export interface InkNote {
@@ -66,6 +67,10 @@ export interface Phrase {
     take?: Take;
     /** The tempo of the song it was sung to, 0 where nothing kept time ({@link tempoSungTo}): said once it is over. */
     bpm?: number;
+    /** The tempo it goes at by itself, from its first tick on: the song has it there from when this is in it ({@link useTempoFollows}). */
+    pace?: readonly SongTempo[];
+    /** When it was begun, by the clock on the wall, where that was before this page or it was had back. */
+    at?: number;
     /** On its way into the song. */
     keeping?: boolean;
     /** It is in the song now. */
@@ -153,7 +158,11 @@ export interface InkState {
     wipeAll: (ids: readonly number[], wiped: boolean) => void;
     /** The song got another tempo: these were played as fast as they were, and stand on its beats. */
     retime: (ids: readonly number[], ticksPerMs: number) => void;
+    /** They were played at a tempo of their own, and stand on its beats, `room` on in the song. */
+    pace: (ids: readonly number[], pace: Pace, since: number, room: number) => void;
     setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'gaveWay' | 'bent' | 'lies' | 'meant'>) => void;
+    /** One that was played before is what its lane shows. */
+    again: (phrase: Omit<Phrase, 'id'>) => void;
     /** Phrases of an earlier page, drawn again. */
     bring: (phrases: readonly Omit<Phrase, 'id'>[]) => void;
     clear: () => void;
@@ -305,11 +314,30 @@ export const useInk = create<InkState>((set) => ({
             return { ...phrase, ticksPerMs, notes: phrase.notes.map((note) => ({ ...note, tick: to(note.tick), durTick: Math.max(1, to(note.durTick)) })), ...(phrase.strips && { strips: moved(phrase.strips, to) }) };
         }),
     })),
+    pace: (ids, { tempos, tickAt }, since, room) => set((state) => ({
+        phrases: state.phrases.map((phrase) => {
+            if (!ids.includes(phrase.id)) return phrase;
+            const began = phrase.startedAt - since;
+            const to = (tick: number) => tickAt(began + tick / phrase.ticksPerMs) - tickAt(began);
+            const notes = phrase.notes.map((note) => {
+                const tick = to(note.tick);
+                return { ...note, tick, durTick: Math.max(1, to(note.tick + note.durTick) - tick) };
+            });
+            const [was, is] = [endOf(phrase), endOf({ ...phrase, notes })];
+            return { ...phrase, notes, room, pace: tempos, ticksPerMs: was ? (phrase.ticksPerMs * is) / was : phrase.ticksPerMs, ...(phrase.strips && { strips: moved(phrase.strips, to) }) };
+        }),
+    })),
     setKept: (id, kept, how) => set((state) => ({
         phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, keeping: false, kept, ...how } : phrase)),
         // Taken out again, it is no longer the one looked at.
         looked: Object.fromEntries(Object.entries(state.looked).filter(([, looked]) => kept || looked !== id)),
     })),
+    again: (phrase) => set((state) => {
+        const { [phrase.on]: _looked, ...looked } = state.looked;
+        // The same one twice is the one that is there, brought to the front.
+        const phrases = state.phrases.filter((one) => one.kept || one.at !== phrase.at || one.on !== phrase.on);
+        return { looked, phrases: latest([...phrases, { ...phrase, id: ++lastId }]) };
+    }),
     bring: (phrases) => set((state) => ({ phrases: latest([...phrases.map((phrase) => ({ ...phrase, id: ++lastId })), ...state.phrases]) })),
     clear: () => set({ phrases: [], aside: [], looked: {}, pedals: {}, stand: {} }),
 }));
@@ -479,6 +507,11 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
         const [first, last] = [Math.max(from, begins), Math.min(to, ends)];
         return { from: first - begins, to: last - begins, at: first - origin };
     };
+    // Behind all there is, the song goes at the tempo this was played at. Among other things it is on their beat.
+    if (phrase.pace && !phrase.along && !phrase.inside && arrangement.tracks.every(({ clips }) => clips.every((clip) => clipEnd(clip) <= begins))) {
+        const { tempos = [{ tick: 0, bpm: arrangement.tempoBpm }] } = arrangement;
+        put([{ kind: 'setTempos', tempos: [...tempos.filter(({ tick }) => tick < begins), ...phrase.pace.map(({ tick, bpm }) => ({ tick: begins + tick, bpm }))] }]);
+    }
     for (const { clip, from, to, notes } of found) {
         const source = clip && now.sources?.[clip.sourceId];
         if (clip && source?.kind === 'midi') {
