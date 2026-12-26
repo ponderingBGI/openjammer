@@ -47,6 +47,8 @@ export function shield(pick: (id: string | null) => void): () => void {
     const key = (event: KeyboardEvent) => {
         if ((event.target as Element).closest?.('input, textarea, [contenteditable]')) return;
         if (FREE.has(event.key) && !event.ctrlKey && !event.metaKey) return;
+        // From one version to another, where the hand is on the line; elsewhere they move what is chosen.
+        if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && (event.target as Element).closest?.('.oj-steps')) return;
         event.stopPropagation();
         if (event.key === 'Delete' || event.key === 'Backspace') event.preventDefault();
     };

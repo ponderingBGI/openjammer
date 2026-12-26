@@ -2,11 +2,12 @@
  * Looking at another moment of the project: the canvas and the timeline show
  * it at once, at its full size, and nothing else happens. The engine is told
  * nothing, what sounds goes on, and the project is as it was once the hand
- * lets go. A leaf, so that the canvas and the timeline have it at once.
+ * lets go.
  */
 
 import { create } from 'zustand';
 import type { Arrangement } from '../song/types';
+import { useGraphStore } from '../store/graphStore';
 import type { State } from './state';
 
 export interface Looked {
@@ -22,3 +23,10 @@ export const isLooking = (): boolean => useLook.getState().looked !== null;
 export const lookAt = (looked: Looked | null): void => {
     if (looked !== useLook.getState().looked) useLook.setState({ looked });
 };
+
+type Graph = Pick<ReturnType<typeof useGraphStore.getState>, 'nodes' | 'connections'>;
+let today: Graph | null = null;
+/** What the canvas would show now, while another moment is drawn on it; null when it shows that. */
+export const keepToday = (graph: Graph | null): void => { today = graph; };
+/** The canvas as it is today, whatever is looked at: what is played goes by its cables. */
+export const graphToday = (): Graph => today ?? useGraphStore.getState();
