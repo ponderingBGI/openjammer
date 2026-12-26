@@ -16,6 +16,7 @@ import { hearsPort, onHeard, useDevices } from '../midi/deviceStore';
 import { deviceOf, portNamed, readSource } from '../midi/devices';
 import { readDoes } from '../midi/does';
 import { useArrangementStore } from '../store/arrangementStore';
+import { graphToday } from '../steps/look';
 import { useGraphStore } from '../store/graphStore';
 import { sectionOf, spanAt } from '../song/goTo';
 import type { Arrangement } from '../song/types';
@@ -152,7 +153,7 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
 
     /** The first card with a lane that `output` of `id` leads to. */
     const led = (id: string, output: string): { card: string; talks: boolean } | undefined => {
-        const { nodes, connections } = useGraphStore.getState();
+        const { nodes, connections } = graphToday();
         const from = new Map<string, string[]>();
         for (const wire of connections.values()) if (wire.sourceNodeId !== id || wire.sourcePortId === output) from.set(wire.sourceNodeId, [...(from.get(wire.sourceNodeId) ?? []), wire.targetNodeId]);
         const seen = new Set([id]);
@@ -178,7 +179,7 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
         const { library, here } = useDevices.getState();
         const outputs = useCoreClock.getState().machines.map(({ port }) => port);
         const now: Lit[] = [];
-        for (const node of useGraphStore.getState().nodes.values()) {
+        for (const node of graphToday().nodes.values()) {
             const { name, map = '', does = '' } = node.data as { name?: unknown; map?: string; does?: string };
             if (node.data[CORE_KIND_KEY] !== 'midi.in' || typeof name !== 'string') continue;
             const device = deviceOf(library, name);
