@@ -25,8 +25,8 @@ const SETTLES_MS = 5_000;
 
 /** How long a longer latency found for a card is kept before the shortest is tried again: a busy day of the computer's says nothing of the next. */
 const KEPT_MS = 24 * 60 * 60 * 1000;
-// What was found with the engine of before canari.90 says nothing of this one.
-const KEPT = 'oj-latency-found-2';
+// What was found before says nothing of this engine: it no longer drops out as an instrument comes in.
+const KEPT = 'oj-latency-found-3';
 
 type Found = Record<string, { ms: number; at: number }>;
 

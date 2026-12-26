@@ -652,7 +652,7 @@ export function NodeCanvas() {
                 if (actionId === 'canvas.group' || actionId === 'canvas.ungroup') {
                     e.preventDefault();
                     const binding = useCoreRuntime.getState().binding;
-                    if (useGraphStore.getState().selectedNodeIds.size) void (actionId === 'canvas.group' ? binding?.groupSelected() : binding?.ungroupSelected());
+                    if (useGraphStore.getState().selectedNodeIds.size) void (actionId === 'canvas.group' ? binding?.groupSelected(nameCard) : binding?.ungroupSelected());
                     return;
                 }
             }

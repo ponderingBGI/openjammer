@@ -399,12 +399,15 @@ export interface GroupView {
  * The name of a group nobody named, read off what is in it: what makes sound
  * there, else what its outputs come from, else everything. `Synth` for keys
  * into a synth, `Saw + Kick` for two, `Saw + 3` for more; none for an empty one.
+ * A chain of effects is not its last one: it is `Effects`.
  */
 function nameFromInside(kind: Kind, level: CoreModel, insides: GroupView['insides'], depth = 0): string | undefined {
     const nodes = [...level.patch.nodes];
     const sources = new Set(kind.out.flatMap((port) => port.inside ?? []).map((ref) => splitRef(ref)[0]));
+    const plays = nodes.filter(([, node]) => categoryOf(level.kinds.get(node.kind)) === 'instruments');
+    if (!plays.length && nodes.filter(([, node]) => categoryOf(level.kinds.get(node.kind)) === 'effects').length > 1) return 'Effects';
     const telling = [
-        nodes.filter(([, node]) => categoryOf(level.kinds.get(node.kind)) === 'instruments'),
+        plays,
         nodes.filter(([id]) => sources.has(id)),
         nodes,
     ].find((some) => some.length) ?? [];
