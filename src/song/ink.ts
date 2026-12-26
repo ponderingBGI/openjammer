@@ -23,6 +23,7 @@ import { MOST_SAMPLES, type Take } from './soundInk';
 import { begun, from as linesFrom, moved, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
 import { barEnd, barStart, meterAt, timebase, type Timebase } from './time';
 import type { Pace } from './tempoFollow';
+import { tempoAt } from './tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, SongTempo } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
@@ -520,7 +521,10 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     // Behind all there is, the song goes at the tempo this was played at. Among other things it is on their beat.
     if (phrase.pace && !phrase.along && !phrase.inside && arrangement.tracks.every(({ clips }) => clips.every((clip) => clipEnd(clip) <= begins))) {
         const { tempos = [{ tick: 0, bpm: arrangement.tempoBpm }] } = arrangement;
-        put([{ kind: 'setTempos', tempos: [...tempos.filter(({ tick }) => tick < begins), ...phrase.pace.map(({ tick, bpm }) => ({ tick: begins + tick, bpm }))] }]);
+        const earlier = tempos.filter(({ tick }) => tick < begins);
+        // One that was on its way to another tempo comes as far as it would have.
+        if (earlier.at(-1)?.glide && earlier.length < tempos.length && earlier.at(-1)!.tick < begins - 1) earlier.push({ tick: begins - 1, bpm: tempoAt(arrangement, begins - 1) });
+        put([{ kind: 'setTempos', tempos: [...earlier, ...phrase.pace.map(({ tick, bpm }) => ({ tick: begins + tick, bpm }))] }]);
         turnedTempo = { before: tempos, after: now.tempos ?? [{ tick: 0, bpm: now.tempoBpm }] };
     }
     for (const { clip, from, to, notes } of found) {

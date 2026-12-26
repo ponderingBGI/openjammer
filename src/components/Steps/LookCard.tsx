@@ -66,9 +66,10 @@ export function LookCard({ keeper, step, says, version, head, turn, kept, picked
         setDraft(null);
     };
     const free = kept && keeper.mine && !recording;
-    const x = Math.max(EDGE, Math.min(window.innerWidth - WIDTH - EDGE, left - WIDTH / 2));
+    const width = Math.min(WIDTH, window.innerWidth - 2 * EDGE);
+    const x = Math.max(EDGE, Math.min(window.innerWidth - width - EDGE, left - width / 2));
     return (
-        <div className={`oj-look${kept ? ' is-kept' : ''}`} style={{ left: x, width: WIDTH, '--oj-moment-tip': `${left - x}px` } as CSSProperties} data-testid="moment">
+        <div className={`oj-look${kept ? ' is-kept' : ''}`} style={{ left: x, width, '--oj-moment-tip': `${left - x}px` } as CSSProperties} data-testid="moment">
             <time>{when(step?.t ?? recipe.step(version.last)?.t ?? version.begun)}</time>
             {draft !== null ? (
                 <Input autoFocus value={draft} maxLength={60} aria-label={head ? 'Name of this version' : 'Name of this moment'} onChange={(event) => setDraft(event.currentTarget.value)} onBlur={keepName} onKeyDown={(event) => {

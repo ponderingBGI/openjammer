@@ -25,8 +25,14 @@ export const lookAt = (looked: Looked | null): void => {
 };
 
 type Graph = Pick<ReturnType<typeof useGraphStore.getState>, 'nodes' | 'connections'>;
-let today: Graph | null = null;
 /** What the canvas would show now, while another moment is drawn on it; null when it shows that. */
-export const keepToday = (graph: Graph | null): void => { today = graph; };
+const useToday = create<{ graph: Graph | null }>(() => ({ graph: null }));
+
+export const keepToday = (graph: Graph | null): void => useToday.setState({ graph });
 /** The canvas as it is today, whatever is looked at: what is played goes by its cables. */
-export const graphToday = (): Graph => today ?? useGraphStore.getState();
+export const graphToday = (): Graph => useToday.getState().graph ?? useGraphStore.getState();
+/** Be told when that may be another. */
+export function followToday(tell: () => void): () => void {
+    const offs = [useGraphStore.subscribe(tell), useToday.subscribe(tell)];
+    return () => offs.forEach((off) => off());
+}
