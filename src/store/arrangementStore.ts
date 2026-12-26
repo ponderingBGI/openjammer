@@ -57,6 +57,8 @@ let transportGeneration = 0;
  * show Stop over a dead transport — the worst lie it can tell.
  */
 let playCommandSample = -1;
+/** The loop began again since the song came to it: right before its start was its end. */
+let cameRound = false;
 let documentGeneration = 0;
 const GESTURE_WATCHDOG_MS = 5_000;
 const activePointers = new Set<number>();
@@ -563,11 +565,36 @@ interface ArrangementStore {
     armTrack: (trackId: string, on: boolean, as?: 'midi' | 'audio') => { ok: boolean; message?: string };
     record: () => Promise<void>;
     receiveTransportFrame: (frame: TransportFrame) => void;
-    /** Visual interpolation from the last complete engine snapshot. */
-    currentTick: () => number;
+    /** Where the song is now, or was at `at`, by the clock of `performance.now()`: from the last complete engine snapshot on. */
+    currentTick: (at?: number) => number;
 }
 
 let idCounter = 1;
+
+/** Said later than this, and still so after a while, the song did not go on as it was thought to. */
+const LATE_MS = 150;
+/** A page that stood still reads all that waited at once, and is up to date after this. */
+const CAUGHT_UP_MS = 300;
+let lateSince: number | undefined;
+
+/**
+ * When the song was where the engine says it is. This page may have been busy and read it late: the song goes on
+ * evenly, so what comes later than the last word lets one expect was only read later.
+ */
+function frameAt({ transportMotion, transportSample, transportFrameAtMs }: Pick<ArrangementStore, 'transportMotion' | 'transportSample' | 'transportFrameAtMs'>, frame: TransportFrame, rate: number, loop: number): number {
+    const now = visualNow();
+    // Come round, it went as much further as the loop is long.
+    const went = frame.sample - transportSample + loop;
+    if (transportFrameAtMs === null || transportMotion !== 1 || frame.motion !== 1 || went <= 0) return now;
+    const due = transportFrameAtMs + (went * 1000) / rate;
+    if (now - due < LATE_MS) lateSince = undefined;
+    else if (now - (lateSince ??= now) > CAUGHT_UP_MS) {
+        lateSince = undefined;
+        return now;
+    }
+    // A little nearer each time, for a card whose clock is slower than this one.
+    return Math.min(now, due + 0.5);
+}
 
 export const useArrangementStore = create<ArrangementStore>((set, get) => {
     let previewBase: Arrangement | null = null;
@@ -1200,6 +1227,11 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             if (!arr) return;
             const map = buildTempoMap(arr);
             const tick = Math.max(0, sampleToTick(map, frame.sample));
+            const went = !pending && state.transportMotion === 1 && frame.motion === 1;
+            if (!went || !frame.loop_on) cameRound = false;
+            if (!went) lateSince = undefined;
+            const loop = went && frame.loop_on && frame.sample < state.transportSample ? arr.locations?.find(({ kind }) => kind === 'loop') : undefined;
+            if (loop) cameRound = true;
             // This frame post-dates the command, so the send -> first-ack window
             // is over and the stale-frame guard has done its whole job. Left
             // armed it would go on dropping every later `motion: 0` at that
@@ -1209,7 +1241,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 playheadTick: tick,
                 transportSample: frame.sample,
                 transportMotion: frame.motion,
-                transportFrameAtMs: visualNow(),
+                transportFrameAtMs: !went ? visualNow() : frameAt(state, frame, map.sample_rate, loop?.endTick === undefined ? 0 : tickToSample(map, loop.endTick) - tickToSample(map, loop.startTick)),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,
@@ -1221,19 +1253,24 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             clearPendingTransportTimer();
         },
 
-        currentTick: () => {
+        currentTick: (at) => {
             const state = get();
             const { arrangement, playheadTick, transportFrameAtMs } = state;
             if (!arrangement || transportFrameAtMs === null || !state.isPlaying ||
                 state.transportPending === 'play' || state.transportMotion !== 1) return playheadTick;
             const map = buildTempoMap(arrangement);
-            const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
-            const tick = sampleToTick(map, state.transportSample + elapsedSamples);
+            // A moment ago the song may not have been where the engine last said it is.
+            const elapsedSamples = (at === undefined ? Math.max(0, visualNow() - transportFrameAtMs) : at - transportFrameAtMs) * map.sample_rate / 1000;
+            const sample = state.transportSample + elapsedSamples;
+            const tick = sampleToTick(map, sample);
             const next = state.comesNext;
             if (next && playheadTick < next.atTick && tick >= next.atTick) return next.toTick + tick - next.atTick;
             // Between two words of the engine the loop comes round too.
             const loop = state.loopOn ? arrangement.locations?.find((location) => location.kind === 'loop') : undefined;
-            if (loop?.endTick === undefined || loop.endTick <= loop.startTick || playheadTick >= loop.endTick || tick < loop.endTick) return tick;
+            if (loop?.endTick === undefined || loop.endTick <= loop.startTick || playheadTick >= loop.endTick) return tick;
+            // Before it came round, the song was at the end of the loop and not in front of it.
+            if (cameRound && playheadTick >= loop.startTick && tick < loop.startTick) return Math.max(loop.startTick, sampleToTick(map, tickToSample(map, loop.endTick) - (tickToSample(map, loop.startTick) - sample)));
+            if (tick < loop.endTick) return tick;
             return loop.startTick + ((tick - loop.endTick) % (loop.endTick - loop.startTick));
         },
     };

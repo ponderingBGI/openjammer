@@ -302,6 +302,8 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **A microphone moves nothing.** A room is never silent. What it hears while the song stands is put aside: it is in no
   lane, and Play leaves it out. "Get back what I just sang" in the search window puts the last of it at the playhead.
   While the song plays, a voice is one take from its first sound to Stop, whatever pauses are in it.
+- **A note is where it was played**, not where this page came to read it. The engine says when each was
+  (`heard=`, `src/core/noteClock.ts`), so a page that is busy drawing moves nothing that a hand played evenly.
 - **The first thing played sets the tempo** (`tempoSet.ts`), in a song with nothing in it whose tempo nobody
   set: once the hands rest, or with Play or `Enter`, if a beat is heard in four strokes or more. The notes stay
   as fast as they were played. A tempo that was said, tapped, or found is the song's: nothing played changes it.
@@ -309,6 +311,19 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   into the song by itself, all that was played in one go. It is asked before everything else `Escape` does,
   unless something is held or a dialog is open. What a hand kept stays. It is one step of undo, also where
   nothing was in the song yet, and a notice offers it back. A pad does it with `drop=`, and so do words: "scrap that".
+- **Nothing that was played is lost** (`played.ts`). Every take is written down as soon as it is over, whatever
+  becomes of it: dropped, wiped, played over, or put aside because a microphone heard it while the song stood.
+  They are a line of small pictures under the steps in History (`PlayedLine.tsx`), "Everything you played" in the
+  search window, dashed where they are not in the song. A press has one back in its track, wet, at the playhead
+  or behind what is there; Play plays it and `Escape` puts it away again. They are in the browser's database, by
+  project, and there after a new start: the notes for good, and three quarters of an hour of the sounds that are
+  not in the song.
+- **Tempo follows your playing** (`tempoFollow.ts`), in the settings and the search window, is off at first. On,
+  what is played while the song stands has a tempo of its own, slower and faster where the hands were. The beat is
+  found through all its strokes, a stroke that is a little off does not bend it, and it stands on the beats of
+  that and sounds as it was played. The song has those tempos from there on once the take is in it, in the same
+  step of undo, so what is added next is on the same beat. Where something else in the song goes on beside it, or
+  other programs lead the tempo, there is a beat already, and it stays.
 - **Snap to the beat** (`inTime.ts`), in the settings and the search window, is off at first. On, a note goes
   onto the nearest sixteenth as it is kept, or onto triplets where the phrase is in those; one clearly between
   two places stays as it was played.

@@ -547,7 +547,7 @@ fn channels_and_controllers_are_filtered_and_named_nodes_only_are_played() {
                 break said;
             }
         };
-        assert_eq!(heard, played);
+        assert_eq!(told(&heard).0, played);
     }
     std::thread::sleep(Duration::from_millis(100));
     assert!((client.value("m.control") - 64.0 / 127.0).abs() < 1e-6);
@@ -1127,6 +1127,38 @@ fn a_page_that_leaves_before_its_note_is_due_leaves_it_silent() {
     assert!(silent, "the note of a page that left sounds on");
 }
 
+/// What another client is told was played, and the frame that was heard then.
+fn told(said: &str) -> (&str, u64) {
+    let (what, frame) = said.rsplit_once(" heard=").expect("it says when");
+    (what, frame.parse().expect("a frame"))
+}
+
+#[test]
+fn it_is_said_when_a_note_was_played_however_late_that_is_read() {
+    heard_after("when", |patch, client| {
+        let mut page = Page::open(patch);
+        let mut asked = Vec::new();
+        for key in [60, 62, 64] {
+            let time = page.ask("time");
+            asked.push(time[0].split(' ').nth(1).unwrap().parse::<u64>().unwrap());
+            page.ask(&format!("note synth on {key} 1"));
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let mut frames = Vec::new();
+        while frames.len() < 3 {
+            let said = client.next();
+            if said.starts_with("played ") {
+                frames.push(told(&said).1);
+            }
+        }
+        for (asked, frame) in asked.iter().zip(&frames) {
+            // Played right after the engine said its time.
+            assert!(frame >= asked && frame - asked < 2400, "{asked} {frame}");
+        }
+        client.now()
+    });
+}
+
 #[test]
 fn an_instrument_is_played_by_hand_and_a_page_that_leaves_lets_it_go() {
     let silent = heard_after("by-hand", |patch, client| {
@@ -1138,7 +1170,7 @@ fn an_instrument_is_played_by_hand_and_a_page_that_leaves_lets_it_go() {
                 break said;
             }
         };
-        assert_eq!(heard, "played synth on 69 1");
+        assert_eq!(told(&heard).0, "played synth on 69 1");
         let written = std::fs::read_to_string(patch).unwrap();
         assert_eq!(written, PLAYED, "playing is not editing");
         for (line, why) in [
