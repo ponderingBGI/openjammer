@@ -23,7 +23,7 @@ export interface AskTool {
     desktop?: true;
 }
 
-export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'listen' | 'export_song' | 'settings' | 'addons' | 'write_node' | 'remember';
+export type AskToolName = 'edit' | 'look' | 'find' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'listen' | 'export_song' | 'settings' | 'addons' | 'write_node' | 'remember';
 
 const text = (description: string) => ({ type: 'string', description });
 
@@ -76,6 +76,11 @@ export const ASK_TOOLS: readonly AskTool[] = [
             required: ['what'],
             additionalProperties: false,
         },
+    },
+    {
+        name: 'find',
+        description: 'The search of the app, the same the person has with Ctrl+K: instruments, effects, the sounds of their plugins, their own sound files, songs, settings and all the app can do. `words` are what is looked for (trumpets, dark pad, kick 120-126, effects space, sounds vocal); without them you get the groups there are. Each line begins with what it is known by: a kind goes into `edit`, a setting into `settings`. With `take`, one of the others is taken as a press on it would: a sound of a plugin or a sound file comes onto the canvas, and you are told its node; anything else is done.',
+        parameters: { type: 'object', properties: { words: text('What is looked for, or a group.'), take: text('What one of the lines begins with. Say the same words with it.') }, additionalProperties: false },
     },
     {
         name: 'transport',
