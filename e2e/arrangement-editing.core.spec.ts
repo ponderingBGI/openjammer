@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { askEngine, needsPageCore, openCoreStarter, settleField, showCanvas } from './journeys/coreSupport';
-import { laneHead, laneTool, levelOf, pullLevel } from './helpers/laneHead';
+import { askEngine, needsPageCore, openCoreStarter, settleField, showCanvas, startRecording, stopRecording } from './journeys/coreSupport';
+import { laneHead, levelOf, pullLevel } from './helpers/laneHead';
 
 /**
  * The arrangement's editing laws on the new core, in a page: the same
@@ -354,13 +354,12 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
 });
 
 test.describe('Wave 7b record flow on the core', () => {
-    test('arms an instrument, records routed MIDI, and one undo removes the take', async ({ page }) => {
+    test('records routed MIDI into an instrument, and one undo removes the take', async ({ page }) => {
         await openPaperSketch(page);
         const before = await page.locator('.arrangement-clip').count();
-        await laneTool(page, laneHead(page), 'Record into it');
-        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
+        await startRecording(page);
         /*
-         * Arming made the track a keys.in and wired it in (`coreSong.ts`): one
+         * Record made the track a keys.in and wired it in (`coreSong.ts`): one
          * key of it, down and up, as the page's keys send it to the engine.
          * The engine stamps the note where its transport is, so the key goes
          * down once the transport has left bar 1 beat 1, and Stop comes after
@@ -373,7 +372,7 @@ test.describe('Wave 7b record flow on the core', () => {
         await page.waitForTimeout(400);
         await askEngine(page, `note ${keys} off 60`);
         await page.waitForTimeout(200);
-        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true }).click();
+        await stopRecording(page);
         await expect(page.locator('.arrangement-clip')).toHaveCount(before + 1);
         await expect(page.locator('.arrangement-track').first().locator('.arrangement-clip[aria-label*="1 notes"]')).toHaveCount(1);
         await page.keyboard.press('Control+z');
