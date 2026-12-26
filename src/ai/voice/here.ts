@@ -9,16 +9,10 @@
 import type { CoreSession } from '../../core/CoreSession';
 import { borrowInput } from '../../core/coreInput';
 import { inWebCore } from '../../core/coreSwitch';
-import type { Call } from '../assistant/call';
 import { base64, samplesOf } from './ear';
 import { saying } from './loudness';
 import { openMicrophone, takesOutMusic, whyNoMicrophone } from './microphone';
-import { EVERY_MS, RINGS_MS, type CallLine } from './talkback';
-
-/** A call that can also be told why it cannot go on. */
-export interface Begun extends Call {
-    lost: (why: string) => void;
-}
+import { EVERY_MS, RINGS_MS, type Begun, type CallLine } from './talkback';
 
 type Hears = (sound: Float32Array, rate: number) => void;
 
@@ -139,6 +133,9 @@ export async function talkHere(session: CoreSession, begin: (line: CallLine) => 
     const itself = saying();
     let over = false;
     let shut: (() => void) | undefined;
+    let muted = false;
+    /** Counts how often the microphone was opened or shut: one that comes late is not wanted any more. */
+    let opened = 0;
     /** A note is no word of theirs either. */
     const sign = (which: keyof typeof NOTES) => {
         if (!room) return;
@@ -151,7 +148,7 @@ export async function talkHere(session: CoreSession, begin: (line: CallLine) => 
         over = true;
         shut?.();
         room?.hush();
-        sign('closed');
+        if (!muted) sign('closed');
         room?.close();
     };
     const go = (there: Room): void => {
@@ -171,18 +168,33 @@ export async function talkHere(session: CoreSession, begin: (line: CallLine) => 
             },
             signal: sign,
             onEnd: end,
+            press: () => {
+                if (over) return;
+                muted = !muted;
+                call.mute(muted);
+                sign(muted ? 'closed' : 'open');
+                if (!muted) return listen();
+                opened++;
+                shut?.();
+                shut = undefined;
+            },
             hangUp: () => {
                 call.stop();
                 end();
             },
         });
-        open(
-            (sound, from) => call.hear(echoes && itself.heard(RINGS_MS) ? new Float32Array(sound.length) : sound, from),
-            () => call.lost('The microphone is gone.'),
-        ).then(
-            (close) => (over ? close() : (shut = close)),
-            (error: unknown) => call.lost(error instanceof Error ? error.message : String(error)),
-        );
+        const listen = () => {
+            const mine = ++opened;
+            const wants = () => !over && mine === opened;
+            open(
+                (sound, from) => wants() && call.hear(echoes && itself.heard(RINGS_MS) ? new Float32Array(sound.length) : sound, from),
+                () => wants() && call.lost('The microphone is gone.'),
+            ).then(
+                (close) => (wants() ? (shut = close) : close()),
+                (error: unknown) => wants() && call.lost(error instanceof Error ? error.message : String(error)),
+            );
+        };
+        listen();
     };
     if (page) return go(pageRoom());
     try {
@@ -190,6 +202,6 @@ export async function talkHere(session: CoreSession, begin: (line: CallLine) => 
         if (wanted()) go(there);
     } catch (error) {
         const nothing = () => {};
-        if (wanted()) begin({ rate: 48_000, onUp: nothing, onVoice: nothing, onHush: nothing, signal: nothing, onEnd: nothing, hangUp: nothing }).lost(error instanceof Error ? error.message : String(error));
+        if (wanted()) begin({ rate: 48_000, onUp: nothing, onVoice: nothing, onHush: nothing, signal: nothing, onEnd: nothing, press: nothing, hangUp: nothing }).lost(error instanceof Error ? error.message : String(error));
     }
 }

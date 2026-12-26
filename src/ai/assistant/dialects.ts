@@ -9,7 +9,7 @@
  */
 
 import type { AskTool } from '../ask/toolbox';
-import type { Line, Program } from './shell';
+import type { Line, Mind, Program } from './shell';
 
 export type Meant =
     /** More of what it says. */
@@ -26,7 +26,7 @@ export type Meant =
 
 export interface Dialect {
     /** What it is told once, before anything is asked. */
-    begin: (instructions: string, tools: readonly AskTool[], model: string) => Line[];
+    begin: (instructions: string, tools: readonly AskTool[], mind: Mind) => Line[];
     /** Ask it, with what was said as a sound where it has ears. */
     ask: (words: string, sound?: string) => Line[];
     hear: (line: Line) => Meant[];
@@ -60,12 +60,16 @@ function codex(): Dialect {
     let waiting: Line[] = [];
     let later: Line[] = [];
     const request = (method: string, params: Line): Line => ({ id: ++count, method, params });
-    const turn = (input: Line[]) => request('turn/start', { threadId: thread, input, effort: 'low' });
+    let effort = 'low';
+    const turn = (input: Line[]) => request('turn/start', { threadId: thread, input, effort });
     let begun = -1;
     return {
-        begin: (instructions, tools, model) => {
+        begin: (instructions, tools, { model, level }) => {
+            effort = level || effort;
             const start = request('thread/start', {
                 ...(model ? { model } : {}),
+                // What is said in a call starts turns that name none.
+                config: { model_reasoning_effort: effort },
                 developerInstructions: instructions,
                 dynamicTools: tools.map(({ name, description, parameters }) => ({ type: 'function', name, description, inputSchema: parameters })),
             });
@@ -161,8 +165,9 @@ function agy(): Dialect {
     };
     const first = (what: 'met' | 'session' | 'model', line: Line & { id: number }) => ((begun[line.id] = what), line);
     return {
-        begin: (_, __, model) => {
-            chosen = model;
+        begin: (_, __, { model, level }) => {
+            // It has a model of its own for each.
+            chosen = level ? `${model}-${level}` : model;
             return [first('met', request('initialize', {}))];
         },
         ask: (words, sound) => {

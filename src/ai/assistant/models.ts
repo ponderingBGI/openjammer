@@ -8,10 +8,18 @@ export interface Model {
     name: string;
     /** What it is good for, or whose it is. */
     about?: string;
+    /** How long it can think before it acts, from the shortest, as its program calls that. */
+    levels?: readonly Level[];
+}
+
+export interface Level {
+    id: string;
+    name: string;
+    about?: string;
 }
 
 /** Kept from one start to the next: some ask their service first, and that takes seconds. */
-const KEPT = 'openjammer.models';
+const KEPT = 'openjammer.models.2';
 
 function kept(): Partial<Record<Program, readonly Model[]>> {
     try {

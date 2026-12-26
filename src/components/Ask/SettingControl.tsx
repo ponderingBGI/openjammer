@@ -6,10 +6,19 @@
 
 import { IconChevronRight, Kbd, Slider, Spinner } from '@openjammer/oj-ui';
 import { keyComboToString } from '../../store/keybindingsStore';
-import type { Control } from '../../store/setting';
+import type { Control, Option } from '../../store/setting';
 import { flips, percent, valueOf } from './settingWords';
 
-export function SettingControl({ title, control, asking }: { title: string; control: Control; /** Its new keys are waited for. */ asking: boolean }) {
+interface SettingControlProps {
+    title: string;
+    control: Control;
+    /** Its new keys are waited for. */
+    asking: boolean;
+    /** The one Enter puts it to, where the words name one. */
+    meant?: Option;
+}
+
+export function SettingControl({ title, control, asking, meant }: SettingControlProps) {
     if (control.is === 'switch') {
         return (
             <span className={`oj-toggle${control.on ? ' is-checked' : ''}${control.busy ? ' is-disabled' : ''}`} aria-hidden="true">
@@ -27,6 +36,15 @@ export function SettingControl({ title, control, asking }: { title: string; cont
         );
     }
     if (control.is === 'keys') return asking ? <small className="ask-setting__asking">Press the new keys</small> : control.combo ? <Kbd>{keyComboToString(control.combo)}</Kbd> : <small>No key</small>;
+    if (meant && !control.busy) {
+        return (
+            <span className="ask-setting__value">
+                <small>{valueOf(control)}</small>
+                <IconChevronRight size={13} aria-hidden="true" />
+                <span>{meant.label}</span>
+            </span>
+        );
+    }
     return (
         <span className="ask-setting__value">
             <small>{valueOf(control)}</small>

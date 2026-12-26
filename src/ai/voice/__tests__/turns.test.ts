@@ -9,7 +9,7 @@ const tone = (seconds: number, level: number) => Float32Array.from({ length: Mat
 
 afterEach(_resetAsksForTests);
 
-function room(spoken: string[] = []) {
+function room(spoken: string[] = [], phase: 'working' | 'hearing' = 'working') {
     const heard: string[] = [];
     const takes: Take[] = [];
     const read: string[] = [];
@@ -20,6 +20,7 @@ function room(spoken: string[] = []) {
         onHush: () => heard.push('hush'),
         signal: (what) => heard.push(what),
         onEnd: () => {},
+        press: () => {},
         hangUp: () => {},
         onWords: (who, words) => {
             read.push(`${who}: ${words}`);
@@ -32,7 +33,7 @@ function room(spoken: string[] = []) {
         (take) => {
             takes.push(take);
             const id = takes.length;
-            useAskStore.setState({ asks: [{ id, phase: 'working', words: 'x', text: '', touched: [], changed: false } as never] });
+            useAskStore.setState({ asks: [{ id, phase, words: 'x', text: '', touched: [], changed: false } as never] });
             return id;
         },
         { ears: () => null, ready: async () => true, speak: async (words) => (spoken.push(words), { sound: new Float32Array(4410).fill(0.2), rate: 44_100 }) },
@@ -46,6 +47,16 @@ function room(spoken: string[] = []) {
 }
 
 describe('talking in turns', () => {
+    it('shows the words of a command by its name, which is done before anybody works on it', async () => {
+        const { takes, hear, settle, read } = room([], 'hearing');
+        hear(tone(0.5, 0.2));
+        hear(tone(1, 0));
+        await vi.waitFor(() => expect(takes).toHaveLength(1));
+        settle({ phase: 'done', words: 'add reverb', text: 'Add Reverb' });
+        await vi.waitFor(() => expect(read.at(-1)).toBe('it: Add Reverb'));
+        expect(read.at(-2)).toBe('they: add reverb');
+    });
+
     it('takes what was said once they pause, and says the answer aloud', async () => {
         const { heard, takes, hear, settle, spoken, read } = room();
         hear(tone(1, 0.001));

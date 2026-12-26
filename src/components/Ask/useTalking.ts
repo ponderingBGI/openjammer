@@ -71,12 +71,15 @@ export function useTalking(onNobody: () => void): { startTalk: (at?: About) => P
     const endTalk = useCallback(() => {
         presses.current++;
         starting.current = false;
-        useAskStore.getState().talk?.end();
+        useAskStore.getState().talk?.hangUp();
     }, []);
     /** By the Assistant card of the patch where there is one, for it says how loud and where to, and else by the computer's own microphone and speaker. */
     const startTalk = useCallback(
         async (at: About = {}) => {
-            if (useAskStore.getState().talk || starting.current) return;
+            const { talk } = useAskStore.getState();
+            // Muted, it hears them again.
+            if (talk?.muted) return talk.press();
+            if (talk || starting.current) return;
             const mine = ++presses.current;
             starting.current = true;
             begunAt.current = at;
@@ -103,7 +106,13 @@ export function useTalking(onNobody: () => void): { startTalk: (at?: About) => P
         if (at && useAccount.getState().account) void startTalk(at);
     }, [startTalk]);
     useEffect(() => {
-        const pressed = () => (useAskStore.getState().talk || starting.current ? endTalk() : void startTalk());
+        // Pressed again it only mutes them: what it is at goes on.
+        const pressed = () => {
+            const { talk } = useAskStore.getState();
+            if (talk) talk.press();
+            else if (starting.current) endTalk();
+            else void startTalk();
+        };
         window.addEventListener('openjammer:talk', pressed);
         // The engine would go on listening for a page that is gone.
         window.addEventListener('pagehide', endTalk);

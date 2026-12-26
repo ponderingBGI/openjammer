@@ -11,6 +11,7 @@ import { NAMES, serviceOf } from '../../ai/assistant/programs';
 import { actUnasked, openjammerAlone, pickFolder, useReach, type Program } from '../../ai/assistant/shell';
 import { forget, recall, useMemory } from '../../ai/memory';
 import { useAskStore } from '../../store/askStore';
+import { LevelPick } from './LevelPick';
 import { ModelPick } from './ModelPick';
 
 const REACH = [
@@ -41,6 +42,7 @@ export function Assistant({ account, here, onWrong }: { account: Account; here: 
                 />
             )}
             <ModelPick account={account} />
+            <LevelPick key={`${account.service} ${account.model}`} account={account} />
             <SegmentedControl aria-label="How far it may reach" value={folder ? 'folder' : 'alone'} options={[...REACH]} onChange={(to) => does(to === 'folder' ? pickFolder() : openjammerAlone())} />
             {folder && (
                 <>

@@ -413,6 +413,9 @@
 
 .model-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 
+.level-pick { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(5ch, auto); gap: 14px; align-items: center; padding: 4px 12px; font: 500 var(--text-md) var(--font-sans); }
+.level-pick output { color: var(--text-secondary); text-align: right; }
+
 .model-pick__head {
     display: flex;
     gap: 10px;
@@ -810,14 +813,17 @@
     box-shadow: inset var(--focus-ring);
 }
 
-.ask-talk .ask-talk__end {
+.ask-talk .ask-talk__end,
+.ask-talk .ask-talk__mic {
     flex: none;
     width: 30px;
     height: 30px;
     min-height: 0;
     padding: 0;
-    margin-right: 8px;
 }
+
+.ask-talk .ask-talk__end { margin-right: 8px; }
+.ask-talk .ask-talk__mic[data-muted='true'] { color: var(--accent-ink); }
 
 /* ---- the pebble ---- */
 

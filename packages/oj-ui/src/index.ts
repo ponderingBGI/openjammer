@@ -145,6 +145,8 @@ export {
     IconScissors,
     IconChevronDown,
     IconChevronRight,
+    IconMic,
+    IconMicOff,
     IconMute,
     IconPower,
     IconSpeaker,

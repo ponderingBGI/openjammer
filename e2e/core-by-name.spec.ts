@@ -302,9 +302,19 @@ test('dark for a stage and light again', async ({ page }) => {
     const ground = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary'));
     await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
     const light = await ground();
-    await byName(page, 'dark mode', 'Dark');
+    // A setting is changed in its row, which says to what, and stays there.
+    const turn = async (words: string, to: string) => {
+        await page.keyboard.press('ControlOrMeta+k');
+        await page.keyboard.type(words);
+        await expect(page.getByRole('option', { name: new RegExp(`^Theme, .*to ${to}$`) })).toHaveAttribute('aria-selected', 'true');
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('option', { name: `Theme, ${to}`, exact: true })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog', { name: 'Ask' })).toHaveCount(0);
+    };
+    await turn('dark mode', 'Dark');
     await expect.poll(ground).not.toBe(light);
-    await byName(page, 'light', 'Light');
+    await turn('light mode', 'Light');
     await expect.poll(ground).toBe(light);
 });
 

@@ -13,10 +13,10 @@ import type { AskTool } from '../ask/toolbox';
 import { TalkError } from '../ask/talk';
 import { atRate, EAR_RATE, small } from '../voice/ear';
 import { ask } from './allow';
-import { outside, whyNot } from './conversation';
+import { mindOf, outside, whyNot } from './conversation';
 import { DIALECTS } from './dialects';
 import { NAMES } from './programs';
-import { answerLine, closeLine, lineHears, lookForAssistants, openAssistant, openLine, useReach, type FromAssistant, type Pipe } from './shell';
+import { answerLine, closeLine, lineHears, lookForAssistants, openAssistant, openLine, useReach, type FromAssistant, type Mind, type Pipe } from './shell';
 
 /** Something they asked for in the call, while it is done. */
 export interface Turn {
@@ -85,9 +85,9 @@ function heardLater() {
     };
 }
 
-async function stand(model: string, instructions: string, tools: readonly AskTool[]): Promise<Standing> {
+async function stand(mind: Mind, instructions: string, tools: readonly AskTool[]): Promise<Standing> {
     const { from, hear } = heardLater();
-    const pipe = await openAssistant('codex', model, instructions, tools, from);
+    const pipe = await openAssistant('codex', mind, instructions, tools, from);
     const thread = await new Promise<string>((resolve, reject) => {
         hear((said) => {
             if ('ended' in said) reject(new Error(said.ended));
@@ -97,7 +97,7 @@ async function stand(model: string, instructions: string, tools: readonly AskToo
             if (error) reject(new Error(String(error.message ?? '')));
             else if (result?.thread?.id) resolve(String(result.thread.id));
         });
-        DIALECTS.codex().begin(instructions, tools, model).forEach(pipe.say);
+        DIALECTS.codex().begin(instructions, tools, mind).forEach(pipe.say);
     }).catch((error: unknown) => {
         pipe.close();
         throw error;
@@ -122,13 +122,14 @@ export async function holdsCalls({ service }: Account): Promise<boolean> {
 }
 
 /** Codex as a call wants it, or why it holds none. */
-async function ways({ service, model }: Account, system: string, tools: readonly AskTool[]) {
-    if (service !== 'codex') throw new TalkError('For a call your assistant runs on Codex. Choose it under Assistant in the settings.');
+async function ways(account: Account, system: string, tools: readonly AskTool[]) {
+    if (account.service !== 'codex') throw new TalkError('For a call your assistant runs on Codex. Choose it under Assistant in the settings.');
     await lookForAssistants();
     const { folder, unasked } = useReach.getState();
     if (!folder) throw new TalkError('Codex holds a call only when it may use your computer. You choose that under Assistant in the settings.');
     const instructions = system + outside(folder) + IN_CALL;
-    return { key: JSON.stringify([model, folder, unasked, instructions, tools.map(({ name }) => name)]), fresh: () => stand(model, instructions, tools) };
+    const mind = mindOf(account);
+    return { key: JSON.stringify([mind, folder, unasked, instructions, tools.map(({ name }) => name)]), fresh: () => stand(mind, instructions, tools) };
 }
 
 /** Have one stand by: it takes some seconds to start, and a call is wanted now. Nothing is asked of a model before somebody calls. */

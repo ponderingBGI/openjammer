@@ -56,10 +56,18 @@ export interface CallLine {
     signal: (what: 'heard' | 'done' | 'failed') => void;
     /** It is over without anybody here having ended it. */
     onEnd: () => void;
-    /** End it, as whoever began it would. */
+    /** The button is pressed again: their microphone is muted, or open again. */
+    press: () => void;
+    /** It is over, and what it was at with it. */
     hangUp: () => void;
 }
-export type OnCall = (line: CallLine) => Call & { /** It cannot go on, and why. */ lost?: (why: string) => void };
+export interface Begun extends Call {
+    /** It cannot go on, and why. */
+    lost: (why: string) => void;
+    /** Their microphone is muted now, or open again. It goes on with what it is at, and answers. */
+    mute: (on: boolean) => void;
+}
+export type OnCall = (line: CallLine) => Begun;
 
 /** Hear the person by the computer's own microphone, until what it gives is called. */
 export type Listens = (onPiece: (sound: Float32Array, rate: number) => void, onGone: () => void) => Promise<() => void>;
@@ -83,8 +91,10 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
     let rate = 0;
     let ear: LiveEar | null = null;
     /** The call that is on, and how many there were. */
-    let call: ReturnType<OnCall> | null = null;
+    let call: Begun | null = null;
     let calls = 0;
+    /** The call goes on, and does not hear them. */
+    let muted = false;
     /** What it says itself, which fills the room. */
     const itself = saying();
 
@@ -100,7 +110,7 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
             shut = null;
         } else if (own && !asked && !own.wired()) {
             asked = true;
-            const gone = (why: string) => call?.lost?.(why);
+            const gone = (why: string) => call?.lost(why);
             shut = await own.listen(take, () => gone('The microphone is gone.')).catch((error: unknown) => {
                 gone(error instanceof Error ? error.message : String(error));
                 return null;
@@ -121,7 +131,7 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
     /** A piece of what they say. */
     function take(sound: Float32Array, from: number): void {
         // It would take its own voice for theirs, and stop to listen to it.
-        if (call) return call.hear(itself.heard(RINGS_MS) && aloud() ? new Float32Array(sound.length) : sound, from);
+        if (call && !muted) return call.hear(itself.heard(RINGS_MS) && aloud() ? new Float32Array(sound.length) : sound, from);
         if (!pieces) return;
         if (!pieces.length) {
             const first = sound.findIndex((x) => x !== 0);
@@ -157,19 +167,26 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
             pieces = [];
             ear = ears();
         }
-        if (talking || call) await listen(true);
+        const inCall = call !== null && !muted;
+        if (talking || inCall) await listen(true);
         await fetch();
-        if (!on && pieces && !call) finish();
-        if (!talking && !call) await listen(false);
+        if (!on && pieces && !inCall) finish();
+        if (!talking && !inCall) await listen(false);
         busy = false;
         if (!over) timer = setTimeout(() => void step(), talking || pieces || call ? EVERY_MS : REST_MS);
     }
 
     /** The button of the call was pressed, or the other side let go of it. */
     async function ring(on: boolean): Promise<void> {
+        if (call) {
+            // Pressed again, it only stops to hear them.
+            muted = !on;
+            call.mute(muted);
+            if (on) signal('heard');
+            return void step();
+        }
         const mine = ++calls;
-        call?.stop();
-        call = null;
+        muted = false;
         if (!on) return void engine.pour(voice, 'stop').catch(() => null);
         // What was being said before is no ask of its own any more.
         pieces = null;
@@ -197,7 +214,15 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
             },
             signal,
             onEnd: end,
-            hangUp: () => void engine.fire(`${node}.call`),
+            press: () => void engine.fire(`${node}.call`),
+            hangUp: () => {
+                if (mine !== calls) return;
+                calls++;
+                call?.stop();
+                call = null;
+                if (calling) signal('ended');
+                void engine.pour(voice, 'stop').catch(() => null);
+            },
         });
         void step();
     }

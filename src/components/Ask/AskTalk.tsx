@@ -6,7 +6,7 @@
  * the string is alone again and out of the way of the music.
  */
 
-import { IconButton, IconClose } from '@openjammer/oj-ui';
+import { IconButton, IconClose, IconMic, IconMicOff } from '@openjammer/oj-ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SPEAKS } from '../../ai/voice/turns';
 import { atWork, useAskStore, type Ask, type Talk } from '../../store/askStore';
@@ -18,7 +18,7 @@ const READ_MS_A_LETTER = 55;
 /** How long the pebble takes to be a pebble again. */
 const CLOSES_MS = 260;
 /** The string of the pebble, and how long it is while they talk, alone and under words. */
-const STRING = { closed: 26, alone: 72, wide: 244 };
+const STRING = { closed: 26, alone: 72, wide: 214 };
 
 /** What it is at, by the tool it uses, for whoever waits. */
 const AT: Readonly<Record<string, string>> = { look: 'Looking', devices: 'Looking', read_song: 'Looking', settings: 'Looking', edit: 'Changing it', edit_song: 'Changing the song', write_node: 'Building it' };
@@ -28,7 +28,7 @@ interface AskTalkProps {
     pebble: Box;
     /** Whether that is in the bar at the top: it grows down and to the left there. */
     under: boolean;
-    /** The pad that begins and ends it, by its name. */
+    /** The pad that begins it, and mutes them, by its name. */
     pad?: string;
     /** Where its string is, for the light to start from. */
     strand: (element: HTMLElement | null) => void;
@@ -37,16 +37,17 @@ interface AskTalkProps {
 }
 
 /** What stands in it, or nothing. */
-function linesOf({ up, theirs, its }: Talk, asks: readonly Ask[], pad: string | undefined, said: boolean): { theirs?: string; its?: string; quiet?: string } {
+function linesOf({ up, theirs, its, muted }: Talk, asks: readonly Ask[], pad: string | undefined, said: boolean): { theirs?: string; its?: string; quiet?: string } {
     const last = asks.at(-1);
     const working = asks.some(atWork);
     // The first time there is something to wait for.
     if (last?.phase === 'hearing' && last.fetched !== undefined && last.fetched < 1) return { quiet: `Learning to listen, ${Math.round(last.fetched * 100)}%` };
-    if (theirs === SPEAKS) return working ? { quiet: 'One moment' } : { its: 'I’m listening.' };
+    if (theirs === SPEAKS) return working || muted ? { quiet: 'One moment' } : { its: 'I’m listening.' };
     if (theirs || its) return { theirs, its, quiet: working && !its ? AT[last?.doing ?? ''] ?? 'On it' : undefined };
     if (working) return { quiet: 'On it' };
+    if (muted) return { quiet: pad ? `Muted. ${pad} to talk` : 'Muted' };
     if (!up) return { quiet: 'One moment' };
-    return said ? {} : { its: 'I’m listening.', quiet: pad ? `${pad} again to stop` : undefined };
+    return said ? {} : { its: 'I’m listening.', quiet: pad ? `${pad} again to mute yourself` : undefined };
 }
 
 /** The last conversation for a moment after it ended, and whether it is on. */
@@ -120,7 +121,8 @@ function Open({ pebble, under, pad, strand, onTall, talk, on }: AskTalkProps & {
         return () => clearTimeout(timer);
     }, [over]);
 
-    const { hears, says, end } = talk;
+    const { hears, says, muted, press, end } = talk;
+    const mutes = muted ? 'Talk' : 'Mute yourself';
     const level = useCallback(() => Math.max(hears(), says()), [hears, says]);
     return (
         <div ref={box} className="ask-box ask-talk" role="group" aria-label="Talking with the assistant" data-under={under} data-on={on} onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
@@ -133,17 +135,22 @@ function Open({ pebble, under, pad, strand, onTall, talk, on }: AskTalkProps & {
                     </div>
                 )}
                 <div className="ask-talk__row">
-                    <button ref={strand} type="button" className="ask-talk__string" data-press="talk" aria-label="Stop talking" onClick={end}>
-                        <Strand mood={!on || !talk.up ? 'still' : working ? 'working' : 'listening'} level={level} pluck={talk.up ? 1 : 0} width={!on ? STRING.closed : open ? STRING.wide : STRING.alone} height={22} />
+                    <button ref={strand} type="button" className="ask-talk__string" data-press="talk" aria-label={mutes} onClick={press}>
+                        <Strand mood={!on || !talk.up ? 'still' : working ? 'working' : muted && !open ? 'still' : 'listening'} level={level} pluck={talk.up ? 1 : 0} width={!on ? STRING.closed : open ? STRING.wide : STRING.alone} height={22} />
                     </button>
                     {on && (
-                        <IconButton className="ask-talk__end" label="Stop talking" onClick={end}>
-                            <IconClose />
-                        </IconButton>
+                        <>
+                            <IconButton className="ask-talk__mic" label={mutes} data-muted={muted} onClick={press}>
+                                {muted ? <IconMicOff /> : <IconMic />}
+                            </IconButton>
+                            <IconButton className="ask-talk__end" label="End the talk" onClick={end}>
+                                <IconClose />
+                            </IconButton>
+                        </>
                     )}
                 </div>
                 {/* Read out once it is whole, not word by word. */}
-                <span className="sr-only" role="status">{talk.up ? (working ? '' : talk.its || (said ? '' : 'Listening')) : ''}</span>
+                <span className="sr-only" role="status">{talk.up ? (working ? '' : talk.its || (muted ? 'Muted' : said ? '' : 'Listening')) : ''}</span>
             </div>
         </div>
     );

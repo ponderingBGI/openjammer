@@ -8,7 +8,7 @@ With a microphone on `audio` it is also the talkback button of a mixing desk: wh
 - `audio` is what the audience hears: the sound itself, and silence while you talk. With `through` on they hear you all the while.
 - `said` is what you say while you talk, mono, and silence otherwise. Openjammer listens to it by itself: nothing has to be wired. Wire it to a speaker of its own and it is a talkback to the band.
 - `talking` is 1 while you talk. It lasts a fifth of a second longer than the button is held, since people let go on the last sound of a word.
-- `call` begins a call, and ends it when pressed again: the assistant hears you all the while and answers aloud. `calling` is 1 until it ends, and the audience hears nothing of what you say in between. Openjammer presses `ended` when the other side is gone.
+- `call` begins a call: the assistant hears you all the while and answers aloud. Pressed again it mutes you and nothing else: the assistant goes on with what it is at, and still answers. Once more and it hears you again. `calling` is 1 for as long as it hears you, and the audience hears nothing of what you say then. Openjammer presses `ended` when the call is over.
 - `ears` is what the assistant says to you. At home the speaker will do; on a stage wire it to an `audio.cue` on your headphones, never to what the audience hears. In it are:
   - `mix`, what you want in your headphones besides. It goes down while somebody speaks to you.
   - `voice`, which Openjammer fills with what the assistant says. Nothing has to be wired to it.
@@ -20,6 +20,7 @@ At home:
 
 ```
 node talk audio.talkback
+node out  audio.out
 wire talk.ears -> out.audio
 ```
 

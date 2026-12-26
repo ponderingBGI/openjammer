@@ -101,9 +101,10 @@ it('has the assistant hear all that is said in a call, and what it says is heard
     const heard: number[] = [];
     let line: CallLine | undefined;
     let stopped = 0;
+    const mutes: boolean[] = [];
     const stop = followOne('talk', from.engine, (take) => takes.push(take), () => null, (on) => {
         line = on;
-        return { hear: (sound) => void heard.push(sound.length), stop: () => stopped++ };
+        return { hear: (sound) => void heard.push(sound.length), stop: () => stopped++, lost: () => {}, mute: (on) => mutes.push(on) };
     });
     await new Promise((resolve) => setTimeout(resolve, 5));
     from.calling(true);
@@ -115,8 +116,23 @@ it('has the assistant hear all that is said in a call, and what it says is heard
     line!.onVoice('AAAAAA==');
     expect(from.poured.at(-1)).toEqual(['talk.voice', 'AAAAAA==']);
 
+    // Pressed again it only does not hear them: it goes on, and is heard.
     from.calling(false);
+    expect(mutes).toEqual([true]);
+    const before = heard.length;
+    from.says(voice(0.2));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect([stopped, heard.length]).toEqual([0, before]);
+    line!.onVoice('AAAAAA==');
+    expect(from.poured.at(-1)).toEqual(['talk.voice', 'AAAAAA==']);
+    from.calling(true);
+    from.says(voice(0.2));
+    await vi.waitFor(() => expect(heard.length).toBeGreaterThan(before));
+
+    line!.hangUp();
     expect(stopped).toBe(1);
+    expect(from.fired.at(-1)).toBe('talk.ended');
+    from.calling(false);
     await vi.waitFor(() => expect(from.poured.at(-1)).toEqual(['talk.voice', 'stop']));
     // What was said in it is no ask of its own.
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -127,7 +143,7 @@ it('has the assistant hear all that is said in a call, and what it says is heard
     await vi.waitFor(() => expect(from.poured.at(-1)).toEqual(['talk.voice', undefined]));
     await Promise.resolve();
     line!.onEnd();
-    expect(from.fired.slice(1)).toEqual(['talk.ended', 'talk.failed']);
+    expect(from.fired.slice(-2)).toEqual(['talk.ended', 'talk.failed']);
     stop();
 });
 
@@ -139,7 +155,7 @@ it('does not hear its own voice in a room without headphones', async () => {
         let line: CallLine;
         const stop = followOne('talk', from.engine, () => null, () => null, (given) => {
             line = given;
-            return { hear: (sound) => void (sound.length && (pieces++, (most = Math.max(most, ...sound)))), stop: () => {} };
+            return { hear: (sound) => void (sound.length && (pieces++, (most = Math.max(most, ...sound)))), stop: () => {}, lost: () => {}, mute: () => {} };
         }, () => aloud);
         await new Promise((resolve) => setTimeout(resolve, 5));
         from.calling(true);

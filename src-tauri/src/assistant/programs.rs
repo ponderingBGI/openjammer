@@ -129,18 +129,30 @@ fn is_model(model: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._:/-[]".contains(c))
 }
 
+/// How long it thinks, by the word its program has for it, never an option.
+pub fn is_level(level: &str) -> bool {
+    !level.is_empty() && level.len() <= 20 && level.chars().all(|c| c.is_ascii_lowercase())
+}
+
+/// What it is told where nobody chose: they are playing, and wait for it.
+pub const LEVEL: &str = "low";
+
 /// How `who` is started with this reach. An empty `model` is the one it uses
-/// by itself.
+/// by itself, and an empty `level` likewise.
 pub fn command(
     who: Who,
     program: &Path,
     model: &str,
+    level: &str,
     room: &Path,
     reach: &Reach,
     door: &Door,
 ) -> Result<Command, String> {
     if !model.is_empty() && !is_model(model) {
         return Err(format!("{model} is no name of a model."));
+    }
+    if !level.is_empty() && !is_level(level) {
+        return Err(format!("{level} is no level of reasoning."));
     }
     let mut command = Command::new(program);
     command
@@ -162,6 +174,14 @@ pub fn command(
     if !model.is_empty() && !matches!(who, Who::Codex | Who::Agy) {
         command.args(["--model", model]);
     }
+    match who {
+        Who::Claude => command.args(["--effort", if level.is_empty() { LEVEL } else { level }]),
+        // Left out, it is what Pi is set to, as with the model.
+        Who::Pi if !level.is_empty() => command.args(["--thinking", level]),
+        // Codex is told with each thing it is asked, and to Antigravity it is
+        // part of the model.
+        _ => &mut command,
+    };
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -229,8 +249,6 @@ fn claude(room: &Path, reach: &Reach, door: &Door) -> Vec<OsString> {
         "--verbose",
         "--include-partial-messages",
         "--no-session-persistence",
-        "--effort",
-        "low",
         "--allowedTools",
         "mcp__openjammer__*,WebSearch",
         "--mcp-config",
@@ -300,6 +318,7 @@ mod tests {
             who,
             Path::new("/bin/x"),
             "opus",
+            "high",
             Path::new("/r"),
             reach,
             &door,

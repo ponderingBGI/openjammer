@@ -12,7 +12,7 @@
  */
 
 import { create } from 'zustand';
-import { useModels, type Model } from '../assistant/models';
+import { useModels, type Level, type Model } from '../assistant/models';
 import { programOf } from '../assistant/programs';
 import { getInvoke, isTauri, openExternal } from '../tauri';
 
@@ -45,7 +45,7 @@ const MODELS: Record<Exclude<Service, 'own'>, string> = {
     // The one that hears what is said itself.
     codex: 'gpt-6.3-astra',
     pi: '',
-    antigravity: 'gemini-4-neon-low',
+    antigravity: 'gemini-4-neon',
 };
 
 export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', chatgpt: 'Using ChatGPT plan', own: 'Your server', claudecode: 'Claude Code', codex: 'Codex', pi: 'Pi', antigravity: 'Antigravity' };
@@ -79,7 +79,7 @@ const isAssistant = (service: string | null): service is OwnProgram => ['claudec
 const FIRST: Partial<Record<Service, readonly Model[]>> = {
     claudecode: [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'haiku', name: 'Haiku' }],
     codex: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }, { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' }],
-    antigravity: [{ id: 'gemini-4-neon-low', name: 'Gemini Neon (Low)' }],
+    antigravity: [{ id: 'gemini-4-neon', name: 'Gemini Neon', levels: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }, { id: 'xhigh', name: 'XHigh' }] }],
 };
 
 /** The models a program of theirs can run on. */
@@ -88,6 +88,27 @@ const NONE: readonly Model[] = [];
 
 /** What a person calls the model of an account. */
 export const modelName = ({ service, model }: Account): string => modelsOf(service).find(({ id }) => id === model)?.name ?? (model || `The one ${SERVICE_NAMES[service]} is set to`);
+
+/** The levels of reasoning the model of an account has. */
+export const levelsOf = ({ service, model }: Account): readonly Level[] => modelsOf(service).find(({ id }) => id === model)?.levels ?? NO_LEVELS;
+const NO_LEVELS: readonly Level[] = [];
+/** Where nobody chose: they are playing, and wait for it. */
+const QUICK = 'low';
+const levelKey = ({ service, model }: Account) => `${ASSISTANT}.${service}.level.${model}`;
+
+/** The one it thinks at: chosen for this model, or a quick one. Empty where the program is left to what it is set to. */
+export function levelOf(account: Account): string {
+    const chosen = localStorage.getItem(levelKey(account));
+    const levels = levelsOf(account);
+    if (!levels.length) return '';
+    return [chosen, QUICK].find((level) => levels.some(({ id }) => id === level)) ?? levels[0]!.id;
+}
+
+/** Have this model think so long from now on. */
+export function thinkAt(account: Account, level: string): void {
+    localStorage.setItem(levelKey(account), level);
+    signIn({ ...account });
+}
 
 const programAccount = (service: OwnProgram): Account => {
     const chosen = localStorage.getItem(`${ASSISTANT}.${service}`);

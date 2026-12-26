@@ -308,6 +308,7 @@ pub async fn assistant_open(
     state: tauri::State<'_, Assistants>,
     who: Who,
     model: String,
+    level: String,
     instructions: String,
     tools: Value,
 ) -> Result<u64, String> {
@@ -342,8 +343,8 @@ pub async fn assistant_open(
         &instructions,
     );
     let folder = reach.folder.clone();
-    let started =
-        programs::command(who, &program, &model, &room, &reach, &door).and_then(|mut command| {
+    let started = programs::command(who, &program, &model, &level, &room, &reach, &door).and_then(
+        |mut command| {
             #[cfg(unix)]
             command.process_group(0);
             command
@@ -352,7 +353,8 @@ pub async fn assistant_open(
                 .stderr(Stdio::piped())
                 .spawn()
                 .map_err(|e| format!("{} did not start: {e}", who.name()))
-        });
+        },
+    );
     let mut child = match started {
         Ok(child) => child,
         Err(why) => {

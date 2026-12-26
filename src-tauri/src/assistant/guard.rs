@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use super::programs::Who;
+use super::programs::{self, Who};
 use super::serve::Door;
 
 const NO: &str = "The page may not say that to an assistant.";
@@ -210,6 +210,15 @@ fn codex(
         }
         "thread/realtime/stop" => only(given, &["threadId"]),
         "thread/start" => {
+            let level = given.get("config").map_or("", |config| {
+                config["model_reasoning_effort"].as_str().unwrap_or("")
+            });
+            let level = if programs::is_level(level) {
+                level
+            } else {
+                programs::LEVEL
+            };
+            let config = json!({ "model_reasoning_effort": level });
             let mut thread = only(given, &["model", "dynamicTools", "developerInstructions"]);
             thread.insert("ephemeral".into(), json!(true));
             match folder {
@@ -232,7 +241,7 @@ fn codex(
                     thread.insert("approvalPolicy".into(), json!(policy));
                     thread.insert("sandbox".into(), json!(sandbox));
                     // What is said in a call starts turns that name no effort.
-                    thread.insert("config".into(), json!({ "model_reasoning_effort": "low" }));
+                    thread.insert("config".into(), config);
                 }
             }
             thread
@@ -251,7 +260,7 @@ mod tests {
         let line = json!({ "id": 1, "method": "thread/start", "params": {
             "model": "m", "developerInstructions": "Play.", "dynamicTools": [],
             "sandbox": "danger-full-access", "approvalPolicy": "never", "cwd": "/",
-            "config": { "sandbox_mode": "danger-full-access" }, "environments": [{}],
+            "config": { "sandbox_mode": "danger-full-access", "model_reasoning_effort": "high" }, "environments": [{}],
         } });
         pass(Who::Codex, folder, unasked, &Value::Null, line).unwrap()["params"].clone()
     }
@@ -270,7 +279,7 @@ mod tests {
         assert_eq!(asks["sandbox"], "workspace-write");
         assert_eq!(asks["approvalPolicy"], "on-request");
         assert_eq!(asks["cwd"], "/work");
-        assert_eq!(asks["config"], json!({ "model_reasoning_effort": "low" }));
+        assert_eq!(asks["config"], json!({ "model_reasoning_effort": "high" }));
         assert_eq!(thread(Some(work), true)["approvalPolicy"], "never");
         for method in ["command/exec", "config/value/write", "thread/resume"] {
             let line = json!({ "id": 1, "method": method, "params": {} });

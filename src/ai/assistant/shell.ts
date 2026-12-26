@@ -63,14 +63,20 @@ export interface Pipe {
     close: () => void;
 }
 
-export async function openAssistant(who: Program, model: string, instructions: string, tools: readonly AskTool[], hear: (from: FromAssistant) => void): Promise<Pipe> {
+/** The model one runs on, and how long it thinks, as its program calls both; empty is what it is set to. */
+export interface Mind {
+    model: string;
+    level: string;
+}
+
+export async function openAssistant(who: Program, { model, level }: Mind, instructions: string, tools: readonly AskTool[], hear: (from: FromAssistant) => void): Promise<Pipe> {
     following ??= tauriBridge()?.listen<FromAssistant & { id: number }>('assistant', ({ id, ...from }) => {
         const to = running.get(id);
         if (to) to(from as FromAssistant);
         else early.set(id, [...(early.get(id) ?? []), from as FromAssistant].slice(-50));
     });
     await following;
-    const id = await invoke<number>('assistant_open', { who, model, instructions, tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) });
+    const id = await invoke<number>('assistant_open', { who, model, level, instructions, tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) });
     running.set(id, hear);
     early.get(id)?.forEach(hear);
     early.clear();

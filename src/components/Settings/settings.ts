@@ -6,7 +6,7 @@
 
 import { getSavedThemeId, themes } from '@openjammer/oj-tokens';
 import { toast } from 'sonner';
-import { askProgram, modelName, modelsOf, useAccount, type OwnProgram } from '../../ai/ask/account';
+import { askProgram, modelName, levelOf, levelsOf, modelsOf, thinkAt, useAccount, type OwnProgram } from '../../ai/ask/account';
 import { lookForModels, useModels } from '../../ai/assistant/models';
 import { NAMES, programOf, serviceOf } from '../../ai/assistant/programs';
 import { actUnasked, lookForAssistants, openjammerAlone, pickFolder, useReach } from '../../ai/assistant/shell';
@@ -146,6 +146,20 @@ const SETTINGS: readonly Listed[] = [
             const models = modelsOf(account.service);
             if (!models.length) return null;
             return { is: 'choice', value: account.model, says: modelName(account), options: models.map(({ id, name }) => ({ value: id, label: name, aka: [id] })), pick: (to) => askProgram(account.service as OwnProgram, to) };
+        },
+    },
+    {
+        id: 'reasoning', title: 'Assistant reasoning', part: 'assistant', keywords: ['ai', 'reasoning', 'effort', 'thinking', 'level'],
+        aka: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'].flatMap((level) => [`${level} reasoning`, `reasoning ${level}`, `${level} effort`]),
+        freshen: () => {
+            const account = program();
+            if (account) void lookForModels(programOf(account.service)!);
+        },
+        read: () => {
+            const account = program();
+            const levels = account ? levelsOf(account) : [];
+            if (!account || levels.length < 2) return null;
+            return { is: 'choice', value: levelOf(account), options: levels.map(({ id, name }) => ({ value: id, label: name, aka: [`${name} reasoning`, `reasoning ${name}`, `${name} effort`] })), pick: (to) => thinkAt(account, to) };
         },
     },
     {

@@ -137,10 +137,16 @@ export function talkInTurns(line: WordedLine, onTake: (take: Take) => number | n
     }
 
     async function answer(id: number, mine: number): Promise<void> {
-        const now = await outcome(id, () => {
-            line.signal('heard');
+        let told = false;
+        const saidThen = () => {
+            if (told) return;
+            told = true;
             const words = useAskStore.getState().asks.find((one) => one.id === id)?.words;
             if (mine === turn) line.onWords('they', words ?? '');
+        };
+        const now = await outcome(id, () => {
+            line.signal('heard');
+            saidThen();
         });
         if (over || !now) return;
         // Nobody spoke after all: a cough, a chair. Nothing is said of it.
@@ -148,6 +154,8 @@ export function talkInTurns(line: WordedLine, onTake: (take: Take) => number | n
             if (mine === turn) line.onWords('they', '');
             return useAskStore.getState().clear(id);
         }
+        // A command by its name is done before anybody works on it.
+        saidThen();
         if (mine === turn) line.onWords('it', now.text || 'Done.');
         const spoken = mine === turn && now.text ? await say(aloud(now.text)) : null;
         if (over) return;

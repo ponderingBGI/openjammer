@@ -15,10 +15,11 @@ import type { ToolAnswer } from '../ai/ask/runTool';
 import type { AskTool } from '../ai/ask/toolbox';
 import { printMemory, recall, REMEMBER, remember } from '../ai/memory';
 import { isTauri } from '../ai/tauri';
+import { lookForModels } from '../ai/assistant/models';
 import { programOf } from '../ai/assistant/programs';
 import type { Call } from '../ai/assistant/call';
 import { asSound, hears, samplesOf, wordsIn } from '../ai/voice/ear';
-import type { Begun } from '../ai/voice/here';
+import type { Begun } from '../ai/voice/talkback';
 import { saying, seen } from '../ai/voice/loudness';
 import type { CallLine } from '../ai/voice/talkback';
 import type { WordedLine } from '../ai/voice/turns';
@@ -60,7 +61,14 @@ export interface Talk {
     says: () => number;
     /** The asks after this one were made in it. */
     since: number;
+    /** It does not hear them now. It goes on with what it is at, and answers. */
+    muted: boolean;
+    /** Mute their microphone, or open it again. */
+    press: () => void;
+    /** Leave: at once, or once what it is at is done and said. */
     end: () => void;
+    /** Leave now, whatever it is at. */
+    hangUp: () => void;
 }
 
 /** Something said, that may turn out to be the name of a command. */
@@ -98,6 +106,10 @@ interface AskState {
 
 /** So soon after something is done the voice of a call begins to say so. */
 const SAYS_SO_MS = 1_800;
+/** Muted and with nothing to do for so long, a conversation is over. The next press begins another. */
+const FORGOTTEN_S = 300;
+/** Left while it was at something: so long after that was done, and said aloud. */
+const LEAVES_S = 8;
 /** How many asks before this one a model is told of. */
 const TOLD_BEFORE = 4;
 
@@ -307,15 +319,38 @@ export const useAskStore = create<AskState>()((set, get) => {
             let answered = false;
             let theirs = 0;
             const its = saying();
-            const talk: Talk = { up: false, theirs: '', its: '', hears: () => theirs, says: its.level, since: count, end: line.hangUp };
+            let muted = false;
+            let leaves = false;
+            let watch: ReturnType<typeof setInterval> | undefined;
+            const working = () => get().asks.some((ask) => ask.id > talk.since && atWork(ask));
+            const talk: Talk = {
+                up: false,
+                theirs: '',
+                its: '',
+                hears: () => theirs,
+                says: its.level,
+                since: count,
+                muted,
+                press: line.press,
+                end: () => {
+                    // Pressed once more, they mean it.
+                    if (leaves || !working()) return line.hangUp();
+                    leaves = true;
+                    if (!muted) line.press();
+                },
+                hangUp: line.hangUp,
+            };
             const tell = (part: Partial<Talk>) => set((state) => (over || !state.talk || state.talk.since !== talk.since ? {} : { talk: { ...state.talk, ...part } }));
             const finish = () => {
                 // What it answered was read there; what it is still at goes on by itself.
                 set((state) => ({ talk: null, asks: state.asks.filter((ask) => ask.id <= talk.since || atWork(ask)) }));
                 over = true;
+                clearInterval(watch);
             };
             const end = (why: string) => {
                 if (over) return;
+                // Nobody was talking with it any more: nothing is lost.
+                if (muted && !working()) return line.hangUp();
                 call?.stop();
                 finish();
                 const ask = begin({ ...about(), words: '', spoken: true }, 'failed');
@@ -358,6 +393,22 @@ export const useAskStore = create<AskState>()((set, get) => {
                     if (answered && !get().talk?.up) tell({ up: true });
                     call?.hear(sound, rate);
                 },
+                mute: (on) => {
+                    if (over) return;
+                    muted = on;
+                    leaves &&= on;
+                    theirs = 0;
+                    tell({ muted });
+                    clearInterval(watch);
+                    if (!on) return;
+                    // What they were saying is said.
+                    call?.hear(new Float32Array(line.rate), line.rate);
+                    let idle = 0;
+                    watch = setInterval(() => {
+                        idle = working() || its.level() > 0 ? 0 : idle + 1;
+                        if (idle >= (leaves ? LEAVES_S : FORGOTTEN_S)) line.hangUp();
+                    }, 1_000);
+                },
                 stop: () => {
                     if (over) return;
                     call?.stop();
@@ -368,9 +419,12 @@ export const useAskStore = create<AskState>()((set, get) => {
         },
         ready: async (calls) => {
             const account = await whoPays();
+            const program = account && programOf(account.service);
+            // What it can be set to is found by name before its settings are ever opened.
+            if (program) void lookForModels(program);
             const binding = useCoreRuntime.getState().binding;
             const work = await loadAskWork();
-            if (!account || !binding || !programOf(account.service)) return;
+            if (!program || !binding) return;
             const system = work.systemText(work.printKinds(binding.model().kinds));
             const tools = toolsOf(work.ASK_TOOLS);
             await Promise.all([work.readyAssistant(account, system, tools), calls && work.readyCall(account, system, tools)]);

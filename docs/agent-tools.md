@@ -224,8 +224,10 @@ understood, two that rise when it is done, two that fall when it was not, the
 assistant's voice in a call, and whatever they wire into `mix`, which goes down
 while it speaks.
 
-A pad on `call` begins a conversation and the next press ends it; its voice is
-in `ears`.
+A pad on `call` begins a conversation. The next press mutes them and nothing
+else: the assistant goes on with what it is at and still answers, in `ears`, and
+one more press has it hear them again. The cross at the pebble ends it, once what
+it is at is done, and it ends by itself after five minutes muted with nothing to do.
 
 ### Who talks
 

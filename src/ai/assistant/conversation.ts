@@ -8,13 +8,13 @@
  * was said an hour ago.
  */
 
-import { useAccount, type Account } from '../ask/account';
+import { levelOf, useAccount, type Account } from '../ask/account';
 import { TalkError, type Call, type Conversation, type Reply } from '../ask/talk';
 import type { AskTool } from '../ask/toolbox';
 import { ask } from './allow';
 import { DIALECTS } from './dialects';
 import { NAMES, programOf, SIGN_IN } from './programs';
-import { lookForAssistants, openAssistant, useReach, type FromAssistant, type Pipe, type Program } from './shell';
+import { lookForAssistants, openAssistant, useReach, type FromAssistant, type Mind, type Pipe, type Program } from './shell';
 
 /** The tool Claude Code asks with before it acts (`serve.rs`). */
 const ALLOW = 'allow';
@@ -53,10 +53,10 @@ interface Started {
     hear: (listener: (from: FromAssistant) => void) => void;
 }
 
-function start(who: Program, model: string, instructions: string, tools: readonly AskTool[]): Promise<Started> {
+function start(who: Program, mind: Mind, instructions: string, tools: readonly AskTool[]): Promise<Started> {
     let listener: ((from: FromAssistant) => void) | undefined;
     const before: FromAssistant[] = [];
-    return openAssistant(who, model, instructions, tools, (from) => (listener ? listener(from) : before.push(from))).then((pipe) => ({
+    return openAssistant(who, mind, instructions, tools, (from) => (listener ? listener(from) : before.push(from))).then((pipe) => ({
         pipe,
         hear: (to) => {
             listener = to;
@@ -81,8 +81,14 @@ function ways(account: Account, system: string, all: readonly AskTool[]) {
     const { tools, besides } = short(who, all);
     const { folder, unasked } = useReach.getState();
     const instructions = system + besides + called(who) + (folder ? outside(folder) : '');
-    const key = JSON.stringify([who, account.model, folder, unasked, instructions, tools.map(({ name }) => name)]);
-    return { who, instructions, key, fresh: () => start(who, account.model, instructions, tools) };
+    const mind = mindOf(account);
+    const key = JSON.stringify([who, mind, folder, unasked, instructions, tools.map(({ name }) => name)]);
+    return { who, instructions, key, fresh: () => start(who, mind, instructions, tools) };
+}
+
+/** What it runs on now. */
+export function mindOf(account: Account): Mind {
+    return { model: account.model, level: levelOf(account) };
 }
 
 /** Have one ready for the next ask. */
@@ -153,7 +159,7 @@ export async function talkWithAssistant(account: Account, system: string, tools:
         }
         dialect.later?.().forEach(pipe.say);
     });
-    dialect.begin(instructions, tools, account.model).forEach(pipe.say);
+    dialect.begin(instructions, tools, mindOf(account)).forEach(pipe.say);
 
     const end = () => {
         if (over.signal.aborted) return;

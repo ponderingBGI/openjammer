@@ -118,7 +118,7 @@ export function AskPebble({ open, keys, pad, onNear, onPress, onHold, onTaught, 
     };
 
     return (
-        <Hint hint="Ask" explain={`Press to type, hold to talk${pad ? `, or press ${pad}` : ''}. Pull it onto a node to ask about that one. Held while you hit a pad, that pad starts the talk from then on.`} keys={keys}>
+        <Hint hint="Ask" explain={`Press to type, hold to talk${pad ? `, or press ${pad}` : ''}. Pull it onto a node to ask about that one. Held while you hit a pad, that pad starts the talk from then on, and mutes you when you hit it again.`} keys={keys}>
         <button
             ref={button}
             type="button"

@@ -319,12 +319,14 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                     {fitting.map((fit, i) => {
                         const { setting } = fit.action;
                         const control = setting?.read();
+                        const said = control?.is === 'choice' && !control.careful ? optionSaid(text, control.options) : undefined;
+                        const meant = control?.is === 'choice' && said?.value !== control.value ? said : undefined;
                         return <li
                             key={fit.action.id}
                             id={`${list}-${i}`}
                             role="option"
                             aria-selected={i === chosen}
-                            aria-label={control ? `${nameOf(fit.action)}, ${valueOf(control)}` : undefined}
+                            aria-label={control ? `${nameOf(fit.action)}, ${valueOf(control)}${meant ? `, to ${meant.label}` : ''}` : undefined}
                             data-setting={control?.is}
                             ref={i === chosen ? (row) => row?.scrollIntoView?.({ block: 'nearest' }) : undefined}
                             onPointerMove={() => i !== chosen && !openControl && setMoved({ text, to: i })}
@@ -338,7 +340,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                             {/* Else said only where two have one name. */}
                             {!control && (fit.action.from || fitting.some((other) => other !== fit && other.action.title === fit.action.title)) && <small>{fit.action.from ?? fit.action.group}</small>}
                             {fit.action.away && <IconDownload size={13} aria-label="not here yet" />}
-                            {control && <SettingControl title={fit.action.title} control={control} asking={opened?.setting.id === setting?.id} />}
+                            {control && <SettingControl title={fit.action.title} control={control} asking={opened?.setting.id === setting?.id} meant={meant} />}
                         </li>;
                     })}
                 </ul>

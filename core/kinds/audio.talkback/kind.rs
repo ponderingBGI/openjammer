@@ -40,7 +40,7 @@ pub struct State {
     at: f32,
     phase: f32,
     started: bool,
-    /// In a call, between two presses or until the other side ends it.
+    /// In a call and heard: a press mutes them, and the next one opens it again.
     calling: bool,
     /// The share of the mix that is heard, and the seconds since a word.
     room: f32,

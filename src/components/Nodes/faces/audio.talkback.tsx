@@ -1,6 +1,6 @@
 /**
  * The card of `audio.talkback`, the assistant in the patch: the same string as
- * at the pebble, moved by whoever speaks, and pressed to talk or to stop. A pad
+ * at the pebble, moved by whoever speaks, and pressed to talk or to be muted. A pad
  * can be put on it.
  */
 
@@ -28,7 +28,7 @@ export default function AssistantFace({ node }: FaceProps) {
         <TakesPad node={node.id} port="call"><button
             type="button"
             className="assistant-face__talk"
-            aria-label={calling ? 'Stop talking' : 'Talk to the assistant'}
+            aria-label={calling ? 'Mute yourself' : 'Talk to the assistant'}
             aria-pressed={calling}
             onClick={(event) => {
                 if (event.detail) event.currentTarget.blur();
@@ -36,7 +36,7 @@ export default function AssistantFace({ node }: FaceProps) {
             }}
         >
             <Strand mood={calling ? 'listening' : 'still'} level={loudness} width={104} height={26} />
-            <span>{calling ? 'Stop' : 'Talk'}</span>
+            <span>{calling ? 'Mute' : 'Talk'}</span>
         </button></TakesPad>
     </div>;
 }

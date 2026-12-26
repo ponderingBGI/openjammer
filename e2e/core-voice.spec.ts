@@ -54,7 +54,7 @@ test.beforeEach(async ({ page }) => {
     await expect(field(page)).toHaveCount(0);
 });
 
-test('held, the key talks with the assistant: what is said by its name is done, and a press ends it', async ({ page }) => {
+test('held, the key talks with the assistant: what is said by its name is done, a press only mutes them, and the cross ends it', async ({ page }) => {
     await page.keyboard.down('Control');
     await page.keyboard.down('k');
     await expect(talking(page)).toBeVisible();
@@ -64,7 +64,13 @@ test('held, the key talks with the assistant: what is said by its name is done, 
     // It hears them with nothing held, and knows by a pause that they are done.
     await expect(node(page, 'reverb')).toBeVisible();
     await expect(talking(page)).toContainText('Add Reverb');
-    await talking(page).getByRole('button', { name: 'Stop talking' }).first().click();
+    await talking(page).getByRole('button', { name: 'Mute yourself' }).first().click();
+    // What it said is still there to read.
+    await expect(talking(page)).toContainText('Add Reverb');
+    await expect(talking(page).getByRole('button', { name: 'Mute yourself' })).toHaveCount(0);
+    await talking(page).getByRole('button', { name: 'Talk' }).first().click();
+    await expect(talking(page).getByRole('button', { name: 'Mute yourself' }).first()).toBeVisible();
+    await talking(page).getByRole('button', { name: 'End the talk' }).click();
     await expect(talking(page)).toHaveCount(0);
     await expect(pebble(page)).toBeVisible();
 });
