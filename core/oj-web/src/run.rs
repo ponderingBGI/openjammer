@@ -1177,8 +1177,13 @@ impl Stage {
             if module.layout.publishes_blobs {
                 module.shelf.clear();
             }
+            // Room below them for the states of nodes put in later.
+            let spare = match module.layout.publishes_blobs {
+                true => 0,
+                false => abi::MORE_NODES * module.state_bytes,
+            };
             let (room, placed) = (module.room, &mut module.placed);
-            if !(module.shelf).place(arena, blobs, room, hurry, placed) {
+            if !(module.shelf).place(arena, spare, blobs, room, hurry, placed) {
                 let reason = format!(
                     "it was given more than the {} MiB its kind may use",
                     module.mebibytes

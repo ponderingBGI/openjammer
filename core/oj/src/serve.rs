@@ -9751,7 +9751,16 @@ impl Service {
             service.tell_all(&format!("kinds changed {kind}"));
             why
         };
-        self.find_kinds();
+        // Hundreds of kinds and plugins were not touched: a group is there at
+        // once, and all are read only when its folder cannot be.
+        match fresh.then(|| self.library.take_in(kind, &folder)) {
+            Some(Ok(())) => {
+                self.kinds_answer.forget();
+                self.kinds_read = Some(Instant::now());
+                self.specs = self.library.specs();
+            }
+            _ => self.find_kinds(),
+        }
         if !self.library.kinds.contains_key(kind) {
             let mut why: Vec<String> = (self.library.problems.iter())
                 .filter(|p| p.contains(kind))
