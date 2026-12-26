@@ -65,13 +65,13 @@ test('a dial and a button wait for a control of the device, one after the other,
     await expect.poll(() => wire(page, 'synth.room')).toMatch(/^keys\.k/);
 
     // The button waits, and is not pressed.
-    const record = page.getByRole('button', { name: 'Record', exact: true });
-    await record.click();
-    await expect(record).toHaveAttribute('data-waits', '');
-    await expect(record).toHaveAttribute('aria-pressed', 'false');
+    const click = page.getByRole('button', { name: 'Metronome', exact: true });
+    await click.click();
+    await expect(click).toHaveAttribute('data-waits', '');
+    await expect(click).toHaveAttribute('aria-pressed', 'false');
     await midi.note(36, 100, 60, 9);
-    await expect.poll(() => does(page)).toMatch(/record=/);
-    await expect(record).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => does(page)).toMatch(/click=/);
+    await expect(click).toHaveAttribute('aria-pressed', 'false');
 
     // A track that is switched on and off by a pad.
     await page.evaluate(() => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<unknown> } }).__openjammerE2E.agentTool('edit', { lines: 'track Riff -> synth\nnotes Riff 1 x2 C3 E3' }));
@@ -84,13 +84,21 @@ test('a dial and a button wait for a control of the device, one after the other,
     // Over: the pad presses the button.
     await page.keyboard.press('Escape');
     await expect(says).toHaveCount(0);
-    await expect(record).toHaveCount(0);
     await midi.note(37, 100, 60, 9);
     await expect(mute).toHaveAttribute('aria-pressed', 'true');
     await midi.note(37, 100, 60, 9);
     await expect(mute).toHaveAttribute('aria-pressed', 'false');
     await midi.note(36, 100, 60, 9);
-    await expect(page.getByRole('button', { name: 'Stop recording' })).toBeVisible();
+    await expect(click).toHaveAttribute('aria-pressed', 'true');
+
+    // Record has no button on the screen to give a pad to. The one of the device records, and ends the take.
+    expect(await does(page)).toMatch(/record=108\b/);
+    const rolls = page.locator('.oj-transport__play');
+    await midi.turn(108, 0, 127);
+    await expect(rolls).toHaveAttribute('aria-label', 'Stop');
+    await midi.turn(108, 127, 0);
+    await midi.turn(108, 0, 127);
+    await expect(rolls).toHaveAttribute('aria-label', 'Play');
 });
 
 test('without a device it says so, and nothing waits', async ({ page }) => {

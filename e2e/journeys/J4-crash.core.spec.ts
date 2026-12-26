@@ -2,8 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Arrangement } from '../../src/song/types';
 import { arrangementForExport } from '../../src/song/project';
 import { installWebMidiShim, VirtualMidiInput } from '../helpers/midi';
-import { askEngine, editsSaved, skipWithoutPageFiles, loadCoreFixture, needsPageCore, openCoreStarter, pageCoreReady, pointerDrag, showArrangement, showCanvas, snapshot } from './coreSupport';
-import { laneHead, laneTool } from '../helpers/laneHead';
+import { askEngine, editsSaved, skipWithoutPageFiles, loadCoreFixture, needsPageCore, openCoreStarter, pageCoreReady, pointerDrag, showArrangement, showCanvas, snapshot, startRecording, stopRecording } from './coreSupport';
 
 /**
  * J4 on the new core, in a page. There is nothing to recover on the core:
@@ -68,9 +67,7 @@ async function recordIntoTheEngine(page: Page, midi: VirtualMidiInput): Promise<
     await showArrangement(page);
     await editsSaved(page);
     const beforeNotes = noteCount(await snapshot(page) as Arrangement);
-    await laneTool(page, laneHead(page), 'Record into it');
-    await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
-    await expect(page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true })).toBeVisible();
+    await startRecording(page);
     // Played once the engine's transport rolls, as a person plays once the playhead moves.
     await expect.poll(async () => (await askEngine(page, 'transport')).join(' '), { timeout: 10_000 }).toMatch(/\bplaying\b/);
     await midi.noteStorm({ notes: 8, startNote: 60, jitterMs: 1 });
@@ -85,7 +82,7 @@ test('@journey J4 Crash on the core — a MIDI take being recorded reaches the e
     const beforeNotes = await recordIntoTheEngine(page, midi);
     await page.waitForTimeout(300);
     // Stopped cleanly, it is a take in the song, kept in the log.
-    await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true }).click();
+    await stopRecording(page);
     await expect.poll(async () => noteCount(await snapshot(page) as Arrangement), { timeout: 15_000 }).toBeGreaterThanOrEqual(beforeNotes + 8);
 });
 

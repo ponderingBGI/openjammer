@@ -3,7 +3,6 @@ import { Hint, IconChevronRight, Knob, LaneButton } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
-import { trackRecordInput, trackRecordKind } from '../../song/recording';
 import { trackIsBound } from '../../song/trackBinding';
 import { songId } from '../../core/coreSongNotes';
 import { renameTrack } from '../../core/names';
@@ -69,8 +68,6 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
     // Where the song has it, when a line below the track moves it.
     const gainDb = useSongValue(outputStageRefs(track).gain) ?? track.gainDb ?? 0;
     const pan = track.pan ?? 0;
-    const armed = useArrangementStore((state) => state.armedTrackIds.includes(trackId));
-    const isRecording = useArrangementStore((state) => state.isRecording);
     const naming = useNaming((state) => state.trackId === trackId);
     /** What the hand turns: its value stands beside the name meanwhile. */
     const [turned, setTurned] = useState<'level' | 'pan' | null>(null);
@@ -90,7 +87,6 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
     const bound = blank || trackIsBound(arrangement, track);
     // What stands beside the song is as loud as the song: the master sees to it.
     const mixes = bound && !blank && !track.aside;
-    const recordKind = trackRecordKind(arrangement, track);
     /** While the lane of an effect that tracks share is chosen, how much of this one goes there. */
     const sending = useSending(trackId);
     const lid = sending && mixes
@@ -198,7 +194,6 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
                     // It plays nothing until the canvas wires its card to an instrument.
                     <Hint hint="No instrument yet" explain="Press to go to its card on the canvas and wire it to one."><button className="arrangement-track__unbound" type="button" aria-pressed="true" aria-label={`Choose an instrument for ${name}`} onClick={() => { useGraphStore.getState().selectNode(songId(trackId)); useUiViewStore.getState().setSurface('canvas'); }}>Choose instrument</button></Hint>
                 )}
-                {armed && <Hint hint={`${recordKind === 'audio' ? 'Audio input' : 'MIDI input'}: ${trackRecordInput(arrangement, track)}`}><LaneButton className={`arrangement-arm${isRecording ? ' is-recording' : ''}`} aria-label={`Disarm ${name} for ${recordKind === 'audio' ? 'audio' : 'MIDI'} recording`} aria-pressed onClick={() => useArrangementStore.getState().armTrack(trackId, false)}><span aria-hidden="true">●</span></LaneButton></Hint>}
             </div>}
             {children}
         </div>

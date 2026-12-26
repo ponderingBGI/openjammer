@@ -1,11 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installWebMidiShim, VirtualMidiInput } from '../helpers/midi';
-import { fieldMetrics, loadCoreFixture, needsPageCore, showArrangement, showCanvas, snapshot } from './coreSupport';
-import { laneHead, laneTool } from '../helpers/laneHead';
+import { fieldMetrics, loadCoreFixture, needsPageCore, showArrangement, showCanvas, snapshot, startRecording, stopRecording } from './coreSupport';
 
 /**
  * J2 on the new core, in a page: a MIDI keyboard plays into the patch's
- * `midi.in`, a track is armed, and the engine records on its own transport,
+ * `midi.in`, and the engine records on its own transport,
  * with the count-in, the punch range and the loop, then gives each pass
  * back as a take. The notes go in through Web MIDI as a person's keyboard
  * sends them; where they land is where the engine's transport is.
@@ -58,10 +57,6 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     await expect(keys.getByText('E2E Keys')).toBeVisible();
     await showArrangement(page);
 
-    // Armed, the track takes the midi.in as its input.
-    await laneTool(page, laneHead(page), 'Record into it');
-    await expect(laneHead(page).getByRole('button', { name: /^Disarm .* for MIDI recording/ })).toBeVisible();
-
     const transport = page.getByRole('group', { name: 'Transport' });
     const metronome = transport.getByRole('button', { name: /^Metronome/ });
     // Pulled back to count in a bar, which does not switch it on.
@@ -81,15 +76,15 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     await punch.click();
     await expect(punch).toHaveClass(/is-on/);
 
-    // Punch: the fixture punches bars 3 to 4. The chord is played inside it.
+    // Punch: the fixture punches bars 3 to 4. The chord is played inside it. The track takes the midi.in as its input by itself.
     const originalCount = await page.locator('.arrangement-clip').count();
-    await transport.getByRole('button', { name: 'Record', exact: true }).click();
+    await startRecording(page);
     await expect.poll(() => bar(page), { timeout: 20_000 }).toBe(3);
     await midi.sustain(true);
     await midi.chord([60, 64, 67], 104, 350);
     await midi.sustain(false);
     await expect.poll(() => bar(page), { timeout: 20_000 }).toBeGreaterThanOrEqual(5);
-    await transport.getByRole('button', { name: 'Stop recording', exact: true }).click();
+    await stopRecording(page);
     await expect(page.locator('.arrangement-clip')).toHaveCount(originalCount + 1, { timeout: 15_000 });
 
     /*
@@ -103,7 +98,7 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     await seekToBar(page, LOOP_FIRST_BAR);
     await expect.poll(() => bar(page)).toBe(LOOP_FIRST_BAR);
     const beforeLoop = await page.locator('.arrangement-clip').count();
-    await transport.getByRole('button', { name: 'Record', exact: true }).click();
+    await startRecording(page);
     for (let pass = 0; pass < 3; pass++) {
         // Into the pass: past the count-in (first pass) or the wrap (the others).
         await expect.poll(() => bar(page), { timeout: 30_000, message: `pass ${pass + 1} rolls in the loop` }).toBe(LOOP_FIRST_BAR + 1);
@@ -114,7 +109,7 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
             await expect.poll(() => bar(page), { timeout: 30_000, message: `the loop wraps after pass ${pass + 1}` }).toBe(LOOP_FIRST_BAR);
         }
     }
-    await transport.getByRole('button', { name: 'Stop recording', exact: true }).click();
+    await stopRecording(page);
     // The first pass lies whole under the second, which is as long: it is seen where the takes lie open. The third ended early.
     await expect(page.locator('.arrangement-clip')).toHaveCount(beforeLoop + 2, { timeout: 15_000 });
     {
