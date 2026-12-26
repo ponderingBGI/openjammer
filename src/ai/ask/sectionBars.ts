@@ -42,7 +42,9 @@ export function barsAsked(said: string, sections: readonly NamedBars[]): [number
 function askedIn(words: readonly string[]): { at: number; whole: boolean }[] {
     const after = (what: RegExp) => words.flatMap((word, i) => (i && what.test(word) ? [{ at: i + 1, whole: false }] : []));
     switch (words[0]) {
-        case 'notes': return [{ at: 2, whole: false }];
+        case 'notes':
+        case 'chords':
+        case 'drums': return [{ at: 2, whole: false }];
         case 'play': return [{ at: 1, whole: false }];
         case 'loop': return [{ at: 1, whole: true }];
         case 'clear': return [{ at: 2, whole: true }];
