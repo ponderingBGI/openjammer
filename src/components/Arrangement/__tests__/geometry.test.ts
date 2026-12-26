@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { clipGeometry, partInSight, shareBox, sharesOf, tickToPx, virtualizationWindow } from '../geometry';
+import type { Arrangement, ArrangementTrack } from '../../../song/types';
+import { clipGeometry, laneFor, partInSight, shareBox, sharesOf, tickToPx, virtualizationWindow } from '../geometry';
 
 describe('arrangement clip geometry', () => {
     it('maps ticks to pixels relative to the visible origin', () => {
@@ -78,5 +79,20 @@ describe('sounds that share a lane', () => {
         expect(above.top).toBe(4);
         expect(below.top - above.top - above.height).toBe(2);
         expect(below.top + below.height).toBe(68);
+    });
+});
+
+describe('how high a lane is by itself', () => {
+    const sung = (count: number, layerIndex?: number) => ({
+        track: { ref: 'mic', clips: Array.from({ length: count }, (_, i) => ({ id: `c${i}`, sourceId: 'voice', startTick: i, lengthTick: 9600, ...(layerIndex ? { layerIndex: i } : {}) })) },
+        sources: { voice: { id: 'voice', kind: 'audio' } },
+    }) as unknown as { track: ArrangementTrack; sources: Arrangement['sources'] };
+    const high = ({ track, sources }: ReturnType<typeof sung>) => laneFor(track, sources, 960, 72);
+
+    it('has room for each voice that is sung over the others, and is plain for takes of which one is heard', () => {
+        expect(high(sung(1))).toBe(72);
+        expect(high(sung(10))).toBeGreaterThanOrEqual(10 * 44);
+        expect(shareBox(high(sung(10)), { row: 9, of: 10 }).height).toBeGreaterThan(40);
+        expect(high(sung(3, 1))).toBe(72);
     });
 });
