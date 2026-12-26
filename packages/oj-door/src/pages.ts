@@ -23,7 +23,7 @@ const LARGEST_FRAME = 1 << 20;
 const CALL_MS = 60_000;
 const LONG_CALL_MS = 120_000;
 /** Somebody may listen, mend and listen again. */
-const LISTEN_MS = 9 * 60_000;
+const LISTEN_MS = 41 * 60_000;
 const LONG_CALLS: Readonly<Record<string, number>> = { write_node: LONG_CALL_MS, export_song: LONG_CALL_MS, listen: LISTEN_MS };
 /** How long the person is waited for: under the 60 s after which many clients give up on a tool. */
 const PERSON_MS = 50_000;

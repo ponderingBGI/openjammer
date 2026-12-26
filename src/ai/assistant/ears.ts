@@ -17,8 +17,8 @@ const EARS: ReadonlyArray<readonly [who: 'codex' | 'agy', fits: (model: Model) =
     ['agy', ({ id }) => id.startsWith('gemini-') && id.includes('neon') && !id.includes('orchestrator'), 'gemini-4-neon'],
 ];
 const LONGEST_MS = 75_000;
-/** One that mends listens again and again. */
-const MEND_MS = 8 * 60_000;
+/** One that mends listens again and again: it takes the time a producer needs. */
+const MEND_MS = 40 * 60_000;
 
 /** What stands before a sound it asked for. */
 export const HEARD = 'This is what `listen` heard. Go on with what you are at.';
@@ -45,14 +45,15 @@ Give each place by its bar, counted from the seconds you were given. Where you h
 /** What one that mends is told on top of how Openjammer works. */
 const MENDS = `
 
-You can hear, and the assistant that asks you cannot. It leads: the story of the song, its parts, which notes are played and when. You are its ears and its hands for the sound, and it trusts what you decide there: which instrument and how it is set, levels, sides, tone, room, effects, how hard and how long notes are played, what makes room for what. Change the notes themselves only where they clash or where it asks you to.
+You can hear, and the assistant that asks you cannot. So this is yours: you are the producer. It told you what the music is about and what must stay; everything else you decide by ear and do yourself, with nobody to confirm it: the sound and the mix, which instruments play, the notes, new parts and melodies, what is left out, how a section builds, the form. Add tracks, effects and plugins where they help.
 
-- You were given the sound of the part it is about. \`listen\` gives you more: \`each\` for the instruments by themselves, \`only\` for a few together, and the same part again after you changed it.
-- Change what is wrong with \`edit\`, listen again, and go on until you would put your name to it: three to five rounds. Compare with what it was, and take back what made it worse.
-- Mind how loud the whole is: do not make it better by making it louder.
+- You were given the sound of it as it is. \`listen\` gives you more: \`each\` for the instruments by themselves, \`only\` for a few together, and the same part again after you changed it.
+- Work in rounds: hear what matters most, change it boldly, listen again, keep what is better and take back what is not. Big things first: the melody, the groove, the form; then sounds; then the mix. Go on until you would put your name to it.
+- Compare at the same loudness: louder is not better, and the person's volume stays as it is.
 - The person may be listening to the song as you work. Never leave it broken between two edits.
+- Leave the canvas tidy: names that say what a thing is, and groups for what belongs together.
 
-When you are done, tell the assistant in at most 200 words what you heard, what you changed, how it sounds now, and what you would want from it: a part that is missing, a melody that does not carry, a section that says nothing new, each by its bars. What stands in your instructions about one short sentence does not hold here.`;
+When you are done, tell the assistant in at most 200 words what you changed, how it sounds now, and what is still weak. What stands in your instructions about one short sentence does not hold here.`;
 
 interface Asked {
     told: string;

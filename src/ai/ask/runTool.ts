@@ -115,8 +115,8 @@ export async function runAskTool(name: string, args: unknown, place: ToolPlace =
     }
 }
 
-/** What one works with that puts the sound right for another. */
-const MENDS_WITH: ReadonlySet<string> = new Set(['edit', 'look', 'listen']);
+/** What one works with that makes the music good for another: all but what is the person's own to decide. */
+const MENDS_WITH: ReadonlySet<string> = new Set(['edit', 'look', 'listen', 'read_song', 'edit_song', 'addons', 'write_node']);
 
 async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolName>[0], args: Record<string, unknown>, place: ToolPlace): Promise<ToolAnswer> {
     switch (name) {

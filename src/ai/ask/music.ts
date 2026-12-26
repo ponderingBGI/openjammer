@@ -478,7 +478,7 @@ function chosenOf(words: readonly string[]): ChosenOp | string | null {
         } else if (/^[+-]\d{1,3}$/.test(word)) {
             const inKey = /^steps?$/.test(words[i + 1] ?? '');
             op[inKey ? 'steps' : 'semitones'] = Number(word);
-            if (inKey) i++;
+            if (inKey || /^semitones?$/.test(words[i + 1] ?? '')) i++;
         } else if (hard) {
             const much = Number(hard[2]);
             if (much > 127 || (!hard[1] && !much)) return `${word}: how hard it is played is 1 to 127`;
