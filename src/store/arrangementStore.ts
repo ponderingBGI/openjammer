@@ -564,10 +564,26 @@ interface ArrangementStore {
     record: () => Promise<void>;
     receiveTransportFrame: (frame: TransportFrame) => void;
     /** Visual interpolation from the last complete engine snapshot. */
-    currentTick: () => number;
+    /** Where the song is now, or was at `at`, by the clock of `performance.now()`. */
+    currentTick: (at?: number) => number;
 }
 
 let idCounter = 1;
+
+/** Said later than this, the song did not go on as it was thought to. */
+const LATE_MS = 150;
+
+/**
+ * When the song was where the engine says it is. This page may have been busy and read it late: the song goes on
+ * evenly, so what comes later than the last word lets one expect was only read later.
+ */
+function frameAt({ transportMotion, transportSample, transportFrameAtMs }: Pick<ArrangementStore, 'transportMotion' | 'transportSample' | 'transportFrameAtMs'>, frame: TransportFrame, rate: number): number {
+    const now = visualNow();
+    if (transportFrameAtMs === null || transportMotion !== 1 || frame.motion !== 1 || frame.sample <= transportSample) return now;
+    const due = transportFrameAtMs + ((frame.sample - transportSample) * 1000) / rate;
+    // A little nearer each time, for a card whose clock is slower than this one.
+    return now > due && now - due < LATE_MS ? Math.min(now, due + 0.5) : now;
+}
 
 export const useArrangementStore = create<ArrangementStore>((set, get) => {
     let previewBase: Arrangement | null = null;
@@ -1209,7 +1225,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 playheadTick: tick,
                 transportSample: frame.sample,
                 transportMotion: frame.motion,
-                transportFrameAtMs: visualNow(),
+                transportFrameAtMs: frameAt(state, frame, map.sample_rate),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,
@@ -1221,13 +1237,14 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             clearPendingTransportTimer();
         },
 
-        currentTick: () => {
+        currentTick: (at) => {
             const state = get();
             const { arrangement, playheadTick, transportFrameAtMs } = state;
             if (!arrangement || transportFrameAtMs === null || !state.isPlaying ||
                 state.transportPending === 'play' || state.transportMotion !== 1) return playheadTick;
             const map = buildTempoMap(arrangement);
-            const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
+            // A moment ago the song may not have been where the engine last said it is.
+            const elapsedSamples = (at === undefined ? Math.max(0, visualNow() - transportFrameAtMs) : at - transportFrameAtMs) * map.sample_rate / 1000;
             const tick = sampleToTick(map, state.transportSample + elapsedSamples);
             const next = state.comesNext;
             if (next && playheadTick < next.atTick && tick >= next.atTick) return next.toTick + tick - next.atTick;
