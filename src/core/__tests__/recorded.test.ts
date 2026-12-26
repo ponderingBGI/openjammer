@@ -7,7 +7,7 @@ import { INSTRUMENT_DEFINITIONS } from '../../audio/instrumentCatalog';
 import { noteLabel } from '../../components/controls/noteNames';
 import { instrumentRows, otherSound, turned } from '../coreInstruments';
 import type { Kind } from '../protocol';
-import { DRUM_KIT, DRUM_KITS, GM_PROGRAMS, playsOld, playsProgram, reaching, RECORDED, recordedOf, wordsOf, written } from '../recorded';
+import { DRUM_KITS, GM_PROGRAMS, playsOld, playsProgram, reaching, RECORDED, recordedOf, wordsOf, written } from '../recorded';
 import shipped from './fixtures/kinds';
 
 const CORE = join(import.meta.dirname, '../../../core');

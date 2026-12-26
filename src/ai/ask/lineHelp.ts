@@ -13,6 +13,7 @@ const HELP: Readonly<Record<string, readonly string[]>> = {
     ],
     group: [
         'group <id> <node> <node> ...   (puts nodes into one node with a patch of its own, a card to go into; the wires that cross its side become its ports, named after the input or output they lead to. A track stays outside)',
+        'group voice/clean voice/hiss voice/cut   (a group inside a group, as deep as you like. Nothing else in that edit is about those nodes, but for: name voice/clean Clean)',
         'ungroup <id>',
         'What is inside a group is written as <group>/<id> in every line above: set synth/lp.cutoff 400. To give it a port: wire synth/:inputs.dark -> synth/lp.cutoff, or wire synth/lp.audio -> synth/:outputs.wet; then outside it is synth.dark and synth.wet.',
     ],
