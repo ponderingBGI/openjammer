@@ -38,7 +38,7 @@ interface AskFieldProps extends FieldPlace {
     /** The person holds on: listen to them. */
     talking: boolean;
     /** What they said by the time they let go. */
-    onSaid: (sound: Float32Array<ArrayBuffer>, box: Box) => void;
+    onSaid: (sound: Float32Array<ArrayBuffer>, box: Box, words?: Promise<string | null>) => void;
     onClose: () => void;
 }
 
@@ -46,7 +46,7 @@ export function AskField({ from, place, start, words, offer, context, talking, o
     const { box, inside, now } = useMorph(place, from);
     const [showing, setShowing] = useState(start);
     const [text, setText] = useState(words);
-    const { level, deaf } = useVoice(talking, (sound) => onSaid(sound, now()));
+    const { level, deaf } = useVoice(talking, (sound, words) => onSaid(sound, now(), words));
     const [offered, setOffered] = useState(offer === 'now');
     useEffect(() => {
         if (offer !== 'soon') return;

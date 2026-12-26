@@ -46,14 +46,23 @@ export function whyNoMicrophone(error: unknown): string {
  */
 const takesOutMusic = () => 'userAgentData' in navigator && !isTauri();
 
-export async function listen(): Promise<Listening> {
+/** Open it. `onPiece` hears it while it is spoken. */
+export async function listen(onPiece?: (sound: Float32Array, rate: number) => void): Promise<Listening> {
     const clean = takesOutMusic();
     // Where a page may not have one at all, there is no `mediaDevices`.
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: clean, noiseSuppression: clean, autoGainControl: clean } });
     const context = new AudioContext();
     const meter = context.createAnalyser();
     meter.fftSize = 1024;
-    context.createMediaStreamSource(stream).connect(meter);
+    const source = context.createMediaStreamSource(stream);
+    source.connect(meter);
+    if (onPiece) {
+        // Old, and in every browser: a worklet is a file of its own for ten lines.
+        const pieces = context.createScriptProcessor(2048, 1, 1);
+        pieces.onaudioprocess = ({ inputBuffer }) => onPiece(new Float32Array(inputBuffer.getChannelData(0)), context.sampleRate);
+        source.connect(pieces);
+        pieces.connect(context.destination);
+    }
     const window = new Float32Array(meter.fftSize);
     const recorder = new MediaRecorder(stream);
     const parts: Blob[] = [];

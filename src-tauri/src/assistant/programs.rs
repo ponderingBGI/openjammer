@@ -1,0 +1,328 @@
+//! Where the assistants are on this computer, and how each is started.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::serve::Door;
+use super::Reach;
+
+/// What a start finds in its room.
+pub const INSTRUCTIONS: &str = "instructions.md";
+pub const TOOLS: &str = "tools.json";
+pub const PI_EXTENSION: &str = "openjammer.mjs";
+/// Where one works that has no folder of the person's.
+pub const EMPTY: &str = "empty";
+/// Gives Pi the tools of Openjammer, and has it ask before it acts.
+pub const PI: &str = include_str!("openjammer.mjs");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Who {
+    Claude,
+    Codex,
+    Pi,
+}
+
+impl Who {
+    pub fn name(self) -> &'static str {
+        match self {
+            Who::Claude => "Claude Code",
+            Who::Codex => "Codex",
+            Who::Pi => "Pi",
+        }
+    }
+
+    fn program(self) -> &'static str {
+        match self {
+            Who::Claude => "claude",
+            Who::Codex => "codex",
+            Who::Pi => "pi",
+        }
+    }
+}
+
+/// Every folder programs are looked for in: the ones the app was started
+/// with, then where these install themselves, which an app that was not
+/// started from a terminal is often not told of.
+fn folders() -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    if let Some(home) = std::env::home_dir() {
+        for own in [
+            ".local/bin",
+            ".claude/local",
+            ".bun/bin",
+            ".npm-global/bin",
+            ".volta/bin",
+            ".local/share/mise/shims",
+            "AppData/Roaming/npm",
+        ] {
+            all.push(home.join(own));
+        }
+    }
+    all.extend(["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"].map(PathBuf::from));
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|folder| folder.is_absolute() && seen.insert(folder.clone()));
+    all
+}
+
+fn find_in(folders: &[PathBuf], program: &str) -> Option<PathBuf> {
+    let names = if cfg!(windows) {
+        vec![format!("{program}.exe"), format!("{program}.cmd")]
+    } else {
+        vec![program.to_string()]
+    };
+    folders
+        .iter()
+        .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
+        .find(|file| runs(file))
+}
+
+#[cfg(unix)]
+fn runs(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    file.metadata()
+        .is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn runs(file: &Path) -> bool {
+    file.is_file()
+}
+
+/// A program by its name, wherever these are.
+pub fn named(program: &str) -> Option<PathBuf> {
+    find_in(&folders(), program)
+}
+
+pub fn find(who: Who) -> Option<PathBuf> {
+    named(who.program())
+}
+
+pub fn here() -> Vec<Who> {
+    let folders = folders();
+    [Who::Claude, Who::Codex, Who::Pi]
+        .into_iter()
+        .filter(|who| find_in(&folders, who.program()).is_some())
+        .collect()
+}
+
+/// The folders to look in, for what a program starts itself: Pi needs `node`.
+pub fn path() -> OsString {
+    std::env::join_paths(folders()).unwrap_or_default()
+}
+
+/// A model by its name, never an option.
+fn is_model(model: &str) -> bool {
+    model.len() <= 80
+        && model.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:/-[]".contains(c))
+}
+
+/// How `who` is started with this reach. An empty `model` is the one it uses
+/// by itself.
+pub fn command(
+    who: Who,
+    program: &Path,
+    model: &str,
+    room: &Path,
+    reach: &Reach,
+    door: &Door,
+) -> Result<Command, String> {
+    if !model.is_empty() && !is_model(model) {
+        return Err(format!("{model} is no name of a model."));
+    }
+    let mut command = Command::new(program);
+    command
+        .args(match who {
+            Who::Claude => claude(room, reach, door),
+            // What it may do comes with its thread (`guard`).
+            Who::Codex => vec!["app-server".into()],
+            Who::Pi => pi(room, reach),
+        })
+        .current_dir(reach.folder.clone().unwrap_or_else(|| room.join(EMPTY)))
+        .env("PATH", path())
+        .env("OPENJAMMER_TOOLS_URL", &door.url)
+        // Never on the command line, which every program here can read.
+        .env("OPENJAMMER_TOOLS_KEY", &door.key)
+        .env("OPENJAMMER_TOOLS", room.join(TOOLS))
+        .env("OPENJAMMER_ASKS", if reach.unasked { "0" } else { "1" });
+    if !model.is_empty() && who != Who::Codex {
+        command.args(["--model", model]);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    Ok(command)
+}
+
+fn claude(room: &Path, reach: &Reach, door: &Door) -> Vec<OsString> {
+    let servers = json!({ "mcpServers": { "openjammer": {
+        "type": "http",
+        "url": door.url,
+        "headers": { "Authorization": "Bearer ${OPENJAMMER_TOOLS_KEY}" },
+        // Its tools are what it is here for: never looked up first.
+        "alwaysLoad": true,
+    } } });
+    let mut args: Vec<OsString> = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--no-session-persistence",
+        "--effort",
+        "low",
+        "--allowedTools",
+        "mcp__openjammer__*,WebSearch",
+        "--mcp-config",
+        &servers.to_string(),
+    ]
+    .map(OsString::from)
+    .to_vec();
+    let instructions = room.join(INSTRUCTIONS).into_os_string();
+    let more: &[&str] = match reach {
+        Reach { folder: None, .. } => &[
+            "--restricted",
+            "--strict-mcp-config",
+            "--tools",
+            "WebSearch",
+            "--permission-prompts",
+            "none",
+            "--system-prompt-file",
+        ],
+        Reach { unasked: true, .. } => &[
+            "--permission-mode",
+            "bypassPermissions",
+            "--append-system-prompt-file",
+        ],
+        Reach { .. } => &[
+            "--permission-prompt-tool",
+            "mcp__openjammer__allow",
+            "--append-system-prompt-file",
+        ],
+    };
+    args.extend(more.iter().map(OsString::from));
+    args.push(instructions);
+    args
+}
+
+fn pi(room: &Path, reach: &Reach) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["--mode", "rpc", "--no-session", "--extension"]
+        .map(OsString::from)
+        .to_vec();
+    args.push(room.join(PI_EXTENSION).into_os_string());
+    let more: &[&str] = if reach.folder.is_none() {
+        &[
+            "--no-builtin-tools",
+            "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-context-files",
+            "--system-prompt",
+        ]
+    } else {
+        &["--append-system-prompt"]
+    };
+    args.extend(more.iter().map(OsString::from));
+    args.push(room.join(INSTRUCTIONS).into_os_string());
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(who: Who, reach: &Reach) -> String {
+        let door = Door {
+            url: "http://127.0.0.1:1/tools/1".into(),
+            key: "secret".into(),
+        };
+        let command = command(
+            who,
+            Path::new("/bin/x"),
+            "opus",
+            Path::new("/r"),
+            reach,
+            &door,
+        );
+        let command = command.unwrap();
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+        args.join(" ")
+    }
+    fn full(unasked: bool) -> Reach {
+        Reach {
+            folder: Some("/work".into()),
+            unasked,
+        }
+    }
+
+    #[test]
+    fn by_itself_it_gets_nothing_of_the_computer() {
+        let claude = args(Who::Claude, &Reach::default());
+        for word in ["--restricted", "--strict-mcp-config", "--tools WebSearch"] {
+            assert!(claude.contains(word), "{claude}");
+        }
+        assert!(!claude.contains("bypass"));
+        let pi = args(Who::Pi, &Reach::default());
+        for word in ["--no-builtin-tools", "--no-extensions", "--no-skills"] {
+            assert!(pi.contains(word), "{pi}");
+        }
+        // Not even where nobody would be asked any more.
+        let loose = Reach {
+            folder: None,
+            unasked: true,
+        };
+        assert!(!args(Who::Claude, &loose).contains("bypass"));
+    }
+
+    #[test]
+    fn with_a_folder_it_asks_until_it_need_not() {
+        let asks = args(Who::Claude, &full(false));
+        assert!(asks.contains("--permission-prompt-tool mcp__openjammer__allow"));
+        assert!(!asks.contains("bypass") && !asks.contains("--restricted"));
+        assert!(args(Who::Claude, &full(true)).contains("--permission-mode bypassPermissions"));
+    }
+
+    #[test]
+    fn the_key_is_on_no_command_line_and_a_model_is_no_option() {
+        for who in [Who::Claude, Who::Codex, Who::Pi] {
+            assert!(!args(who, &full(true)).contains("secret"));
+        }
+        for model in ["--dangerously-skip-permissions", "a b", "-x", "a\nb"] {
+            assert!(!is_model(model), "{model}");
+        }
+        for model in ["opus", "claude-opus-5-6[1m]", "openai/gpt-6.3-astra:high"] {
+            assert!(is_model(model), "{model}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_program_that_can_run_is_found() {
+        use std::os::unix::fs::PermissionsExt;
+        let room = std::env::temp_dir().join(format!("oj-find-{}", uuid::Uuid::new_v4()));
+        let (one, two) = (room.join("one"), room.join("two"));
+        for folder in [&one, &two] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("claude"), "").unwrap();
+        }
+        let folders = [one, two.clone()];
+        assert_eq!(find_in(&folders, "claude"), None);
+        std::fs::set_permissions(two.join("claude"), PermissionsExt::from_mode(0o755)).unwrap();
+        assert_eq!(find_in(&folders, "claude"), Some(two.join("claude")));
+        std::fs::remove_dir_all(&room).unwrap();
+    }
+}

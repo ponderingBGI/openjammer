@@ -1,0 +1,92 @@
+/**
+ * The assistant a person uses already, as the desktop app runs it
+ * (`src-tauri/src/assistant/`): their own Claude Code, Codex or Pi. A page in
+ * a browser cannot start a program, and has none of this.
+ */
+
+import { create } from 'zustand';
+import { tauriBridge } from '../../core/desktopBridge';
+import type { AskTool } from '../ask/toolbox';
+
+export type Program = 'claude' | 'codex' | 'pi';
+
+/** Which of them are here, and how far they may reach. */
+export interface Reach {
+    here: Program[];
+    /** The folder it works in; null when it has Openjammer alone. */
+    folder: string | null;
+    /** It acts without asking first. */
+    unasked: boolean;
+}
+
+const NOTHING: Reach = { here: [], folder: null, unasked: false };
+
+export const useReach = create<Reach>(() => NOTHING);
+
+/** Any line one of them writes: read only as far as a word of it is known. */
+export type Line = Record<string, unknown>;
+
+/** What comes from one that runs. */
+export type FromAssistant = { line: Line } | { call: number; name: string; args: Record<string, unknown> | null } | { ended: string };
+
+const invoke = async <T>(command: string, args?: Record<string, unknown> | Uint8Array): Promise<T> => {
+    const bridge = tauriBridge();
+    if (!bridge) throw new Error('Only the desktop app can start an assistant.');
+    return bridge.invoke<T>(command, args);
+};
+
+async function reach(command: string, args?: Record<string, unknown>): Promise<Reach> {
+    const now = await invoke<Reach>(command, args);
+    useReach.setState(now);
+    return now;
+}
+
+/** Look again: one may have been installed since. */
+export const lookForAssistants = (): Promise<Reach> => (tauriBridge() ? reach('assistant_state') : Promise.resolve(NOTHING));
+/** The person picks the folder in the system's own dialog. */
+export const pickFolder = () => reach('assistant_folder');
+export const openjammerAlone = () => reach('assistant_sandbox');
+/** Turning it on is asked about by the system too. */
+export const actUnasked = (on: boolean) => reach('assistant_unasked', { on });
+
+const running = new Map<number, (from: FromAssistant) => void>();
+/** What came before the page knew the number of the one it is from. */
+const early = new Map<number, FromAssistant[]>();
+let following: Promise<unknown> | undefined;
+
+export interface Pipe {
+    say: (line: Line) => void;
+    answer: (call: number, ok: boolean, text: string) => void;
+    close: () => void;
+}
+
+export async function openAssistant(who: Program, model: string, instructions: string, tools: readonly AskTool[], hear: (from: FromAssistant) => void): Promise<Pipe> {
+    following ??= tauriBridge()?.listen<FromAssistant & { id: number }>('assistant', ({ id, ...from }) => {
+        const to = running.get(id);
+        if (to) to(from as FromAssistant);
+        else early.set(id, [...(early.get(id) ?? []), from as FromAssistant].slice(-50));
+    });
+    await following;
+    const id = await invoke<number>('assistant_open', { who, model, instructions, tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) });
+    running.set(id, hear);
+    early.get(id)?.forEach(hear);
+    early.clear();
+    return {
+        // One that does not listen any more has ended, and says so.
+        say: (line) => void invoke('assistant_say', { id, line }).catch((error: unknown) => hear({ ended: String(error) })),
+        answer: (call, ok, text) => void invoke('assistant_answer', { call, ok, text }).catch(() => {}),
+        close: () => {
+            running.delete(id);
+            void invoke('assistant_close', { id }).catch(() => {});
+        },
+    };
+}
+
+// ---- ears ------------------------------------------------------------------------------
+
+export const openEar = (language: string) => invoke<void>('assistant_ear_open', { language });
+export const earHears = (sound: Uint8Array) => invoke<void>('assistant_ear_hear', sound);
+export const earStops = () => invoke<string>('assistant_ear_stop');
+export const closeEar = () => invoke<void>('assistant_ear_close');
+/** The words in a WAV file, by the person's Superwhisper. */
+export const transcribe = (wav: Uint8Array) => invoke<string>('assistant_transcribe', wav);

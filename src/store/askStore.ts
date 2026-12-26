@@ -13,7 +13,8 @@ import type { AskBefore, AskWords } from '../ai/ask/loop';
 import type { Conversation, Link, TalkError } from '../ai/ask/talk';
 import type { AskTool } from '../ai/ask/toolbox';
 import { isTauri } from '../ai/tauri';
-import { recognise } from '../ai/voice/recognise';
+import { programOf } from '../ai/assistant/programs';
+import { asSound, hears, wordsIn } from '../ai/voice/ear';
 import { logError } from '../utils/log';
 
 /** `hearing`: it was said, and the words are not known yet. */
@@ -38,6 +39,8 @@ export interface Ask extends AskWords {
 /** Something said, that may turn out to be the name of a command. */
 interface Said {
     sound: Float32Array<ArrayBuffer>;
+    /** The words, where somebody heard them live; null when nobody did after all. */
+    words?: Promise<string | null>;
     about: Omit<AskWords, 'words' | 'spoken'>;
     /** Runs the command that has this name, and says which; undefined when none has. */
     command: (words: string) => string | undefined;
@@ -51,6 +54,8 @@ interface AskState {
     ask: (words: AskWords) => Promise<number | null>;
     /** Take what was said, and ask for it once the words are known. The ask is there at once. */
     hear: (said: Said) => number;
+    /** Have what an ask needs ready: the first one then waits for nothing. */
+    ready: () => Promise<void>;
     stop: (id: number) => void;
     /** Take a finished ask off the canvas. */
     clear: (id: number) => void;
@@ -104,7 +109,7 @@ export const useAskStore = create<AskState>()((set, get) => {
                     if (now) change(ask.id, { text: '', touched: [...now.touched.filter((id) => !fresh.includes(id)), ...fresh], changed: now.changed || answer.changed === true });
                 },
             });
-            earlier = [...earlier.slice(-TOLD_BEFORE), { words: ask.words, answer: done.text, touched: done.touched }];
+            earlier = [...earlier.slice(-TOLD_BEFORE), { words: ask.words || 'What they said then', answer: done.text, touched: done.touched }];
             change(ask.id, { phase: 'done', ...done });
             if (!proven.has(account)) {
                 proven.add(account);
@@ -114,7 +119,8 @@ export const useAskStore = create<AskState>()((set, get) => {
             if (stop.signal.aborted) return get().clear(ask.id);
             const told: TalkError | null = work && error instanceof work.TalkError ? error : null;
             if (!told) logError('ask', 'An ask failed.', { error: error instanceof Error ? error.message : String(error) });
-            if (told?.account && useAccount.getState().account === account) {
+            // What was only heard cannot be asked again.
+            if (told?.account && ask.words && useAccount.getState().account === account) {
                 // The account does not pay: the ask waits for one that does.
                 void signOut().catch(() => {});
                 get().clear(ask.id);
@@ -144,12 +150,17 @@ export const useAskStore = create<AskState>()((set, get) => {
         return ask;
     }
 
-    async function understand(ask: Ask, { sound, command }: Said): Promise<void> {
+    async function understand(ask: Ask, { sound, words: live, command }: Said): Promise<void> {
         /** Stopped before it was understood. */
         const gone = () => !get().asks.some((one) => one.id === ask.id);
+        const now = useAccount.getState().account;
+        if (now && hears(now)) {
+            change(ask.id, { phase: 'working' });
+            return run({ ...ask, sound: asSound(sound) }, now);
+        }
         let words: string;
         try {
-            words = await recognise(sound, (fetched) => change(ask.id, { fetched }));
+            words = (live && await live) || await wordsIn(sound, (fetched) => change(ask.id, { fetched }));
         } catch (error) {
             logError('ask', 'Speech was not recognised.', { error: error instanceof Error ? error.message : String(error) });
             return change(ask.id, { phase: 'failed', text: navigator.onLine ? 'I could not listen.' : 'The first time, listening needs a connection.' });
@@ -186,6 +197,13 @@ export const useAskStore = create<AskState>()((set, get) => {
             const ask = begin({ ...said.about, words: '', spoken: true }, 'hearing');
             void understand(ask, said);
             return ask.id;
+        },
+        ready: async () => {
+            const account = await whoPays();
+            const binding = useCoreRuntime.getState().binding;
+            const work = await loadAskWork();
+            if (!account || !binding || !programOf(account.service)) return;
+            await work.readyAssistant(account, work.systemText(work.printKinds(binding.model().kinds)), work.ASK_TOOLS.filter((tool) => !tool.desktop || isTauri()));
         },
         stop: (id) => {
             running.get(id)?.abort();

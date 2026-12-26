@@ -8,6 +8,7 @@
 //! agent outside the app).
 
 mod agent_program;
+mod assistant;
 mod awake;
 mod backup;
 mod chatgpt;
@@ -173,6 +174,7 @@ pub fn run() {
             Ok(())
         })
         .manage(chatgpt::ChatGpt::default())
+        .manage(assistant::Assistants::default())
         .manage(awake::Awake::default())
         .manage(held_jobs::HeldJobs::default())
         .manage(std::sync::Arc::new(
@@ -188,6 +190,19 @@ pub fn run() {
             update_rollback,
             agent_program::agent_program,
             agent_program::agent_extension_open,
+            assistant::assistant_state,
+            assistant::assistant_folder,
+            assistant::assistant_sandbox,
+            assistant::assistant_unasked,
+            assistant::assistant_open,
+            assistant::assistant_say,
+            assistant::assistant_answer,
+            assistant::assistant_close,
+            assistant::ear::assistant_ear_open,
+            assistant::ear::assistant_ear_hear,
+            assistant::ear::assistant_ear_stop,
+            assistant::ear::assistant_ear_close,
+            assistant::ear::assistant_transcribe,
             awake::core_playing,
             held_jobs::job_hold,
             held_jobs::jobs_held,
@@ -244,6 +259,11 @@ pub fn run() {
                 && let Some(core) = app.try_state::<core_engine::CoreState>()
             {
                 core.stop();
+            }
+            if let tauri::RunEvent::Exit = event
+                && let Some(assistants) = app.try_state::<assistant::Assistants>()
+            {
+                assistants.stop();
             }
         });
 }

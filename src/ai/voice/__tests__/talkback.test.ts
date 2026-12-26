@@ -1,0 +1,89 @@
+/** What is said into a talkback, from the engine to the ask, with the engine played by a script. */
+
+import { afterEach, expect, it, vi } from 'vitest';
+import { _resetAsksForTests, useAskStore, type Ask } from '../../../store/askStore';
+import { atRate, language } from '../ear';
+import { followOne, type Take } from '../talkback';
+
+afterEach(() => _resetAsksForTests());
+
+/** An engine whose `said` is silence until somebody talks. */
+function engine() {
+    let frame = 0;
+    let stream: number[] = [];
+    let tell: (ref: string, value: string) => void = () => {};
+    const fired: string[] = [];
+    return {
+        fired,
+        says: (samples: number[]) => (stream = [...stream, ...samples]),
+        talking: (on: boolean) => tell('talk.talking', on ? '1' : '0'),
+        engine: {
+            tap: async (_: string, since = 0) => {
+                const samples = new Float32Array(stream.slice(since));
+                frame = since;
+                return { frame, rate: 48_000, channels: 1, samples };
+            },
+            on: ((_: string, listener: typeof tell) => ((tell = listener), () => {})) as never,
+            fire: async (ref: string) => (fired.push(ref), { ok: true, lines: [], reasons: [] }),
+            values: new Map<string, string>(),
+        },
+    };
+}
+const voice = (seconds: number) => Array.from({ length: seconds * 48_000 }, (_, i) => 0.3 * Math.sin(i / 20) + 0.001);
+
+it('hands over all that was said and none of the silence before, and says how it went', async () => {
+    const from = engine();
+    from.says(Array(20_000).fill(0) as number[]);
+    const takes: Take[] = [];
+    const live: number[] = [];
+    const ears = () => ({ hear: (sound: Float32Array) => void live.push(sound.length), stop: async () => 'louder' });
+    const ask = (phase: Ask['phase']) => useAskStore.setState({ asks: [{ id: 7, phase, words: '', text: '', touched: [], changed: false }] });
+    const stop = followOne('talk', from.engine, (take) => {
+        ask('hearing');
+        takes.push(take);
+        return 7;
+    }, ears);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    from.talking(true);
+    from.says(voice(0.5));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    from.says(voice(0.5));
+    from.talking(false);
+    await vi.waitFor(() => expect(takes).toHaveLength(1));
+    expect(takes[0]!.sound.length).toBe(16_000);
+    expect(live.reduce((a, b) => a + b, 0)).toBe(48_000);
+    expect(await takes[0]!.words).toBe('louder');
+    expect(from.fired).toEqual([]);
+    ask('working');
+    ask('working');
+    expect(from.fired).toEqual(['talk.heard']);
+    ask('done');
+    expect(from.fired).toEqual(['talk.heard', 'talk.done']);
+    stop();
+});
+
+it('takes a press by mistake for nothing said', async () => {
+    const from = engine();
+    const onTake = vi.fn(() => null);
+    const stop = followOne('talk', from.engine, onTake, () => null);
+    from.talking(true);
+    from.says(voice(0.1));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    from.talking(false);
+    await vi.waitFor(() => expect(from.fired).toEqual(['talk.failed']));
+    expect(onTake).not.toHaveBeenCalled();
+    stop();
+});
+
+it('brings a sound to another rate as it is', () => {
+    const slow = Float32Array.from({ length: 480 }, (_, i) => Math.sin(i / 40));
+    const down = atRate(slow, 48_000, 16_000);
+    expect(down.length).toBe(160);
+    expect(down[50]).toBeCloseTo(Math.sin(151 / 40), 2);
+    const up = atRate(down, 16_000, 48_000);
+    expect(up[150]).toBeCloseTo(slow[151]!, 1);
+});
+
+it('names the language of the person as Claude Code is told it', () => {
+    expect([language('de-DE'), language('en-US'), language('fr')]).toEqual(['german', 'english', 'french']);
+});

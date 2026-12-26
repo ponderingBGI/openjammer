@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { listen, whyNoMicrophone, type Listening } from '../../ai/voice/microphone';
+import { liveEar } from '../../ai/voice/ear';
 import { prepareToRecognise } from '../../ai/voice/recognise';
 
 interface Voice {
@@ -13,7 +14,7 @@ interface Voice {
 
 const SILENT: Voice = { level: null, deaf: '' };
 
-export function useVoice(talking: boolean, onSaid: (sound: Float32Array<ArrayBuffer>) => void): Voice {
+export function useVoice(talking: boolean, onSaid: (sound: Float32Array<ArrayBuffer>, words?: Promise<string | null>) => void): Voice {
     const [voice, setVoice] = useState(SILENT);
     const said = useRef(onSaid);
     useEffect(() => {
@@ -32,23 +33,28 @@ export function useVoice(talking: boolean, onSaid: (sound: Float32Array<ArrayBuf
         if (!talking) return;
         let listening: Listening | undefined;
         let over = false;
-        listen().then(
+        const ear = liveEar();
+        listen(ear?.hear).then(
             (now) => {
                 // They let go while they were still asked for the microphone.
                 if (over) return now.cancel();
                 listening = now;
-                prepareToRecognise();
+                if (!ear) prepareToRecognise();
                 setVoice({ level: now.level, deaf: '' });
             },
             (error: unknown) => !gone.current && setVoice({ level: null, deaf: whyNoMicrophone(error) }),
         );
         return () => {
             over = true;
-            if (gone.current) return listening?.cancel();
+            if (gone.current) {
+                void ear?.stop();
+                return listening?.cancel();
+            }
             void listening?.stop().catch(() => null).then((sound) => {
+                const words = ear?.stop();
                 if (gone.current) return;
                 setVoice(SILENT);
-                if (sound) said.current(sound);
+                if (sound) said.current(sound, words);
             });
         };
     }, [talking]);

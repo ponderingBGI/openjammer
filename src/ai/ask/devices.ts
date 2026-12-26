@@ -125,13 +125,17 @@ export async function drawDevice(account: Account, port: string, signal: AbortSi
     const talk = await startConversation(account, DRAW, ASK_TOOLS.filter((tool) => tool.name === 'devices'));
     talk.say(sayDevice(port));
     let drawing: Drawing | null = null;
-    for (let i = 0; i < TRIES && !drawing; i++) {
-        const { calls } = await talk.next(signal, () => {});
-        const [call] = calls;
-        if (!call) break;
-        const read = readDrawing(call.args?.draw);
-        if (!('refused' in read)) drawing = read;
-        else talk.answer(calls.map(({ id }) => ({ id, ok: false, text: read.refused })));
+    try {
+        for (let i = 0; i < TRIES && !drawing; i++) {
+            const { calls } = await talk.next(signal, () => {});
+            const [call] = calls;
+            if (!call) break;
+            const read = readDrawing(call.args?.draw);
+            if (!('refused' in read)) drawing = read;
+            else talk.answer(calls.map(({ id }) => ({ id, ok: false, text: read.refused })));
+        }
+    } finally {
+        talk.end?.();
     }
     // While it was asked an outside agent, or a second page, may have drawn it.
     if (!signal.aborted && undrawn(useDevices.getState()).includes(port)) keepDrawn(deviceKey(useDevices.getState().library, port), drawing);

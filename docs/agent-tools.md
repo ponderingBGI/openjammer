@@ -112,6 +112,75 @@ server of your own. The key is held in memory and never written by Openjammer.
 A key that has worked is offered to the browser's own password manager, which
 asks the person.
 
-A Claude Pro or Max plan cannot be used inside another app; Anthropic does not
-allow it. It works the other way round, with Claude Desktop or Claude Code
-controlling Openjammer.
+A Claude Pro or Max plan may be used in Claude Code and nowhere else, and what a
+ChatGPT plan gives is most at home in Codex. So the desktop app runs those.
+
+## Your own Claude Code, Codex or Pi
+
+In the desktop app the field says **Use my Claude Code**, **Use my Codex** or
+**Use my Pi**, for each that is on the computer. Openjammer starts that program
+as it is, signed in as the person is there. It never sees who they are, offers
+no sign-in of its own and takes no token (`src-tauri/src/assistant/`,
+`src/ai/assistant/`).
+
+| Reach | What it can do |
+|---|---|
+| **Openjammer only** (at first) | All the tools of this page: the patch, the song, MIDI devices, settings, add-ons, new nodes. Claude Code can look things up on the web too. It has no shell and sees no file. |
+| **My computer** | The same, and all that program can do by itself, in a folder the person picks in the system's own dialog. It reads the instructions, skills and servers it finds there. It asks at the pebble before it acts. |
+| ... with **Act without asking** | It asks nothing. The system asks once, when it is turned on. |
+
+With **My computer** and no **Act without asking**, a question waits at the pebble until somebody answers it on the
+screen. Without a screen, **Openjammer only** is the one that never has to ask.
+
+The folder is where it starts, not a wall: with **Act without asking** it can do
+whatever the person can. A folder that is gone gives it nothing.
+
+The shell decides all of this. It keeps the choice in `assistant.json` among the
+app's own data, writes every command line itself, and passes on only the lines
+an ask needs (`guard.rs`): two of the three take orders about their own rights by the
+same line their work comes on, and a page must not give those.
+
+| | How it is run | How it gets the tools |
+|---|---|---|
+| Claude Code | `claude -p` with `stream-json`; `--restricted` or `--permission-mode` | an MCP server on `127.0.0.1`, with a key of its own for each start |
+| Codex | `codex app-server`; `isolatedDynamicTools`, or a sandbox and an approval policy | `dynamicTools`, by the line it speaks on |
+| Pi | `pi --mode rpc` with an extension of ours, which also makes it ask | the same server |
+
+Each ask is a conversation of its own, so several can run at once. Starting one
+takes some seconds, so the next is started ahead and waits.
+
+## Talking to it from the stage
+
+`audio.talkback` stands between a microphone and all that it goes to:
+
+```
+node mic    audio.in
+node pads   midi.in name="Minilab3 MIDI"
+node talk   audio.talkback
+node out    audio.out
+wire mic.audio  -> talk.audio
+wire talk.audio -> out.audio
+```
+
+Put a pad on `held` (or a foot switch on `press`), as on any control. While it is held, what is said goes
+to the assistant and the audience hears nothing; let go, and it works while the
+person plays on. With `through` on, the audience hears it too. Everything else
+is wires: a second microphone, a gate in front, `said` to a headphone. The page
+listens to `said` of every such node by itself (`src/ai/voice/talkback.ts`). The
+engine holds the microphone, so nothing has to be on the screen.
+
+Whoever has no screen wires `signal` to their headphones: one short note once
+the words are understood, two that rise when it is done, two that fall when it
+was not.
+
+Who listens, the first that can (`src/ai/voice/ear.ts`):
+
+1. The ears of the assistant that is asked. **Claude Code** by its own
+   dictation, while the person speaks: it runs in a terminal nobody sees, with
+   `said` as its microphone, and hands back the words by a hook. That needs
+   PipeWire, so it is there on Linux; Claude Code asks once whether it may trust
+   the folder it starts in, and the app passes that question on. **Codex** gets the sound itself, for
+   its model has ears.
+2. **Superwhisper**, where it is installed, by its command. It types nothing
+   anywhere.
+3. The small recogniser the page brings.

@@ -1,0 +1,136 @@
+/** An ask carried out by a program of the person's, with the desktop app and the program played by a script. */
+
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Account } from '../../ask/account';
+import { runAsk, type LoopWork } from '../../ask/loop';
+import { useQuestions } from '../allow';
+import { letSpareGo } from '../conversation';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- what three programs write, read word by word
+type Line = Record<string, any>;
+
+/** The app: `program` hears each line and gives back what it writes. */
+function app(program: (line: Line, write: (from: Line) => void) => void, more: Record<string, (args: Line) => unknown> = {}) {
+    let tell: (payload: Line) => void = () => {};
+    let count = 0;
+    const did: Array<[string, Line]> = [];
+    vi.stubGlobal('__TAURI__', {
+        core: {
+            invoke: async (command: string, args: Line = {}) => {
+                did.push([command, args]);
+                if (more[command]) return more[command](args);
+                if (command === 'assistant_state') return { here: ['claude', 'codex', 'pi'], folder: null, unasked: false };
+                if (command === 'assistant_open') return ++count;
+                if (command === 'assistant_say') program(args.line, (from) => tell({ id: args.id, ...from }));
+                return null;
+            },
+        },
+        event: { listen: async (_: string, handler: (event: { payload: Line }) => void) => ((tell = (payload) => handler({ payload })), () => {}) },
+    });
+    return { did, tell: (payload: Line) => tell(payload), said: () => did.flatMap(([command, args]) => (command === 'assistant_say' ? [args.line as Line] : [])) };
+}
+
+const work = (service: Account['service'], more: Partial<LoopWork> = {}): LoopWork => ({
+    account: { service, key: '', model: 'm' },
+    tools: [{ name: 'edit', description: 'Edits.', parameters: { type: 'object', properties: {}, additionalProperties: false } }],
+    kinds: '',
+    patch: '',
+    ask: { words: 'louder' },
+    before: [],
+    run: async () => ({ ok: true, text: 'ok', touched: ['osc'], changed: true }),
+    signal: new AbortController().signal,
+    ...more,
+});
+
+// One page has one line to the app: the module keeps it.
+let conversation: typeof import('../conversation');
+let run: typeof runAsk;
+beforeEach(async () => {
+    vi.resetModules();
+    conversation = await import('../conversation');
+    ({ runAsk: run } = await import('../../ask/loop'));
+});
+afterEach(() => {
+    conversation.letSpareGo();
+    letSpareGo();
+    vi.unstubAllGlobals();
+    useQuestions.setState({ questions: [] });
+});
+
+it('has Claude Code use a tool of the page and say what is there', async () => {
+    const heard: string[] = [];
+    const here = app((line, write) => {
+        if (line.type !== 'user') return;
+        write({ line: { type: 'system', subtype: 'init' } });
+        write({ line: { type: 'stream_event', event: { type: 'message_start' } } });
+        write({ call: 5, name: 'edit', args: { lines: 'a' } });
+    }, {
+        assistant_answer: ({ call, ok, text }) => {
+            expect([call, ok, text]).toEqual([5, true, 'ok']);
+            here.tell({ id: 1, line: { type: 'stream_event', event: { type: 'message_start' } } });
+            here.tell({ id: 1, line: { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Louder' } } } });
+            here.tell({ id: 1, line: { type: 'stream_event', parent_tool_use_id: 'x', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'a helper' } } } });
+            here.tell({ id: 1, line: { type: 'result', subtype: 'success', is_error: false, result: 'Louder now.' } });
+        },
+    });
+    const done = await run(work('claudecode', { onText: (text) => heard.push(text) }));
+    expect(done).toEqual({ text: 'Louder now.', touched: ['osc'], changed: true });
+    expect(heard).toEqual(['Louder']);
+    // It is let go, and the next one is there already.
+    await vi.waitFor(() => expect(here.did.filter(([command]) => command === 'assistant_open')).toHaveLength(2));
+    expect(here.did).toContainEqual(['assistant_close', { id: 1 }]);
+});
+
+it('gives Codex its tools and what was said as a sound, and answers its call', async () => {
+    const here = app((line, write) => {
+        if (line.method === 'thread/start') write({ line: { id: line.id, result: { thread: { id: 't1' } } } });
+        if (line.method === 'turn/start') write({ line: { id: 90, method: 'item/tool/call', params: { tool: 'edit', arguments: { lines: 'a' } } } });
+        if (line.id === 90) {
+            write({ line: { method: 'item/started', params: { item: { type: 'agentMessage' } } } });
+            write({ line: { method: 'item/agentMessage/delta', params: { delta: 'Louder.' } } });
+            write({ line: { method: 'turn/completed', params: { turn: { status: 'completed', error: null } } } });
+        }
+    });
+    const done = await run(work('codex', { ask: { words: '', sound: 'data:audio/wav;base64,AA' } }));
+    expect(done.text).toBe('Louder.');
+    const [first, second, start, turn, answer] = here.said();
+    expect([first!.method, second!.method]).toEqual(['initialize', 'initialized']);
+    expect(start!.params.dynamicTools[0]).toMatchObject({ type: 'function', name: 'edit', inputSchema: { type: 'object' } });
+    expect(turn!.params).toMatchObject({ threadId: 't1', input: [{ type: 'text' }, { type: 'audio', url: 'data:audio/wav;base64,AA' }] });
+    expect(turn!.params.input[0].text).toContain('They say what you hear');
+    expect(answer).toEqual({ id: 90, result: { success: true, contentItems: [{ type: 'inputText', text: 'ok' }] } });
+});
+
+it('asks the person before Pi acts on the computer, and tells it what they said', async () => {
+    const { useQuestions } = await import('../allow');
+    const here = app((line, write) => {
+        if (line.type === 'prompt') write({ line: { type: 'extension_ui_request', id: 'q', method: 'confirm', title: 'bash', message: 'rm x' } });
+        if (line.type === 'extension_ui_response') {
+            write({ line: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'I left it.' } } });
+            write({ line: { type: 'agent_settled' } });
+        }
+    });
+    const done = run(work('pi'));
+    await vi.waitFor(() => expect(useQuestions.getState().questions[0]).toMatchObject({ name: 'Pi', what: 'bash: rm x' }));
+    useQuestions.getState().questions[0]!.answer(false);
+    expect((await done).text).toBe('I left it.');
+    expect(here.said().at(-1)).toEqual({ type: 'extension_ui_response', id: 'q', confirmed: false });
+    expect(useQuestions.getState().questions).toEqual([]);
+});
+
+it('says in words why it does not work, and that it is about the account when it is', async () => {
+    app((line, write) => line.type === 'user' && write({ line: { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' } }));
+    await expect(run(work('claudecode'))).rejects.toMatchObject({ account: true, message: expect.stringContaining('Claude Code is not signed in') as string });
+});
+
+it('ends the program when the person stops the ask, and a question it had is a no', async () => {
+    const { useQuestions } = await import('../allow');
+    const stop = new AbortController();
+    const here = app((line, write) => line.type === 'user' && write({ call: 1, name: 'allow', args: { tool_name: 'Bash', input: { command: 'ls' } } }));
+    const asked = run(work('claudecode', { signal: stop.signal }));
+    await vi.waitFor(() => expect(useQuestions.getState().questions[0]?.what).toBe('Bash: ls'));
+    stop.abort();
+    await expect(asked).rejects.toMatchObject({ name: 'AbortError' });
+    expect(here.did).toContainEqual(['assistant_close', { id: 1 }]);
+    expect(useQuestions.getState().questions).toEqual([]);
+});

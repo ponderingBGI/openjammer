@@ -2,10 +2,13 @@
 
 import { Button, dismissHint, Hint } from '@openjammer/oj-ui';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { accountFrom, CHATGPT_USAGE, SERVICE_NAMES, signIn, signInAtOpenRouter, signInWithChatGpt, signOut, useAccount } from '../../ai/ask/account';
+import { NAMES, programOf } from '../../ai/assistant/programs';
+import { lookForAssistants, type Program } from '../../ai/assistant/shell';
+import { accountFrom, askProgram, CHATGPT_USAGE, SERVICE_NAMES, signIn, signInAtOpenRouter, signInWithChatGpt, signOut, useAccount } from '../../ai/ask/account';
 import { lookForAgents, stop, useDoor } from '../../ai/door';
 import { getInvoke, isTauri, openExternal } from '../../ai/tauri';
 import { useAskStore } from '../../store/askStore';
+import { Assistant } from './Assistant';
 import { Strand } from './Strand';
 
 export function Who({ onDone }: { onDone: () => void }) {
@@ -21,6 +24,9 @@ export function Who({ onDone }: { onDone: () => void }) {
     useEffect(() => () => away?.abort(), [away]);
     const agents = useDoor((state) => state.agents);
     const [own, setOwn] = useState(false);
+    /** The programs of the person's that are on this computer. */
+    const [here, setHere] = useState<readonly Program[]>([]);
+    useEffect(() => void lookForAssistants().then(({ here }) => setHere(here), () => {}), []);
     const first = useRef<HTMLButtonElement>(null);
     useEffect(() => {
         first.current?.focus({ preventScroll: true });
@@ -74,6 +80,8 @@ export function Who({ onDone }: { onDone: () => void }) {
                 Got it
             </Button>
         );
+    } else if (account && programOf(account.service)) {
+        body = <Assistant account={account} onWrong={setWrong} />;
     } else if (account) {
         body = (
             <div className="ask-who__account">
@@ -92,8 +100,21 @@ export function Who({ onDone }: { onDone: () => void }) {
     } else {
         body = (
             <>
+                {here.map((program, place) => (
+                    <Button
+                        key={program}
+                        variant={place ? 'ghost' : 'primary'}
+                        onClick={() => {
+                            askProgram(program === 'claude' ? 'claudecode' : program);
+                            if (held) onDone();
+                        }}
+                        hint={{ hint: 'On what you pay for it already', explain: `Runs the ${NAMES[program]} on this computer, signed in as you are there. It gets the tools of Openjammer, and nothing of your computer unless you say so.` }}
+                    >
+                        {`Use my ${NAMES[program]}`}
+                    </Button>
+                ))}
                 {isTauri() && (
-                    <Button variant="primary" onClick={() => go(chatGpt)} disabled={waiting} ref={first} hint={{ hint: 'The plan you have pays', explain: 'Opens ChatGPT in your browser. You say yes there and come back. What you ask for here then counts towards your ChatGPT plan.' }}>
+                    <Button variant={here.length ? 'ghost' : 'primary'} onClick={() => go(chatGpt)} disabled={waiting} ref={first} hint={{ hint: 'The plan you have pays', explain: 'Opens ChatGPT in your browser. You say yes there and come back. What you ask for here then counts towards your ChatGPT plan.' }}>
                         {waiting ? 'Say yes in your browser' : 'Continue with ChatGPT'}
                     </Button>
                 )}
@@ -149,9 +170,9 @@ export function Who({ onDone }: { onDone: () => void }) {
                     </Button>
                 </div>
             ))}
-            {!agents.length && !welcome && (
+            {!agents.length && !welcome && !(account && programOf(account.service)) && (
                 <Button variant="ghost" onClick={() => setOwn(true)} hint={{ hint: 'Claude Desktop, Claude Code, Codex', explain: 'An agent you use already works in this patch, on the subscription you have with it. You talk to it there, and see it work here.' }}>
-                    Use my own agent
+                    Ask from my agent’s own window
                 </Button>
             )}
         </div>

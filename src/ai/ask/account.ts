@@ -12,15 +12,20 @@
  */
 
 import { create } from 'zustand';
-import { getInvoke, openExternal } from '../tauri';
+import { getInvoke, isTauri, openExternal } from '../tauri';
 
-/** Where an ask goes: `claude` a Claude API key, the others by the Responses API at their address. */
-export type Service = 'openrouter' | 'claude' | 'openai' | 'chatgpt' | 'own';
+/**
+ * Where an ask goes: `claude` a Claude API key, `claudecode`, `codex` and `pi`
+ * the person's own program of that name (`../assistant/`), the others by the
+ * Responses API at their address.
+ */
+export type Service = 'openrouter' | 'claude' | 'openai' | 'chatgpt' | 'own' | 'claudecode' | 'codex' | 'pi';
 
 export interface Account {
     service: Service;
-    /** Empty for a ChatGPT plan. */
+    /** Empty for a ChatGPT plan, and for a program of the person's, which is signed in by itself. */
     key: string;
+    /** Empty for the one a program of the person's uses by itself. */
     model: string;
     /** The address of a server of the person's own (`own`). */
     url?: string;
@@ -32,9 +37,13 @@ const MODELS: Record<Exclude<Service, 'own'>, string> = {
     claude: 'claude-opus-5-6',
     openai: 'gpt-6.2-sol',
     chatgpt: 'gpt-6.2-sol',
+    claudecode: 'opus',
+    // The one that hears what is said itself.
+    codex: 'gpt-6.3-astra',
+    pi: '',
 };
 
-export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', chatgpt: 'Using ChatGPT plan', own: 'Your server' };
+export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', chatgpt: 'Using ChatGPT plan', own: 'Your server', claudecode: 'Claude Code', codex: 'Codex', pi: 'Pi' };
 
 export const useAccount = create<{ account: Account | null }>(() => ({ account: null }));
 
@@ -57,10 +66,30 @@ export function signIn(account: Account): void {
     useAccount.setState({ account });
 }
 
+/** The program of the person's that does the asking, kept for the next launch: there is no secret in it. */
+const ASSISTANT = 'openjammer.assistant';
+const isAssistant = (service: string | null): service is 'claudecode' | 'codex' | 'pi' => service === 'claudecode' || service === 'codex' || service === 'pi';
+
+/** The models a person can choose from there. Pi has the one it was set to. */
+export const CHOICE: Partial<Record<Service, readonly string[]>> = { claudecode: ['opus', 'sonnet', 'haiku'], codex: ['gpt-6.3-astra', 'gpt-6.2-sol'] };
+
+const programAccount = (service: 'claudecode' | 'codex' | 'pi'): Account => {
+    const chosen = localStorage.getItem(`${ASSISTANT}.${service}`) ?? '';
+    return { service, key: '', model: CHOICE[service]?.includes(chosen) ? chosen : MODELS[service] };
+};
+
+/** Have a program of the person's do the asking. */
+export function askProgram(service: 'claudecode' | 'codex' | 'pi', model?: string): void {
+    localStorage.setItem(ASSISTANT, service);
+    if (model) localStorage.setItem(`${ASSISTANT}.${service}`, model);
+    signIn(programAccount(service));
+}
+
 /** Signed out at once. What comes later is only whether the service could be told too. */
 export async function signOut(): Promise<void> {
     const { account } = useAccount.getState();
     useAccount.setState({ account: null });
+    if (isAssistant(account?.service ?? null)) localStorage.removeItem(ASSISTANT);
     if (account?.service === 'chatgpt') await desktop('chatgpt_sign_out');
     // Not handed over again by itself at the next ask.
     void navigator.credentials?.preventSilentAccess?.().catch(() => {});
@@ -82,8 +111,10 @@ export async function offerToRemember(account: Account): Promise<void> {
     await navigator.credentials.store(new Credential({ id: SERVICE_NAMES[account.service], name: 'Openjammer', password: account.key })).catch(() => {});
 }
 
-/** The account from last time: the ChatGPT plan the desktop app knows, or what the browser keeps for this page, if the person let it hand it over without asking. */
+/** The account from last time: the program they chose, the ChatGPT plan the desktop app knows, or what the browser keeps for this page, if the person let it hand it over without asking. */
 export async function remembered(): Promise<Account | null> {
+    const program = localStorage.getItem(ASSISTANT);
+    if (isTauri() && isAssistant(program)) return programAccount(program);
     if (await chatGptToken().catch(() => null)) return { service: 'chatgpt', key: '', model: localStorage.getItem(CHATGPT_MODEL) ?? MODELS.chatgpt };
     if (!passwordCredential()) return null;
     const found = (await navigator.credentials.get({ password: true, mediation: 'silent' } as CredentialRequestOptions).catch(() => null)) as PasswordCredentialLike | null;

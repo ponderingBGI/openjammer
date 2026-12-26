@@ -17,6 +17,8 @@ export interface AskWords {
     words: string;
     /** Heard, not typed: a word may be another that sounds like it. */
     spoken?: boolean;
+    /** What they said, as a `data:` address, where the model hears it itself: there are no words then. */
+    sound?: string;
     /** Where they pointed, in canvas units. */
     at?: Position;
     /** The group they were inside of. */
@@ -64,7 +66,7 @@ export interface LoopWork {
 /** The most turns one ask takes before it is stopped: far past what a big request needs. */
 const MOST_TURNS = 30;
 
-function systemText(kinds: string): string {
+export function systemText(kinds: string): string {
     return `You are the hands of a musician or artist inside Openjammer, one canvas where any medium and any hardware is wired together. They tell you what they want, often by voice, while they are playing. You do it on their canvas at once, and they go on.
 
 How to work:
@@ -97,7 +99,8 @@ export function askText({ patch, ask, before, inSong, played }: Pick<LoopWork, '
     if (chosen.length) parts.push(`They have chosen: ${chosen.join(', ')}`);
     if (inSong) parts.push(`They have chosen on the timeline, and \`chosen\` lines work on it:\n${inSong}`);
     if (played) parts.push(`They have just played this by hand, and it is not in the song yet. If they mean it, the line \`played\` puts it there as they played it, and \`played loop\` loops it too, at that tempo:\n${played}`);
-    parts.push(`${ask.spoken ? 'They say (heard by a small recogniser, so a word may be one that sounds alike)' : 'They ask'}: ${ask.words}`);
+    if (ask.sound) parts.push('They say what you hear. When nobody says anything in it, change nothing and say "I heard no words."');
+    else parts.push(`${ask.spoken ? 'They say (heard by a small recogniser, so a word may be one that sounds alike)' : 'They ask'}: ${ask.words}`);
     return parts.join('\n\n');
 }
 
@@ -110,7 +113,15 @@ interface Outcome {
 /** Carry one ask through. Throws {@link TalkError} when the service fails, and the abort when it is stopped. */
 export async function runAsk(work: LoopWork): Promise<Outcome> {
     const talk = await (work.start ?? startConversation)(work.account, systemText(work.kinds), work.tools);
-    talk.say(askText(work));
+    talk.say(askText(work), work.ask.sound);
+    try {
+        return await carryOut(talk, work);
+    } finally {
+        talk.end?.();
+    }
+}
+
+async function carryOut(talk: Conversation, work: LoopWork): Promise<Outcome> {
     const place: ToolPlace = { at: work.ask.at, inside: work.ask.inside, label: work.ask.words.slice(0, 60), inSong: work.ask.inSong, asked: work.ask.asked };
     const touched = new Set<string>();
     let changed = false;

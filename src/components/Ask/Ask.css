@@ -294,6 +294,7 @@
 
 .ask-who {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 12px 14px 14px;
 }
@@ -350,6 +351,20 @@
 .ask-who__account small {
     flex: 1;
     color: var(--text-muted);
+}
+
+/* A long one is cut at its start: its own name is at the end. */
+.ask-who__folder {
+    overflow: hidden;
+    direction: rtl;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ask-who__account .oj-select {
+    flex: 1;
+    min-width: 0;
 }
 
 .ask-who__account .oj-btn {
@@ -437,6 +452,15 @@
     max-width: none;
     min-height: 32px;
     padding-right: 8px;
+}
+
+/* What it asks to do is read whole before anybody says yes. */
+.ask-agent > .ask-slip__text {
+    max-width: min(420px, 60vw);
+    max-height: 200px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
 }
 
 .ask-agent > .ask-slip__text:last-child {

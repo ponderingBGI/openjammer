@@ -5,7 +5,8 @@
  */
 
 export { drawDevice } from './devices';
-export { runAsk } from './loop';
+export { readyAssistant } from '../assistant/conversation';
+export { runAsk, systemText } from './loop';
 export { printPlayed } from './played';
 export { printKinds } from './patchText';
 export { printAll, printInSong, runAskTool } from './runTool';
