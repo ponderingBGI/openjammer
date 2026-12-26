@@ -1,5 +1,5 @@
 import { tickToBarBeat, type Timebase } from '../../song/time';
-import type { ArrangementClip } from '../../song/types';
+import type { Arrangement, ArrangementClip, ArrangementTrack } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 
 /** An empty timeline opens on this many bars, the width of the field. */
@@ -44,6 +44,16 @@ export function shareBox(laneHeight: number, { row, of }: Share = ALONE): { top:
     const all = laneHeight - 2 * LANE_EDGE;
     const at = (index: number) => Math.round((index * (all + 2)) / of);
     return { top: LANE_EDGE + at(row), height: Math.max(1, at(row + 1) - at(row) - 2) };
+}
+
+/** As high as one of several sounds that are heard at once is to be seen, named and taken hold of. */
+const SHARED_ROW = 46;
+
+/** How high a lane is that nobody made higher or lower: each of the voices that are sung over each other has room in it. */
+export function laneFor(track: ArrangementTrack, sources: Arrangement['sources'], ppq: number, plain: number): number {
+    if (track.clips.length < 2) return plain;
+    const rows = Math.max(1, ...[...sharesOf(track.clips.filter((clip) => sources?.[clip.sourceId]?.kind === 'audio'), ppq).values()].map(({ of }) => of));
+    return rows === 1 ? plain : Math.max(plain, rows * SHARED_ROW + 2 * LANE_EDGE);
 }
 
 /** The least a clip is for a line across it that says how loud it is. */

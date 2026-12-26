@@ -50,15 +50,26 @@
     grid-template-columns: var(--arrangement-header-width, 148px) 1fr;
 }
 
-/* The bottom 5px of a lane is the height grip; Alt resizes every lane at once. */
+/* The bottom 9px of a lane is the height grip; Alt resizes every lane at once. */
 .arrangement-lane__resize {
     position: absolute;
     right: 0;
     left: 0;
     z-index: 9;
-    height: 5px;
+    height: 9px;
     cursor: ns-resize;
 }
+/* Seen under the hand: here a track is made higher. */
+.arrangement-lane__resize::after {
+    content: '';
+    position: absolute;
+    inset: 5px 0 auto;
+    height: 3px;
+    background: var(--text-primary);
+    opacity: 0;
+    transition: opacity var(--motion-fast);
+}
+.arrangement-lane__resize:is(:hover, :active)::after { opacity: 1; }
 .arrangement-lane__resize:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* The seam between the header column and the field is the width grip. It lies on the headers: what begins in the first bar has its edge to itself. */
