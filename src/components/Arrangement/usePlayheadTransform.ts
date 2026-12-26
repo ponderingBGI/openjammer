@@ -16,17 +16,23 @@ import { registerTimelineFrameWriter } from './sharedAnimationFrame';
  * other either. The arrangement's `onScroll` calls `writeScrollTransforms()`
  * exactly once and every registered element moves in that same call.
  */
-const scrollWriters = new Set<() => void>();
+export interface ScrollPlace { left: number; top: number }
+type ScrollWriter = (at: ScrollPlace) => void;
+const scrollWriters = new Set<ScrollWriter>();
 
 /** Registers a DOM write that must happen inside `onScroll`. Returns the undo. */
-export function registerScrollWriter(write: () => void): () => void {
+export function registerScrollWriter(write: ScrollWriter): () => void {
     scrollWriters.add(write);
     return () => { scrollWriters.delete(write); };
 }
 
-/** ONE call per scroll event — the field overlay pane's origin AND the cap. */
-export function writeScrollTransforms(): void {
-    for (const write of [...scrollWriters]) write();
+/**
+ * ONE call per scroll event — the field overlay pane's origin AND the cap. They are told
+ * where the scroller is: each asking for itself, among the writes of the others, made the
+ * browser lay the page out again for each.
+ */
+export function writeScrollTransforms(at: ScrollPlace): void {
+    for (const write of [...scrollWriters]) write(at);
 }
 
 /**
@@ -75,7 +81,7 @@ export function usePlayheadTransform(
             if (ref.current) ref.current.style.transform = `translate3d(${tick * pxPerTick - scrolled}px,0,0)`;
             onWrite?.(tick);
         };
-        const unregister = counterScrollX ? registerScrollWriter(() => { scrolled = counterScrollX(); write(); }) : undefined;
+        const unregister = counterScrollX ? registerScrollWriter(({ left }) => { scrolled = left; write(); }) : undefined;
         if (!moves) {
             write();
             const unsubscribe = useArrangementStore.subscribe((state, previous) => { if (state.playheadTick !== previous.playheadTick) write(); });

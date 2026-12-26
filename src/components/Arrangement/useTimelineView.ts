@@ -10,6 +10,7 @@ import { Spring } from '../../motion/spring';
 import { useEditingContextStore, zoomAroundPointer } from '../../store/editingContextStore';
 import { registerScrollWriter, writeScrollTransforms } from './usePlayheadTransform';
 import { onPinch } from './pinch';
+import { useShallow } from 'zustand/react/shallow';
 
 export interface TimeView {
     leftTick: number;
@@ -34,6 +35,13 @@ export interface GoesAlong {
     draw: (at: number) => void;
 }
 
+/**
+ * Up and down the browser scrolls what is there, and nothing is rendered for it: the
+ * lanes are for a stretch of so many pixels, with more of them around it than can be
+ * seen (`ArrangementSurface.tsx`), and other ones only when it is left.
+ */
+export const LANES_STEP = 160;
+
 const viewNow = (): TimeView => {
     const { leftTick, pxPerTick } = useEditingContextStore.getState().viewports.arrangement;
     return { leftTick, pxPerTick };
@@ -44,7 +52,13 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
     const scrollRef = useRef<HTMLDivElement>(null);
     const originRef = useRef<HTMLDivElement>(null);
     const [size, setSize] = useState({ width: 1000, height: 600 });
-    const { leftTick, pxPerTick, yOrigin } = useEditingContextStore((state) => state.viewports.arrangement);
+    /** Something takes the lanes up or down, and is to be followed exactly. */
+    const [led] = useState(() => ({ lanes: false }));
+    const { leftTick, pxPerTick, top, ledTo } = useEditingContextStore(useShallow(({ viewports: { arrangement: { leftTick, pxPerTick, yOrigin } } }) => ({
+        leftTick, pxPerTick, top: Math.floor(Math.max(0, yOrigin) / LANES_STEP) * LANES_STEP, ledTo: led.lanes ? yOrigin : null,
+    })));
+    /** Where the scroller is, as it was read or written last: read among other writes it makes the browser lay the page out again. */
+    const place = useRef({ left: 0, top: 0 });
     const frame = useRef<number | null>(null);
     const fade = useRef<number | null>(null);
     const zoom = useRef<{ pointer: number; factor: number; pan: number } | null>(null);
@@ -59,8 +73,7 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
      * a React render later would draw the playhead a frame away from the clips.
      */
     const writeOrigin = useCallback(() => {
-        const scroll = scrollRef.current;
-        if (scroll && originRef.current) originRef.current.style.transform = `translate3d(${-headerWidth - scroll.scrollLeft}px,${-rulerHeight - scroll.scrollTop}px,0)`;
+        if (originRef.current) originRef.current.style.transform = `translate3d(${-headerWidth - place.current.left}px,${-rulerHeight - place.current.top}px,0)`;
     }, [headerWidth, rulerHeight]);
     useLayoutEffect(() => {
         writeOrigin();
@@ -71,11 +84,11 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         const scroll = scrollRef.current;
         if (!scroll) return;
         const want = leftTick * pxPerTick;
-        if (Math.abs(scroll.scrollLeft - want) >= 1) scroll.scrollLeft = want;
-        if (lifted.current) scroll.scrollTop = yOrigin;
+        if (Math.abs(place.current.left - want) >= 1) scroll.scrollLeft = place.current.left = want;
+        if (lifted.current) scroll.scrollTop = place.current.top = useEditingContextStore.getState().viewports.arrangement.yOrigin;
         lifted.current = false;
-        writeScrollTransforms();
-    }, [leftTick, pxPerTick, yOrigin]);
+        writeScrollTransforms(place.current);
+    }, [leftTick, pxPerTick, ledTo]);
 
     useEffect(() => {
         const element = scrollRef.current;
@@ -104,12 +117,14 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
                 if (asked.pan) showView({ ...next, leftTick: Math.max(0, next.leftTick - asked.pan / next.pxPerTick) });
                 return;
             }
+            led.lanes = false;
+            place.current = { left: scroll.scrollLeft, top: scroll.scrollTop };
             const { leftTick: left, pxPerTick: scale } = viewNow();
             // The scroller stands on whole pixels; a place it only rounded is not a new one.
             const moved = Math.abs(scroll.scrollLeft - left * scale) >= 1;
             context.setViewport('arrangement', { ...(moved ? { leftTick: scroll.scrollLeft / scale } : {}), yOrigin: scroll.scrollTop });
         });
-    }, [ticksPerBar]);
+    }, [ticksPerBar, led]);
 
     /** Under a hand the view stays where it is; what went along is there at once. */
     const stopGlide = useCallback(() => {
@@ -141,6 +156,7 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
             response: along ? 0.42 : 0.34,
             rest: 0.001,
             onFrame: (at) => {
+                if (along) led.lanes = true;
                 showView({ ...betweenViews(from, to, at), ...(along && { yOrigin: top + (along.top - top) * at }) });
                 lifted.current = along !== undefined;
                 along?.draw(at);
@@ -149,7 +165,7 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         });
         glide.current = { spring, to, along };
         spring.to(1);
-    }, [stopGlide]);
+    }, [stopGlide, led]);
 
     /** Be there with the hand that pulls the view along. */
     const showNow = useCallback((to: TimeView) => {
@@ -202,7 +218,8 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
 
     const onScroll = useCallback((event: React.UIEvent<HTMLElement>) => {
         const target = event.currentTarget;
-        writeScrollTransforms();
+        place.current = { left: target.scrollLeft, top: target.scrollTop };
+        writeScrollTransforms(place.current);
         target.classList.add('is-scrolling');
         if (fade.current !== null) window.clearTimeout(fade.current);
         fade.current = window.setTimeout(() => target.classList.remove('is-scrolling'), 200);
@@ -236,6 +253,6 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         glideTo({ leftTick: start, pxPerTick: Math.min(scale, (field * 0.95) / (to - start)) });
     }, [field, glideTo]);
 
-    const view = useMemo(() => ({ ...size, left: leftTick * pxPerTick, top: yOrigin }), [size, leftTick, pxPerTick, yOrigin]);
-    return { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight };
+    const view = useMemo(() => ({ ...size, left: leftTick * pxPerTick, top }), [size, leftTick, pxPerTick, top]);
+    return { scrollRef, place, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight };
 }

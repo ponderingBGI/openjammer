@@ -123,6 +123,14 @@ export function partInSight(clip: Part, sight: Part): Part {
     return { left, width: Math.max(0, to - left) };
 }
 
+/** How far along the lanes are rendered at a time, in pixels: within it they only scroll. */
+const STRETCH_PX = 512;
+
+/** The stretch of the lanes to render for what is seen of them, which is a little more. */
+export function stretchInSight(left: number, width: number): { from: number; to: number } {
+    return { from: Math.floor(left / STRETCH_PX) * STRETCH_PX, to: Math.ceil((left + width) / STRETCH_PX) * STRETCH_PX };
+}
+
 /** Bars occupied by [startTick, endTick): an end exactly on a bar line stays in the preceding bar. */
 export function clipBarSpan(tb: Timebase, startTick: number, lengthTick: number): { startBar: number; endBar: number } {
     const startBar = tickToBarBeat(tb, startTick).bar;
