@@ -53,7 +53,7 @@ it('has somebody with ears put the sound right, with the tools for it, and says 
     expect(text).toContain('The bass is softer now.');
     expect(sound).toBeUndefined();
     const opened = did.find(([command]) => command === 'assistant_open')![1];
-    expect(opened).toMatchObject({ who: 'codex', begin: 'aside', level: 'medium' });
+    expect(opened).toMatchObject({ who: 'codex', begin: 'aside', level: 'high' });
     expect(JSON.stringify(did)).toContain('make the bass softer');
 });
 
