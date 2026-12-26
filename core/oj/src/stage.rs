@@ -590,6 +590,8 @@ impl Stage {
             }
         }
         self.ear.take(&self.player.sandbox.input, frames);
+        let rate = self.rate;
+        (self.ear).keep_back(&mut self.player.sandbox.input, frames, rate);
         self.player.sandbox.recorders.trip = self.trip.round() as usize;
         // When what is made now is heard, for those who play along.
         let told = self.link.is_some() || self.clock.works() || self.player.sandbox.outbox.speaks();
