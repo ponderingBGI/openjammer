@@ -12,7 +12,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useDeferredVa
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import { announce } from '../../a11y/announce';
 import type { Control, Setting } from '../../store/setting';
-import { followSettings } from '../Settings/settings';
+import { followSettings, keysFor } from '../Settings/settings';
 import { firstCommands, fittingCommands, moreOf, nameOf, optionSaid, pickCommand, scopeOf, sectionsIn, soundsFor, type Fitting, type Section } from './commands';
 import { Does, type Doing } from './Does';
 import { fits } from './fits';
@@ -435,6 +435,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                             {fit.count !== undefined && <small>{fit.count.toLocaleString()}</small>}
                             {fit.say !== undefined && fit === fitting.find(({ say }) => say !== undefined) && <Kbd>Tab</Kbd>}
                             {!control && fit.say === undefined && (fit.action.from || things.some((other) => other !== fit && other.action.title === fit.action.title)) && <small>{fit.action.from ?? fit.action.group}</small>}
+                            {!control && !fit.action.kind && keysFor(fit.action.title) && <Kbd>{keysFor(fit.action.title)}</Kbd>}
                             {fit.action.away && <IconDownload size={13} aria-label="not here yet" />}
                             {control && fit.level !== undefined ? <small>{valueOf(control)} → {percent(fit.level)}</small> : control && <SettingControl title={fit.action.title} control={control} asking={opened?.setting.id === setting?.id} meant={meant} />}
                         </li>;

@@ -454,6 +454,9 @@ export interface Section {
 /** What the sounds of plugins stand under. */
 const PRESETS = 'Sounds of your plugins';
 
+/** The groups of what the app does, in the order they are shown. */
+const ORDER = ['Song', 'Arrangement', 'Inside a clip', 'Canvas', 'History', 'AI', 'App', 'Add-ons'];
+
 const isPlugin = ({ kind = '' }: Action) => /^(clap|vst3|au)\./.test(kind);
 
 /** All that is in it and fits the rest of the words, in the order it is offered: what comes with the app as pictures, by family, then plugins, then their sounds. */
@@ -468,6 +471,13 @@ export function sectionsIn(scoped: Scoped, ctx: ActionCtx): Section[] {
     if (top.id === 'settings') {
         const order = CATEGORIES.map(({ id }) => `settings/${id}`);
         return sections({ as: part?.id === 'keys' ? 'rows' : 'tiles', things: rest ? things : things.sort((a, b) => order.indexOf(placeIn(a.action)) - order.indexOf(placeIn(b.action))) });
+    }
+    if (top.id === 'actions' && !rest) {
+        // What is done to the song before what is done to the app, and what they do most first.
+        const { scoreFor } = usePaletteLearningStore.getState();
+        const habit = ({ action }: Fitting) => scoreFor(action.frecencyKey ?? action.id, ctx);
+        const groups = new Set([...ORDER, ...things.map(({ action }) => action.group)]);
+        return sections(...[...groups].map((name) => ({ name, as: 'rows' as const, things: things.filter(({ action }) => action.group === name).sort((a, b) => habit(b) - habit(a)) })));
     }
     if (!things.every(({ action }) => action.kind)) return sections({ as: 'rows', things });
     const own = things.filter(({ action }) => !isPlugin(action));
