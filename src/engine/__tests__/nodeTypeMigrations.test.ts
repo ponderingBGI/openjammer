@@ -40,7 +40,7 @@ describe('LEGACY_INSTRUMENT_ALIASES', () => {
     it('is played by what the type was named after', () => {
         const kinds = Object.fromEntries(Object.entries(LEGACY_INSTRUMENT_ALIASES).map(([type, id]) => [type, playsOld(id).kind]));
         expect(kinds).toEqual({
-            piano: 'instrument.piano', cello: 'instrument.strings', electricCello: 'instrument.strings', violin: 'instrument.violin', saxophone: 'instrument.saxophone',
+            piano: 'instrument.piano', cello: 'instrument.cello', electricCello: 'instrument.cello', violin: 'instrument.violin', saxophone: 'instrument.saxophone',
         });
     });
 });
