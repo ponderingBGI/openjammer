@@ -454,6 +454,20 @@ describe('a tempo that follows', () => {
         heardAt().forEach((ms, i) => expect(Math.abs(ms - when[i]!)).toBeLessThan(3));
     });
 
+    it('leaves with a take that is dropped once Play took it along', () => {
+        store().setArrangement(songWith({ tempoBpm: 100 }));
+        slower(130, 100, 32);
+        pass(3100);
+        playSong();
+        const { tempos } = store().arrangement!;
+        expect(tempos!.length).toBeGreaterThan(1);
+        expect(dropPlayed()).toBe(true);
+        expect(store().arrangement).toMatchObject({ tempoBpm: 100 });
+        expect(store().arrangement!.tempos).toBeUndefined();
+        useHistoryStore.getState().undo();
+        expect(store().arrangement!.tempos).toEqual(tempos);
+    });
+
     it('leaves the song its beat where something else goes on there', () => {
         store().setArrangement(songWith({ tempoBpm: 100, tracks: [...songWith().tracks, { id: 'track-2', ref: 'bass', name: 'Bass', clips: [{ id: 'long', sourceId: 'low', startTick: 0, lengthTick: 40 * BAR }] }], sources: { low: { id: 'low', kind: 'midi', name: 'Bass', notes: [], lengthTick: 40 * BAR } } }));
         slower(120, 84, 32);

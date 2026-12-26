@@ -17,7 +17,7 @@ import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
 import { asKept } from './inTime';
-import { drawNotes, ownNotes, type Bent, type GaveWay, type OpResult } from './ops';
+import { drawNotes, ownNotes, type Bent, type GaveWay, type OpResult, type TurnedTempo } from './ops';
 import { lengthOfRound, roundAt, roundsOf, tickInSource } from './rounds';
 import { MOST_SAMPLES, type Take } from './soundInk';
 import { begun, from as linesFrom, moved, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
@@ -83,6 +83,8 @@ export interface Phrase {
     gaveWay?: readonly GaveWay[];
     /** What its strips wrote over in a clip that was there. */
     bent?: readonly Bent[];
+    /** The tempos of the song from before it brought its own, and with them. */
+    turnedTempo?: TurnedTempo;
     /** From where to where in the song it went. */
     lies?: readonly [from: number, to: number];
     /** Wiped away by hand. */
@@ -160,7 +162,7 @@ export interface InkState {
     retime: (ids: readonly number[], ticksPerMs: number) => void;
     /** They were played at a tempo of their own, and stand on its beats, `room` on in the song. */
     pace: (ids: readonly number[], pace: Pace, since: number, room: number) => void;
-    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'gaveWay' | 'bent' | 'lies' | 'meant'>) => void;
+    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'gaveWay' | 'bent' | 'turnedTempo' | 'lies' | 'meant'>) => void;
     /** One that was played before is what its lane shows. */
     again: (phrase: Omit<Phrase, 'id'>) => void;
     /** Phrases of an earlier page, drawn again. */
@@ -499,6 +501,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     const selectedNoteIds: string[] = [];
     const gaveWay: GaveWay[] = [];
     const bent: Bent[] = [];
+    let turnedTempo: TurnedTempo | undefined;
     const found = landings(phrase, track.clips, tb, at);
     const begins = phrase.along || phrase.inside ? phrase.startTick : found[0]?.from ?? 0;
     const ends = begins + Math.max(phraseTicks(phrase, at), ...STRIPS.map((strip) => phrase.strips?.[strip]?.at(-1)?.tick ?? 0));
@@ -511,6 +514,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     if (phrase.pace && !phrase.along && !phrase.inside && arrangement.tracks.every(({ clips }) => clips.every((clip) => clipEnd(clip) <= begins))) {
         const { tempos = [{ tick: 0, bpm: arrangement.tempoBpm }] } = arrangement;
         put([{ kind: 'setTempos', tempos: [...tempos.filter(({ tick }) => tick < begins), ...phrase.pace.map(({ tick, bpm }) => ({ tick: begins + tick, bpm }))] }]);
+        turnedTempo = { before: tempos, after: now.tempos ?? [{ tick: 0, bpm: now.tempoBpm }] };
     }
     for (const { clip, from, to, notes } of found) {
         const source = clip && now.sources?.[clip.sourceId];
@@ -549,7 +553,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
         ]);
         selectedClipIds.push(clipId);
     }
-    return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds, gaveWay, bent };
+    return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds, gaveWay, bent, turnedTempo };
 }
 
 /** The tempo of the song that what a microphone heard was sung to, asked as it ends: 0 where nothing kept time, or the tempo was moved meanwhile. */
@@ -613,7 +617,7 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
     } finally {
         useHistoryStore.getState().commit();
     }
-    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, gaveWay: made.gaveWay, bent: made.bent, lies, meant: choose !== false });
+    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, gaveWay: made.gaveWay, bent: made.bent, turnedTempo: made.turnedTempo, lies, meant: choose !== false });
     if (choose) chooseKept(phrase, made.selectedClipIds, choose === 'too');
 }
 

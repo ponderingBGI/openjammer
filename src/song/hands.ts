@@ -153,6 +153,11 @@ function takeOut(phrases: readonly Phrase[]): void {
         if (source?.kind === 'midi' && JSON.stringify(is ?? []) === JSON.stringify(after ?? [])) lines.set(key, { kind: 'setSourceStrip', sourceId, strip, points: before });
     }
     notes.push(...lines.values());
+    // And the song goes at its tempo again, where the take had brought its own.
+    let tempos = arrangement.tempos ?? [{ tick: 0, bpm: arrangement.tempoBpm }];
+    const were = tempos;
+    for (const { turnedTempo: turned } of [...phrases].reverse()) if (turned && JSON.stringify(turned.after) === JSON.stringify(tempos)) tempos = turned.before;
+    if (tempos !== were) notes.push({ kind: 'setTempos', tempos });
     const { sources } = next;
     const empty = holding.flatMap((clip): Verb[] => {
         const source = sources?.[clip.sourceId];
