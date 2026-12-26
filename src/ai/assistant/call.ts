@@ -13,10 +13,11 @@ import type { AskTool } from '../ask/toolbox';
 import { TalkError } from '../ask/talk';
 import { atRate, EAR_RATE, small } from '../voice/ear';
 import { ask } from './allow';
-import { mindOf, outside, whyNot } from './conversation';
-import { DIALECTS } from './dialects';
+import { wayOf, whyNot } from './conversation';
+import type { Meant } from './dialects';
 import { NAMES } from './programs';
-import { answerLine, closeLine, lineHears, lookForAssistants, openAssistant, openLine, useReach, type FromAssistant, type Mind, type Pipe } from './shell';
+import { answerLine, closeLine, lineHears, lookForAssistants, openLine, useReach } from './shell';
+import { take, type Way } from './standing';
 
 /** Something they asked for in the call, while it is done. */
 export interface Turn {
@@ -34,8 +35,8 @@ export interface CallWork {
     account: Account;
     system: string;
     tools: readonly AskTool[];
-    /** How things are as it begins: the canvas, and what it knows of them. */
-    now: string;
+    /** How things are as it begins: the canvas, what it knows of them, and what was said outside of the conversation called `name`. */
+    now: (name: string) => string;
     /** What the patch runs at. */
     rate: number;
     onUp: () => void;
@@ -61,58 +62,8 @@ const VOICE = `You are the assistant inside Openjammer, a program for live music
 - When they interrupt you, stop, and do what they say.
 - Talk as a bandmate does, in their language. Read out no names of nodes, ports or files, and no numbers they did not ask for.`;
 
-const IN_CALL = `
-
-You are in a voice call with them. What they want is handed on to you by the voice that talks with them, and your last words are said to them aloud in their headphones: one short sentence, as it is spoken, with no ids and no marks. Act at once; say nothing before you do. You hear how things are when the call begins. You and they change it as you go, so \`look\` where it matters and you did not make it yourself.`;
-
-/** Codex with a thread to call in, before anybody calls. */
-interface Standing {
-    pipe: Pipe;
-    thread: string;
-    hear: (to: (from: FromAssistant) => void) => void;
-}
-
-/** What Codex writes, once somebody listens. */
-function heardLater() {
-    let listener: ((from: FromAssistant) => void) | undefined;
-    const before: FromAssistant[] = [];
-    return {
-        from: (from: FromAssistant) => (listener ? listener(from) : void before.push(from)),
-        hear: (to: (from: FromAssistant) => void) => {
-            listener = to;
-            before.splice(0).forEach(to);
-        },
-    };
-}
-
-async function stand(mind: Mind, instructions: string, tools: readonly AskTool[]): Promise<Standing> {
-    const { from, hear } = heardLater();
-    const pipe = await openAssistant('codex', mind, instructions, tools, from);
-    const thread = await new Promise<string>((resolve, reject) => {
-        hear((said) => {
-            if ('ended' in said) reject(new Error(said.ended));
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- another program's, read word by word
-            const { method, result, error } = ('line' in said ? said.line : {}) as Record<string, any>;
-            if (method !== undefined) return;
-            if (error) reject(new Error(String(error.message ?? '')));
-            else if (result?.thread?.id) resolve(String(result.thread.id));
-        });
-        DIALECTS.codex().begin(instructions, tools, mind).forEach(pipe.say);
-    }).catch((error: unknown) => {
-        pipe.close();
-        throw error;
-    });
-    const after = heardLater();
-    hear(after.from);
-    return { pipe, thread, hear: after.hear };
-}
-
-let spare: { key: string; standing: Promise<Standing> } | undefined;
-
-export function letCallGo(): void {
-    void spare?.standing.then(({ pipe }) => pipe.close(), () => {});
-    spare = undefined;
-}
+/** What the thread behind it is told: it is the one that is asked by words too. */
+const IN_CALL = `You are in a voice call with them. What they want is handed on to you by the voice that talks with them, and your last words are said to them aloud in their headphones: one short sentence, as it is spoken, with no ids and no marks. Act at once; say nothing before you do. You hear how things are when the call begins. You and they change it as you go, so \`look\` where it matters and you did not make it yourself.`;
 
 /** Whether this assistant holds calls: only Codex does, and only where it may use the computer, since it refuses one in a thread that is closed off. */
 export async function holdsCalls({ service }: Account): Promise<boolean> {
@@ -122,44 +73,22 @@ export async function holdsCalls({ service }: Account): Promise<boolean> {
 }
 
 /** Codex as a call wants it, or why it holds none. */
-async function ways(account: Account, system: string, tools: readonly AskTool[]) {
+async function wayToCall(account: Account, system: string, tools: readonly AskTool[]): Promise<Way> {
     if (account.service !== 'codex') throw new TalkError('For a call your assistant runs on Codex. Choose it under Assistant in the settings.');
     await lookForAssistants();
-    const { folder, unasked } = useReach.getState();
-    if (!folder) throw new TalkError('Codex holds a call only when it may use your computer. You choose that under Assistant in the settings.');
-    const instructions = system + outside(folder) + IN_CALL;
-    const mind = mindOf(account);
-    return { key: JSON.stringify([mind, folder, unasked, instructions, tools.map(({ name }) => name)]), fresh: () => stand(mind, instructions, tools) };
-}
-
-/** Have one stand by: it takes some seconds to start, and a call is wanted now. Nothing is asked of a model before somebody calls. */
-export async function readyCall(account: Account, system: string, tools: readonly AskTool[]): Promise<void> {
-    const way = await ways(account, system, tools).catch(() => null);
-    if (way && spare?.key === way.key) return;
-    letCallGo();
-    if (!way) return;
-    const standing = way.fresh();
-    spare = { key: way.key, standing };
-    standing.then(
-        ({ hear }) => hear((from) => {
-            // It ended while it stood by.
-            if ('ended' in from && spare?.standing === standing) spare = undefined;
-        }),
-        () => spare?.standing === standing && (spare = undefined),
-    );
+    if (!useReach.getState().folder) throw new TalkError('Codex holds a call only when it may use your computer. You choose that under Assistant in the settings.');
+    return wayOf(account, system, tools);
 }
 
 /** Begin one. Rejects with a {@link TalkError} that says why there is none. */
 export async function holdCall(work: CallWork): Promise<Call> {
     const { account, system, tools } = work;
-    const { key, fresh } = await ways(account, system, tools);
-    const ready = spare?.key === key ? spare.standing : undefined;
-    if (ready) spare = undefined;
-    const { pipe, thread, hear } = await (ready?.catch(fresh) ?? fresh()).catch((error: unknown) => {
-        throw whyNot('codex', error instanceof Error ? error.message : String(error));
+    const standing = await take(await wayToCall(account, system, tools), { call: true }).catch((error: unknown) => {
+        throw error instanceof TalkError ? error : whyNot('codex', error instanceof Error ? error.message : String(error));
     });
+    const { pipe } = standing;
+    const begins = work.now(standing.name);
 
-    const dialect = DIALECTS.codex();
     const over = new AbortController();
     let turn: Turn | undefined;
     /** What was handed on before its turn began. */
@@ -173,9 +102,8 @@ export async function holdCall(work: CallWork): Promise<Call> {
         over.abort();
         turn?.left();
         closeLine();
-        pipe.close();
-        // The next one is wanted as soon.
-        void readyCall(account, system, tools);
+        // It starts again where this one ends, and stands by for what comes next.
+        standing.back(false);
     };
     const end = (why: string) => {
         if (over.signal.aborted) return;
@@ -189,7 +117,7 @@ export async function holdCall(work: CallWork): Promise<Call> {
     };
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- another program's, read word by word
-    function follow({ id, method, params, result, error }: Record<string, any>): void {
+    function follow({ method, params, error }: Record<string, any>, all: readonly Meant[]): void {
         if (method === undefined) return error && end(String(error.message ?? ''));
         switch (method) {
             case 'thread/realtime/sdp':
@@ -219,7 +147,7 @@ export async function holdCall(work: CallWork): Promise<Call> {
                 said = '';
                 return undefined;
         }
-        for (const meant of dialect.hear({ id, method, params, result })) {
+        for (const meant of all) {
             if ('text' in meant) now().text((said += meant.text));
             else if ('anew' in meant) said = '';
             else if ('tool' in meant) {
@@ -234,10 +162,10 @@ export async function holdCall(work: CallWork): Promise<Call> {
         }
     }
 
-    hear((from) => {
+    standing.hear((from) => {
         if (over.signal.aborted) return;
         if ('ended' in from) end(from.ended || 'Codex ended.');
-        else if ('line' in from) follow(from.line);
+        else if ('line' in from) follow(from.line, from.meant);
     });
     const sdp = await openLine(work.rate, (from) => {
         if ('up' in from) work.onUp();
@@ -247,7 +175,7 @@ export async function holdCall(work: CallWork): Promise<Call> {
         stop();
         throw new TalkError(String(error));
     });
-    pipe.say({ id: 'call', method: 'thread/realtime/start', params: { threadId: thread, prompt: VOICE, realtimeStartInstructions: `This is how things are now.\n\n${work.now}`, transport: { type: 'webrtc', sdp } } });
+    pipe.say({ id: 'call', method: 'thread/realtime/start', params: { threadId: standing.dialect.thread!(), prompt: VOICE, realtimeStartInstructions: `${IN_CALL}\n\nThis is how things are now.\n\n${begins}`, transport: { type: 'webrtc', sdp } } });
     return {
         hear: (sound, rate) => {
             if (!over.signal.aborted) void lineHears(small(atRate(sound, rate, EAR_RATE))).catch(() => {});

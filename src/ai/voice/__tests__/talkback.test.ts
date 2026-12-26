@@ -3,7 +3,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { _resetAsksForTests, useAskStore, type Ask } from '../../../store/askStore';
 import { atRate, base64, language } from '../ear';
-import { followOne, type CallLine, type Take } from '../talkback';
+import { levelOf, useAccount } from '../../ask/account';
+import { followOne, followThinking, type CallLine, type Take } from '../talkback';
 
 afterEach(() => _resetAsksForTests());
 
@@ -170,4 +171,29 @@ it('does not hear its own voice in a room without headphones', async () => {
         await vi.waitFor(() => expect(most).toBeGreaterThan(0.1));
         stop();
     }
+});
+
+it('thinks as long as a knob on it says, once that rests, and not as it stood before it was turned', async () => {
+    let tell: (ref: string, value: string) => void = () => {};
+    // Antigravity's one model has four levels.
+    const account = { service: 'antigravity' as const, key: '', model: 'gemini-4-neon' };
+    useAccount.setState({ account });
+    const level = () => levelOf(useAccount.getState().account!);
+    const rested = () => new Promise((resolve) => setTimeout(resolve, 280));
+    const first = level();
+    const stop = followThinking('talk', { on: ((_: string, listener: typeof tell) => ((tell = listener), () => {})) as never });
+    tell('talk.thinks', '1');
+    await rested();
+    expect(level()).toBe(first);
+    tell('talk.thinks', '0.7');
+    tell('talk.thinks', '0.6');
+    expect(level()).toBe(first);
+    await rested();
+    expect(level()).toBe('high');
+    tell('other.thinks', '1');
+    tell('talk.thinks', '0');
+    await rested();
+    expect(level()).toBe('low');
+    stop();
+    useAccount.setState({ account: null });
 });
