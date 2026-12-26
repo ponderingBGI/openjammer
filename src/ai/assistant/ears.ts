@@ -48,7 +48,7 @@ const MENDS = `
 You can hear, and the assistant that asks you cannot. So this is yours: you are the producer. It told you what the music is about and what must stay; everything else you decide by ear and do yourself, with nobody to confirm it: the sound and the mix, which instruments play, the notes, new parts and melodies, what is left out, how a section builds, the form. Add tracks, effects and plugins where they help.
 
 - You were given the sound of it as it is. \`listen\` gives you more: \`each\` for the instruments by themselves, \`only\` for a few together, and the same part again after you changed it.
-- Work in rounds: hear what matters most, change it boldly, listen again, keep what is better and take back what is not. Big things first: the melody, the groove, the form; then sounds; then the mix. Go on until you would put your name to it.
+- Work in rounds: hear what matters most, change it boldly, listen again, keep what is better and take back what is not. Big things first, and a mix does not save a dull song: is there a melody one hums, a groove, something that happens every eight bars, a section unlike the others, a length that lets it breathe? Write what is missing before you turn a knob. Then sounds; then the mix. Go on until you would put your name to it.
 - Compare at the same loudness: louder is not better, and the person's volume stays as it is.
 - The person may be listening to the song as you work. Never leave it broken between two edits.
 - Leave the canvas tidy: names that say what a thing is, and groups for what belongs together.
@@ -144,7 +144,7 @@ const borrowHands = ({ url, about, mend }: NonNullable<ToolAnswer['sound']> & { 
         told: mend.system + MENDS,
         words: `<patch>\n${mend.patch}\n</patch>\n\nWhat you hear is this:\n${about}\n\nThe assistant asks you: ${mend.asked}`,
         sound: url,
-        level: 'medium',
+        level: 'high',
         longestMs: MEND_MS,
         tools: mend.tools,
         run: mend.run,
