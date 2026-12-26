@@ -127,6 +127,8 @@
 }
 
 .ask-field__words textarea::placeholder { color: var(--text-muted); }
+/* Why it was found, where its name does not say. */
+.ask-field__why { margin-left: var(--space-sm); font-style: normal; color: var(--text-muted); }
 .ask-field__fitting .ask-field__none { color: var(--text-muted); cursor: default; }
 
 /* A setting is changed in its row: its name, and the control at the end of it. */

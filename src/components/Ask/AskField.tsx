@@ -13,7 +13,7 @@ import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import { announce } from '../../a11y/announce';
 import type { Control, Setting } from '../../store/setting';
 import { followSettings, keysFor } from '../Settings/settings';
-import { firstCommands, fittingCommands, moreOf, nameOf, optionSaid, pickCommand, scopeOf, sectionsIn, soundsFor, type Fitting, type Section } from './commands';
+import { firstCommands, fittingCommands, moreOf, nameOf, optionSaid, pickCommand, scopeOf, sectionsIn, soundsFor, whyOf, type Fitting, type Section } from './commands';
 import { Does, type Doing } from './Does';
 import { fits } from './fits';
 import { SettingControl } from './SettingControl';
@@ -22,6 +22,7 @@ import { hush, stopHearing, useHearing } from '../../core/audition';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { hearKind, phraseId } from '../../core/heardKinds';
 import { kindActionId } from '../../core/kindActions';
+import { placeFor, takePlace } from '../../core/replaceKind';
 import { canTry, leaveTrial, tryKind, useTrial } from '../../core/trial';
 import { onHeard, useDevices } from '../../midi/deviceStore';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -325,6 +326,8 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         tell(setting);
     };
 
+    /** The card that is selected, where what is looked at could stand in its place. */
+    const instead = binding && looksAt?.say === undefined && looksAt?.action.id === kindActionId(looksAt?.action.kind ?? '') ? placeFor(binding, ctx.node, looksAt.action.kind!) : undefined;
     const run = (fit: Fitting, there?: Partial<ActionCtx>) => {
         if (fit.say !== undefined) return say(fit.say);
         const control = fit.action.setting?.read();
@@ -416,11 +419,19 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         } else if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             const fit = fitting[chosen];
-            if (fit) run(fit);
+            if (fit && instead && (event.ctrlKey || event.metaKey)) {
+                onClose();
+                void takePlace(binding!, ctx.node!, fit.action.kind!);
+            } else if (fit) run(fit);
             else if (text.trim()) void onAsk(text);
         }
     };
 
+    /** The word it was found by, beside a name that does not say. */
+    const why = (fit: Fitting) => {
+        const word = fit.say === undefined && !fit.action.setting ? whyOf(scoped?.rest ?? text, fit.action) : undefined;
+        return word && <em className="ask-field__why">{word}</em>;
+    };
     /** One under the other: its picture, its name, and what there is to say or set at its end. */
     const rows = (things: readonly Fitting[], start: number) => (
                 <ul className="ask-field__fitting" role="group" aria-label="Commands">
@@ -446,7 +457,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                             data-say={fit.say !== undefined || undefined}
                         >
                             {fit.action.kind && <span className="ask-field__picture"><Picture action={fit.action} lively={i === chosen} /></span>}
-                            <span>{nameOf(fit.action)}</span>
+                            <span>{nameOf(fit.action)}{why(fit)}</span>
                             {/* Else said only where two have one name. */}
                             {fit.count !== undefined && <small>{fit.count.toLocaleString()}</small>}
                             {fit.say !== undefined && fit === fitting.find(({ say }) => say !== undefined) && <Kbd>Tab</Kbd>}
@@ -509,7 +520,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         const control = at.action.setting?.read();
         if (at.say !== undefined) return { keys: [{ key: '↵', does: 'Show them' }] };
         if (at.sound) return { about: 'Drag it to a pad, a track or the canvas', keys: [{ key: '→', does: heard ? 'Stop' : 'Hear it' }, { key: '↵', does: 'Bring it in' }] };
-        if (!control) return { about: under ? 'Your keyboard plays it now' : undefined, keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
+        if (!control) return { about: under ? 'On your keys' : undefined, keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), ...(instead ? [{ key: 'Ctrl ↵', does: `In place of ${instead}` }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
         const { about } = at.action.setting!;
         if (at.level !== undefined) return { about, keys: [{ key: '↵', does: `Set to ${percent(at.level)}` }] };
         if (control.is === 'level') return { about, keys: [{ key: '← →', does: 'Less, more' }] };

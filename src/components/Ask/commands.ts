@@ -125,6 +125,19 @@ function calledSo(said: string, action: Action): 0 | 1 | 2 {
     return others.includes(name) ? 2 : 1;
 }
 
+/** What every kind can be found by, and no reason to have been found. */
+const SAYS_NOTHING = new Set(['add', 'node', 'create', 'plugin', 'workflow']);
+
+/** The word it was found by where its name does not say: "echo" for a delay. */
+export function whyOf(query: string, action: Action): string | undefined {
+    const said = plain(query);
+    if (said.length < 2 || names(query, action) || said.split(' ').some((word) => namesOf(action).parts.some((part) => part.startsWith(word)))) return undefined;
+    // A name with a dot is what a program calls it.
+    const words = [...(action.aka ?? []), ...(action.keywords ?? [])].filter((word) => !SAYS_NOTHING.has(word) && !word.includes('.'));
+    const why = words.find((word) => plain(word) === said) ?? words.find((word) => plain(word).startsWith(said));
+    return why && plain(why) !== plain(action.from ?? action.group) ? why : undefined;
+}
+
 const together = (words: string) => plain(words).replaceAll(' ', '');
 
 /**
@@ -133,7 +146,9 @@ const together = (words: string) => plain(words).replaceAll(' ', '');
  */
 function isSuch(said: string, action: Action): boolean {
     const words = plain(said);
-    const { keywords, joined, own } = namesOf(action);
+    const { title, keywords, joined, own, takesOut } = namesOf(action);
+    // Who looks for an echo does not want the effects gone: only its own name finds it.
+    if (takesOut) return title.startsWith(`take out ${words}`);
     if (keywords.some((word) => word.startsWith(words))) return true;
     // Fewer letters begin too many words to mean one.
     if (words.length < 3) return false;
