@@ -14,7 +14,7 @@ function app(folder: string | null = '/work') {
             invoke: async (command: string, args?: Payload) => {
                 invoked.push(command);
                 if (command === 'assistant_state') return { here: ['codex'], folder, unasked: false };
-                if (command === 'assistant_open') return 1;
+                if (command === 'assistant_open') return { id: 1, on: false };
                 if (command === 'assistant_call_open') return { line: 7, sdp: 'offer' };
                 if (command === 'assistant_call_answer') said.push({ answered: args!.sdp });
                 if (command === 'assistant_say') said.push(args!.line as Payload);
@@ -47,7 +47,7 @@ function work(): CallWork & { heard: unknown[] } {
         account: { service: 'codex', key: '', model: 'astra' } as never,
         system: 'Play.',
         tools: [],
-        now: '<patch>\n(empty)\n</patch>',
+        now: () => '<patch>\n(empty)\n</patch>',
         rate: 44_100,
         onUp: () => heard.push('up'),
         onVoice: (sound) => heard.push(['voice', sound]),
@@ -59,10 +59,11 @@ function work(): CallWork & { heard: unknown[] } {
 
 // One page has one line to the app: the module keeps it.
 let holdCall: typeof import('../call').holdCall;
-let readyCall: typeof import('../call').readyCall;
+let readyAssistant: typeof import('../conversation').readyAssistant;
 beforeEach(async () => {
     vi.resetModules();
-    ({ holdCall, readyCall } = await import('../call'));
+    ({ holdCall } = await import('../call'));
+    ({ readyAssistant } = await import('../conversation'));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -70,7 +71,7 @@ it('hands on what is to be done, and says what came of it', async () => {
     const { said, thread, codex, line, invoked } = app();
     const doing = work();
     // It stands by before anybody calls, and one call takes it.
-    await readyCall(doing.account, doing.system, doing.tools);
+    await readyAssistant(doing.account, doing.system, doing.tools);
     await vi.waitFor(() => expect(thread()).toBeDefined());
     codex({ id: thread()!.id, result: { thread: { id: 't' } } });
     const call = await holdCall(doing);

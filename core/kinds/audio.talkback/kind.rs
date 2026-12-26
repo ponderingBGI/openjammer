@@ -63,6 +63,8 @@ pub fn process(state: &mut State, p: &Ports) {
         state.calling = false;
     }
     p.set(OUT_CALLING, if state.calling { 1.0 } else { 0.0 });
+    // Openjammer hears it here, whatever turns it.
+    p.set(OUT_THINKS, p.value(IN_THINKING));
     state.since += p.seconds();
     if state.since > LONGEST {
         state.pressed = false;

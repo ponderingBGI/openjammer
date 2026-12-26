@@ -12,6 +12,7 @@ import type { CoreSession } from '../../core/CoreSession';
 import type { CoreValueHub } from '../../core/coreValues';
 import { useGraphStore } from '../../store/graphStore';
 import { useAskStore } from '../../store/askStore';
+import { levelOf, levelsOf, thinkAt, useAccount } from '../ask/account';
 import type { Call } from '../assistant/call';
 import { atRate, liveEar, RATE, samplesOf, type LiveEar } from './ear';
 import { saying } from './loudness';
@@ -256,6 +257,33 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
     };
 }
 
+/** A knob is turned past several levels on its way. */
+const RESTS_MS = 250;
+
+/** What turns `thinking` sets how long the assistant thinks. Only as it is turned: where it stood as the patch was opened is not what they chose last. */
+export function followThinking(node: string, engine: Pick<Engine, 'on'>): () => void {
+    let was: number | undefined;
+    let rests: ReturnType<typeof setTimeout> | undefined;
+    const off = engine.on('value', (ref, value) => {
+        if (ref !== `${node}.thinks`) return;
+        const now = Number(value);
+        const turned = was !== undefined && now !== was;
+        was = now;
+        if (!turned) return;
+        clearTimeout(rests);
+        rests = setTimeout(() => {
+            const { account } = useAccount.getState();
+            const levels = account ? levelsOf(account) : [];
+            const to = levels[Math.round(now * (levels.length - 1))];
+            if (account && to && to.id !== levelOf(account)) thinkAt(account, to.id);
+        }, RESTS_MS);
+    });
+    return () => {
+        clearTimeout(rests);
+        off();
+    };
+}
+
 /** Say how an ask went, once each. */
 function follow(id: number, signal: (what: 'heard' | 'done' | 'failed') => void): void {
     let heard = false;
@@ -294,7 +322,7 @@ export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine
         for (const id of here) {
             if (followed.has(id)) continue;
             // The hub keeps it watched; what it says is read as it comes, not frame by frame, for there may be no screen.
-            const unwatch = [hub.subscribe(`${id}.talking`, () => {}), hub.subscribe(`${id}.calling`, () => {})];
+            const unwatch = [hub.subscribe(`${id}.talking`, () => {}), hub.subscribe(`${id}.calling`, () => {}), hub.subscribe(`${id}.thinks`, () => {}), followThinking(id, engine)];
             const stop = followOne(id, engine, onTake, liveEar, onCall, () => inTheRoom(binding.model(), id), listen && { wired: () => binding.model().patch.wires.has(`${id}.audio`), listen });
             followed.set(id, () => {
                 stop();

@@ -9,7 +9,8 @@ import { create } from 'zustand';
 import { useCoreRuntime } from '../core/coreRuntime';
 import { offerToRemember, remembered, signOut, useAccount, type Account } from '../ai/ask/account';
 import { loadAskWork } from '../ai/ask/loadWork';
-import type { AskBefore, AskWords } from '../ai/ask/loop';
+import type { AskWords } from '../ai/ask/loop';
+import { noteIsDue, noteKept, nothingSaid, nowSaid, saidBefore } from '../ai/ask/said';
 import type { Conversation, Link, TalkError } from '../ai/ask/talk';
 import type { ToolAnswer } from '../ai/ask/runTool';
 import type { AskTool } from '../ai/ask/toolbox';
@@ -23,7 +24,6 @@ import type { Begun } from '../ai/voice/talkback';
 import { saying, seen } from '../ai/voice/loudness';
 import type { CallLine } from '../ai/voice/talkback';
 import type { WordedLine } from '../ai/voice/turns';
-import { wasUndone } from './historyStore';
 import { logError } from '../utils/log';
 
 /** `hearing`: it was said, and the words are not known yet. */
@@ -95,8 +95,10 @@ interface AskState {
     pays: () => Promise<boolean>;
     /** Call the assistant: the two talk until one ends it, and what it is told to do meanwhile are asks like any other. `about` is where they are as each begins, and `turns` talks for an assistant that holds no calls of its own. */
     call: (line: CallLine, about: () => Omit<AskWords, 'words' | 'spoken'>, turns: (line: WordedLine) => Call) => Begun;
-    /** Have what an ask needs ready, and with `calls` what a call needs: the first one then waits for nothing. */
-    ready: (calls?: boolean) => Promise<void>;
+    /** Have what an ask or a call needs ready: the first one then waits for nothing. */
+    ready: () => Promise<void>;
+    /** What was said is past: the next ask begins a new conversation. What it knows of them stays. */
+    anew: () => Promise<void>;
     stop: (id: number) => void;
     /** Take a finished ask off the canvas. */
     clear: (id: number) => void;
@@ -110,9 +112,6 @@ const SAYS_SO_MS = 1_800;
 const FORGOTTEN_S = 300;
 /** Left while it was at something: so long after that was done, and said aloud. */
 const LEAVES_S = 8;
-/** How many asks before this one a model is told of. */
-const TOLD_BEFORE = 4;
-
 export const atWork = ({ phase }: Ask): boolean => phase === 'working' || phase === 'hearing';
 
 const toolsOf = (all: readonly AskTool[]): AskTool[] => [...all.filter((tool) => !tool.desktop || isTauri()), REMEMBER];
@@ -120,8 +119,6 @@ const toolsOf = (all: readonly AskTool[]): AskTool[] => [...all.filter((tool) =>
 const known = () => recall().then(printMemory, (error: unknown) => (logError('ask', 'What the assistant knows could not be read.', { error: String(error) }), ''));
 
 const running = new Map<number, AbortController>();
-/** What was asked and done, the latest last: what "louder" is about. */
-let earlier: Array<AskBefore & { deed: object }> = [];
 let count = 0;
 /** Accounts that have answered once: only a key that works is worth keeping. */
 const proven = new WeakSet<Account>();
@@ -137,8 +134,10 @@ export const useAskStore = create<AskState>()((set, get) => {
         const fresh = answer.touched ?? [];
         if (now) change(id, { text: '', touched: [...now.touched.filter((one) => !fresh.includes(one)), ...fresh], changed: now.changed || answer.changed === true, learnt: [...(now.learnt ?? []), ...(answer.learnt ?? [])] });
     }
-    const tell = (words: string, answer: string, touched: readonly string[], deed: object) => {
-        earlier = [...earlier.slice(-TOLD_BEFORE), { words: words || 'What they said then', answer, touched, deed }];
+    const note = async (args: unknown) => {
+        const answer = await remember(args);
+        if (answer.ok) noteKept();
+        return answer;
     };
 
     async function run(ask: Ask, account: Account): Promise<void> {
@@ -152,6 +151,7 @@ export const useAskStore = create<AskState>()((set, get) => {
             stop.signal.throwIfAborted();
             const { runAskTool } = work;
             const { kinds } = binding.model();
+            const before = saidBefore();
             const done = await work.runAsk({
                 account,
                 tools: toolsOf(work.ASK_TOOLS),
@@ -161,14 +161,15 @@ export const useAskStore = create<AskState>()((set, get) => {
                 inSong: work.printInSong(binding, ask.inSong),
                 played: ask.asked === undefined ? '' : work.printPlayed(binding, ask.asked),
                 ask,
-                before: earlier.slice(-TOLD_BEFORE).map((one) => ({ ...one, undone: wasUndone(one.deed) })),
-                run: (name, args, place) => (name === REMEMBER.name ? remember(args) : runAskTool(name, args, place)),
+                before,
+                keeps: noteIsDue(),
+                run: (name, args, place) => (name === REMEMBER.name ? note(args) : runAskTool(name, args, place)),
                 signal: stop.signal,
                 start,
                 onText: (text) => change(ask.id, { text }),
                 onTool: (name, answer) => used(ask.id, name, answer),
             });
-            tell(ask.words, done.text, done.touched, done.deed);
+            nowSaid({ words: ask.words || 'What they said then', answer: done.text, touched: done.touched, deed: done.deed, in: done.in }, before);
             change(ask.id, { phase: 'done', text: done.text, touched: done.touched, changed: done.changed });
             if (!proven.has(account)) {
                 proven.add(account);
@@ -247,11 +248,16 @@ export const useAskStore = create<AskState>()((set, get) => {
         if (!(await work.holdsCalls(account))) return turns(line);
         const notes = await known();
         const { inSong, ...begins } = about();
+        /** The conversation it is held in. */
+        let where: string | undefined;
         return work.holdCall({
             account,
             system: work.systemText(work.printKinds(binding.model().kinds)),
             tools: toolsOf(work.ASK_TOOLS),
-            now: work.stateText({ patch: work.printAll(binding), ask: begins, before: [], known: notes, inSong: work.printInSong(binding, inSong), played: '' }).join('\n\n'),
+            now: (name) => {
+                where = name;
+                return work.stateText({ patch: work.printAll(binding), ask: begins, before: work.unheard(saidBefore(), name), known: notes, keeps: noteIsDue(), inSong: work.printInSong(binding, inSong), played: '' }).join('\n\n');
+            },
             rate: line.rate,
             onUp: line.onUp,
             onVoice: line.onVoice,
@@ -266,14 +272,14 @@ export const useAskStore = create<AskState>()((set, get) => {
                     more: (said) => change(ask.id, { words: `${now()?.words ?? words} ${said}`.trim() }),
                     run: async (name, args) => {
                         used(ask.id, name, null);
-                        const answer = name === REMEMBER.name ? await remember(args) : await work.runAskTool(name, args, place);
+                        const answer = name === REMEMBER.name ? await note(args) : await work.runAskTool(name, args, place);
                         used(ask.id, name, answer);
                         return answer;
                     },
                     text: (text) => change(ask.id, { text }),
                     done: (text) => {
                         const said = work.plain(text);
-                        tell(now()?.words ?? words, said, now()?.touched ?? [], place);
+                        nowSaid({ words: now()?.words || words || 'What they said then', answer: said, touched: now()?.touched ?? [], deed: place, in: where });
                         change(ask.id, { phase: 'done', text: said });
                         // The voice mostly says it in its own words. Where it keeps silent, it is read.
                         const { its } = get().talk ?? {};
@@ -417,7 +423,7 @@ export const useAskStore = create<AskState>()((set, get) => {
                 lost: end,
             };
         },
-        ready: async (calls) => {
+        ready: async () => {
             const account = await whoPays();
             const program = account && programOf(account.service);
             // What it can be set to is found by name before its settings are ever opened.
@@ -425,9 +431,13 @@ export const useAskStore = create<AskState>()((set, get) => {
             const binding = useCoreRuntime.getState().binding;
             const work = await loadAskWork();
             if (!program || !binding) return;
-            const system = work.systemText(work.printKinds(binding.model().kinds));
-            const tools = toolsOf(work.ASK_TOOLS);
-            await Promise.all([work.readyAssistant(account, system, tools), calls && work.readyCall(account, system, tools)]);
+            // One and the same is asked by words and called.
+            await work.readyAssistant(account, work.systemText(work.printKinds(binding.model().kinds)), toolsOf(work.ASK_TOOLS));
+        },
+        anew: async () => {
+            (await loadAskWork()).beginAnew();
+            nothingSaid();
+            await get().ready();
         },
         stop: (id) => {
             running.get(id)?.abort();
@@ -458,7 +468,7 @@ export function _talkWith(conversation: typeof start): void {
 export function _resetAsksForTests(): void {
     for (const stop of running.values()) stop.abort();
     running.clear();
-    earlier = [];
+    nothingSaid();
     count = 0;
     start = undefined;
     useAskStore.setState({ asks: [], held: null, talk: null });

@@ -20,7 +20,7 @@ import { commandNamed, pickCommand } from './commands';
 const READY_AFTER_MS = 4_000;
 
 /** Have ready what somebody talks with. */
-export const readyToTalk = () => void useAskStore.getState().ready(true).then(() => readyEar()).catch(() => {});
+export const readyToTalk = () => void useAskStore.getState().ready().then(() => readyEar()).catch(() => {});
 
 type About = Pick<AskWords, 'pointing' | 'at'>;
 

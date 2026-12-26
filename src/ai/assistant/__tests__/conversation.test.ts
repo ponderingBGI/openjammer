@@ -5,7 +5,6 @@ import type { Account } from '../../ask/account';
 import { runAsk, type LoopWork } from '../../ask/loop';
 import type { AskTool } from '../../ask/toolbox';
 import { useQuestions } from '../allow';
-import { letSpareGo } from '../conversation';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- what three programs write, read word by word
 type Line = Record<string, any>;
@@ -21,7 +20,7 @@ function app(program: (line: Line, write: (from: Line) => void) => void, more: R
                 did.push([command, args]);
                 if (more[command]) return more[command](args);
                 if (command === 'assistant_state') return { here: ['claude', 'codex', 'pi'], folder: null, unasked: false };
-                if (command === 'assistant_open') return ++count;
+                if (command === 'assistant_open') return { id: ++count, on: false };
                 if (command === 'assistant_say') program(args.line, (from) => tell({ id: args.id, ...from }));
                 return null;
             },
@@ -46,14 +45,16 @@ const work = (service: Account['service'], more: Partial<LoopWork> = {}): LoopWo
 // One page has one line to the app: the module keeps it.
 let conversation: typeof import('../conversation');
 let run: typeof runAsk;
+let letGo: () => void;
 beforeEach(async () => {
     vi.resetModules();
     conversation = await import('../conversation');
     ({ runAsk: run } = await import('../../ask/loop'));
+    ({ letGo } = await import('../standing'));
 });
 afterEach(() => {
-    conversation.letSpareGo();
-    letSpareGo();
+    letGo();
+    localStorage.clear();
     vi.unstubAllGlobals();
     useQuestions.setState({ questions: [] });
 });
@@ -87,9 +88,8 @@ it('has Claude Code use a tool of the page and say what is there', async () => {
     const done = await run(work('claudecode', { onText: (text) => heard.push(text) }));
     expect(done).toMatchObject({ text: 'Louder now.', touched: ['osc'], changed: true });
     expect(heard).toEqual(['Louder']);
-    // It is let go, and the next one is there already.
-    await vi.waitFor(() => expect(here.did.filter(([command]) => command === 'assistant_open')).toHaveLength(2));
-    expect(here.did).toContainEqual(['assistant_close', { id: 1 }]);
+    // It stays, for the next ask.
+    expect(here.did.map(([command]) => command)).not.toContain('assistant_close');
 });
 
 it('gives Codex its tools and what was said as a sound, and answers its call', async () => {
@@ -162,4 +162,71 @@ it('ends the program when the person stops the ask, and a question it had is a n
     await expect(asked).rejects.toMatchObject({ name: 'AbortError' });
     expect(here.did).toContainEqual(['assistant_close', { id: 1 }]);
     expect(useQuestions.getState().questions).toEqual([]);
+});
+
+/** Codex as a script: it says `Yes.` to each thing it is asked, when it is let. */
+function codex(more: Record<string, (args: Line) => unknown> = {}, wait: () => Promise<void> = async () => {}) {
+    return app((line, write) => {
+        if (line.method === 'thread/start') write({ line: { id: line.id, result: { thread: { id: 't' } } } });
+        if (line.method === 'turn/start') void wait().then(() => {
+            write({ line: { method: 'item/agentMessage/delta', params: { delta: 'Yes.' } } });
+            write({ line: { method: 'turn/completed', params: { turn: { status: 'completed' } } } });
+        });
+    }, more);
+}
+const asked = (here: ReturnType<typeof app>) => here.said().filter(({ method }) => method === 'turn/start').map(({ params }) => String(params.input[0].text));
+const opened = (here: ReturnType<typeof app>) => here.did.flatMap(([command, args]) => (command === 'assistant_open' ? [args.begin as string] : []));
+
+it('goes on in one conversation, and is told only what it does not know', async () => {
+    const here = codex();
+    const patch = 'node osc audio.saw';
+    const first = await run(work('codex', { patch }));
+    expect(first.in).toMatch(/^codex /);
+    const before = [{ words: 'louder', answer: 'Yes.', touched: [], in: first.in }, { words: 'by another', answer: 'Done.', touched: [] }];
+    await run(work('codex', { patch, before, ask: { words: 'more' } }));
+    await run(work('codex', { patch, before: [{ ...before[0]!, undone: true }], ask: { words: 'again' } }));
+    expect(opened(here)).toEqual(['on']);
+    const [one, two, three] = asked(here);
+    expect(one).toContain(patch);
+    expect(two).not.toContain(patch);
+    expect(two).toContain('by another');
+    expect(two).not.toContain('"louder"');
+    expect(three).toContain('They took this back');
+});
+
+it('asks one beside it while it is at something', async () => {
+    let go = () => {};
+    const here = codex({}, () => new Promise<void>((resolve) => { const last = go; go = () => (last(), resolve()); }));
+    const [one, two] = [run(work('codex')), run(work('codex', { ask: { words: 'and this' } }))];
+    await vi.waitFor(() => expect(asked(here)).toHaveLength(2));
+    go();
+    expect((await one).in).toMatch(/^codex /);
+    expect((await two).in).toBe('');
+    expect(opened(here).sort()).toEqual(['aside', 'on']);
+    const beside = here.did.filter(([command]) => command === 'assistant_open').findIndex(([, { begin }]) => begin === 'aside') + 1;
+    await vi.waitFor(() => expect(here.did.filter(([command]) => command === 'assistant_close')).toEqual([['assistant_close', { id: beside }]]));
+});
+
+it('begins anew where the last conversation is gone', async () => {
+    let starts = 0;
+    const here = app((line, write) => {
+        if (line.method === 'thread/start') write({ line: starts === 1 ? { id: line.id, error: { message: 'no rollout found' } } : { id: line.id, result: { thread: { id: 't' } } } });
+        if (line.method === 'turn/start') write({ line: { method: 'turn/completed', params: { turn: { status: 'completed' } } } });
+    }, { assistant_open: () => ({ id: ++starts, on: starts === 1 }) });
+    localStorage.setItem('openjammer.assistant.talk.codex', 'codex old');
+    const { in: name } = await run(work('codex'));
+    expect(opened(here)).toEqual(['on', 'anew']);
+    expect(name).not.toBe('codex old');
+});
+
+it('starts again where it was after it was stopped in the middle', async () => {
+    const here = codex({}, () => new Promise(() => {}));
+    const stop = new AbortController();
+    const done = run(work('codex', { signal: stop.signal }));
+    await vi.waitFor(() => expect(asked(here)).toHaveLength(1));
+    stop.abort();
+    await expect(done).rejects.toThrow();
+    await vi.waitFor(() => expect(opened(here)).toEqual(['on', 'on']));
+    const order = here.did.map(([command]) => command).filter((command) => /open|close/.test(command));
+    expect(order).toEqual(['assistant_open', 'assistant_close', 'assistant_open']);
 });
