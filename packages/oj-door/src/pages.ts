@@ -24,6 +24,9 @@ const CALL_MS = 60_000;
 const LONG_CALL_MS = 120_000;
 /** Somebody may listen, mend and listen again. */
 const LISTEN_MS = 41 * 60_000;
+/** An app that is started again is back by then. */
+const BACK_MS = 10 * 60_000;
+const TAKEN_UP_MS = 1_000;
 const LONG_CALLS: Readonly<Record<string, number>> = { write_node: LONG_CALL_MS, export_song: LONG_CALL_MS, listen: LISTEN_MS };
 /** How long the person is waited for: under the 60 s after which many clients give up on a tool. */
 const PERSON_MS = 50_000;
@@ -155,7 +158,19 @@ export class Pages {
         return null;
     }
 
+    /** Long work goes on by itself after Openjammer was started again: who asked for it waits for that, and hears what came of it. */
     async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Answer> {
+        let answer = await this.#callOnce(tool, args, signal);
+        while (tool === 'listen' && typeof args.mend === 'string' && !answer.ok && answer.text === say.gone && !signal?.aborted) {
+            if (await this.letIn(signal, BACK_MS)) break;
+            // Openjammer takes it up once the song is open.
+            await new Promise((resolve) => setTimeout(resolve, TAKEN_UP_MS));
+            answer = await this.#callOnce(tool, { mend: '?' }, signal);
+        }
+        return answer;
+    }
+
+    async #callOnce(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Answer> {
         if (!this.isIn) {
             if (!this.isThere) return { ok: false, text: this.#turnedAway ? say.away : say.none };
             const not = await this.letIn(signal);

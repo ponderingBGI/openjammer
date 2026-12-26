@@ -8,8 +8,9 @@
 import type { ToolAnswer } from '../ask/runTool';
 import type { AskTool } from '../ask/toolbox';
 import { DIALECTS } from './dialects';
+import { jobDone, lastReport, takeOn, type Job, type Leg } from './job';
 import { useModels, type Model } from './models';
-import { lookForAssistants, openAssistant, type Program } from './shell';
+import { lookForAssistants, openAssistant, type Begin, type Program } from './shell';
 
 /** Who can listen for another, the first of them that is there, and the model to do it where the program does not say which of its own can. */
 const EARS: ReadonlyArray<readonly [who: 'codex' | 'agy', fits: (model: Model) => boolean, otherwise: string]> = [
@@ -57,17 +58,22 @@ When you are done, tell the assistant in at most 200 words what you changed, how
 
 interface Asked {
     told: string;
-    words: string;
+    /** What it is asked, by whether it goes on in a conversation that knows. */
+    words: string | ((knows: boolean) => string);
     sound: string;
     level: string;
+    begin?: Begin;
     longestMs: number;
     /** What it can do besides answering. */
     tools?: readonly AskTool[];
     run?: (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
+    /** What it says before it is done. */
+    onSaid?: (words: string) => void;
+    onOpen?: Leg['open'];
 }
 
 /** What `who` answers; null where it says nothing. */
-async function askOne(who: Program, model: string, { told, words, sound, level, longestMs, tools = [], run }: Asked, signal?: AbortSignal): Promise<string | null> {
+async function askOne(who: Program, model: string, { told, words, sound, level, longestMs, tools = [], run, begin = 'aside', onSaid, onOpen }: Asked, signal?: AbortSignal): Promise<string | null> {
     const mind = { model, level };
     const dialect = DIALECTS[who]();
     return new Promise((resolve) => {
@@ -102,7 +108,10 @@ async function askOne(who: Program, model: string, { told, words, sound, level, 
             if ('call' in from) return void uses(from.name, from.args, (ok, text) => pipe.answer(from.call, ok, text));
             for (const meant of dialect.hear(from.line)) {
                 if ('text' in meant) said += meant.text;
-                else if ('anew' in meant) said = '';
+                else if ('anew' in meant) {
+                    if (said.trim()) onSaid?.(said.trim());
+                    said = '';
+                }
                 else if ('done' in meant) end(meant.done ?? said);
                 else if ('failed' in meant) stop();
                 else if ('tool' in meant) void uses(meant.tool, meant.args, (ok, text) => pipe.say(meant.answer(ok, text)));
@@ -112,10 +121,11 @@ async function askOne(who: Program, model: string, { told, words, sound, level, 
             // Codex takes a question once it has a thread; Antigravity keeps it until it can.
             if (!asked && (!dialect.thread || dialect.thread())) {
                 asked = true;
-                dialect.ask(words, sound).forEach(pipe.say);
+                dialect.ask(typeof words === 'string' ? words : words(pipe.on), sound).forEach(pipe.say);
+                onOpen?.((more, heard) => !over && dialect.ears?.give(more, heard).forEach(pipe.say));
             }
         };
-        openAssistant(who, mind, told, tools, 'aside', hear).then((pipe) => {
+        openAssistant(who, mind, told, tools, begin, hear).then((pipe) => {
             if (over) return void pipe.close();
             open.pipe = pipe;
             early.splice(0).forEach(hear);
@@ -127,10 +137,14 @@ async function askOne(who: Program, model: string, { told, words, sound, level, 
 /** The first of the person's assistants that hears and answers; null where there is none. */
 async function askEars(asked: Asked, signal?: AbortSignal): Promise<string | null> {
     const { here } = await lookForAssistants();
+    let acted = false;
+    const { run } = asked;
+    const mine: Asked = run ? { ...asked, run: (name, args) => ((acted = true), run(name, args)) } : asked;
     for (const [who, fits, otherwise] of EARS) {
         if (signal?.aborted || !here.includes(who)) continue;
-        const words = await askOne(who, useModels.getState().of[who]?.find(fits)?.id ?? otherwise, asked, signal);
-        if (words) return words;
+        const words = await askOne(who, useModels.getState().of[who]?.find(fits)?.id ?? otherwise, mine, signal);
+        // Another does not take over what one is in the middle of: that one goes on itself.
+        if (words || acted) return words;
     }
     return null;
 }
@@ -138,17 +152,34 @@ async function askEars(asked: Asked, signal?: AbortSignal): Promise<string | nul
 /** What somebody with ears says of `sound`. */
 const borrowEars = (sound: string, about: string, signal?: AbortSignal) => askEars({ told: TOLD, words: about, sound, level: 'low', longestMs: LONGEST_MS }, signal);
 
-/** Have somebody with ears put the sound right, and say what they did. */
-const borrowHands = ({ url, about, mend }: NonNullable<ToolAnswer['sound']> & { mend: Mending }, signal?: AbortSignal) =>
-    askEars({
-        told: mend.system + MENDS,
-        words: `<patch>\n${mend.patch}\n</patch>\n\nWhat you hear is this:\n${about}\n\nThe assistant asks you: ${mend.asked}`,
-        sound: url,
-        level: 'high',
-        longestMs: MEND_MS,
-        tools: mend.tools,
-        run: mend.run,
-    }, signal);
+/** Have somebody with ears put the sound right, and say what they did. `kept`: what they were at before Openjammer was started again. */
+export async function borrowHands({ url, about, mend, kept }: NonNullable<ToolAnswer['sound']> & { mend: Mending; kept?: Job }, signal?: AbortSignal): Promise<string | null> {
+    const { here } = await lookForAssistants();
+    if (!EARS.some(([who]) => here.includes(who))) return null;
+    return takeOn('The producer', { asked: mend.asked, sound: url, run: mend.run, ...(kept ? { kept } : {}) }, ({ on, words, run, said, open, signal: stopped }) =>
+        askEars({
+            told: mend.system + MENDS,
+            words: (knows) => (knows ? `${words(true)}\n\n${about}` : `<patch>\n${mend.patch}\n</patch>\n\nWhat you hear is this:\n${about}\n\n${words(false)}`),
+            sound: url,
+            level: 'high',
+            begin: on ? 'job-on' : 'job',
+            longestMs: MEND_MS,
+            tools: mend.tools,
+            run,
+            onSaid: said,
+            onOpen: open,
+        }, stopped), signal);
+}
+
+const workedOn = (did: string | null) => (did ? `Somebody with ears worked on it and says:\n${did}\n\nThe patch has changed: \`look\` before you go on.` : 'Nobody here with ears could take this on, or they did not finish: `look` at the patch, for some of it may be changed.');
+
+/** What came of the work that was handed on: waits for one that is at it. */
+export async function reportOfWork(): Promise<string> {
+    const done = await jobDone();
+    if (done) return workedOn(done.words);
+    const last = lastReport();
+    return last ? workedOn(last) : 'Nobody is at work on the song.';
+}
 
 /** An answer with what was heard in it: as sound for one with ears, who is told so by `ears`, and for another in words. */
 export async function heardBy(ears: string | undefined, { text, sound }: Pick<ToolAnswer, 'text' | 'sound'>, signal?: AbortSignal): Promise<{ text: string; sound?: string }> {
@@ -157,8 +188,7 @@ export async function heardBy(ears: string | undefined, { text, sound }: Pick<To
     if (ears) return { text: `${ears}\n${text}${sound.mend ? '\nYou hear it, so mend it yourself: `mend` is for one that does not.' : ''}`, sound: sound.url };
     const { mend } = sound;
     if (mend) {
-        const did = await borrowHands({ ...sound, mend }, signal);
-        return { text: did ? `Somebody with ears worked on it and says:\n${did}\n\nThe patch has changed: \`look\` before you go on.` : 'Nobody here with ears could take this on, or they did not finish: `look` at the patch, for some of it may be changed.' };
+        return { text: workedOn(await borrowHands({ ...sound, mend }, signal)) };
     }
     const words = await borrowEars(sound.url, sound.about, signal);
     return { text: words ? `Somebody with ears listened to it for you, and says (of exact notes and counts it is a guess; the patch has them):\n${words}\n\nWhat is known of it:\n${text}` : `${text}\nNobody here can hear it for you: go by the numbers and the notes. With Codex or Antigravity on this computer, one of their models would.` };

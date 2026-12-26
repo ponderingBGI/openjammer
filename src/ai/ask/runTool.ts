@@ -46,7 +46,7 @@ import { printPlayed, takePlayed } from './played';
 import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
 import { madeBy, takeBack } from './takeBack';
 import { barsAsked, barsOfSections } from './sectionBars';
-import type { Mending } from '../assistant/ears';
+import { reportOfWork, type Mending } from '../assistant/ears';
 import { systemText } from './loop';
 import { ASK_TOOLS, isAskToolName } from './toolbox';
 import { WRITE, writeNode } from './writeNode';
@@ -118,6 +118,17 @@ export async function runAskTool(name: string, args: unknown, place: ToolPlace =
 /** What one works with that makes the music good for another: all but what is the person's own to decide. */
 const MENDS_WITH: ReadonlySet<string> = new Set(['edit', 'look', 'listen', 'read_song', 'edit_song', 'addons', 'write_node']);
 
+/** What one needs who takes the song in hand. What it does is a part of what the one who asked is at: taken back with it. */
+export function mendingOf(binding: CoreGraphBinding, asked: string, place: ToolPlace): Mending {
+    return {
+        asked,
+        system: systemText(printKinds(binding.model().kinds)),
+        patch: printAll(binding),
+        tools: ASK_TOOLS.filter(({ name }) => MENDS_WITH.has(name)),
+        run: (name, given) => (MENDS_WITH.has(name) ? runAskTool(name, { ...given, mend: undefined }, place) : Promise.resolve(no(`There is no tool ${name}.`))),
+    };
+}
+
 async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolName>[0], args: Record<string, unknown>, place: ToolPlace): Promise<ToolAnswer> {
     switch (name) {
         case 'edit':
@@ -135,20 +146,15 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
             return answer.ok ? { ...answer, changed: true } : answer;
         }
         case 'listen': {
+            const asked = typeof args.mend === 'string' ? args.mend.trim() : '';
+            if (asked === '?') return { ok: true, text: await reportOfWork() };
             const heard = await listenToSong(binding, args);
             const { sound } = heard;
             const question = typeof args.question === 'string' ? args.question.trim() : '';
-            const asked = typeof args.mend === 'string' ? args.mend.trim() : '';
-            const { kinds } = binding.model();
-            const mend: Mending | undefined = asked ? {
-                asked,
-                system: systemText(printKinds(kinds)),
-                patch: printAll(binding),
-                tools: ASK_TOOLS.filter(({ name }) => MENDS_WITH.has(name)),
-                // As a part of what the one who asked is at: taken back with it.
-                run: (name, given) => (MENDS_WITH.has(name) ? runAskTool(name, { ...given, mend: undefined }, place) : Promise.resolve(no(`There is no tool ${name}.`))),
-            } : undefined;
-            return { ...said({ ok: heard.ok, summary: heard.summary }), ...(sound ? { sound: { url: sound, about: `${question ? `What is asked: ${question}\n` : ''}${heard.summary}`, ...(mend ? { mend } : {}) } } : {}), ...(mend && sound ? { changed: true } : {}) };
+            const about = `${question ? `What is asked: ${question}\n` : ''}${heard.summary}`;
+            const answer = said({ ok: heard.ok, summary: heard.summary });
+            if (!sound) return answer;
+            return asked ? { ...answer, sound: { url: sound, about, mend: mendingOf(binding, asked, place) }, changed: true } : { ...answer, sound: { url: sound, about } };
         }
         case 'export_song':
             return said(await exportSong(binding, args));

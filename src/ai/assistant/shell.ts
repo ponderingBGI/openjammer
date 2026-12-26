@@ -66,8 +66,12 @@ export interface Pipe {
     on: boolean;
 }
 
-/** Where one begins: where the last one was, anew, or beside one that is at something, with nothing of it kept. */
-export type Begin = 'on' | 'anew' | 'aside';
+/**
+ * Where one begins: where the last one was, anew, or beside one that is at
+ * something, with nothing of it kept. A job is beside too, and is kept for
+ * itself: `job` begins one, `job-on` goes on in it.
+ */
+export type Begin = 'on' | 'anew' | 'aside' | 'job' | 'job-on';
 
 /** The model one runs on, and how long it thinks, as its program calls both; empty is what it is set to. */
 export interface Mind {
@@ -82,7 +86,12 @@ export async function openAssistant(who: Program, { model, level }: Mind, instru
         else early.set(id, [...(early.get(id) ?? []), from as FromAssistant].slice(-50));
     });
     await following;
-    const { id, on } = await invoke<{ id: number; on: boolean }>('assistant_open', { begin, who, model, level, instructions, tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) });
+    const start = (how: Begin) => invoke<{ id: number; on: boolean }>('assistant_open', { begin: how, who, model, level, instructions, tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) });
+    const { id, on } = await start(begin).catch((error: unknown) => {
+        // An app from before there were jobs keeps none.
+        if (begin.startsWith('job') && String(error).includes('unknown variant')) return start('aside');
+        throw error;
+    });
     running.set(id, hear);
     early.get(id)?.forEach(hear);
     early.clear();

@@ -7,6 +7,7 @@
 import { Button, IconButton, IconClose } from '@openjammer/oj-ui';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useQuestions } from '../../ai/assistant/allow';
+import { stopJob, useJob } from '../../ai/assistant/job';
 import { letIn, stop, turnAway, useDoor } from '../../ai/door';
 import { Strand } from './Strand';
 import type { AgentWork } from './useAgentWork';
@@ -24,6 +25,7 @@ interface AskAgentProps {
 
 export function AskAgent(props: AskAgentProps) {
     const { asking, elsewhere, agents } = useDoor();
+    const atJob = useJob(({ at }) => at?.apart === true);
     const question = useQuestions(({ questions }) => questions[0]);
     if (question) {
         return (
@@ -58,8 +60,8 @@ export function AskAgent(props: AskAgentProps) {
     const port = agents.find(({ name }) => name === agent)?.port;
     return (
         <Slip {...props} key={agent} name={agent} working>
-            {port !== undefined && (
-                <IconButton label="Stop" onClick={() => stop(port)}>
+            {(atJob || port !== undefined) && (
+                <IconButton label="Stop" onClick={() => (atJob ? stopJob() : stop(port))}>
                     <IconClose />
                 </IconButton>
             )}

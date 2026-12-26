@@ -9,6 +9,7 @@ export { holdCall, holdsCalls } from '../assistant/call';
 export { readyAssistant } from '../assistant/conversation';
 export { beginAnew } from '../assistant/standing';
 export { heardBy } from '../assistant/ears';
+export { goOnWithJob } from './goOn';
 export { plain, runAsk, stateText, systemText, unheard } from './loop';
 export { printPlayed } from './played';
 export { printKinds } from './patchText';
