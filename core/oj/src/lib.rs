@@ -68,6 +68,7 @@ mod states;
 pub mod steps;
 pub mod sync;
 pub mod timeline;
+mod trial;
 pub mod trust;
 pub mod video;
 mod wasm;

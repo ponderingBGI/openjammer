@@ -22,6 +22,8 @@ import { hush, stopHearing, useHearing } from '../../core/audition';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { hearKind, phraseId } from '../../core/heardKinds';
 import { kindActionId } from '../../core/kindActions';
+import { canTry, leaveTrial, tryKind, useTrial } from '../../core/trial';
+import { onHeard, useDevices } from '../../midi/deviceStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { keyOf, tagChoices } from '../Library/shelf';
 import { SoundRow } from '../Library/SoundRow';
@@ -249,8 +251,22 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     const listen = (at: number) => {
         const fit = fitting[at];
         if (!fit || !binding || !hearable(fit)) return;
+        if (!fit.sound && tried === fit.action.kind && hasKeys) void tryKind(binding.session, tried!);
         void (fit.sound ? hearRow(binding.session, fit.sound) : hearKind(fit.action.kind!)).catch(() => undefined);
     };
+    // An instrument they look at is under their keys, without being in the song: the song's own are again as soon as they look elsewhere. While the song plays their keys may be what is heard of it, so it is asked for by the arrow.
+    const session = binding?.session;
+    const looksAt = fitting[chosen];
+    const tried = looksAt && looksAt.say === undefined && !looksAt.sound && looksAt.action.id === kindActionId(looksAt.action.kind ?? '') && canTry(session?.kinds.get(looksAt.action.kind!)) ? looksAt.action.kind! : undefined;
+    const under = useTrial((state) => state.kind !== null && state.kind === tried);
+    const hasKeys = useDevices((state) => state.here.length > 0);
+    useEffect(() => {
+        if (!session || !tried || !hasKeys || useArrangementStore.getState().isPlaying) return;
+        const rests = setTimeout(() => void tryKind(session, tried), RESTS_MS);
+        return () => { clearTimeout(rests); leaveTrial(session); };
+    }, [session, tried, hasKeys]);
+    // Their own hand is heard, and not the phrase under it.
+    useEffect(() => (under ? onHeard((_, { what, value }) => { if (what === 'note' && value > 0) { clearTimeout(resting.current); hush(); } }) : undefined), [under]);
     const step = (to: number) => {
         setMoved({ text, to });
         clearTimeout(resting.current);
@@ -493,7 +509,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         const control = at.action.setting?.read();
         if (at.say !== undefined) return { keys: [{ key: '↵', does: 'Show them' }] };
         if (at.sound) return { about: 'Drag it to a pad, a track or the canvas', keys: [{ key: '→', does: heard ? 'Stop' : 'Hear it' }, { key: '↵', does: 'Bring it in' }] };
-        if (!control) return { keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
+        if (!control) return { about: under ? 'Your keyboard plays it now' : undefined, keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
         const { about } = at.action.setting!;
         if (at.level !== undefined) return { about, keys: [{ key: '↵', does: `Set to ${percent(at.level)}` }] };
         if (control.is === 'level') return { about, keys: [{ key: '← →', does: 'Less, more' }] };

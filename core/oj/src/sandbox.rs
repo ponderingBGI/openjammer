@@ -2091,10 +2091,7 @@ impl Sandbox {
                 let Slot::Blob(slot) = input.slot else {
                     return false;
                 };
-                program
-                    .stored
-                    .iter()
-                    .any(|(b, h)| *b == slot && h == hash)
+                program.stored.iter().any(|(b, h)| *b == slot && h == hash)
             });
             if !uses_hash {
                 continue;

@@ -176,7 +176,9 @@ fn main() {
     // Micro-bench 2: Library::shared_specs() + Arc::clone with 15 big synthetic plugins (1500 params each)
     let mut big_lib = library.clone();
     for p in 0..15 {
-        let mut manifest = format!("kind plugin.clap.big{p}\nin audio stream formats=2\nout audio stream formats=2\n");
+        let mut manifest = format!(
+            "kind plugin.clap.big{p}\nin audio stream formats=2\nout audio stream formats=2\n"
+        );
         for k in 0..1500 {
             manifest.push_str(&format!("in p{k} value default=0.5 min=0 max=1 unit=x\n"));
         }
@@ -184,7 +186,9 @@ fn main() {
         let mut f = (*big_lib.kinds["audio.gain"]).clone();
         f.spec = spec;
         f.dir = None;
-        big_lib.kinds.insert(format!("plugin.clap.big{p}"), std::sync::Arc::new(f));
+        big_lib
+            .kinds
+            .insert(format!("plugin.clap.big{p}"), std::sync::Arc::new(f));
     }
     // Simulate background discover caching specs once
     let sp0 = big_lib.shared_specs();
