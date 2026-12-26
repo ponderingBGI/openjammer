@@ -2,12 +2,13 @@
 
 import { create } from 'zustand';
 import { useAskStore } from '../store/askStore';
-import { useGraphStore } from '../store/graphStore';
+import { graphToday } from '../steps/look';
 import { useCoreRuntime } from './coreRuntime';
 import type { CoreValueHub } from './coreValues';
 import { AUDIO_IN_KIND, CORE_KIND_KEY } from './nodeKeys';
 
-const mics = (about?: string) => [...useGraphStore.getState().nodes.values()].filter((node) => !node.parentId && (node.data as Record<string, unknown>)[CORE_KIND_KEY] === AUDIO_IN_KIND && (!about || node.id === about));
+/** Of the project as it is now, whatever moment of it is looked at; those in groups too. */
+const mics = (about?: string) => [...graphToday().nodes.values()].filter((node) => (node.data as Record<string, unknown>)[CORE_KIND_KEY] === AUDIO_IN_KIND && (!about || node.id === about));
 const isOff = (node: { data: unknown }) => Number((node.data as { mute?: number }).mute ?? 0) >= 0.5;
 
 /** Whether somebody talks with the assistant: what a microphone hears then is said to that, and is no part of the song. */

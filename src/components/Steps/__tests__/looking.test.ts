@@ -37,3 +37,21 @@ it('goes by the arrows on the line of steps, and nowhere else', () => {
     expect(heard.mock.results.map(({ value }) => value)).toEqual(['ArrowLeft', 'ArrowUp', 'Escape']);
     document.body.removeEventListener('keydown', heard);
 });
+
+it('lets nothing fall into it, and the wheel over a card moves the canvas', () => {
+    document.body.innerHTML = '<div class="node-canvas"><div data-canvas-node-root="s"><b></b></div></div>';
+    const [canvas, card, value] = ['.node-canvas', '[data-canvas-node-root]', 'b'].map((what) => document.querySelector(what)!);
+    const [fell, turned, moved] = [vi.fn(), vi.fn(), vi.fn()];
+    card!.addEventListener('drop', fell);
+    value!.addEventListener('wheel', turned);
+    canvas!.addEventListener('wheel', (event) => moved((event as WheelEvent).deltaY));
+    off = shield(() => {});
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    value!.dispatchEvent(drop);
+    expect(fell).not.toHaveBeenCalled();
+    // The page would open what falls on it otherwise.
+    expect(drop.defaultPrevented).toBe(true);
+    value!.dispatchEvent(new WheelEvent('wheel', { deltaY: 5, bubbles: true, cancelable: true }));
+    expect(turned).not.toHaveBeenCalled();
+    expect(moved.mock.calls).toEqual([[5]]);
+});
