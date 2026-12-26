@@ -134,6 +134,20 @@ function forEars(sound: Float32Array, rate: number): string {
     return asMusic(atRate(sound, rate, to), to);
 }
 
+/** How long a listen waits for a render that is not its own: an export, or what a page that closed left running. */
+const FREE_WITHIN_MS = 90_000;
+const ASK_AGAIN_MS = 1_500;
+const IS_BUSY = /one render at a time/;
+
+/** Asks for a render until the engine is free to take it. */
+export async function whenFree<T extends { status: string; reasons?: string[] }>(render: () => Promise<T>, within = FREE_WITHIN_MS, every = ASK_AGAIN_MS): Promise<T> {
+    for (const until = performance.now() + within; ; await new Promise((resolve) => setTimeout(resolve, every))) {
+        const outcome = await render();
+        const busy = outcome.status === 'refused' && outcome.reasons?.some((reason) => IS_BUSY.test(reason));
+        if (!busy || performance.now() >= until) return outcome;
+    }
+}
+
 /** The engine renders one at a time: who asks while it does so waits. */
 let rendering: Promise<unknown> = Promise.resolve();
 function inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -156,7 +170,7 @@ async function sounds(binding: CoreGraphBinding, song: Arrangement, from: number
         bytes = new Uint8Array(await outcome.file.arrayBuffer());
         ({ notes } = outcome);
     } else {
-        const outcome = await inTurn(() => renderCurrentSong(line, { ...ask, from: begins }));
+        const outcome = await inTurn(() => whenFree(() => renderCurrentSong(line, { ...ask, from: begins })));
         if (outcome.status !== 'rendered') return whyNot(outcome);
         bytes = await fetchRender(binding.session, outcome.rendered);
         ({ notes } = outcome);
