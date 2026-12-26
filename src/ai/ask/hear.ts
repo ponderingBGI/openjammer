@@ -134,6 +134,14 @@ function forEars(sound: Float32Array, rate: number): string {
     return asMusic(atRate(sound, rate, to), to);
 }
 
+/** The engine renders one at a time: who asks while it does so waits. */
+let rendering: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = rendering.then(work, work);
+    rendering = mine.catch(() => {});
+    return mine;
+}
+
 /** Render a part of the song, of all tracks or of some: its two sides and what the engine said, or why there is none. */
 async function sounds(binding: CoreGraphBinding, song: Arrangement, from: number, to: number, tail: number, only?: readonly ArrangementTrack[]): Promise<Sound | string> {
     const begins = tickToSeconds(song, from);
@@ -143,12 +151,12 @@ async function sounds(binding: CoreGraphBinding, song: Arrangement, from: number
     let bytes: Uint8Array | string;
     let notes: string[];
     if (inWebCore()) {
-        const outcome = await renderSongInPage(line, ask, 'listen.wav', {}, () => {});
+        const outcome = await inTurn(() => renderSongInPage(line, ask, 'listen.wav', {}, () => {}));
         if (outcome.status !== 'rendered') return whyNot(outcome);
         bytes = new Uint8Array(await outcome.file.arrayBuffer());
         ({ notes } = outcome);
     } else {
-        const outcome = await renderCurrentSong(line, { ...ask, from: begins });
+        const outcome = await inTurn(() => renderCurrentSong(line, { ...ask, from: begins }));
         if (outcome.status !== 'rendered') return whyNot(outcome);
         bytes = await fetchRender(binding.session, outcome.rendered);
         ({ notes } = outcome);

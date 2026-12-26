@@ -32,7 +32,7 @@ export interface Recorded extends Choice {
 export const VOICE = 'audio.voice';
 const DRUMS = 'instrument.drums';
 /** The kits: each key is a drum of its own, and the card is hit. */
-export const DRUM_KITS: ReadonlySet<string> = new Set([DRUMS, 'instrument.drum-machine']);
+export const DRUM_KITS: ReadonlySet<string> = new Set([DRUMS, 'instrument.brushes', 'instrument.drum-machine']);
 
 type Row = readonly [id: string, name: string, keys: readonly [number, number], family: number, words: string, sets?: Readonly<Record<string, number>>];
 
@@ -64,6 +64,7 @@ const FAMILIES: ReadonlyArray<{ dies: boolean; rows: readonly Row[] }> = [
         dies: false, rows: [
             ['strings', 'Strings', [26, 100], 8, 'orchestra, string section, ensemble, celli'],
             ['violin', 'Violin', [52, 100], 8, 'fiddle'],
+            ['cello', 'Cello', [36, 84], 8, 'violoncello, solo cello'],
             ['pizzicato', 'Pizzicato', [26, 100], 6, 'pizz, plucked strings'],
             ['harp', 'Harp', [23, 104], 6, 'lyre'],
         ],
@@ -108,6 +109,7 @@ const FAMILIES: ReadonlyArray<{ dies: boolean; rows: readonly Row[] }> = [
     {
         dies: true, rows: [
             ['drums', 'Drums', [22, 81], 14, 'drum kit, drum rack, kit, acoustic drums, kick, snare, hi hat, hihat, beat, drum loop, percussion, perc, hat, tom, ride, crash, cymbal, congas, bongos'],
+            ['brushes', 'Brushes', [22, 59], 14, 'brush kit, brushed drums, jazz drums, drum kit, soft drums, swirl'],
             ['drum-machine', 'Drum machine', ALL, 14, '808, 909, 808 drums, 909 drums, 808 kick, drum computer, beat maker, make a beat, electronic drums, synth drums, clap, techno, trap'],
         ],
     },
@@ -135,7 +137,7 @@ const GENERAL_MIDI: readonly string[] = `
     organ organ organ pipe-organ pipe-organ harmonica harmonica harmonica
     nylon-guitar acoustic-guitar guitar guitar guitar guitar guitar guitar
     double-bass bass bass bass bass bass synth-bass synth-bass
-    violin strings strings strings strings pizzicato harp marimba
+    violin strings cello strings strings pizzicato harp marimba
     strings strings synth-strings synth-strings strings strings strings strings
     trumpet brass brass trumpet french-horn brass synth-brass synth-brass
     saxophone saxophone saxophone saxophone oboe oboe saxophone clarinet
