@@ -14,10 +14,10 @@ const NONE: readonly CableFeed[] = [];
 /** How far beside the screen a cable still counts as in sight: it swings, and hangs below its ends. */
 const BESIDE = 80;
 
-/** Whether the canvas shows a cable between these. A canvas that moves only draws those again that come or go. */
-const useInSight = (start: CablePoint, end: CablePoint): boolean => useCanvasStore(({ pan, zoom, canvasRect: { width, height } }) => {
+/** Whether the canvas shows a cable between these, not under the dock. A canvas that moves only draws those again that come or go. */
+const useInSight = (start: CablePoint, end: CablePoint): boolean => useCanvasStore(({ pan, zoom, canvasRect: { width, height }, underDock }) => {
     const seen = (from: number, to: number, by: number, size: number) => Math.max(from, to) * zoom + by >= -BESIDE && Math.min(from, to) * zoom + by <= size + BESIDE;
-    return seen(start.x, end.x, pan.x, width) && seen(start.y, end.y, pan.y, height);
+    return seen(start.x, end.x, pan.x, width) && seen(start.y, end.y, pan.y, height - underDock);
 });
 
 function useCableMotion(kind: CableProps['kind'], start: CablePoint, end: CablePoint, feeds: readonly CableFeed[], way?: readonly CablePoint[]): RefObject<CableHandle | null> {

@@ -80,6 +80,7 @@ const spring = new Spring(0, {
         for (const element of followers) write(element, rise);
     },
     onRest: (rise) => {
+        hides(held ? 0 : Math.max(0, rise));
         if (rise <= 0) {
             slide = { from: 0, had: 0, to: 0, gives: 0 };
             show(false);
@@ -112,6 +113,7 @@ function connect(): void {
     cover(rise);
     shown = rise > 0;
     spring.jump(rise);
+    hides(rise);
     useUiViewStore.subscribe((state, before) => {
         if (held || (state.dockOpen === before.dockOpen && state.dockSize === before.dockSize)) return;
         head();
@@ -131,14 +133,22 @@ function connect(): void {
             panel = restingRise() || panel;
             slide = { from: 0, had: 0, to: restingRise(), gives: given };
             spring.jump(restingRise());
+            hides(restingRise());
         }
     });
+}
+
+/** What of the canvas the dock hides, for what is under it to rest. */
+function hides(underDock: number): void {
+    if (useCanvasStore.getState().underDock !== underDock) useCanvasStore.setState({ underDock });
 }
 
 /** What a dock of this height covers of the canvas, the transport above it included. */
 function cover(rise: number): void {
     const bottom = Math.max(rise, 20) + PILL;
     setCanvasCovered({ bottom });
+    // What it still slides over is seen until it has arrived (`onRest`).
+    hides(Math.min(rise, spring.value));
     document.documentElement.style.setProperty('--oj-dock-covers', `${Math.round(bottom)}px`);
 }
 
@@ -154,6 +164,8 @@ function head(options?: { velocity?: number; damping?: number }): void {
 export function holdDock(): { move: (rise: number) => void; release: (velocity: number) => void; from: number } {
     held = true;
     spring.stop();
+    // The hand may uncover any of it.
+    hides(0);
     const from = spring.value;
     const open = useUiViewStore.getState().dockOpen;
     const to = open ? from : DOCK_SIZE * viewportHeight();

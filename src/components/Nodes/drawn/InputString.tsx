@@ -4,10 +4,10 @@
  * keep its shape. While nothing is open it hangs still, and a pluck opens it.
  */
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Hint } from '@openjammer/oj-ui';
 import { readCable } from '../../../core/cableFeed';
-import { useCoreRuntime } from '../../../core/coreRuntime';
+import { useSeenOutput } from '../../../core/inSight';
 import { HINTS } from '../../../hints';
 import { Spring, prefersReducedMotion } from '../../../motion/spring';
 import { AT_REST, HEIGHT, SWING, WIDTH, stringPath } from './string';
@@ -24,7 +24,6 @@ export function InputString({ from, name, open, busy, onOpen }: {
     busy: boolean;
     onOpen: () => void;
 }) {
-    const hub = useCoreRuntime((state) => state.hub);
     const line = useRef<SVGPathElement>(null);
     const wave = useRef<readonly number[]>([]);
     const [swing, pluck] = useMemo(() => {
@@ -34,14 +33,14 @@ export function InputString({ from, name, open, busy, onOpen }: {
         return both;
     }, []);
     useEffect(() => () => { swing.stop(); pluck.stop(); }, [swing, pluck]);
-    useEffect(() => hub?.subscribe(from, (said) => {
+    useSeenOutput(from, useCallback((said: string | undefined) => {
         const heard = said === undefined ? null : readCable({ flow: 'stream', type: 'audio' }, said);
         const peak = heard?.carries === 'sound' ? heard.peak : 0;
         if (heard?.carries === 'sound' && heard.wave.length) wave.current = heard.wave;
         line.current?.classList.toggle('is-over', peak > CLIPS);
         // As the ear hears it: half as loud is not half as wide.
         swing.to(SWING * Math.min(1, peak) ** 0.5);
-    }), [hub, from, swing]);
+    }, [swing]));
 
     const string = <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} aria-hidden="true"><path ref={line} d={AT_REST} /></svg>;
     if (open) return <div className="input-string is-open" role="img" aria-label={`What ${name} hears`}>{string}</div>;

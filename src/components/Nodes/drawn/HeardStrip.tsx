@@ -6,10 +6,11 @@
  * has no strip on its card at rest.
  */
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { NodeFold } from '@openjammer/oj-ui';
 import { useHeard } from '../../../core/useHeard';
 import { useCoreRuntime } from '../../../core/coreRuntime';
+import { SightContext, whileSeen } from '../../../core/inSight';
 import { coreParts } from '../../../core/coreParts';
 import type { Heard } from '../../../core/heard';
 import { carryKept } from '../../../core/keptDrag';
@@ -45,6 +46,7 @@ export function SpeakerHeard({ node }: { node: string }) {
 
 function HeardStrip({ node, heard }: { node: string; heard: Heard }) {
     const clip = useId();
+    const sight = useContext(SightContext);
     const moving = useRef<SVGGElement>(null);
     /** Where the pointer is, 0 to 1, or how many bars the keys have chosen. */
     const [near, setNear] = useState<{ at: number } | { bars: number } | null>(null);
@@ -69,12 +71,12 @@ function HeardStrip({ node, heard }: { node: string; heard: Heard }) {
         place();
         // With less motion it goes on at each answer, twice a second. A silent one looks the same wherever it is.
         if (prefersReducedMotion() || silent) return undefined;
-        return everyLiveInCard(() => {
+        return whileSeen(sight, () => everyLiveInCard(() => {
             place();
             // It moves by slowly: the next time is when it is half a pixel further.
             return (500 * span) / (heard.rate * WIDTH * useCanvasStore.getState().zoom);
-        });
-    }, [heard, base, span, silent]);
+        }));
+    }, [heard, base, span, silent, sight]);
 
     const keep = () => {
         const binding = useCoreRuntime.getState().binding;

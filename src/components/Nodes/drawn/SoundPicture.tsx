@@ -7,10 +7,11 @@
  * the sound that comes out, as loud as that is.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { readCable } from '../../../core/cableFeed';
 import { useCoreRuntime } from '../../../core/coreRuntime';
+import { hearSeen, SightContext, useSeenOutput } from '../../../core/inSight';
 import { splitStoreId } from '../../../core/coreGroups';
 import { CORE_DRIVEN_KEY, swayOf } from '../../../core/nodeKeys';
 import { swayed } from '../../../core/sway';
@@ -76,14 +77,13 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
     useLayoutEffect(() => { beads.current = drawing.beads; }, [drawing]);
     const pose = useMemo(() => new Pose((at) => draw(svgRef.current, paths(at.map((n, i) => n + (away.current[i] ?? 0)), sound.current), beads.current, at)), [paths]);
     useEffect(() => () => pose.stop(), [pose]);
-    const hub = useCoreRuntime((state) => state.hub);
-    useEffect(() => hub?.subscribe(`${node.id}.audio`, (said) => {
+    useSeenOutput(`${node.id}.audio`, useCallback((said: string | undefined) => {
         const heard = said === undefined ? undefined : readCable({ flow: 'stream', type: 'audio' }, said);
         sound.current = heard?.carries === 'sound' ? heard : undefined;
         // As the ear hears it: a sound half as loud is not half as bright.
         svgRef.current?.style.setProperty('--loud', String(Math.min(1, (sound.current?.peak ?? 0) ** 0.5)));
         pose.again();
-    }), [hub, node.id, pose]);
+    }, [pose]));
     useLayoutEffect(() => {
         const target = drawing.pose(values);
         if (hold.current) pose.jump(target);
@@ -204,6 +204,7 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
 /** Follow what moves the inputs of a picture around where they are (`away`), with no React in between. */
 function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: RefObject<readonly number[]>, pose: Pose): void {
     const hub = useCoreRuntime((state) => state.hub);
+    const sight = useContext(SightContext);
     const latest = useRef({ data: node.data, values });
     const show = useRef(() => {});
     useEffect(() => {
@@ -239,7 +240,7 @@ function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: Re
                 show.current();
             };
             take(hub.get(ref));
-            return hub.subscribe(ref, take);
+            return hearSeen(hub, sight, ref, take);
         });
         return () => {
             for (const off of offs) off();
@@ -248,7 +249,7 @@ function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: Re
             away.current = [];
             pose.again();
         };
-    }, [hub, drawing, moved, away, pose]);
+    }, [hub, drawing, moved, away, pose, sight]);
 }
 
 /** Who turns each input of a picture, and what it holds. */

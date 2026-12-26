@@ -53,6 +53,12 @@ describe('the notes that come into a node', () => {
         expect(heard).toEqual([[42, 64]]);
     });
 
+    it('tell who shows what is held what is down now, where it was followed already', () => {
+        const down: (readonly number[])[] = [];
+        listening('keys.notes', 'guitar', '2 38 +36:90 +38:100', (keys) => { down.push(keys); });
+        expect(down).toEqual([[38]]);
+    });
+
     it('come from beside it, inside a group too, and from nowhere when nothing is wired', () => {
         const inside = listening('beat.notes', 'band/kit');
         expect(inside.ref()).toBe('band/beat.notes');
