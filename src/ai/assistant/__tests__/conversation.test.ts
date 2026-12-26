@@ -112,6 +112,19 @@ it('gives Codex its tools and what was said as a sound, and answers its call', a
     expect(answer).toEqual({ id: 90, result: { success: true, contentItems: [{ type: 'inputText', text: 'ok' }] } });
 });
 
+it('sends Codex what a tool heard as something they say, for it passes no sound of a tool on', async () => {
+    const sound = { url: 'data:audio/wav;base64,BB', about: 'x' };
+    const here = app((line, write) => {
+        if (line.method === 'thread/start') write({ line: { id: line.id, result: { thread: { id: 't1' } } } });
+        if (line.method === 'turn/start' && !String(line.params.input[0].text).startsWith('What `listen`')) write({ line: { id: 90, method: 'item/tool/call', params: { tool: 'listen', arguments: {} } } });
+        else if (line.method === 'turn/start') write({ line: { method: 'turn/completed', params: { turn: { status: 'completed', error: null } } } });
+    });
+    await run(work('codex', { account: { service: 'codex', model: 'gpt-6.3-astra' } as never, run: async () => ({ ok: true, text: 'Bars 1 to 2.', sound }) }));
+    const [answer, turn] = here.said().slice(-2);
+    expect(answer!.result.contentItems[0].text).toBe('Bars 1 to 2. The sound follows.');
+    expect(turn!.params).toMatchObject({ threadId: 't1', input: [{ type: 'text' }, { type: 'audio', url: sound.url }] });
+});
+
 it('asks the person before Pi acts on the computer, and tells it what they said', async () => {
     const { useQuestions } = await import('../allow');
     const here = app((line, write) => {
