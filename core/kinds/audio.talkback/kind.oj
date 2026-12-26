@@ -1,0 +1,13 @@
+kind audio.talkback
+in  audio    stream formats=1,2
+in  held     value default=0 min=0 max=1 choices=off,on
+in  press    event trigger
+in  through  value default=0 min=0 max=1 choices=off,on
+in  level    value default=0.15 min=0 max=1
+in  heard    event trigger
+in  done     event trigger
+in  failed   event trigger
+out audio    stream formats=as:audio fail=bypass
+out said     stream
+out signal   stream
+out talking  value

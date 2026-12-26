@@ -1,0 +1,120 @@
+{
+  "id": "audio.talkback",
+  "dir": "core/kinds/audio.talkback",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "held",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "press",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "through",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0.15,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "heard",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "done",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "failed",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    },
+    {
+      "name": "said",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "zero"
+    },
+    {
+      "name": "signal",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "zero"
+    },
+    {
+      "name": "talking",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "switched": true,
+  "shipped": true,
+  "addon": "assistant"
+}

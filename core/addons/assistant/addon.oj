@@ -1,0 +1,4 @@
+addon assistant
+title Talk to the assistant
+says  Tell it what you want from the stage, without the audience hearing it
+kind  audio.talkback
