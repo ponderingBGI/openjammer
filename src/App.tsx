@@ -30,7 +30,8 @@ const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
 // The timeline is a chunk of its own too, but rendered from the first frame:
 // React asks for it right after first paint. Until then the dock shows its bare
 // ground (`TimelinePending`), in the same box.
-const StepsLine = lazy(() => import('./components/Steps/StepsLine').then((m) => ({ default: m.StepsLine })));
+const HistoryPanel = lazy(() => import('./components/Steps/HistoryPanel').then((m) => ({ default: m.HistoryPanel })));
+const PastBar = lazy(() => import('./components/Steps/HistoryPanel').then((m) => ({ default: m.PastBar })));
 const ArrangementSurface = lazy(() =>
     import('./components/Arrangement/ArrangementSurface').then((m) => ({ default: m.ArrangementSurface })),
 );
@@ -121,6 +122,7 @@ function App() {
   // On the core the engine keeps the samples: its own library.
   const CoreLibraryHost = coreParts()?.CoreLibraryHost;
   const stepsOpen = useSteps((s) => s.open && s.keeper !== null);
+  const past = useSteps((s) => s.turn >= 0 && s.keeper !== null && s.keeper.recipe.at !== null);
   const toasts = useFollowsDock<HTMLDivElement>();
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
@@ -250,7 +252,12 @@ function App() {
       {!chromeless && <Topbar />}
       {!chromeless && stepsOpen && !coversCanvas(surface) && (
         <Suspense fallback={null}>
-          <StepsLine />
+          <HistoryPanel />
+        </Suspense>
+      )}
+      {!chromeless && past && !coversCanvas(surface) && (
+        <Suspense fallback={null}>
+          <PastBar />
         </Suspense>
       )}
       {/* Studio is pictures, not music: no transport there. */}

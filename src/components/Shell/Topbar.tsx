@@ -15,7 +15,7 @@ import { SetList } from './SetList';
 import { Breadcrumbs } from '../Toolbar/Breadcrumbs';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
 import { WebProjectBar } from '../CoreStatus/WebProjectBar';
-import { BackToNow, StepsButton } from '../Steps/StepsButton';
+import { StepsButton } from '../Steps/StepsButton';
 import { releaseChromeFocus } from './chromeFocus';
 import { CollabControl } from '../Collab/CollabControl';
 import { useSettingsPanel } from '../Settings/settingsOpen';
@@ -136,7 +136,6 @@ export function Topbar() {
                     icon="?"
                     onClick={() => window.dispatchEvent(new CustomEvent('openjammer:toggle-help'))}
                 />
-                <BackToNow />
                 <span className="oj-topbar__history">
                     <StepsButton />
                     <IconButton
