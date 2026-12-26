@@ -29,17 +29,15 @@ function read(): Said[] {
     return all;
 }
 
-const same = ({ words, answer }: AskBefore) => `${words}\n${answer}`;
-
 const now = (): Said[] => read().map((one) => ({ ...one, undone: one.undone || (one.deed !== undefined && wasUndone(one.deed)) }));
 
 export const saidBefore = (): AskBefore[] => now().map(({ deed: _, ...one }) => one);
 
 /** Something was asked and is done, in the conversation called `where` when that goes on. `told` is how it stood as that one was asked. */
 export function nowSaid(one: Said, told: readonly AskBefore[] = []): void {
-    const undone = new Map(told.map((before) => [same(before), before.undone]));
-    const before = read().map((old) => (old.in === one.in && undone.has(same(old)) ? { ...old, toldUndone: undone.get(same(old)) } : old));
-    all = [...before, one].slice(-MOST);
+    const undone = new Map(told.map((before) => [before.id, before.undone]));
+    const before = read().map((old) => (old.id && old.in === one.in && undone.has(old.id) ? { ...old, toldUndone: undone.get(old.id) } : old));
+    all = [...before, { ...one, id: crypto.randomUUID() }].slice(-MOST);
     sinceNote++;
     write();
 }

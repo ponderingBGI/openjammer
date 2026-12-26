@@ -40,6 +40,8 @@ export interface AskBefore {
     touched: readonly string[];
     /** They took it back. */
     undone?: boolean;
+    /** Which one it is: the same words may be asked twice, and answered the same. */
+    id?: string;
     /** The conversation it was asked in, which knows it. */
     in?: string;
     /** Whether it was taken back as far as was said there: taken back and put back again, it is news both times. */

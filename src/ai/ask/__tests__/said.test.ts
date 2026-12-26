@@ -36,6 +36,14 @@ describe('what was said', () => {
         expect(unheard(saidBefore().map((one) => ({ ...one, undone: one.words === 'louder' })), 'codex a').map(({ words }) => words)).toEqual(['louder', 'by claude']);
     });
 
+    it('tells two asks apart that were the same words with the same answer', () => {
+        nowSaid(said('louder', 'codex a'));
+        nowSaid(said('louder', 'codex a'));
+        const second = () => saidBefore().map((one, i) => ({ ...one, undone: i === 1 }));
+        nowSaid(said('softer', 'codex a'), second());
+        expect(unheard(second(), 'codex a')).toEqual([]);
+    });
+
     it('is taken back after a new start too, when that was the last thing they did', async () => {
         const deed = {};
         useHistoryStore.getState().record([{ domain: 'core', verb: { lines: [] } }], [{ domain: 'core', verb: { lines: [] } }], 'louder');
