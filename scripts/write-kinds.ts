@@ -4,6 +4,8 @@
  * after a kind is added, or its ports or its add-on change:
  *
  *   bun run kinds
+ *
+ * It builds the engine first. `OJ=<path>` asks one that is built already.
  */
 
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
@@ -12,7 +14,8 @@ import { join, relative } from 'node:path';
 const root = join(import.meta.dir, '..');
 const folder = join(root, 'src/core/__tests__/fixtures/kinds');
 
-const engine = Bun.spawnSync(['cargo', 'run', '-q', '-p', 'oj', '--', 'kinds', '--json'], { cwd: join(root, 'core'), stderr: 'inherit' });
+const oj = process.env.OJ ? [process.env.OJ] : ['cargo', 'run', '-q', '-p', 'oj', '--'];
+const engine = Bun.spawnSync([...oj, 'kinds', '--json'], { cwd: join(root, 'core'), env: { ...process.env, OJ_HOME: join(root, 'core') }, stderr: 'inherit' });
 if (!engine.success) process.exit(engine.exitCode ?? 1);
 const kinds = JSON.parse(engine.stdout.toString()) as { id: string; dir: string | null }[];
 

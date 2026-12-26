@@ -22,7 +22,7 @@ describe('the instruments', () => {
     });
 
     it('sound on the keys their READMEs say', () => {
-        for (const { kind, keys } of RECORDED.filter((one) => one !== DRUM_KIT)) {
+        for (const { kind, keys } of RECORDED.filter((one) => !DRUM_KITS.has(one.kind))) {
             // One that is no recording has every key.
             if (keys[0] === 0) continue;
             expect(readFileSync(join(CORE, 'kinds', kind, 'README.md'), 'utf8')).toContain(`It plays ${keys.map(noteLabel).join(' to ')}.`);
@@ -61,7 +61,7 @@ describe('the picker of an instrument', () => {
         const found = (query: string) => instrumentRows(query).map(({ label }) => label);
         expect(found('')).toEqual(RECORDED.map(({ name }) => name));
         expect(found('rhodes')).toEqual(['Electric piano']);
-        expect(found('cello')).toEqual(['Strings']);
+        expect(found('cello')).toEqual(['Cello']);
         expect(found('zzz')).toEqual([]);
         for (const one of RECORDED) for (const word of wordsOf(one)) expect(found(word), word).toContain(one.name);
     });
@@ -83,7 +83,7 @@ describe('the picker of an instrument', () => {
         expect(otherSound('instrument.bass', 0, 1, true).name).toBe('Double bass');
         expect(otherSound('instrument.synth-bass', 0, 1, true).name).toBe('Bass');
         expect(otherSound('instrument.guitar', 0, 1, true).name).toBe('Acoustic guitar');
-        expect(otherSound('instrument.drums', 0, 1).name).toBe('Drum machine');
+        expect(otherSound('instrument.drums', 0, 1).name).toBe('Brushes');
         expect(otherSound('instrument.drum-machine', 0, 1, true).name).toBe('Drums');
         expect(otherSound('instrument.oboe', 0, 1, true).name).toBe(turned('instrument.oboe', 0, 1).name);
     });
