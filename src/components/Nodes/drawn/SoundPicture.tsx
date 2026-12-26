@@ -23,6 +23,7 @@ import { useGestureBracket } from '../nodeControls';
 import { useDialled } from '../useDialled';
 import { HEIGHT, MOST_PORTS, WIDTH, type Drawing, type Paths, type Point, type Sound, type Values } from './drawing';
 import { DRAWINGS } from './drawings';
+import { put, putStyle } from './put';
 import './SoundPicture.css';
 
 /** How near a bead a press takes hold of it. */
@@ -81,9 +82,10 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
         const heard = said === undefined ? undefined : readCable({ flow: 'stream', type: 'audio' }, said);
         sound.current = heard?.carries === 'sound' ? heard : undefined;
         // As the ear hears it: a sound half as loud is not half as bright.
-        svgRef.current?.style.setProperty('--loud', String(Math.min(1, (sound.current?.peak ?? 0) ** 0.5)));
-        pose.again();
-    }, [pose]));
+        // No finer than can be seen, and only where it is read.
+        putStyle(svgRef.current?.querySelector<SVGPathElement>('[data-part="body"]'), '--loud', Math.min(1, (sound.current?.peak ?? 0) ** 0.5).toFixed(2));
+        if (drawing.drawsSound) pose.again();
+    }, [drawing, pose]));
     useLayoutEffect(() => {
         const target = drawing.pose(values);
         if (hold.current) pose.jump(target);
@@ -271,6 +273,6 @@ const clearOf = ([x, y]: Point) => (x > WIDTH * 0.5 && y < 32 ? { x: 8, y: 16 } 
 /** Put the drawing on the screen, with no React in between: the paths as they are, and the beads where the pose has them. */
 function draw(svg: SVGSVGElement | null, paths: Paths, beads: Drawing['beads'], at: readonly number[]): void {
     if (!svg) return;
-    for (const part of PARTS) svg.querySelector(`[data-part="${part}"]`)?.setAttribute('d', paths[part]);
-    beads.forEach((bead, i) => svg.querySelector(`[data-bead="${i}"]`)?.setAttribute('transform', `translate(${bead.at(at).map((n) => n.toFixed(2)).join(' ')})`));
+    for (const part of PARTS) put(svg.querySelector(`[data-part="${part}"]`), 'd', paths[part]);
+    beads.forEach((bead, i) => put(svg.querySelector(`[data-bead="${i}"]`), 'transform', `translate(${bead.at(at).map((n) => n.toFixed(2)).join(' ')})`));
 }

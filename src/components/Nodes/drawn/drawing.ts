@@ -57,6 +57,8 @@ export interface Drawing {
     ports: readonly string[];
     pose: (values: Values) => number[];
     paths: (pose: readonly number[], sound?: Sound) => Paths;
+    /** The sound that comes out changes its paths, and not only how lit they are. */
+    drawsSound?: true;
     beads: readonly Bead[];
 }
 
