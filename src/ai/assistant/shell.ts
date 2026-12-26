@@ -35,6 +35,9 @@ const invoke = async <T>(command: string, args?: Record<string, unknown> | Uint8
     return bridge.invoke<T>(command, args);
 };
 
+/** The shell's own commands about the programs. */
+export const invokeAssistant = invoke;
+
 async function reach(command: string, args?: Record<string, unknown>): Promise<Reach> {
     const now = await invoke<Reach>(command, args);
     useReach.setState(now);
@@ -84,7 +87,7 @@ export async function openAssistant(who: Program, model: string, instructions: s
 
 // ---- ears ------------------------------------------------------------------------------
 
-export const openEar = (language: string) => invoke<void>('assistant_ear_open', { language });
+export const openEar = (language: string, asks: boolean) => invoke<void>('assistant_ear_open', { language, asks });
 export const earHears = (sound: Uint8Array) => invoke<void>('assistant_ear_hear', sound);
 export const earStops = () => invoke<string>('assistant_ear_stop');
 export const closeEar = () => invoke<void>('assistant_ear_close');

@@ -11,6 +11,7 @@
 pub mod call;
 pub mod ear;
 mod guard;
+pub mod models;
 mod programs;
 mod serve;
 

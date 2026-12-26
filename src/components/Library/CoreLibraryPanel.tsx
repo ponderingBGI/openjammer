@@ -568,6 +568,8 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             {found?.state === 'looking' && <div className="sound-shelf__more" role="status" aria-label="Looking for free songs"><Spinner size={16} /></div>}
             {found?.state === 'failed' && <p className="sound-shelf__none">{navigator.onLine ? 'Free songs cannot be reached' : 'Offline'}</p>}
         </div>}
+        {/* The sounds of this song alone are no library: until there is a folder, this is where theirs come in. */}
+        {list && !folders.length && !listed && sought === null && <Button variant="ghost" className="sound-shelf__more" hint={HINTS.libraryFolder} disabled={adding !== null} onClick={() => void addFolder(pickFolder())}>Add your music folder</Button>}
         {some.length === 1 && some[0]!.lacks && <ShopLine song={some[0]!.lacks} />}
         {some.length === 1 && some[0]!.licence && <LicenceLine artist={some[0]!.artist} licence={some[0]!.licence} from={some[0]!.web?.from ?? some[0]!.file?.sound.from} />}
         {side.length > 0 && <div className="sound-shelf__licence"><Button variant="link" hint={HINTS.sideSplit} onClick={() => void openSide(() => Promise.all(side.map(async (row) => new Uint8Array(await (await fileOfRow(row)).arrayBuffer()))))}>Split into songs</Button></div>}

@@ -12,6 +12,8 @@
  */
 
 import { create } from 'zustand';
+import { useModels, type Model } from '../assistant/models';
+import { programOf } from '../assistant/programs';
 import { getInvoke, isTauri, openExternal } from '../tauri';
 
 /**
@@ -73,30 +75,31 @@ export function signIn(account: Account): void {
 const ASSISTANT = 'openjammer.assistant';
 const isAssistant = (service: string | null): service is OwnProgram => ['claudecode', 'codex', 'pi', 'antigravity'].includes(service ?? '');
 
-/** The models a person can choose from there. Pi has the one it was set to. */
-export const CHOICE: Partial<Record<Service, readonly string[]>> = { claudecode: ['opus', 'sonnet', 'haiku'], codex: ['gpt-6.3-astra', 'gpt-6.2-sol'], antigravity: ['gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high'] };
-
-/** What a person calls them. One that is not here goes by its own name. */
-export const MODEL_NAMES: Readonly<Record<string, string>> = {
-    opus: 'Opus',
-    sonnet: 'Sonnet',
-    haiku: 'Haiku',
-    'gpt-6.3-astra': 'Astra 6.3',
-    'gpt-6.2-sol': 'Sol 6.2',
-    'gemini-4-neon-low': 'Neon fast',
-    'gemini-4-neon-medium': 'Neon',
-    'gemini-4-neon-high': 'Neon deep',
+/** What is known of the models before a program has listed its own (`assistant/models.ts`). */
+const FIRST: Partial<Record<Service, readonly Model[]>> = {
+    claudecode: [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'haiku', name: 'Haiku' }],
+    codex: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }, { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' }],
+    antigravity: [{ id: 'gemini-4-neon-low', name: 'Gemini Neon (Low)' }],
 };
 
+/** The models a program of theirs can run on. */
+export const modelsOf = (service: Service): readonly Model[] => useModels.getState().of[programOf(service)!] ?? FIRST[service] ?? NONE;
+const NONE: readonly Model[] = [];
+
+/** What a person calls the model of an account. */
+export const modelName = ({ service, model }: Account): string => modelsOf(service).find(({ id }) => id === model)?.name ?? (model || `The one ${SERVICE_NAMES[service]} is set to`);
+
 const programAccount = (service: OwnProgram): Account => {
-    const chosen = localStorage.getItem(`${ASSISTANT}.${service}`) ?? '';
-    return { service, key: '', model: CHOICE[service]?.includes(chosen) ? chosen : MODELS[service] };
+    const chosen = localStorage.getItem(`${ASSISTANT}.${service}`);
+    // One that is offered no more gives way to the first.
+    const gone = chosen && useModels.getState().of[programOf(service)!]?.every(({ id }) => id !== chosen);
+    return { service, key: '', model: chosen === null || gone ? MODELS[service] : chosen };
 };
 
 /** Have a program of the person's do the asking. */
 export function askProgram(service: OwnProgram, model?: string): void {
     localStorage.setItem(ASSISTANT, service);
-    if (model) localStorage.setItem(`${ASSISTANT}.${service}`, model);
+    if (model !== undefined) localStorage.setItem(`${ASSISTANT}.${service}`, model);
     signIn(programAccount(service));
 }
 

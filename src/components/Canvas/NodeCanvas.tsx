@@ -39,7 +39,7 @@ import { nearestCable } from './nearestCable';
 import { CableLayer } from './CableLayer';
 import { FarCards } from './FarCards';
 import { farness, isFar } from './farness';
-import { drawnSizes } from './levelBounds';
+import { selectByBox } from './selectBox';
 import { showAll, showFocused } from './showWhole';
 import { useSockets } from './sockets';
 import { WayBack } from './WayBack';
@@ -95,13 +95,6 @@ const COMMAND_ACTIONS = new Set([
     'edit.undo', 'edit.redo', 'canvas.copy', 'canvas.paste', 'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup',
 ]);
 
-interface SelectionBox {
-    startX: number;
-    startY: number;
-    currentX: number;
-    currentY: number;
-}
-
 /** The card a press lands on. Every face marks its root, whatever it is drawn with. */
 function cardUnder(target: EventTarget): GraphNode | undefined {
     const id = (target as Element).closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
@@ -129,14 +122,13 @@ export function NodeCanvas() {
     const contentRef = useRef<HTMLDivElement>(null);
     const [ring, setRing] = useState<OpenRing | null>(null);
     const rings = useRef(0);
-    const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
+    const selectBoxRef = useRef<HTMLDivElement>(null);
+    const endSelectBox = useRef<(() => void) | null>(null);
+    useEffect(() => () => endSelectBox.current?.(), []);
 
     // The right button on the paper: a drag moves the canvas, a click asks there.
     const [rightClickStart, setRightClickStart] = useState<Position | null>(null);
     const rightClickMoved = useRef(false);
-
-    // Track if Ctrl was held when starting selection box (for port selection mode)
-    const selectionBoxCtrlHeld = useRef(false);
 
 
     // Canvas navigation store (simplified - just track which node we're viewing)
@@ -168,7 +160,6 @@ export function NodeCanvas() {
     // presence effect further down needs the same subscription.
     const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
     const clearSelection = useGraphStore((s) => s.clearSelection);
-    const selectNodesInRect = useGraphStore((s) => s.selectNodesInRect);
 
     // Canvas store
     const isPanning = useCanvasStore((s) => s.isPanning);
@@ -345,26 +336,29 @@ export function NodeCanvas() {
                 '.oj-port, .oj-port-row'
         );
         if (e.button === 0 && !isNodeOrPort) {
-            clearSelection();
+            if (!e.shiftKey) clearSelection();
             // A click on empty paper discards an armed cable. For a keyboard
             // player that gesture had no other feedback at all, so it says so.
             if (useCanvasStore.getState().isConnecting) announce(CABLE_RELEASED);
             stopConnecting();
 
-            // Track if Ctrl is held (for port selection mode)
-            selectionBoxCtrlHeld.current = e.ctrlKey;
-
-            // Start box selection
-            const canvasPos = screenToCanvas({ x: e.clientX, y: e.clientY });
-            setSelectionBox({
-                startX: canvasPos.x,
-                startY: canvasPos.y,
-                currentX: canvasPos.x,
-                currentY: canvasPos.y
+            endSelectBox.current?.();
+            endSelectBox.current = selectByBox({
+                from: { x: e.clientX, y: e.clientY },
+                box: selectBoxRef.current!,
+                adds: e.shiftKey,
+                // With Ctrl it takes the sockets in it: their cables follow the hand.
+                onDrawn: e.ctrlKey ? ({ x, y, width, height }) => {
+                    const held: { nodeId: string; portId: string }[] = [];
+                    for (const node of nodes.values()) for (const port of node.ports) {
+                        const at = getPortCanvasPositionForSelection(node, port.id);
+                        if (at && at.x >= x && at.x <= x + width && at.y >= y && at.y <= y + height) held.push({ nodeId: node.id, portId: port.id });
+                    }
+                    if (held.length) startConnecting(held);
+                } : undefined,
             });
-            setDragging(true);
         }
-    }, [setPanning, setDragging, clearSelection, stopConnecting, screenToCanvas, openRing]);
+    }, [setPanning, clearSelection, stopConnecting, openRing, nodes, getPortCanvasPositionForSelection, startConnecting]);
 
     // Throttle presence cursor broadcasts to one per animation frame.
     const cursorPublishScheduled = useRef(false);
@@ -412,31 +406,7 @@ export function NodeCanvas() {
             panBy({ x: dx, y: dy });
             lastPanPos.current = { x: e.clientX, y: e.clientY };
         }
-
-        // Update box selection and select nodes in real-time
-        if (selectionBox) {
-            const canvasPos = screenToCanvas({ x: e.clientX, y: e.clientY });
-            const newBox = {
-                ...selectionBox,
-                currentX: canvasPos.x,
-                currentY: canvasPos.y
-            };
-            setSelectionBox(newBox);
-
-            // Live selection - select nodes as the box changes
-            const width = newBox.currentX - newBox.startX;
-            const height = newBox.currentY - newBox.startY;
-            const { zoom } = useCanvasStore.getState();
-            if (Math.abs(width * zoom) > 5 || Math.abs(height * zoom) > 5) {
-                selectNodesInRect({
-                    x: Math.min(newBox.startX, newBox.currentX),
-                    y: Math.min(newBox.startY, newBox.currentY),
-                    width: Math.abs(width),
-                    height: Math.abs(height)
-                }, drawnSizes());
-            }
-        }
-    }, [isPanning, panBy, setPanning, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, connectingFrom, collabActive, publishCursor]);
+    }, [isPanning, panBy, setPanning, setDragging, screenToCanvas, rightClickStart, isConnecting, connectingFrom, collabActive, publishCursor]);
 
     // A cable that was pulled out runs back into its output; until it has, the engine may still show it wired.
     /** Where a cable was taken by its body (canvas points), not by its socket. */
@@ -469,57 +439,6 @@ export function NodeCanvas() {
             rightClickMoved.current = false;
         }
 
-        // Complete box selection - check for ports first (if Ctrl held), then nodes
-        if (selectionBox) {
-            const width = selectionBox.currentX - selectionBox.startX;
-            const height = selectionBox.currentY - selectionBox.startY;
-            const { zoom } = useCanvasStore.getState();
-
-            // Only select if dragged more than 5 pixels
-            if (Math.abs(width * zoom) > 5 || Math.abs(height * zoom) > 5) {
-                const rect = {
-                    minX: Math.min(selectionBox.startX, selectionBox.currentX),
-                    maxX: Math.max(selectionBox.startX, selectionBox.currentX),
-                    minY: Math.min(selectionBox.startY, selectionBox.currentY),
-                    maxY: Math.max(selectionBox.startY, selectionBox.currentY)
-                };
-
-                // Only check for ports if Ctrl was held when starting the selection
-                if (selectionBoxCtrlHeld.current) {
-                    const selectedPorts: { nodeId: string; portId: string }[] = [];
-
-                    nodes.forEach(node => {
-                        node.ports.forEach(port => {
-                            const pos = getPortCanvasPositionForSelection(node, port.id);
-                            if (pos && pos.x >= rect.minX && pos.x <= rect.maxX &&
-                                pos.y >= rect.minY && pos.y <= rect.maxY) {
-                                selectedPorts.push({ nodeId: node.id, portId: port.id });
-                            }
-                        });
-                    });
-
-                    if (selectedPorts.length > 0) {
-                        // Ports found - start connecting with them (they follow cursor)
-                        startConnecting(selectedPorts);
-                        setSelectionBox(null);
-                        selectionBoxCtrlHeld.current = false;
-                        return;
-                    }
-                }
-
-                // Normal node selection (no Ctrl or no ports found)
-                selectNodesInRect({
-                    x: rect.minX,
-                    y: rect.minY,
-                    width: Math.abs(width),
-                    height: Math.abs(height)
-                }, drawnSizes());
-            }
-
-            setSelectionBox(null);
-            selectionBoxCtrlHeld.current = false;
-        }
-
         // Cancel connection if mouseup happens on empty canvas (not on a valid port)
         // This runs after port mouseup handlers, so if isConnecting is still true,
         // it means the connection wasn't completed on a port
@@ -547,7 +466,7 @@ export function NodeCanvas() {
                 announce(at && from && pendingDisconnect && pullOut([pendingDisconnect], from, at) ? CABLE_OUT : CABLE_RELEASED);
             });
         }
-    }, [setPanning, setDragging, selectionBox, selectNodesInRect, rightClickStart, screenToCanvas, isConnecting, stopConnecting, nodes, startConnecting, getPortCanvasPositionForSelection, pullOut]);
+    }, [setPanning, setDragging, rightClickStart, screenToCanvas, isConnecting, stopConnecting, nodes, getPortCanvasPositionForSelection, pullOut]);
 
     // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -635,12 +554,6 @@ export function NodeCanvas() {
                 // A menu that was open closed with this key: nothing else does.
                 const taken = e.defaultPrevented;
                 e.preventDefault();
-
-                // Priority 1: Cancel box selection
-                if (selectionBox) {
-                    setSelectionBox(null);
-                    return;
-                }
 
                 /*
                  * Priority 2: Cancel connection in progress.
@@ -1507,28 +1420,6 @@ export function NodeCanvas() {
         else announce(result.reason);
     }, [applyRovingTabStops, keyboardPorts, portModelOf, stopConnecting]);
 
-    // Render selection box
-    const renderSelectionBox = () => {
-        if (!selectionBox) return null;
-
-        const x = Math.min(selectionBox.startX, selectionBox.currentX);
-        const y = Math.min(selectionBox.startY, selectionBox.currentY);
-        const width = Math.abs(selectionBox.currentX - selectionBox.startX);
-        const height = Math.abs(selectionBox.currentY - selectionBox.startY);
-
-        return (
-            <div
-                className="selection-box"
-                style={{
-                    left: x,
-                    top: y,
-                    width,
-                    height
-                }}
-            />
-        );
-    };
-
     // Merge canvas ref with scroll capture ref
     const mergedCanvasRef = useCallback((node: HTMLDivElement | null) => {
         // Update our internal ref
@@ -1564,7 +1455,7 @@ export function NodeCanvas() {
             }}
             onDragOver={handleDragOver}
             onDrop={handleDrop}
-            style={{ cursor: isPanning ? 'grabbing' : selectionBox ? 'crosshair' : 'default' }}
+            style={{ cursor: isPanning ? 'grabbing' : undefined }}
         >
             <div ref={stageRef} className="node-canvas-stage">
                 <div ref={paperRef} className="node-canvas-grid" />
@@ -1596,9 +1487,6 @@ export function NodeCanvas() {
                     {/* Collaboration presence overlay (U23): remote peer cursors +
                         selection rings. Renders nothing when not in a session. */}
                     <PresenceOverlay />
-
-                    {/* Selection Box */}
-                    {renderSelectionBox()}
                 </div>
                 </div>
             </div>
@@ -1622,6 +1510,8 @@ export function NodeCanvas() {
                     </button>
                 </Hint>
             )}
+
+            <div ref={selectBoxRef} className="selection-box" aria-hidden="true" />
 
             {ring && <ToolRing key={ring.id} ring={ring} onPast={panFromRing} onGone={ringGone} />}
 

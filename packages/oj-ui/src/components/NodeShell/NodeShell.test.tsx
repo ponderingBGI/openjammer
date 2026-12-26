@@ -42,15 +42,15 @@ describe('NodeShell', () => {
         expect(cls).toContain('is-agent-pending');
     });
 
-    it('keeps mouse selection to a 1.5px edge and reserves the focus ring for focus-visible', () => {
+    it('frames the whole card when it is chosen and reserves the focus ring for focus-visible', () => {
         const selected = rule('.oj-node.is-selected');
         const focused = rule('.oj-node:focus-visible');
         const selectedAndFocused = rule('.oj-node.is-selected:focus-visible');
 
-        expect(selected).toContain('inset 0 0 0 0.5px var(--accent-primary)');
+        expect(selected).toContain('box-shadow: 0 0 0 var(--node-ring) var(--accent-primary)');
         expect(selected).not.toContain('var(--focus-ring)');
         expect(focused).toContain('var(--focus-ring)');
-        expect(selectedAndFocused).toContain('var(--focus-ring)');
+        expect(selectedAndFocused).toContain('calc(var(--node-ring) + 3px)');
     });
 
     it('opens the body with the port row: inputs left, outputs right', () => {

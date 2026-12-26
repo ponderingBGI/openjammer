@@ -7,10 +7,16 @@
  * in, and what was asked goes off by itself afterwards.
  */
 
-import { dismissHint, IconDownload } from '@openjammer/oj-ui';
+import { dismissHint, IconCheck, IconDownload } from '@openjammer/oj-ui';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
-import { firstCommands, fittingCommands, nameOf, pickCommand, type Fitting } from './commands';
+import { announce } from '../../a11y/announce';
+import type { Control, Setting } from '../../store/setting';
+import { followSettings } from '../Settings/settings';
+import { firstCommands, fittingCommands, nameOf, optionSaid, pickCommand, type Fitting } from './commands';
+import { fits } from './fits';
+import { SettingControl } from './SettingControl';
+import { flips, valueOf } from './settingWords';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
 import { Strand } from './Strand';
 import { HELD_AFTER_MS } from './useHold';
@@ -106,17 +112,36 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     const input = useRef<HTMLTextAreaElement>(null);
     // Kinds an engine learns of while the field is open are commands too.
     const [learnt, setLearnt] = useState(0);
-    useEffect(() => subscribe(() => setLearnt((n) => n + 1)), []);
+    useEffect(() => {
+        const again = () => setLearnt((n) => n + 1);
+        const offs = [subscribe(again), followSettings(again)];
+        return () => offs.forEach((off) => off());
+    }, []);
     const [ctx] = useState(context);
     /** Before a word is typed there is a shelf of things to take. */
-    const shelf = offer && !text.trim();
+    const [opened, setOpened] = useState<{ words: string; setting: Setting; row: number } | null>(null);
+    const shelf = offer && !text.trim() && !opened;
     const fitting = useMemo(() => {
         void learnt;
         return shelf ? firstCommands(ctx) : fittingCommands(text, ctx);
     }, [text, shelf, ctx, learnt]);
     // -1 is the ask itself: what the person typed, not a command. Moved by hand, it stays until the words change.
     const [moved, setMoved] = useState<{ text: string; to: number } | null>(null);
-    const chosen = moved?.text === text ? moved.to : fitting[0]?.named ? 0 : -1;
+    const openControl = opened?.setting.read();
+    const options = useMemo(() => (openControl?.is === 'choice' ? openControl.options.filter(({ label, value, aka = [] }) => fits(text, [label, value, ...aka].join(' '))) : null), [openControl, text]);
+    // Of the options it is the one there is now, also when more of them come in.
+    const now = options && !text && openControl?.is === 'choice' ? options.findIndex(({ value }) => value === openControl.value) : -1;
+    const chosen = moved?.text === text ? moved.to : opened || fitting[0]?.named ? Math.max(0, now) : -1;
+    const settings = shelf ? '' : fitting.flatMap(({ action }) => action.setting?.id ?? []).join(' ');
+    const looked = useRef(new Set<string>());
+    useEffect(() => {
+        for (const { action: { setting } } of settings ? fitting : []) {
+            if (!setting || looked.current.has(setting.id)) continue;
+            looked.current.add(setting.id);
+            setting.freshen?.();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- by which settings are shown, not by each change of one
+    }, [settings]);
     // What music begins with at one glance, eleven and a half rows, as far as the canvas has room: the half one says there is more.
     const [room] = useState(() => Math.max(194, Math.min(404, canvasBox().height - 90)));
     const [plucked, setPlucked] = useState(0);
@@ -133,13 +158,99 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         field.style.height = `${field.scrollHeight}px`;
     }, [text]);
 
+    const rowAt = (at: number) => document.getElementById(`${list}-${at}`) ?? undefined;
+    const tell = (setting: Setting) => {
+        const now = setting.read();
+        if (now) announce(`${setting.title}: ${valueOf(now)}`);
+    };
+    const back = () => {
+        if (!opened) return;
+        setOpened(null);
+        onText(opened.words);
+        setMoved({ text: opened.words, to: opened.row });
+    };
+    const take = (value: string) => {
+        if (openControl?.is === 'choice' && value !== openControl.value) {
+            openControl.pick(value, rowAt(chosen));
+            tell(opened!.setting);
+        }
+        back();
+    };
+    /** Enter or a press on the row of a setting: it is flipped there, or shows what there is to choose from. */
+    const change = (setting: Setting, control: Control, at: number) => {
+        setMoved({ text, to: at });
+        if ('busy' in control && control.busy) return;
+        if (control.is === 'switch') control.turn(!control.on, rowAt(at));
+        // A level has its slider, and the arrows to the sides.
+        else if (control.is === 'level') return;
+        else if (control.is === 'keys') return setOpened({ words: text, setting, row: at });
+        else {
+            const meant = optionSaid(text, control.options) ?? (flips(control) ? control.options.find(({ value }) => value !== control.value) : undefined);
+            if (!meant || control.careful) {
+                // What is typed from here on finds one of them.
+                setOpened({ words: text, setting, row: at });
+                onText('');
+                setMoved(null);
+                return;
+            }
+            if (meant.value !== control.value) control.pick(meant.value, rowAt(at));
+        }
+        tell(setting);
+    };
+    /** The arrows to the sides turn a level, and go along what there are few of. */
+    const nudge = (setting: Setting, by: 1 | -1, at: number) => {
+        const control = setting.read();
+        if (!control || ('busy' in control && control.busy)) return;
+        if (control.is === 'level') control.put(Math.min(control.max, Math.max(control.min, Math.round((control.value + by * Math.max(control.step, 0.05)) * 100) / 100)));
+        else if (control.is === 'switch') { if (control.on !== by > 0) control.turn(by > 0, rowAt(at)); }
+        else if (control.is === 'choice' && !control.careful) {
+            const next = control.options[control.options.findIndex(({ value }) => value === control.value) + by];
+            if (next) control.pick(next.value, rowAt(at));
+        } else return;
+        tell(setting);
+    };
+
     const run = (fit: Fitting, there?: Partial<ActionCtx>) => {
+        const control = fit.action.setting?.read();
+        if (control) return change(fit.action.setting!, control, fitting.indexOf(fit));
         onClose();
         pickCommand(fit.action, { ...ctx, ...there }, text);
     };
     const onKeyDown = (event: KeyboardEvent) => {
         if (event.nativeEvent.isComposing) return;
         const step = STEPS[event.key];
+        if (opened && (event.key === 'Escape' || (options && !text && (event.key === 'ArrowLeft' || event.key === 'Backspace')))) {
+            // One step back, and not out of the field.
+            event.preventDefault();
+            event.stopPropagation();
+            return back();
+        }
+        if (openControl?.is === 'keys') {
+            event.preventDefault();
+            if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
+            openControl.put({ key: event.key, ...(event.ctrlKey && { ctrl: true }), ...(event.metaKey && { meta: true }), ...(event.shiftKey && { shift: true }), ...(event.altKey && { alt: true }) });
+            tell(opened!.setting);
+            return back();
+        }
+        if (options) {
+            if (step?.row && options.length) {
+                event.preventDefault();
+                setMoved({ text, to: (chosen + options.length + step.by) % options.length });
+            } else if (event.key === 'Enter') {
+                event.preventDefault();
+                const option = options[chosen];
+                if (option) take(option.value);
+            }
+            return;
+        }
+        const here = fitting[chosen]?.action.setting;
+        // Before it was gone to, the arrows are still about the words.
+        const atEnd = event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.selectionStart === text.length;
+        if (step && !step.row && here && !shelf && (moved?.text === text || (step.by > 0 && atEnd))) {
+            event.preventDefault();
+            setMoved({ text, to: chosen });
+            return nudge(here, step.by, chosen);
+        }
         if (step && fitting.length && (shelf || step.row)) {
             event.preventDefault();
             if (shelf) {
@@ -166,7 +277,8 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                     ref={input}
                     rows={1}
                     value={text}
-                    aria-label="Say what you want"
+                    aria-label={opened && options ? opened.setting.title : 'Say what you want'}
+                    placeholder={opened && options ? opened.setting.title : undefined}
                     role="combobox"
                     aria-expanded={fitting.length > 0}
                     aria-controls={list}
@@ -181,25 +293,54 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                 />
             </div>
             {shelf && fitting.length > 0 && <Shelf id={list} things={fitting} chosen={chosen} onPoint={(to) => setMoved({ text, to })} onPick={run} onPulled={run} />}
-            {!shelf && fitting.length > 0 && (
-                <ul id={list} className="ask-field__fitting" role="listbox" aria-label="Commands" style={{ maxHeight: room }}>
-                    {fitting.map((fit, i) => (
+            {/* The setting stands in the field, and what it can be under it. */}
+            {opened && options && (
+                <ul id={list} className="ask-field__fitting" role="listbox" aria-label={opened.setting.title} style={{ maxHeight: room }}>
+                    {options.map(({ value, label }, i) => (
                         <li
-                            key={fit.action.id}
+                            key={value}
                             id={`${list}-${i}`}
                             role="option"
                             aria-selected={i === chosen}
                             ref={i === chosen ? (row) => row?.scrollIntoView?.({ block: 'nearest' }) : undefined}
                             onPointerMove={() => i !== chosen && setMoved({ text, to: i })}
+                            onPointerDown={(event) => event.preventDefault()}
+                            onClick={() => take(value)}
+                        >
+                            <span>{label}</span>
+                            {openControl?.is === 'choice' && value === openControl.value && <IconCheck size={13} aria-label="chosen" />}
+                        </li>
+                    ))}
+                    {!options.length && <li className="ask-field__none">No match</li>}
+                </ul>
+            )}
+            {!shelf && !options && fitting.length > 0 && (
+                <ul id={list} className="ask-field__fitting" role="listbox" aria-label="Commands" style={{ maxHeight: room }}>
+                    {fitting.map((fit, i) => {
+                        const { setting } = fit.action;
+                        const control = setting?.read();
+                        return <li
+                            key={fit.action.id}
+                            id={`${list}-${i}`}
+                            role="option"
+                            aria-selected={i === chosen}
+                            aria-label={control ? `${nameOf(fit.action)}, ${valueOf(control)}` : undefined}
+                            data-setting={control?.is}
+                            ref={i === chosen ? (row) => row?.scrollIntoView?.({ block: 'nearest' }) : undefined}
+                            onPointerMove={() => i !== chosen && !openControl && setMoved({ text, to: i })}
+                            // What is typed keeps the focus, but for a level, which is pulled.
+                            onPointerDown={(event) => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault(); }}
+                            onPointerUp={() => control && input.current?.focus({ preventScroll: true })}
                             onClick={() => run(fit)}
                         >
                             {fit.action.kind && <span className="ask-field__picture"><Picture action={fit.action} lively={i === chosen} /></span>}
                             <span>{nameOf(fit.action)}</span>
                             {/* Else said only where two have one name. */}
-                            {(fit.action.from || fitting.some((other) => other !== fit && other.action.title === fit.action.title)) && <small>{fit.action.from ?? fit.action.group}</small>}
+                            {!control && (fit.action.from || fitting.some((other) => other !== fit && other.action.title === fit.action.title)) && <small>{fit.action.from ?? fit.action.group}</small>}
                             {fit.action.away && <IconDownload size={13} aria-label="not here yet" />}
-                        </li>
-                    ))}
+                            {control && <SettingControl title={fit.action.title} control={control} asking={opened?.setting.id === setting?.id} />}
+                        </li>;
+                    })}
                 </ul>
             )}
         </>

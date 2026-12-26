@@ -7,7 +7,6 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Drops, beginsAt, mayShorten, useCoreLatency } from '../useCoreLatency';
 import { parseAudioLine, type CoreAudio } from '../../core/coreLive';
-import { useAudioStore } from '../../store/audioStore';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { _resetCoreAudioSettings, rememberFound, useCoreAudioSettings } from '../../core/coreAudioSettings';
@@ -25,7 +24,6 @@ const at = (changes: string): CoreAudio => {
 
 beforeEach(() => {
     localStorage.clear();
-    useAudioStore.setState({ lowLatencyUserSet: false });
 });
 afterEach(() => {
     cleanup();
@@ -142,24 +140,18 @@ describe('the latency that finds itself', () => {
         clock.mockRestore();
         await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 10']));
         expect(beginsAt(device)).toBe(10);
-        // A week later the shortest is tried again.
-        expect(beginsAt(device, false, Date.now() + 8 * 24 * 60 * 60 * 1000)).toBe(5);
+        // A day later the shortest is tried again.
+        expect(beginsAt(device, false, Date.now() + 25 * 60 * 60 * 1000)).toBe(5);
         session.close();
     });
 
-    it('never touches a latency the player chose, now or in an earlier launch', async () => {
+    it('brings back a card whose latency was chosen in an earlier version', async () => {
         const engine = diagnosticEngine();
         const session = await connectAsPage(engine);
         useCoreAudioSettings.setState({ remembered: { latencyMs: 40 } });
         useCoreLive.setState({ audio: at(QUIET), audioKnown: true });
         renderHook(() => useCoreLatency());
-        await settled();
-        act(() => {
-            useAudioStore.setState({ lowLatencyUserSet: true });
-            useCoreAudioSettings.setState({ remembered: null });
-        });
-        await settled();
-        expect(latencies(engine)).toEqual([]);
+        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 5']));
         session.close();
     });
 

@@ -38,8 +38,8 @@ import { besideNow, stepSong } from "../../core/setList";
 import { useCanvasStore } from "../../store/canvasStore";
 import { useCoreRelink } from "../Dialogs/coreRelinkStore";
 import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
+import { settingActions } from "../Settings/settings";
 import { loadAskWork } from "../../ai/ask/loadWork";
-import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
 import { playedForSong, useInk } from "../../song/ink";
 import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
@@ -158,6 +158,7 @@ export function buildAppCommands(): Array<Command | Action> {
     settings("Audio settings", "audio", ["sound card", "audio device", "output device", "input device", "audio interface", "buffer size", "latency"]),
     settings("Shortcuts", "keybindings", ["keybindings", "hotkeys", "remap", "change shortcut"], ["keyboard shortcuts"]),
     settings("Updates", "updates", ["check for updates", "new version", "version"]),
+    settings("About", "about", ["rust", "compiler", "licence", "license", "source code", "releases"]),
     {
       id: "app.help.toggle",
       title: "Help",
@@ -268,7 +269,7 @@ export function buildAppCommands(): Array<Command | Action> {
       title: "Who does the asking",
       group: "AI",
       keywords: ["ai", "sign in", "sign out", "account", "provider", "key", "login", "openrouter", "claude", "anthropic", "openai", "model", "assistant", "codex", "chatgpt", "pi", "antigravity", "gemini", "neon", "folder", "permission"],
-      run: () => openAsk({ who: true }),
+      run: () => useSettingsPanel.getState().show("assistant"),
     },
   ];
 }
@@ -324,6 +325,7 @@ export function useCommandSources(): void {
   useEffect(() => {
     return registerAll([
       ...buildAppCommands(),
+      ...settingActions(),
       ...songCommands(),
       ...keysCommands(),
     ]);

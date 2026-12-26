@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAccount } from '../../ai/ask/account';
 import type { AskWords } from '../../ai/ask/loop';
 import { readyEar } from '../../ai/voice/ear';
-import { talkHere } from '../../ai/voice/here';
+import { listenHere, talkHere } from '../../ai/voice/here';
 import { followTalkbacks, talkbackOf, type CallLine, type Take } from '../../ai/voice/talkback';
 import { talkInTurns } from '../../ai/voice/turns';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -20,7 +20,7 @@ import { commandNamed, pickCommand } from './commands';
 const READY_AFTER_MS = 4_000;
 
 /** Have ready what somebody talks with. */
-export const readyToTalk = () => void useAskStore.getState().ready(true).then(readyEar).catch(() => {});
+export const readyToTalk = () => void useAskStore.getState().ready(true).then(() => readyEar()).catch(() => {});
 
 type About = Pick<AskWords, 'pointing' | 'at'>;
 
@@ -55,7 +55,7 @@ export function useTalking(onNobody: () => void): { startTalk: (at?: About) => P
     }, []);
 
     // Whoever does the asking is made ready before anybody talks: where a talkback or a pad says that somebody will.
-    useEffect(() => (binding && hub ? followTalkbacks(binding, binding.session, hub, onTake, onCall, readyToTalk) : undefined), [binding, hub, account, onTake, onCall]);
+    useEffect(() => (binding && hub ? followTalkbacks(binding, binding.session, hub, onTake, onCall, readyToTalk, (onPiece, onGone) => listenHere(binding.session, onPiece, onGone)) : undefined), [binding, hub, account, onTake, onCall]);
     useEffect(() => {
         // The account from last time is looked up by it.
         if (!binding || !byPad) return undefined;
@@ -73,7 +73,7 @@ export function useTalking(onNobody: () => void): { startTalk: (at?: About) => P
         starting.current = false;
         useAskStore.getState().talk?.end();
     }, []);
-    /** By the talkback of the patch where there is one, since the audience is not to hear it, and else by the computer's own microphone. */
+    /** By the Assistant card of the patch where there is one, for it says how loud and where to, and else by the computer's own microphone and speaker. */
     const startTalk = useCallback(
         async (at: About = {}) => {
             if (useAskStore.getState().talk || starting.current) return;
@@ -82,15 +82,17 @@ export function useTalking(onNobody: () => void): { startTalk: (at?: About) => P
             begunAt.current = at;
             const pays = await useAskStore.getState().pays();
             if (mine !== presses.current) return;
-            starting.current = false;
             if (!pays) {
+                starting.current = false;
                 waits.current = at;
                 return onNobody();
             }
             const session = useCoreRuntime.getState().binding?.session;
             const talkback = session && talkbackOf(session);
-            if (talkback) void session.fire(`${talkback}.call`);
-            else if (session) talkHere(session, onCall);
+            // A second press before it is there takes the first one back.
+            if (talkback) await session.fire(`${talkback}.call`);
+            else if (session) await talkHere(session, onCall, () => mine === presses.current);
+            if (mine === presses.current) starting.current = false;
         },
         [onNobody, onCall],
     );

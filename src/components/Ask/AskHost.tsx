@@ -140,7 +140,7 @@ export function AskHost() {
     const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer' | 'ownTrack'>> & { from?: Box } = {}) => {
         // Here by the time they have said it.
         void loadAskWork().catch(() => {});
-        void useAskStore.getState().ready().then(readyEar).catch(() => {});
+        void useAskStore.getState().ready().then(() => readyEar()).catch(() => {});
         const canvas = canvasBox();
         const inside = point && onCanvas(point) ? point : null;
         const node = inside ? nodeUnder(inside.x, inside.y) : undefined;

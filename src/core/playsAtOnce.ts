@@ -180,7 +180,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     if (!spec) return [];
     if (spec.id === MASTER) return masterJoins(model, id);
     if (spec.id === TUNER) return tunerJoins(model, id, spec, beside);
-    if (spec.id === TALKBACK) return talkbackJoins(model, id, beside);
+    if (spec.id === TALKBACK) return talkbackJoins(model, id, spec, beside);
     if (spec.id === DECKS) return decksJoins(model, id, spec, beside);
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
@@ -301,20 +301,17 @@ function decksJoins(model: CoreModel, id: string, spec: Kind, beside: string | u
     return [...rows.map((source) => `wire ${source} -> ${id}.in1`), ...rows.map((source) => `unwire ${source} -> ${input}`), `wire ${id}.audio -> ${input}`];
 }
 
-function talkbackJoins(model: CoreModel, id: string, beside: string | undefined): string[] {
+/** It speaks where the music plays, or in the headphones where there are some. A microphone the audience hears goes through it, so that they do not hear what is said to it. */
+function talkbackJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
     const { patch } = model;
     const all = (kind: string) => [...patch.nodes].flatMap(([node, own]) => (own.kind === kind ? [node] : []));
     const meant = (kind: string) => all(kind).find((node) => node === beside) ?? all(kind)[0];
     const [mic, phones] = [meant(MICROPHONE), meant(CUE)];
-    const [from, ears] = [mic ?? freeId(model, MICROPHONE), phones ?? freeId(model, CUE)];
-    const heard = patch.wires.get(`${ears}.audio`);
+    const heard = phones && patch.wires.get(`${phones}.audio`);
     return [
-        ...(mic === undefined ? [`node ${from} ${MICROPHONE}`] : []),
-        ...(phones === undefined ? [`node ${ears} ${CUE}`] : []),
-        `wire ${from}.audio -> ${id}.audio`,
-        ...[...patch.wires].flatMap(([to, source]) => (source === `${from}.audio` ? [`wire ${id}.audio -> ${to}`] : [])),
+        ...(mic ? [`wire ${mic}.audio -> ${id}.audio`, ...[...patch.wires].flatMap(([to, source]) => (source === `${mic}.audio` ? [`wire ${id}.audio -> ${to}`] : []))] : []),
         ...(heard ? [`wire ${heard} -> ${id}.mix`] : []),
-        `wire ${id}.ears -> ${ears}.audio`,
+        ...(phones ? [`wire ${id}.ears -> ${phones}.audio`] : toSpeaker(model, id, { ...spec, out: spec.out.filter(({ name }) => name === 'ears') })),
     ];
 }
 

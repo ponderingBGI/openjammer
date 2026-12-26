@@ -180,6 +180,8 @@ talk.
 - **A pad**: hold the pebble and hit the pad, as with any button
   ([devices.md](devices.md)). It is the word `talk` in the `does` of its
   `midi.in`.
+- **How loud it is** is the `level` of the card "Assistant" (`audio.talkback`), for a knob like any other: added
+  by name it is wired to the speaker, and to the headphones where there are some. Without the card it speaks softly.
 - **Its microphone and its voice** (`src/ai/voice/here.ts`) need no card. On a
   desktop the engine has both: it opens the input chosen in the settings for as
   long as they talk, and the page reads it with `tap input` and speaks with

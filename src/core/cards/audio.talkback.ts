@@ -1,17 +1,16 @@
-import { PICTURE_HEIGHT, type Card } from './card';
+import type { Card } from './card';
 
 /** Pressed by Openjammer, to say how it went. */
 const WENT = ['heard', 'done', 'failed', 'ended'];
 
 export default {
-    name: 'Talk to the assistant',
-    words: 'talkback, microphone to the assistant, voice control, push to talk, AI microphone, speak to the AI, ask by voice, call the assistant, voice call, assistant in my headphones',
-    remark: 'stands between a microphone and all that it goes to: while `held` is on, by a pad, a button or a pedal, what is said goes to you and the audience hears nothing. A press on `call`, by a pad too, begins a call and the next one ends it: you hear them all the while and speak back. Openjammer listens to `said` and gives your voice to `voice` by itself: wire neither. What they are to hear alone comes out of `ears`: wire it to an audio.cue on their headphones, never to the speakers of the room, and what they hear there anyway, the song, into `mix`',
-    panel: { extraHeight: PICTURE_HEIGHT, width: 258 },
-    panelDials: ['held'],
-    panelInputs: ['held', 'call', ...WENT],
-    folded: ['level'],
+    name: 'Assistant',
+    words: 'voice of the assistant, assistant volume, AI voice, talk to the assistant, talkback, voice control, push to talk, AI microphone, speak to the AI, ask by voice, call the assistant, voice call, assistant in my headphones',
+    remark: 'your own voice in the patch: `level` is how loud you speak, by a knob too. One is enough, and only what comes out of `ears` need be wired: to the speaker, or to an audio.cue for their headphones alone. A press on `call`, by a pad too, begins talking and the next one ends it; you hear them by the microphone of the computer. On a stage, a microphone the audience hears goes through it, into `audio` and out of `audio`: while they talk to you the audience hears nothing of it. What they hear in their headphones anyway goes into `mix`. Openjammer listens to `said` and gives your voice to `voice` by itself: wire neither',
+    panel: { extraHeight: 76, width: 200 },
+    panelInputs: ['call', 'held', 'press', ...WENT],
+    folded: ['through'],
     panelOutputs: ['calling'],
-    inputsWhenWired: ['press', 'voice', ...WENT],
-    outputsWhenWired: ['talking', 'calling'],
+    inputsWhenWired: ['audio', 'mix', 'held', 'press', 'voice', ...WENT],
+    outputsWhenWired: ['audio', 'said', 'talking', 'calling'],
 } satisfies Card;

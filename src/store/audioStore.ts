@@ -52,12 +52,6 @@ interface AudioStore {
     audioConfig: AudioConfig;
     setAudioConfig: (config: Partial<AudioConfig>) => void;
 
-    // True once the player has explicitly chosen a low-latency state this session.
-    // While it is false the latency finds itself (`useCoreLatency`). Not kept
-    // past the session: the desktop app remembers the latency chosen itself.
-    lowLatencyUserSet: boolean;
-    setLowLatencyUserSet: (userSet: boolean) => void;
-
     // Audio Metrics
     audioMetrics: AudioMetrics;
     updateAudioMetrics: (metrics: Partial<AudioMetrics>) => void;
@@ -92,9 +86,6 @@ export const useAudioStore = create<AudioStore>((set) => ({
     setAudioConfig: (config) => set((state) => ({
         audioConfig: { ...state.audioConfig, ...config }
     })),
-
-    lowLatencyUserSet: false,
-    setLowLatencyUserSet: (userSet) => set({ lowLatencyUserSet: userSet }),
 
     // Audio Metrics
     audioMetrics: {

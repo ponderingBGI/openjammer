@@ -63,9 +63,15 @@ async function keep(notes: readonly Note[]): Promise<void> {
     useMemory.setState({ notes });
 }
 
-export async function forget(gone: Note): Promise<void> {
-    await keep((await recall()).filter(({ about, text }) => about !== gone.about || text !== gone.text));
+let changing: Promise<unknown> = Promise.resolve();
+/** One change after the other: each reads what the one before has kept. */
+function inTurn<T>(change: () => Promise<T>): Promise<T> {
+    const mine = changing.then(change);
+    changing = mine.catch(() => {});
+    return mine;
 }
+
+export const forget = (gone: Note): Promise<void> => inTurn(async () => keep((await recall()).filter(({ about, text }) => about !== gone.about || text !== gone.text)));
 
 /** As a model is told it; empty while there is nothing. */
 export const printMemory = (notes: readonly Note[]): string => notes.map(({ about, text }) => `- ${about}: ${text}`).join('\n');
@@ -101,7 +107,9 @@ export const REMEMBER: AskTool = {
 };
 
 /** Carry out one use of {@link REMEMBER}. */
-export async function remember(args: unknown): Promise<{ ok: boolean; text: string; learnt?: string[] }> {
+export const remember = (args: unknown): Promise<{ ok: boolean; text: string; learnt?: string[] }> => inTurn(() => change(args));
+
+async function change(args: unknown): Promise<{ ok: boolean; text: string; learnt?: string[] }> {
     const { changes } = (args ?? {}) as { changes?: unknown };
     const no = (text: string) => ({ ok: false, text });
     if (!Array.isArray(changes) || !changes.length) return no('remember: `changes` is a list with at least one change in it.');

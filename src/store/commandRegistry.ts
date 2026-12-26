@@ -32,6 +32,7 @@
  */
 
 import type { Position, GraphNode } from '../engine/types';
+import type { Setting } from './setting';
 
 // ============================================================================
 // Types
@@ -103,6 +104,8 @@ export interface Action {
     enabled?(ctx: ActionCtx): boolean;
     /** Keep a known-future command visible but inert, with an explanatory tooltip. */
     disabledReason?: string;
+    /** It is a setting, changed right in its row; `run` opens the settings at it. */
+    setting?: Setting;
     /** What it adds is not on this computer yet and is fetched first. */
     away?: boolean;
     /** What it is out of, said beside its name: the plugin that has the sound. */

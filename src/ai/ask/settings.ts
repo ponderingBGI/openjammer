@@ -16,8 +16,6 @@ export interface AskSettingsPatch {
     outputLevel?: number;
     /** `off` only: opening a sound input is the person's own choice. */
     inputDevice?: string;
-    /** How far the engine runs ahead of the card, in ms (3 to 2000). */
-    latencyMs?: number;
     sampleRate?: number;
     themeId?: string;
     /** How hard a key without a velocity of its own strikes. */
@@ -50,7 +48,7 @@ export async function readSettings(binding: CoreGraphBinding): Promise<Found> {
 }
 
 /**
- * Change the device, rate and latency the engine plays at (moved while it
+ * Change the device and rate the engine plays at (moved while it
  * runs, as the Settings panel moves it), the theme and the default velocity.
  * Opening a sound input is refused: the microphone is the person's to open.
  */
@@ -59,8 +57,8 @@ export async function changeSettings(binding: CoreGraphBinding, patch: AskSettin
     const applied: string[] = [];
     const refused: string[] = [];
     const audio = await session.audio();
-    const { outputDevice: device, inputDevice: input, latencyMs: latency } = patch;
-    const move = async (what: 'device' | 'input' | 'rate' | 'latency', value: string | number, key: string) => {
+    const { outputDevice: device, inputDevice: input } = patch;
+    const move = async (what: 'device' | 'input' | 'rate', value: string | number, key: string) => {
         if (await changeAudio(session, what, value)) applied.push(key);
         else refused.push(`${key}: ${useCoreAudioSettings.getState().refused ?? 'the engine refused it'}`);
     };
@@ -81,11 +79,6 @@ export async function changeSettings(binding: CoreGraphBinding, patch: AskSettin
         else refused.push('inputDevice: opening a sound input is the person\'s own choice (Settings, Audio); the agent may only turn it off');
     }
     if (patch.sampleRate !== undefined && patch.sampleRate !== audio?.rate) await move('rate', patch.sampleRate, 'sampleRate');
-    if (latency !== undefined && latency !== (audio?.askedMs ?? audio?.latencyMs)) {
-        // Asked for by a person: it no longer finds itself.
-        useAudioStore.getState().setLowLatencyUserSet(true);
-        await move('latency', latency, 'latencyMs');
-    }
     if (patch.themeId !== undefined && patch.themeId !== getSavedThemeId()) {
         if (changeTheme(patch.themeId)) applied.push('themeId');
         else refused.push(`themeId: there is no theme '${patch.themeId}'`);

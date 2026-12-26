@@ -226,6 +226,7 @@ export const HINTS = {
     artistShare: { hint: 'Share an amount', explain: 'Type what you want to give: each gets a part by how much you played them.' },
     artistsElsewhere: { hint: 'What you heard there' },
     soundMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
+    libraryFolder: { hint: 'Your own sounds, in every song', explain: 'Pick a folder of samples or music. All that is in it stands here, to be heard and pulled onto the canvas. The files stay where they are.' },
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
@@ -281,12 +282,12 @@ export const HINTS = {
     writtenStopped: { hint: 'Stopped', explain: 'It took too long or too much memory while playing, so the engine stopped it.' },
     // Rust for nodes the assistant writes in Rust: the assistant's message while it waits, and the Settings row (`CoreRustRow.tsx`).
     rustInstalling: { hint: 'Installing Rust', explain: 'The assistant waits for it, then writes its node.' },
-    setRust: { hint: 'Rust compiler', explain: 'For nodes the assistant writes in Rust. It lives in the app’s own folder.' },
+    setRust: { hint: 'Your assistant can build real plugins', explain: 'With Rust here, ask for an instrument or an effect nobody has made and your assistant writes it, as fast as the ones built in. Without it, it can only make simple ones.' },
     keysReset: { hint: 'All shortcuts as they came', explain: 'Ctrl+Z here brings yours back.' },
     setRustUnfenced: { hint: 'Not fenced in', explain: 'On this computer the Rust compiler runs with your rights. Allow only nodes you trust.' },
-    setRustInstall: { hint: 'Install Rust', explain: 'About 700 MB, from rust-lang.org.' },
+    setRustInstall: { hint: 'Install Rust', explain: 'Lets your assistant build real plugins. About 700 MB, from rust-lang.org, kept in the app’s own folder.' },
     setRustCancel: { hint: 'Cancel', explain: 'Stops the install and removes what it fetched.' },
-    setRustRemove: { hint: 'Remove Rust', explain: 'Nodes written in Rust no longer build until it is installed again.' },
+    setRustRemove: { hint: 'Remove Rust', explain: 'Your assistant can then only make simple instruments and effects, until it is installed again.' },
     // A refused Install, Cancel or Remove: the app's sentence is its explain.
     setRustRefused: { hint: 'Not done' },
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
@@ -429,7 +430,7 @@ export const HINTS = {
     reportPlugins: { hint: 'Plugins by name', explain: 'The plugins in the patch with format and state, and those found on this computer.' },
     reportKinds: { hint: 'Kinds in use', explain: 'How many kinds there are, and which ones the patch uses. Your own kinds are counted, not named.' },
     reportPatch: { hint: 'Counts, not content', explain: 'How many nodes and wires. No values, names or notes, and never the patch’s name.' },
-    reportSettings: { hint: 'Latency, keyboard mode', explain: 'Low latency, the chosen latency and devices, and the keyboard mode.' },
+    reportSettings: { hint: 'Latency, keyboard mode', explain: 'The latency and devices, and the keyboard mode.' },
     reportErrors: { hint: 'Faults, errors, warnings', explain: 'Engine and plugin faults, the errors the app showed in fixed words (the others are counted), and the last warning and error lines of the log, cleaned, even with Log off.' },
     reportLog: { hint: 'Last 80 log lines', explain: 'The app’s recent log, with home paths from ~ and keys left out.' },
     reportAll: { hint: 'Every part on or off' },

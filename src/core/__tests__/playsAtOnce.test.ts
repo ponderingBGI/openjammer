@@ -19,8 +19,11 @@ const add = (kind: string, patch: string[] = START, beside?: string, sets?: Read
     playsAtOnce({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), kind, sets, beside);
 
 describe('what talks to the assistant', () => {
-    it('brings a microphone and headphones, and nobody hears the microphone', () => {
-        expect(add('audio.talkback')).toEqual(['node talkback audio.talkback', 'node in audio.in', 'node cue audio.cue', 'wire in.audio -> talkback.audio', 'wire talkback.ears -> cue.audio']);
+    it('is one card that speaks where the music plays', () => {
+        const alone = add('audio.talkback')!;
+        expect(alone[0]).toBe('node talkback audio.talkback');
+        expect(alone).toContain('wire talkback.ears -> out.audio');
+        expect(alone.join()).not.toContain('audio.in');
     });
 
     it('goes behind the microphone there is, and speaks over what is in the headphones', () => {

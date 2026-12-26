@@ -1,8 +1,9 @@
 /**
- * CoreAudioChip — the sound, only when something is wrong with it: an engine
- * without a sound card, a card that went away, or one that was given silence,
- * with how often. And before it goes wrong, a job of the computer's own that
- * was held back in an earlier set.
+ * CoreAudioChip — the sound, only when there is something to do about it: an
+ * engine without a sound card, or a card that went away. And before it goes
+ * wrong, a job of the computer's own that was held back in an earlier set.
+ * Dropouts are not said here: who did not hear one would only worry. Settings
+ * and Audio health count them.
  * Pressing it opens Audio health, which says what to do about it. The card,
  * its rate and its latency are said there and in the hint, not up here, where
  * a long name would be cut off.
@@ -27,7 +28,7 @@ export function CoreAudioChip() {
     // A job held back in an earlier set runs again since the app was closed.
     const job = useHeldJobs((state) => state.free.find((name) => state.known.includes(name)));
     useEffect(followHeldJobs, []);
-    const well = !none && audio.underruns === 0 && !audio.losses;
+    const well = !none && !audio.losses;
     if (!known || (well && !job)) return null;
 
     const { status, short, sentence } = said();
@@ -46,7 +47,6 @@ export function CoreAudioChip() {
         const sentence = describeAudio(audio);
         if (none) return { status: 'idle', short: NO_CARD, sentence };
         if (audio.losses) return { status: 'warn', short: describeLosses(audio.losses).short, sentence };
-        if (audio.underruns) return { status: 'warn', short: `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'}`, sentence };
         return { status: 'warn', short: `${job} can stop the sound`, sentence: `${job} runs on this computer from time to time and can stop the sound for a moment. Press to hold it back.` };
     }
 }

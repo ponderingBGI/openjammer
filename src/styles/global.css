@@ -72,6 +72,22 @@ body,
     border: 0;
 }
 
+/*
+ * A drag moves or chooses things, wherever it goes: it never marks the words and
+ * pictures it passes. The desktop app's own browser knows only the longer name
+ * of this, and only a finished build adds that one by itself: both are written.
+ */
+body {
+    -webkit-user-select: none;
+    user-select: none;
+}
+/* What a person writes, or may want to copy. */
+:is(input, textarea, pre, code, [contenteditable]:not([contenteditable='false'])),
+:is(.ask-talk__its, .ask-talk__theirs, .oj-callout__content, .oj-toasts, .oj-beside__body) p {
+    -webkit-user-select: text;
+    user-select: text;
+}
+
 body {
     font-family: var(--font-sans);
     font-size: var(--text-md);

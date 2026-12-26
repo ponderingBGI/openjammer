@@ -121,6 +121,51 @@
     background: var(--bg-tertiary);
 }
 
+.ask-field__words textarea::placeholder { color: var(--text-muted); }
+.ask-field__fitting .ask-field__none { color: var(--text-muted); cursor: default; }
+
+/* A setting is changed in its row: its name, and the control at the end of it. */
+.ask-field__fitting li[data-setting] { align-items: center; }
+.ask-field__fitting li[data-setting] > span:first-child { flex: none; }
+.ask-field__fitting li .oj-toggle { margin: -1px 0; }
+
+.ask-setting__level {
+    display: flex;
+    flex: 1;
+    gap: var(--space-sm);
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+}
+
+.ask-setting__level .oj-slider {
+    flex: 0 1 120px;
+    min-width: 60px;
+}
+
+.ask-setting__level output {
+    min-width: 4ch;
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+    text-align: right;
+}
+
+.ask-setting__value {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+}
+
+.ask-setting__value small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ask-field__fitting .ask-setting__asking { color: var(--accent-ink); }
+
 /* In front of its name, under the string. */
 .ask-field__picture {
     position: absolute;
@@ -361,6 +406,56 @@
     flex: 1 1 auto;
     padding-inline: 8px;
     white-space: nowrap;
+}
+
+/* In the settings it stands under its row, as wide as the others. */
+.ask-who.is-inside { padding: 0; }
+
+.model-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+
+.model-pick__head {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    font: 500 var(--text-md) var(--font-sans);
+    color: inherit;
+    cursor: pointer;
+    background: var(--bg-tertiary);
+    border: 0;
+    border-radius: var(--radius-md);
+}
+.model-pick__head:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.model-pick__head > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-pick__head > svg { flex: none; color: var(--text-muted); transition: transform var(--motion-spring); }
+.model-pick__head[aria-expanded='true'] > svg { transform: rotate(180deg); }
+
+.model-pick__list {
+    max-height: 260px;
+    padding: 0;
+    margin: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+}
+.model-pick__list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 10px;
+    align-items: center;
+    padding: 6px 12px;
+    font-size: var(--text-md);
+    cursor: pointer;
+    border-radius: var(--radius-md);
+}
+.model-pick__list li[aria-selected='true'] { background: var(--bg-tertiary); }
+.model-pick__list small { grid-column: 1; overflow: hidden; font-size: var(--text-sm); color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.model-pick__list svg { color: var(--accent-ink); }
+.model-pick__list .model-pick__none { color: var(--text-muted); cursor: default; }
+
+@media (prefers-reduced-motion: reduce) {
+    .model-pick__head > svg { transition: none; }
 }
 
 .ask-known {

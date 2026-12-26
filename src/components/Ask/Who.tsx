@@ -11,7 +11,8 @@ import { useAskStore } from '../../store/askStore';
 import { Assistant } from './Assistant';
 import { Strand } from './Strand';
 
-export function Who({ onDone }: { onDone: () => void }) {
+/** `inside`: it stands in the settings under its own name, and not in a field of its own. */
+export function Who({ onDone, inside = false }: { onDone: () => void; inside?: boolean }) {
     const account = useAccount((state) => state.account);
     const held = useAskStore((state) => state.held);
     const [away, setAway] = useState<AbortController | null>(null);
@@ -75,7 +76,8 @@ export function Who({ onDone }: { onDone: () => void }) {
         onDone();
     };
 
-    if (own) return <OwnAgent onDone={onDone} />;
+    // It is there: the settings stay open, on who is there now.
+    if (own) return <OwnAgent onDone={() => { setOwn(false); onDone(); }} />;
     const waiting = away !== null && !typed;
     const program = account ? programOf(account.service) : undefined;
     /** The ways that are no program on this computer: shown at once where there is none. */
@@ -157,11 +159,11 @@ export function Who({ onDone }: { onDone: () => void }) {
         );
     }
     return (
-        <div ref={root} className="ask-who" tabIndex={-1}>
-            <div className="ask-who__held">
+        <div ref={root} className={`ask-who${inside ? ' is-inside' : ''}`} tabIndex={-1}>
+            {(!inside || welcome || held) && <div className="ask-who__held">
                 <Strand mood={waiting ? 'working' : 'still'} />
                 <span>{welcome ? 'You’re using your ChatGPT plan' : (held?.words ?? 'Your assistant')}</span>
-            </div>
+            </div>}
             {(wrong || held?.why) && (
                 <p className="ask-who__wrong" role="alert">
                     {wrong || held?.why}

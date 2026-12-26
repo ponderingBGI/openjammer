@@ -44,6 +44,8 @@ const CLOSES_MS = 500;
 const NOTES = { open: [660, 880], heard: [880], done: [660, 990], failed: [440, 330], closed: [880, 660] } as const;
 const NOTE_S = 0.09;
 const LOUD = 0.05;
+/** A voice comes as loud as can be, and music leaves room above it: so much of it is right beside most. The Assistant card has a level of its own. */
+const SOFTER = 0.35;
 
 function noteOf(which: keyof typeof NOTES, rate: number): Float32Array {
     const highs = NOTES[which];
@@ -91,6 +93,29 @@ function pageRoom(): Room {
     };
 }
 
+/** The engine's sound input, with no card for it. */
+async function engineEar(session: CoreSession, onPiece: Hears, onGone: () => void): Promise<() => void> {
+    const shut = await borrowInput(session);
+    let over = false;
+    let next: number | undefined;
+    let missed = 0;
+    const step = async () => {
+        const piece = await session.tap('input', next).catch(() => null);
+        if (over) return;
+        // One look may fail while the input is changed for another.
+        missed = piece ? 0 : missed + 1;
+        if (missed * EVERY_MS > 1_500) return onGone();
+        if (piece) next = piece.frame + piece.samples.length;
+        if (piece?.samples.length) onPiece(piece.samples, piece.rate);
+        setTimeout(() => void step(), EVERY_MS);
+    };
+    void step();
+    return () => {
+        over = true;
+        shut();
+    };
+}
+
 /** The engine's: its sound input and its main output, with no card for either. */
 async function engineRoom(session: CoreSession): Promise<Room> {
     const there = await session.pour('output');
@@ -98,35 +123,18 @@ async function engineRoom(session: CoreSession): Promise<Room> {
     return {
         rate: there.rate,
         echoes: true,
-        open: async (onPiece, onGone) => {
-            const shut = await borrowInput(session);
-            let over = false;
-            let next: number | undefined;
-            let missed = 0;
-            const step = async () => {
-                const piece = await session.tap('input', next).catch(() => null);
-                if (over) return;
-                // One look may fail while the input is changed for another.
-                missed = piece ? 0 : missed + 1;
-                if (missed * EVERY_MS > 1_500) return onGone();
-                if (piece) next = piece.frame + piece.samples.length;
-                if (piece?.samples.length) onPiece(piece.samples, piece.rate);
-                setTimeout(() => void step(), EVERY_MS);
-            };
-            void step();
-            return () => {
-                over = true;
-                shut();
-            };
-        },
+        open: (onPiece, onGone) => engineEar(session, onPiece, onGone),
         say: (samples) => void session.pour('output', base64(new Uint8Array(new Float32Array(samples).buffer))).catch(() => null),
         hush: () => void session.pour('output', 'stop').catch(() => null),
         close: () => {},
     };
 }
 
-/** Begin a call by them. */
-export function talkHere(session: CoreSession, begin: (line: CallLine) => Begun, page = inWebCore()): void {
+/** Hear the person with no card for their microphone, until what this gives is called. Rejects with what they are told. */
+export const listenHere = async (session: CoreSession, onPiece: Hears, onGone: () => void): Promise<() => void> => (inWebCore() ? openMicrophone(onPiece, onGone).catch((error: unknown) => Promise.reject(new Error(whyNoMicrophone(error)))) : engineEar(session, onPiece, onGone));
+
+/** Begin a call by them, unless it is not `wanted` any more by the time there is a room for it. */
+export async function talkHere(session: CoreSession, begin: (line: CallLine) => Begun, wanted: () => boolean = () => true, page = inWebCore()): Promise<void> {
     let room: Room | undefined;
     const itself = saying();
     let over = false;
@@ -155,7 +163,7 @@ export function talkHere(session: CoreSession, begin: (line: CallLine) => Begun,
             onVoice: (sound) => {
                 const samples = samplesOf(sound);
                 itself.add(samples, rate);
-                say(samples);
+                say(samples.map((sample) => sample * SOFTER));
             },
             onHush: () => {
                 itself.hush();
@@ -176,11 +184,12 @@ export function talkHere(session: CoreSession, begin: (line: CallLine) => Begun,
             (error: unknown) => call.lost(error instanceof Error ? error.message : String(error)),
         );
     };
-    if (page) go(pageRoom());
-    else {
-        void engineRoom(session).then(go, (error: unknown) => {
-            const nothing = () => {};
-            begin({ rate: 48_000, onUp: nothing, onVoice: nothing, onHush: nothing, signal: nothing, onEnd: nothing, hangUp: nothing }).lost(error instanceof Error ? error.message : String(error));
-        });
+    if (page) return go(pageRoom());
+    try {
+        const there = await engineRoom(session);
+        if (wanted()) go(there);
+    } catch (error) {
+        const nothing = () => {};
+        if (wanted()) begin({ rate: 48_000, onUp: nothing, onVoice: nothing, onHush: nothing, signal: nothing, onEnd: nothing, hangUp: nothing }).lost(error instanceof Error ? error.message : String(error));
     }
 }

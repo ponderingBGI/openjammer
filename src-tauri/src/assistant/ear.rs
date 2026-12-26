@@ -42,9 +42,14 @@ async fn away<T: Send + 'static>(
 }
 
 /// Have Claude Code's dictation ready, anew when it was. It takes some seconds.
-/// `language` is a language by its English name.
+/// `language` is a language by its English name. `asks`: they talk now, so what it
+/// has to know of them may be asked; nobody is disturbed by it before.
 #[tauri::command]
-pub async fn assistant_ear_open(app: AppHandle, language: String) -> Result<(), String> {
+pub async fn assistant_ear_open(
+    app: AppHandle,
+    language: String,
+    asks: bool,
+) -> Result<(), String> {
     let state = app.state::<Assistants>();
     let ears = state.ear.clone();
     let door = state.serve.hear(ears.hook()).await?;
@@ -59,7 +64,7 @@ pub async fn assistant_ear_open(app: AppHandle, language: String) -> Result<(), 
     };
     away(move || {
         ears.open(&room, &language, &door, |room| {
-            app.dialog()
+            asks && app.dialog()
                 .message(format!(
                     "To listen to you, Claude Code starts in {}. It asks once whether you trust that folder. It gets no tools there.",
                     room.display()

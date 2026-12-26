@@ -7,6 +7,7 @@
 import { kindActionId } from '../../core/kindActions';
 import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
+import type { Option } from '../../store/setting';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
 import { cardSaid, pairSaid } from './cardCommands';
@@ -14,6 +15,7 @@ import { dialSaid } from './dialCommands';
 import { keysSaid } from './keysCommands';
 import { soundCommands } from './soundCommands';
 import { keySaid, panSaid, timeSaid } from './songCommands';
+import { shortcutActions } from '../Settings/settings';
 
 /** How many are shown at once. */
 const MOST = 5;
@@ -120,6 +122,8 @@ function waysToSay(query: string): string[] {
 }
 
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
+    const keys = shortcutActions(query, MOST);
+    if (keys.length) return keys.map((action) => ({ action, named: true }));
     const found = namedCommands(query, ctx);
     const sounds = soundCommands(query, ctx, !found.length);
     if (!sounds.length) return found.length ? found : mistyped(waysToSay(query).at(-1)!, ctx);
@@ -165,6 +169,14 @@ function mistyped(query: string, ctx: ActionCtx): Fitting[] {
         .sort((a, b) => Number(SHELF.includes(b.id)) - Number(SHELF.includes(a.id)) || a.title.length - b.title.length)
         .slice(0, MOST)
         .map((action) => ({ action, named: true }));
+}
+
+/** The option the words name, "dark mode" or "opus": it is taken, whichever is on now. */
+export function optionSaid(query: string, options: readonly Option[]): Option | undefined {
+    const said = plain(query);
+    if (said.length < 3) return undefined;
+    const named = options.filter(({ label, aka = [] }) => [label, ...aka].some((name) => plain(name) === said || plain(name).split(' ').includes(said)));
+    return named.length === 1 ? named[0] : undefined;
 }
 
 /** The words are the command's name, or what it is called too. */
@@ -248,12 +260,17 @@ export function firstCommands(ctx: ActionCtx): Fitting[] {
     return [...first, ...more.sort((a, b) => habit(b) - habit(a))].map((action) => ({ action, named: false }));
 }
 
-/** The command somebody said the name of, however the recogniser spelt it: "Undo." */
+/** The command somebody said the name of, however the recogniser spelt it: "Undo." A setting is one only where they said what it is to be, "dark mode": else which way to turn it is the assistant's to hear. */
 export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
     const name = said.replace(/[.,!?…。]+$/u, '');
     for (const words of waysToSay(name)) {
-        const found = commandsFor(words, ctx).find(({ action }) => whole(words, action));
-        if (found) return found.action;
+        for (const { action } of commandsFor(words, ctx)) {
+            if (!whole(words, action)) continue;
+            if (!action.setting) return action;
+            const control = action.setting.read();
+            const option = control?.is === 'choice' && !control.careful ? optionSaid(words, control.options) : undefined;
+            if (control?.is === 'choice' && option) return { ...action, run: () => control.pick(option.value) };
+        }
     }
     return undefined;
 }

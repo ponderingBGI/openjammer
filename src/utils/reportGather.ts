@@ -308,7 +308,6 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
         patch: core ? (session ? corePatchShape(session) : null) : browserPatchShape(),
         settings: {
             lowLatency: audio.audioConfig.lowLatencyMode,
-            lowLatencyChosen: audio.lowLatencyUserSet,
             latencyHint: core ? null : String(audio.audioConfig.latencyHint),
             chosenLatencyMs: chosen?.latencyMs ?? null,
             chosenRate: chosen?.rate ?? null,

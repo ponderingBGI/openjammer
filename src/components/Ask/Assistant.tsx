@@ -6,25 +6,17 @@
 
 import { useEffect, useState } from 'react';
 import { Button, IconButton, IconClose, SegmentedControl, Toggle } from '@openjammer/oj-ui';
-import { askProgram, CHOICE, MODEL_NAMES, type Account, type OwnProgram } from '../../ai/ask/account';
+import { askProgram, type Account, type OwnProgram } from '../../ai/ask/account';
 import { NAMES, serviceOf } from '../../ai/assistant/programs';
 import { actUnasked, openjammerAlone, pickFolder, useReach, type Program } from '../../ai/assistant/shell';
 import { forget, recall, useMemory } from '../../ai/memory';
 import { useAskStore } from '../../store/askStore';
+import { ModelPick } from './ModelPick';
 
 const REACH = [
     { value: 'alone', label: 'Openjammer only', hint: { hint: 'It can do all there is here', explain: 'It changes the patch, the song and your devices, writes nodes and looks things up on the web. It sees no file of yours and runs nothing.' } },
     { value: 'folder', label: 'My computer', hint: { hint: 'It works in a folder of yours too', explain: 'You pick the folder. It reads the instructions, skills and tools you have there, and can run commands as you.' } },
 ] as const;
-
-/** What a model is good for, where that decides which one to take. */
-const GOOD_FOR: Readonly<Record<string, string>> = {
-    'gpt-6.3-astra': 'It hears your voice itself.',
-    'gpt-6.2-sol': 'It reads what you said.',
-    'gemini-4-neon-low': 'It hears your voice itself, and answers soonest.',
-    'gemini-4-neon-medium': 'It hears your voice itself, and thinks a little first.',
-    'gemini-4-neon-high': 'It hears your voice itself, and thinks longest.',
-};
 
 export function Assistant({ account, here, onWrong }: { account: Account; here: readonly Program[]; onWrong: (why: string) => void }) {
     const { folder, unasked } = useReach();
@@ -34,7 +26,6 @@ export function Assistant({ account, here, onWrong }: { account: Account; here: 
         what.then(() => useAskStore.getState().ready()).catch((error: unknown) => onWrong(error instanceof Error ? error.message : String(error)));
     };
     const service = account.service as OwnProgram;
-    const models = CHOICE[service];
     return (
         <>
             {here.length > 1 && (
@@ -49,14 +40,7 @@ export function Assistant({ account, here, onWrong }: { account: Account; here: 
                     onChange={(to) => to !== service && askProgram(to)}
                 />
             )}
-            {models && (
-                <SegmentedControl
-                    aria-label="Model"
-                    value={account.model}
-                    options={models.map((model) => ({ value: model, label: MODEL_NAMES[model] ?? model, hint: GOOD_FOR[model] ? { hint: GOOD_FOR[model] } : undefined }))}
-                    onChange={(model) => askProgram(service, model)}
-                />
-            )}
+            <ModelPick account={account} />
             <SegmentedControl aria-label="How far it may reach" value={folder ? 'folder' : 'alone'} options={[...REACH]} onChange={(to) => does(to === 'folder' ? pickFolder() : openjammerAlone())} />
             {folder && (
                 <>

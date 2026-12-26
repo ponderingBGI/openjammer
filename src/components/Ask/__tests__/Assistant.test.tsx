@@ -24,6 +24,7 @@ function desktop(answers: Record<string, (args: Record<string, unknown>) => unkn
         assistant_state: () => now,
         assistant_folder: () => set({ folder: '/home/me/Work' }),
         assistant_sandbox: () => set({ folder: null, unasked: false }),
+        assistant_models: ({ who }) => (who === 'claude' ? [{ id: 'fable', name: 'Fable 5.2' }, { id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }] : []),
         assistant_unasked: ({ on }) => set({ unasked: on === true }),
         ...answers,
     };
@@ -36,7 +37,12 @@ it('offers the ones that are on this computer, and has the chosen one again at t
     fireEvent.click(await screen.findByRole('button', { name: 'Use my Claude Code' }));
     expect(screen.queryByRole('button', { name: 'Use my Codex' })).toBeNull();
     expect(useAccount.getState().account).toEqual({ service: 'claudecode', key: '', model: 'opus' });
-    fireEvent.click(screen.getByRole('tab', { name: 'Sonnet' }));
+    // Those the program lists, found by typing.
+    fireEvent.click(screen.getByRole('button', { name: 'Model: Opus' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Find a model' }), { target: { value: 'fab' } });
+    expect(await screen.findByRole('option', { name: /^Fable 5.2/ })).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Find a model' }), { target: { value: 'sonn' } });
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Find a model' }), { key: 'Enter' });
     expect(await remembered()).toEqual({ service: 'claudecode', key: '', model: 'sonnet' });
     fireEvent.click(screen.getByRole('tab', { name: 'Pi' }));
     expect(useAccount.getState().account?.service).toBe('pi');

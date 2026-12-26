@@ -10,8 +10,8 @@ const marqueeCss = readFileSync(
 
 describe('Marquee', () => {
     it('uses a neutral proposal treatment with no accent token', () => {
-        expect(marqueeCss).toContain('1px dashed var(--border-strong)');
-        expect(marqueeCss).toContain('var(--text-primary) 6%');
+        expect(marqueeCss).toContain('1px solid color-mix(in oklab, var(--text-primary) 32%');
+        expect(marqueeCss).toContain('var(--text-primary) 5%');
         expect(marqueeCss).not.toContain('var(--accent-primary)');
     });
     it('renders the base class', () => {

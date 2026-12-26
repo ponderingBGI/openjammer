@@ -34,7 +34,7 @@ function facts(more: Partial<ReportFacts> = {}): ReportFacts {
         kinds: { shipped: 40, plugins: 2, other: 1 },
         installed: [{ name: 'Secret Synth', vendor: 'Maker', format: 'clap', installed: true }, { name: 'Verb', vendor: 'Y', format: 'vst3', installed: false }],
         patch: { nodes: 5, wires: 4, used: [['osc.sine', 2], ['clap.x.synth', 1]], ownNodes: 2, ownKinds: 1 },
-        settings: { lowLatency: true, lowLatencyChosen: true, latencyHint: null, chosenLatencyMs: 10, chosenRate: null, chosenOutput: 'Scarlett 2i2 USB', chosenInput: null, keyboardMode: 3 },
+        settings: { lowLatency: true, latencyHint: null, chosenLatencyMs: 10, chosenRate: null, chosenOutput: 'Scarlett 2i2 USB', chosenInput: null, keyboardMode: 3 },
         errors: { toasts: [{ type: 'error', text: 'Could not open /Users/alice/x.wav' }], toastsLeftOut: 0 },
         logs: [log(1, 'Info', 'started'), log(2, 'Error', 'token=ghp_DEADBEEF0123456789abcdef failed'), log(3, 'Warn', 'slow at C:\\Users\\alice\\AppData')],
         ...more,
@@ -128,9 +128,9 @@ describe('report parts', () => {
         expect(text(facts({ patch: null }), 'patch')).toBe('- No patch open');
     });
 
-    it('Settings: low latency, chosen latency and devices, keyboard mode', () => {
+    it('Settings: low latency, latency and devices, keyboard mode', () => {
         const t = text(facts(), 'settings');
-        expect(t).toContain('- Low latency: on (chosen)');
+        expect(t).toContain('- Low latency: on');
         expect(t).toContain('- Chosen latency: 10 ms');
         expect(t).toContain('- Chosen output: “Scarlett 2i2 USB”');
         expect(t).toContain('- Keyboard mode: 3 (playing a keyboard)');

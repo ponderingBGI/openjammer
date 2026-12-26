@@ -18,6 +18,7 @@ mod folders;
 mod fs;
 mod held_jobs;
 mod logging;
+mod media;
 mod paper;
 mod update_gate;
 mod updater;
@@ -199,6 +200,8 @@ pub fn run() {
             agent_program::agent_extension_open,
             assistant::assistant_state,
             assistant::assistant_folder,
+            assistant::models::assistant_models,
+            media::media_plays,
             assistant::assistant_sandbox,
             assistant::assistant_unasked,
             assistant::assistant_memory,

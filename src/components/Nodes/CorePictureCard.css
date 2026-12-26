@@ -357,6 +357,7 @@
     line-height: 1.4;
     white-space: pre-wrap;
     word-break: break-all;
+    -webkit-user-select: all;
     user-select: all;
 }
 

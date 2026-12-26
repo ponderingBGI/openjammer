@@ -59,14 +59,17 @@ export interface CallLine {
     /** End it, as whoever began it would. */
     hangUp: () => void;
 }
-export type OnCall = (line: CallLine) => Call;
+export type OnCall = (line: CallLine) => Call & { /** It cannot go on, and why. */ lost?: (why: string) => void };
+
+/** Hear the person by the computer's own microphone, until what it gives is called. */
+export type Listens = (onPiece: (sound: Float32Array, rate: number) => void, onGone: () => void) => Promise<() => void>;
 
 /** Whether the voice of `node` comes out where the music does, so that the microphone hears it too: it goes anywhere but to headphones. */
 export const inTheRoom = ({ patch }: Pick<CoreSession, 'patch'>, node: string): boolean =>
     [...patch.wires].some(([to, from]) => from === `${node}.ears` && patch.nodes.get(splitRef(to)[0])?.kind !== CUE_KIND);
 
 /** One such node: hears it until it is stopped. */
-export function followOne(node: string, engine: Engine, onTake: (take: Take) => number | null, ears: () => LiveEar | null = liveEar, onCall?: OnCall, aloud: () => boolean = () => false): () => void {
+export function followOne(node: string, engine: Engine, onTake: (take: Take) => number | null, ears: () => LiveEar | null = liveEar, onCall?: OnCall, aloud: () => boolean = () => false, own?: { wired: () => boolean; listen: Listens }): () => void {
     const said = `${node}.said`;
     const voice = `${node}.voice`;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -80,29 +83,52 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
     let rate = 0;
     let ear: LiveEar | null = null;
     /** The call that is on, and how many there were. */
-    let call: Call | null = null;
+    let call: ReturnType<OnCall> | null = null;
     let calls = 0;
     /** What it says itself, which fills the room. */
     const itself = saying();
 
     const signal = (what: 'heard' | 'done' | 'failed' | 'ended') => void engine.fire(`${node}.${what}`);
 
+    /** With no microphone wired to it, the computer's own is open for as long as somebody talks. */
+    let shut: (() => void) | null = null;
+    let asked = false;
+    async function listen(on: boolean): Promise<void> {
+        if (!on) {
+            asked = false;
+            shut?.();
+            shut = null;
+        } else if (own && !asked && !own.wired()) {
+            asked = true;
+            const gone = (why: string) => call?.lost?.(why);
+            shut = await own.listen(take, () => gone('The microphone is gone.')).catch((error: unknown) => {
+                gone(error instanceof Error ? error.message : String(error));
+                return null;
+            });
+            if (over || !asked) void listen(false);
+        }
+    }
+
     /** Fetch what came since. Whoever is not talking gives silence, and that is let go. */
     async function fetch(): Promise<void> {
+        if (asked) return;
         const piece = await engine.tap(said, next).catch(() => null);
         if (!piece) return;
         next = piece.frame + piece.samples.length / Math.max(1, piece.channels);
-        if (!pieces && !call) return;
-        let sound = piece.channels > 1 ? piece.samples.filter((_, i) => i % piece.channels === 0) : piece.samples;
+        if (pieces || call) take(piece.channels > 1 ? piece.samples.filter((_, i) => i % piece.channels === 0) : piece.samples, piece.rate);
+    }
+
+    /** A piece of what they say. */
+    function take(sound: Float32Array, from: number): void {
         // It would take its own voice for theirs, and stop to listen to it.
-        if (call) return call.hear(itself.heard(RINGS_MS) && aloud() ? new Float32Array(sound.length) : sound, piece.rate);
+        if (call) return call.hear(itself.heard(RINGS_MS) && aloud() ? new Float32Array(sound.length) : sound, from);
         if (!pieces) return;
         if (!pieces.length) {
             const first = sound.findIndex((x) => x !== 0);
             if (first < 0) return;
             sound = sound.subarray(first);
         }
-        rate = piece.rate;
+        rate = from;
         pieces.push(sound);
         ear?.hear(sound, rate);
     }
@@ -131,8 +157,10 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
             pieces = [];
             ear = ears();
         }
+        if (talking || call) await listen(true);
         await fetch();
         if (!on && pieces && !call) finish();
+        if (!talking && !call) await listen(false);
         busy = false;
         if (!over) timer = setTimeout(() => void step(), talking || pieces || call ? EVERY_MS : REST_MS);
     }
@@ -197,6 +225,7 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
         over = true;
         calls++;
         call?.stop();
+        void listen(false);
         clearTimeout(timer);
         off();
     };
@@ -221,12 +250,12 @@ function follow(id: number, signal: (what: 'heard' | 'done' | 'failed') => void)
     look();
 }
 
-/** The talkback of the patch that somebody can talk through: it has a microphone, and what they are told goes somewhere. */
+/** The card of the patch that somebody can talk through: what they are told goes somewhere. */
 export const talkbackOf = ({ patch }: Pick<CoreSession, 'patch'>): string | undefined =>
-    [...patch.nodes].find(([id, { kind }]) => kind === TALKBACK && patch.wires.has(`${id}.audio`) && [...patch.wires.values()].includes(`${id}.ears`))?.[0];
+    [...patch.nodes].find(([id, { kind }]) => kind === TALKBACK && [...patch.wires.values()].includes(`${id}.ears`))?.[0];
 
 /** Follow every talkback of the patch as they come and go. `onSome` is told when there is one: somebody is going to talk. */
-export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine: Engine, hub: Pick<CoreValueHub, 'subscribe'>, onTake: (take: Take) => number | null, onCall: OnCall, onSome: () => void): () => void {
+export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine: Engine, hub: Pick<CoreValueHub, 'subscribe'>, onTake: (take: Take) => number | null, onCall: OnCall, onSome: () => void, listen?: Listens): () => void {
     const followed = new Map<string, () => void>();
     let some = false;
     const look = () => {
@@ -241,7 +270,7 @@ export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine
             if (followed.has(id)) continue;
             // The hub keeps it watched; what it says is read as it comes, not frame by frame, for there may be no screen.
             const unwatch = [hub.subscribe(`${id}.talking`, () => {}), hub.subscribe(`${id}.calling`, () => {})];
-            const stop = followOne(id, engine, onTake, liveEar, onCall, () => inTheRoom(binding.model(), id));
+            const stop = followOne(id, engine, onTake, liveEar, onCall, () => inTheRoom(binding.model(), id), listen && { wired: () => binding.model().patch.wires.has(`${id}.audio`), listen });
             followed.set(id, () => {
                 stop();
                 unwatch.forEach((off) => off());

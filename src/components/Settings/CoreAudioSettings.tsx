@@ -3,23 +3,22 @@
  * serves the patch.
  *
  * Same layout as the engine-era panel (`AudioSettingsPanel.tsx`): the latency
- * hero, Devices, Latency, a collapsed Advanced, and a staged Apply. What it
+ * hero, Devices and a collapsed Advanced. What it
  * shows is what the engine says (`audio`, `devices`); what it changes is a
- * request the engine answers (`audio device|input|rate|latency`):
+ * request the engine answers (`audio device|input|rate`):
  *
  * - The output and the input change the moment one is picked: the engine opens
  *   the new device before it lets the old one go, so one that cannot be opened
  *   changes nothing and its reason is shown.
- * - Low latency, the buffer and the sample rate are staged and applied on the
- *   player's command, since each reopens the card for a moment (about the
- *   latency of silence), and the rate waits while a take records or the
- *   transport plays.
- * - Until the player chooses here, the latency finds itself (`useCoreLatency`).
+ * - The sample rate reopens the card for a moment, and waits while a take
+ *   records or the transport plays.
+ * - The latency is no setting: it is the shortest the card holds, found by
+ *   itself (`useCoreLatency`).
  * - In the desktop app every change is remembered, and the next engine starts
  *   on it; a remembered device that is gone gives way to the default, said here.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RowLabel } from './RowLabel';
 import { HINTS } from '../../hints';
 import {
@@ -33,7 +32,6 @@ import {
     Spinner,
     StatusPill,
     Surface,
-    Toggle,
 } from '@openjammer/oj-ui';
 import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -43,18 +41,15 @@ import { classifyLatency } from '../../core/latency';
 import { detectLowLatencyDevice } from '../../utils/audioDeviceDetection';
 import { setCoreLevel, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { formatRate, type CoreAudio } from '../../core/coreLive';
+import { formatRate } from '../../core/coreLive';
 import {
-    BUFFER_MS,
-    DIRECT_LATENCY_MS, LOW_LATENCY_MS,
-    bufferFor,
     changeAudio,
     listDevices,
     loadRemembered,
     useCoreAudioSettings,
-    type BufferChoice,
 } from '../../core/coreAudioSettings';
 import { openExternal } from '../../ai/tauri';
+import { deviceLabel, inputsToChoose, NULL, outputsToChoose, ratesToChoose } from './audioChoices';
 import { latencyDocsUrl } from './latencyDocs';
 import './AudioSettingsPanel.css';
 
@@ -73,46 +68,6 @@ function latencyStatus(c: LatencyClassification): StatusPillStatus {
     return 'bad';
 }
 
-/** What follows the computer's own choice. On Linux that is a device by itself, listed under this very name. */
-const SYSTEM = 'System Default';
-const systemItem = (device: string | undefined) => ({ id: 'default', label: device && device !== SYSTEM ? `${SYSTEM} (${device})` : SYSTEM });
-
-const BUFFER_OPTIONS: { value: BufferChoice; label: string }[] = [
-    { value: 'interactive', label: 'Interactive' },
-    { value: 'balanced', label: 'Balanced' },
-    { value: 'playback', label: 'Playback' },
-];
-
-const COMMON_RATES = [44_100, 48_000, 96_000];
-
-/** The null device: it plays nothing (for computers without a sound card). */
-const NULL = 'null';
-
-/**
- * From an engine that does not say what latency was asked of it: a latency it
- * reports at or below this is the Low latency setting (it rounds up to whole
- * blocks).
- */
-const LOW_LATENCY_REPORTED_MS = LOW_LATENCY_MS + 2;
-
-/** What plays, as the controls show it: the latency asked for, not the longer one a card's period can make of it. */
-function stagedFrom(audio: CoreAudio): Staged {
-    const asked = audio.askedMs;
-    return asked === null || asked === undefined
-        ? { rate: audio.rate, lowLatency: audio.latencyMs <= LOW_LATENCY_REPORTED_MS, buffer: bufferFor(audio.latencyMs) }
-        : { rate: audio.rate, lowLatency: asked <= LOW_LATENCY_MS, buffer: bufferFor(asked) };
-}
-
-interface Staged {
-    rate: number;
-    lowLatency: boolean;
-    buffer: BufferChoice;
-}
-
-function deviceLabel(name: string): string {
-    return name === NULL ? 'None (plays nothing)' : name;
-}
-
 export function CoreAudioSettings() {
     const session = useCoreRuntime((s) => s.binding?.session ?? null);
     const status = useCoreRuntime((s) => s.status);
@@ -120,7 +75,6 @@ export function CoreAudioSettings() {
     const input = useCoreLive((s) => s.input);
     const audioKnown = useCoreLive((s) => s.audioKnown);
     const { outputs, inputs, listed, changing, refused, remembered } = useCoreAudioSettings();
-    const setLowLatencyUserSet = useAudioStore((s) => s.setLowLatencyUserSet);
     const velocity = useAudioStore((s) => s.defaultVelocity);
     const setVelocity = useAudioStore((s) => s.setDefaultVelocity);
     const playingSong = useArrangementStore((s) => s.isPlaying);
@@ -131,32 +85,6 @@ export function CoreAudioSettings() {
 
     const live = status === 'live' && session !== null;
     const isUsb = audio ? detectLowLatencyDevice(audio.device) : false;
-    const playing: Staged | null = audio ? stagedFrom(audio) : null;
-    const [staged, setStaged] = useState<Staged | null>(playing);
-    const playingKey = playing ? `${playing.rate}:${playing.lowLatency}:${playing.buffer}:${audio?.device}` : '';
-    const playedBefore = useRef(playing);
-    const deviceBefore = useRef(audio?.device);
-    useEffect(() => {
-        // Take what plays whenever that changes. What the player staged and
-        // the engine has not taken yet (a rate refused while a transport
-        // rolls, after the latency was taken) stays, so Apply can try again.
-        const before = playedBefore.current;
-        playedBefore.current = playing;
-        // Another output may not play a rate staged for the one before:
-        // a rate is kept for a retry on the same output only.
-        const sameOutput = deviceBefore.current === audio?.device;
-        deviceBefore.current = audio?.device;
-        setStaged((was) => {
-            if (!was || !before || !playing) return playing;
-            return {
-                rate: was.rate === before.rate || !sameOutput ? playing.rate : was.rate,
-                lowLatency: was.lowLatency === before.lowLatency ? playing.lowLatency : was.lowLatency,
-                buffer: was.buffer === before.buffer ? playing.buffer : was.buffer,
-            };
-        });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [playingKey]);
-
     // The devices, when the tab opens and whenever the device in use changes
     // (another client, or a card that was lost and came back).
     const deviceInUse = `${audio?.device ?? ''}|${input?.device ?? ''}`;
@@ -167,22 +95,6 @@ export function CoreAudioSettings() {
     useEffect(() => {
         void loadRemembered();
     }, []);
-
-    const pending = staged ?? playing;
-    const shortest = audio?.direct ? DIRECT_LATENCY_MS : LOW_LATENCY_MS;
-    const latencyFor = (s: Staged) => (s.lowLatency ? shortest : BUFFER_MS[s.buffer]);
-    const latencyChanged = Boolean(
-        pending && playing && (pending.lowLatency !== playing.lowLatency || (!pending.lowLatency && pending.buffer !== playing.buffer)),
-    );
-    const rateChanged = Boolean(pending && playing && pending.rate !== playing.rate);
-    const hasChanges = latencyChanged || rateChanged;
-
-    const apply = async () => {
-        if (!pending) return;
-        if (latencyChanged) setLowLatencyUserSet(true);
-        if (latencyChanged && !(await changeAudio(session, 'latency', latencyFor(pending)))) return;
-        if (rateChanged) await changeAudio(session, 'rate', pending.rate);
-    };
 
     const pickOutput = (id: string) => {
         setOutputOpen(false);
@@ -198,46 +110,13 @@ export function CoreAudioSettings() {
     const headline = audio?.latencyMs ?? 0;
     const classification = classifyLatency(headline);
     const roundTrip = audio && input ? audio.latencyMs + input.latencyMs : null;
-    const showTips = Boolean(audio && (classification === 'poor' || classification === 'bad') && !pending?.lowLatency);
+    const showTips = Boolean(audio && (classification === 'poor' || classification === 'bad'));
 
-    const defaultOutput = outputs.find((d) => d.isDefault)?.name;
-    const outputValue = !audio
-        ? 'default'
-        : audio.device === SYSTEM || (remembered && remembered.device === undefined && audio.device === defaultOutput)
-            ? 'default'
-            : audio.device;
-    const outputItems = [
-        systemItem(defaultOutput),
-        ...outputs
-            .filter((d) => d.name !== NULL && d.name !== SYSTEM)
-            .map((d) => ({ id: d.name, label: d.name, lowLatency: detectLowLatencyDevice(d.name) })),
-        { id: NULL, label: deviceLabel(NULL) },
-    ];
-    // A device in use that the list does not have (one that is away) is still shown.
-    if (audio && !outputItems.some((item) => item.id === outputValue)) {
-        outputItems.push({ id: audio.device, label: audio.device });
-    }
-    const defaultInput = inputs.find((d) => d.isDefault)?.name;
-    const inputValue = !input
-        ? 'off'
-        : input.device === SYSTEM || (remembered && remembered.input === 'default' && input.device === defaultInput)
-            ? 'default'
-            : input.device;
-    const inputItems = [
-        { id: 'off', label: 'No input' },
-        systemItem(defaultInput),
-        ...inputs
-            .filter((d) => d.name !== NULL && d.name !== SYSTEM)
-            .map((d) => ({ id: d.name, label: d.name, lowLatency: detectLowLatencyDevice(d.name) })),
-        { id: NULL, label: 'Silence (null)' },
-    ];
-    if (input && !inputItems.some((item) => item.id === inputValue)) {
-        inputItems.push({ id: input.device, label: input.device });
-    }
+    const { value: outputValue, items: outputItems } = outputsToChoose(audio, outputs, remembered);
+    const { value: inputValue, items: inputItems } = inputsToChoose(input, inputs, remembered);
 
     const current = outputs.find((d) => d.current);
-    const rateOptions = Array.from(new Set([...(current?.rates.length ? current.rates : COMMON_RATES), ...(playing ? [playing.rate] : [])]))
-        .sort((a, b) => a - b);
+    const rateOptions = ratesToChoose(audio, outputs);
     const ownRate = current?.rate;
     // Only that it plays elsewhere is known here: the remembered output may be
     // unplugged, or another client may have moved the patch.
@@ -398,22 +277,9 @@ export function CoreAudioSettings() {
             </section>
 
             <section className="oj-set-section" aria-label="Latency">
-                <Toggle
-                    label="Low latency"
-                    hint={{ hint: 'Low latency', explain: `Runs the engine ${LOW_LATENCY_MS} ms ahead of the card. Until you choose, it is on, and goes longer by itself when the sound drops out.` }}
-                    checked={pending?.lowLatency ?? false}
-                    disabled={!audio}
-                    onChange={(checked) => {
-                        if (!pending) return;
-                        setStaged({ ...pending, lowLatency: checked });
-                        setLowLatencyUserSet(true);
-                    }}
-                />
-
                 {showTips && (
                     <Callout variant="tip" title="How to go faster">
                         <ul className="oj-aud-tips">
-                            <li>Turn on <strong>Low latency</strong> above.</li>
                             <li>Use wired headphones, not Bluetooth.</li>
                             <li>Close other apps using audio.</li>
                             <li>Play through a USB audio interface.</li>
@@ -431,7 +297,7 @@ export function CoreAudioSettings() {
                     <div className="oj-set-row">
                         <RowLabel
                             words={{
-                                hint: pending && ownRate === pending.rate ? 'The rate of the card' : 'Sample rate',
+                                hint: ownRate !== undefined && ownRate === audio?.rate ? 'The rate of the card' : 'Sample rate',
                                 explain: audio
                                     ? `The patch runs at ${formatRate(audio.rate)}, the card's rate: nothing is resampled. A change waits while a take records or the transport plays.`
                                     : 'Set by the sound card the engine plays on.',
@@ -443,17 +309,17 @@ export function CoreAudioSettings() {
                             {rateOptions.length <= 4 ? (
                                 <SegmentedControl
                                     aria-label="Sample rate"
-                                    value={String(pending?.rate ?? '')}
-                                    disabled={!audio}
+                                    value={String(audio?.rate ?? '')}
+                                    disabled={!audio || changing !== null}
                                     options={rateOptions.map((rate) => ({ value: String(rate), label: formatRate(rate) }))}
-                                    onChange={(value) => pending && setStaged({ ...pending, rate: Number(value) })}
+                                    onChange={(value) => void changeAudio(session, 'rate', Number(value))}
                                 />
                             ) : (
                                 <Select
                                     aria-label="Sample rate"
-                                    value={pending?.rate ?? ''}
-                                    disabled={!audio}
-                                    onChange={(e) => pending && setStaged({ ...pending, rate: Number(e.target.value) })}
+                                    value={audio?.rate ?? ''}
+                                    disabled={!audio || changing !== null}
+                                    onChange={(e) => void changeAudio(session, 'rate', Number(e.target.value))}
                                 >
                                     {rateOptions.map((rate) => (
                                         <option key={rate} value={rate}>
@@ -462,22 +328,6 @@ export function CoreAudioSettings() {
                                     ))}
                                 </Select>
                             )}
-                        </div>
-                    </div>
-
-                    <div className="oj-set-row">
-                        <div className="oj-set-row__text">
-                            <RowLabel words={{ hint: 'Buffer', explain: `How far the engine runs ahead of the card: ${BUFFER_MS.interactive}, ${BUFFER_MS.balanced} or ${BUFFER_MS.playback} ms. More is safer from dropouts.` }}>Buffer</RowLabel>
-                            {pending?.lowLatency && <span className="oj-set-row__desc">Low latency overrides this.</span>}
-                        </div>
-                        <div className="oj-set-row__control">
-                            <SegmentedControl
-                                aria-label="Buffer"
-                                value={pending?.buffer ?? 'balanced'}
-                                disabled={!audio || pending?.lowLatency}
-                                options={BUFFER_OPTIONS.map((option) => ({ ...option }))}
-                                onChange={(value) => pending && setStaged({ ...pending, buffer: value as BufferChoice })}
-                            />
                         </div>
                     </div>
 
@@ -522,17 +372,6 @@ export function CoreAudioSettings() {
                 </div>
             </details>
 
-            {hasChanges && (
-                <Button
-                    variant="primary"
-                    className="oj-aud-apply"
-                    onClick={() => void apply()}
-                    loading={changing === 'latency' || changing === 'rate'}
-                    disabled={!live || changing !== null}
-                >
-                    {changing === 'latency' || changing === 'rate' ? 'Reopening…' : 'Apply — reopens the sound card briefly'}
-                </Button>
-            )}
         </div>
     );
 }

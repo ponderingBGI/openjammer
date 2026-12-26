@@ -1,39 +1,42 @@
 /**
- * The card of `audio.talkback`: held down, what is said goes to the assistant.
- * Drawn as a word somebody says. Below it the button of a call, which lasts
- * until it is pressed again.
+ * The card of `audio.talkback`, the assistant in the patch: the same string as
+ * at the pebble, moved by whoever speaks, and pressed to talk or to stop. A pad
+ * can be put on it.
  */
 
 import { useContext } from 'react';
-import { Button } from '@openjammer/oj-ui';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { useCoreValue } from '../../../core/useCoreValue';
-import { HoldPad } from '../HoldPad';
+import { useAskStore } from '../../../store/askStore';
+import { Strand } from '../../Ask/Strand';
 import { SocketContext } from '../sockets';
 import { TakesPad } from '../TakesPad';
 import type { FaceProps } from './index';
+import './audio.talkback.css';
 
-/** How loud a word is, from its first letter to its last. */
-const WORD = [3, 7, 14, 21, 24, 17, 9, 12, 20, 23, 15, 10, 17, 19, 12, 7, 10, 13, 8, 4, 2];
-const PICTURE = WORD.map((high, i) => `M${20 + i * 9} ${30 - high}V${30 + high}`).join('');
+const loudness = () => {
+    const { talk } = useAskStore.getState();
+    return talk ? Math.max(talk.hears(), talk.says()) : 0;
+};
 
-export default function TalkbackFace({ node }: FaceProps) {
+export default function AssistantFace({ node }: FaceProps) {
     const session = useCoreRuntime((state) => state.binding?.session);
     const calling = Number(useCoreValue(`${node.id}.calling`) ?? 0) > 0;
     const socketOf = useContext(SocketContext);
-    return <div data-core-live-panel="audio.talkback">
-        <HoldPad node={node} name="Hold to talk to the assistant" picture={PICTURE} />
-        <div className="core-face__triggers" onMouseDown={(event) => event.stopPropagation()}>
-            <span className="core-face__press">{socketOf('call')}<TakesPad node={node.id} port="call"><Button
-                variant="secondary"
-                className="core-face__trigger"
-                aria-label={`${node.id}: ${calling ? 'end the call' : 'call the assistant'}`}
-                aria-pressed={calling}
-                onClick={(event) => {
-                    if (event.detail) event.currentTarget.blur();
-                    void session?.fire(`${node.id}.call`);
-                }}
-            >{calling ? 'End call' : 'Call'}</Button></TakesPad></span>
-        </div>
+    return <div className="assistant-face" data-core-live-panel="audio.talkback" onMouseDown={(event) => event.stopPropagation()}>
+        {socketOf('call')}
+        <TakesPad node={node.id} port="call"><button
+            type="button"
+            className="assistant-face__talk"
+            aria-label={calling ? 'Stop talking' : 'Talk to the assistant'}
+            aria-pressed={calling}
+            onClick={(event) => {
+                if (event.detail) event.currentTarget.blur();
+                void session?.fire(`${node.id}.call`);
+            }}
+        >
+            <Strand mood={calling ? 'listening' : 'still'} level={loudness} width={104} height={26} />
+            <span>{calling ? 'Stop' : 'Talk'}</span>
+        </button></TakesPad>
     </div>;
 }

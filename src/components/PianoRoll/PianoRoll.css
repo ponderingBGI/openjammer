@@ -99,7 +99,7 @@
 /* Where the next letter puts one. */
 .piano-roll__step { position: absolute; z-index: 1; border-left: 2px solid var(--accent-primary); background: color-mix(in oklab, var(--accent-primary) 14%, transparent); pointer-events: none; }
 /* A marquee is a proposal, so it stays neutral until it becomes a selection. */
-.piano-roll__marquee { position: absolute; z-index: 4; border: 1px dashed var(--border-control); background: color-mix(in oklab, var(--text-primary) 5%, transparent); pointer-events: none; }
+.piano-roll__marquee { position: absolute; z-index: 4; border: 1px solid color-mix(in oklab, var(--text-primary) 32%, transparent); border-radius: 3px; background: color-mix(in oklab, var(--text-primary) 5%, transparent); pointer-events: none; }
 
 .piano-roll[data-tool="draw"] .piano-roll__field { cursor: crosshair; }
 .piano-roll[data-tool="erase"] :is(.piano-roll__field, .piano-roll-note) { cursor: crosshair; }

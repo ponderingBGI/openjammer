@@ -68,18 +68,20 @@ export function language(tag = navigator.language): string {
     return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag.split('-')[0] || 'en')!.toLowerCase();
 }
 
-let ear: 'none' | 'opening' | 'ready' = 'none';
+/** `asks`: it wants to know whether its folder is trusted, which is asked once they talk and not before. */
+let ear: 'none' | 'opening' | 'ready' | 'asks' = 'none';
 
 /** Have the ears of Claude Code ready, where it does the asking. It takes some seconds, so it is done before anybody talks. */
-export async function readyEar(): Promise<void> {
+export async function readyEar(talks = false): Promise<void> {
     if (!isTauri() || ear !== 'none' || useAccount.getState().account?.service !== 'claudecode') return;
     ear = 'opening';
     try {
-        await openEar(language());
+        await openEar(language(), talks);
         ear = 'ready';
     } catch (error) {
         // Others listen instead. It is tried again when the account is chosen again, or the app starts.
-        log.info(`Claude Code does not listen: ${String(error)}`);
+        if (!talks && String(error).includes('let into its folder')) ear = 'asks';
+        else log.info(`Claude Code does not listen: ${String(error)}`);
     }
 }
 
@@ -97,6 +99,10 @@ export interface LiveEar {
 
 /** The ears that listen while somebody talks; null when there are none now. */
 export function liveEar(): LiveEar | null {
+    if (ear === 'asks') {
+        ear = 'none';
+        void readyEar(true);
+    }
     if (ear !== 'ready') return null;
     // One piece after another, whatever the way there takes.
     let last: Promise<unknown> = Promise.resolve();
