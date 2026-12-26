@@ -7,7 +7,7 @@ import { docFromLines } from '../../core/protocol';
 import { playedFrom } from '../../song/beginSong';
 import { speakerLevel } from '../../core/audition';
 import { useGraphStore } from '../../store/graphStore';
-import { graphToday, lookAt, type Looked } from '../look';
+import { followToday, graphToday, lookAt, type Looked } from '../look';
 import { emptyState } from '../state';
 
 const plays = () => playedFrom('keys').map(({ instrument }) => instrument);
@@ -38,6 +38,13 @@ it('is drawn as it was, and played as it is', () => {
 
 it('is played by a cable that is drawn while they look', async () => {
     lookAt(then());
+    const levels: number[] = [];
+    const off = followToday(() => levels.push(speakerLevel()));
+    await open.binding.applyEdit(() => ['set out.mute 0'], 'Set mute');
+    await settled();
+    off();
+    // Who goes by what is there now is told, though nothing that is drawn changed.
+    expect(levels.at(-1)).toBeGreaterThan(0);
     await open.binding.applyEdit(() => ['wire keys.notes -> old.notes', 'del lead'], 'Edit patch');
     await settled();
     expect(useGraphStore.getState().nodes.has('lead')).toBe(false);

@@ -1,8 +1,8 @@
 # History
 
-Every step of a project is kept, by itself. A person can look at any moment, take something from it into today, change
-what was done there and have everything done since apply again on top, or go back and go on from there another way: both
-ways stay, as versions to go between. Nothing is ever saved by hand, and nothing that was done is ever taken away.
+Every step of a project is kept, by itself. A person can look at any moment, take something from it into today, or go
+back and go on from there another way: both ways stay, as versions to go between. Nothing is ever saved by hand, and
+nothing that was done is ever taken away.
 
 ## What a person sees
 
@@ -10,19 +10,19 @@ A clock beside undo and redo rolls a line of steps out under the top bar (`H`, o
 step is a small picture of what was done; cards that were only moved are thin ticks. The line says when it goes on after
 a rest, and the name a moment was given.
 
-- **Rest on a step** and the moment shows: the canvas and the song as they were, small. What is there today as it was then
-  is faint. What is gone today is filled with ink, what is set otherwise has an edge of ink.
-- **Press it** and the moment stays. A press on a card, a cable, a track or a clip in it brings that one into today, and
-  nothing else changes. A card comes back with its cables, a clip with its notes, a track with what it plays through.
-- **Go here**, or the mark drawn back along the line: the project is as it was then, and the later steps wait. **Back to
-  now** in the top bar, or the mark drawn forward, has them all there again. Going back and changing nothing leaves no trace.
+- **Rest on a step** and the canvas and the timeline show the project as it was then, at its full size, with what was done
+  there marked. Nothing else happens: what sounds goes on, what is played goes by today's cables, and no hand turns or moves
+  what is not today's.
+- **Press it** and the moment stays. A press on a card or a clip in it picks that one, and the button brings it into today,
+  or sets it back to what it was; nothing else changes. A card comes back with its cables, a clip with its notes, a track
+  with what it plays through.
+- **Work from here**, or the mark drawn back along the line: the project is as it was then, and the later steps wait. **Back
+  to now** in the top bar, or the mark drawn forward, has them all there again. Going back and changing nothing leaves no trace.
 - **The first change after going back begins another version.** The one that was left stays exactly as it was, and either
   can be gone on with at any time. They have the steps up to there in common; what is taken out or changed in one version,
   also of those, is so in that one only. A version can have a name, and can be put away.
-- **A step that set a value** has its dial: turned there, every later step stays. When a later step set the same dial, the
-  moment says so and leads there.
-- **Take out** leaves one step out as if it had never been done; **Put back** does it again. Steps taken back with Ctrl+Z
-  stay in the line too, dashed, also when something else was done after.
+- **Put back** does a step again that was taken back with Ctrl+Z. It stays in the line, dashed, also when something else was
+  done after.
 - **A card chosen on the canvas** leaves only its own steps in ink.
 
 All of these are ordinary edits: the sound goes on, only what differs changes, and Ctrl+Z takes them back.
