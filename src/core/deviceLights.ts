@@ -16,8 +16,7 @@ import { hearsPort, onHeard, useDevices } from '../midi/deviceStore';
 import { deviceOf, portNamed, readSource } from '../midi/devices';
 import { readDoes } from '../midi/does';
 import { useArrangementStore } from '../store/arrangementStore';
-import { graphToday } from '../steps/look';
-import { useGraphStore } from '../store/graphStore';
+import { followToday, graphToday } from '../steps/look';
 import { sectionOf, spanAt } from '../song/goTo';
 import type { Arrangement } from '../song/types';
 import { parseNote } from './coreLive';
@@ -268,7 +267,7 @@ export function attachDeviceLights(session: CoreSession): () => void {
     const offs = [
         useDevices.subscribe((now, before) => { if (now.here !== before.here || now.library !== before.library) look(); }),
         useCoreClock.subscribe(look),
-        useGraphStore.subscribe((now, before) => { if (now.nodes !== before.nodes || now.connections !== before.connections) look(); }),
+        followToday(look),
         useArrangementStore.subscribe((now, before) => {
             if (now.arrangement !== before.arrangement) look();
             else if (now.isPlaying !== before.isPlaying || now.isRecording !== before.isRecording || now.loopEnabled !== before.loopEnabled || now.clickEnabled !== before.clickEnabled) draw();
