@@ -10709,9 +10709,15 @@ impl Service {
             return Ok(format!("tap input {}", piece.say(rate)));
         }
         let Output { node, at, .. } = self.output(port)?;
-        let heard = self.stage.player.overhear(node, at, since);
+        let (rate, heard) = (
+            self.stage.rate,
+            self.stage.player.overhear(node, at, since),
+        );
+        // Two seconds take some milliseconds to write down: the sound does
+        // not wait for that.
+        self.stage.leave();
         heard
-            .map(|piece| format!("tap {port} {}", piece.say(self.stage.rate)))
+            .map(|piece| format!("tap {port} {}", piece.say(rate)))
             .ok_or_else(|| vec![format!("{port} is no stream on the audio clock")])
     }
 
