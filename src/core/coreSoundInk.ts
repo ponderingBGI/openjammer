@@ -26,6 +26,7 @@ import { useCoreLive } from './coreLiveStore';
 import { inWebCore } from './coreSwitch';
 import type { CoreSession } from './CoreSession';
 import { heardOf } from './coreSong';
+import { talksAside } from './microphones';
 import { goesIntoLoop } from './looperTakes';
 import { splitRef, type CoreDoc } from './protocol';
 import { SongBeside } from './songBeside';
@@ -263,6 +264,8 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             hearing.next = piece.frame + piece.samples.length / piece.channels;
             if (!piece.samples.length) return;
             hearing.ear ??= new Ear(piece.rate, piece.channels, (take) => told(node, hearing, take));
+            // What is said to the assistant is no take, and one that goes on has a rest there.
+            if (talksAside()) piece.samples.fill(0);
             (hearing.heard ??= new Slowly(piece.rate)).hear(piece.frame, piece.samples, piece.channels);
             // From its first sound to Stop it is one take, whatever pauses are in it.
             hearing.ear.along = clock.at(hearing.next - lateness(piece.rate), piece.rate) !== null;
@@ -280,7 +283,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
 
     const tick = async () => {
         const open = session.status === 'live' && useCoreLive.getState().input !== null;
-        const mics = open ? [...session.patch.nodes].filter(([id, node]) => node.kind === INPUT_KIND && !onlyMeasured(session.patch, id)).map(([id]) => id) : [];
+        const mics = open ? [...session.patch.nodes].filter(([id, node]) => node.kind === INPUT_KIND && !Number(node.sets.get('mute') ?? 0) && !onlyMeasured(session.patch, id)).map(([id]) => id) : [];
         for (const node of [...hearings.keys()]) if (!mics.includes(node) || hearings.get(node)!.ref !== heardOf(session.patch, node)) quit(node);
         chosen = mics.find(isChosen) ?? chosen;
         if (!mics.length) return;

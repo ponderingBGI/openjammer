@@ -6,7 +6,7 @@ import { lightsAt, lightsOf, vivid } from '../../midi/lights';
 import { buttonLight, playedBetween, talkLight, type Now } from '../deviceLights';
 import type { Arrangement } from '../../song/types';
 
-const REST: Now = { t: 0, rolls: false, records: false, loops: false, clicks: false, beat: null, talk: null };
+const REST: Now = { t: 0, rolls: false, records: false, loops: false, clicks: false, beat: null, talk: null, mic: () => true };
 const bright = (colour: readonly number[]) => Math.max(...colour);
 const lights = lightsOf('arturia-minilab3')!;
 
