@@ -164,7 +164,9 @@ export async function listenToSong(binding: CoreGraphBinding, args: Record<strin
     const sides = read.channels.map((side) => side.subarray(Math.max(0, side.length - frames)));
     const rest = until < to ? ` There is more, up to ${formatBarBeat(tb, to)}: listen to that by its bars.` : '';
     const said = heardAs(`${track ? `Only ${track.name ?? track.ref}, without the master` : 'The song'} from ${formatBarBeat(tb, from)} to ${formatBarBeat(tb, until)}, ${seconds.toFixed(1)} s.${rest}`, sides, read.rate);
-    return notes.length ? { ...said, summary: `${said.summary} The engine said: ${notes.join(' ')}` } : said;
+    // A microphone is silent here: what was sung is in the song.
+    const told = notes.filter((note) => !note.startsWith('audio.in hears silence'));
+    return told.length ? { ...said, summary: `${said.summary} The engine said: ${told.join(' ')}` } : said;
 }
 
 
