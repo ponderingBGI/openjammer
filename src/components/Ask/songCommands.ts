@@ -3,7 +3,7 @@
 import { hearTake } from '../../core/audition';
 import { coreParts } from '../../core/coreParts';
 import { backwards, toFullLevel } from '../../core/workOnSounds';
-import { silence, toggleTransport } from '../../core/toggleTransport';
+import { playNow, silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
 import { bringIn } from '../../song/bringIn';
 import { chosenInSong } from '../../song/chosen';
@@ -136,11 +136,11 @@ export function songCommands(): Action[] {
     return [
         command('edit.undo', 'Undo', () => useGraphStore.getState().undo(), { aka: ['cancel', 'cancel that', 'oops', 'take that back', 'never mind'], keywords: ['back'] }),
         command('edit.redo', 'Redo', () => useGraphStore.getState().redo()),
-        command('transport.play', 'Play', toggleTransport, { aka: ['start'], enabled: () => !song().isPlaying }),
+        command('transport.play', 'Play', playNow, { aka: ['start'], enabled: () => !song().isPlaying }),
         command('transport.stop', 'Stop', toggleTransport, { aka: ['pause'], enabled: () => song().isPlaying }),
         command('transport.from-start', 'Play from the start', () => {
             song().returnToStart();
-            if (!song().isPlaying) toggleTransport();
+            if (!song().isPlaying) playNow();
         }, { aka: ['from the top', 'play from the top', 'from the beginning', 'start over', 'start again'], enabled: () => song().arrangement !== null || showsInk() }),
         command('transport.to-start', 'Go to the start', () => song().returnToStart(), { aka: ['rewind', 'go to start', 'back to the start', 'back to the top'], enabled: () => song().arrangement !== null }),
         command('transport.to-end', 'Go to the end', () => song().seek(endOfSong()), { aka: ['go to end', 'end of the song', 'to the end', 'last bar'], enabled: () => endOfSong() > 0 }),

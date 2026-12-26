@@ -296,6 +296,45 @@ describe('Escape', () => {
         expect(notes().length).toBe(2);
     });
 
+    it('gives back the pitch strip of the clip it went into, unless that was changed since', () => {
+        const bend = [{ tick: 0, value: 0 }, { tick: 3000, value: 0.5 }, { tick: 3840, value: 0 }];
+        const played = () => {
+            store().setArrangement(songWith({
+                tracks: [{ id: 'track-1', ref: 'synth', name: 'Synth', clips: [{ id: 'clip', sourceId: 'src', startTick: 0, lengthTick: BAR }] }],
+                sources: { src: { id: 'src', kind: 'midi', name: 'Synth', notes: [{ id: 'one', tick: 0, durTick: 100, pitch: 48, vel: 0.8 }], bend, lengthTick: BAR } },
+            }));
+            useInk.setState({ phrases: [{ id: 1, node: 'keys', on: 'synth', startTick: 960, along: true, startedAt: now, ticksPerMs: PER_MS, notes: [{ pitch: 60, vel: 1, tick: 0, durTick: 192 }], strips: { bend: [{ tick: 0, value: 0 }, { tick: 192, value: 1 }] } } as Phrase] });
+            pass(200);
+            playSong();
+        };
+        const line = () => { const source = store().arrangement!.sources!.src!; return source.kind === 'midi' ? source.bend : undefined; };
+        played();
+        expect(line()).not.toEqual(bend);
+        expect(dropPlayed()).toBe(true);
+        expect(line()).toEqual(bend);
+        useHistoryStore.getState().undo();
+        expect(line()).not.toEqual(bend);
+
+        played();
+        store().apply({ kind: 'setSourceStrip', sourceId: 'src', strip: 'bend', points: [{ tick: 0, value: 0.1 }] });
+        expect(dropPlayed()).toBe(true);
+        expect(line()![0], 'theirs, but for where its notes were').toEqual({ tick: 0, value: 0.1 });
+    });
+
+    it('waits for a drag to be over, and is one step then', async () => {
+        store().setArrangement(songWith());
+        strike(60);
+        playSong();
+        store().beginGesture('Move');
+        expect(dropPlayed()).toBe(true);
+        expect(pitches(), 'nothing half gone').toEqual([60]);
+        store().abortGesture();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(pitches()).toEqual([]);
+        useHistoryStore.getState().undo();
+        expect(pitches()).toEqual([60]);
+    });
+
     it('leaves what was played long ago', () => {
         store().setArrangement(songWith());
         strike(60);

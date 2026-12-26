@@ -14,6 +14,12 @@ export function toggleTransport(): void {
     else toggleCoreSound(session);
 }
 
+/** Play, where a stop is not what is meant: what the hands play is over then, and is played with the song. */
+export function playNow(): void {
+    stopHands();
+    toggleTransport();
+}
+
 /** Space, wherever the hands are: it stops a sound of the shelf that is heard by itself, and else is the play button. */
 export function pressSpace(): void {
     if (!coreParts()?.transport.hush()) toggleTransport();

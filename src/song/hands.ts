@@ -15,7 +15,7 @@
 
 import { create } from 'zustand';
 import { toast } from 'sonner';
-import { useArrangementStore } from '../store/arrangementStore';
+import { gestureOver, useArrangementStore } from '../store/arrangementStore';
 import { registerHistoryDriver, useHistoryStore } from '../store/historyStore';
 import { beginSong, laneOf } from './beginSong';
 import { PHRASE_GAP_MS, keepLatest, phraseEnd, phraseWindow, useInk, type Phrase } from './ink';
@@ -123,6 +123,15 @@ function takeOut(phrases: readonly Phrase[]): void {
         notes.push(verb);
         ({ next } = applyVerbs(next, [verb]));
     }
+    // So are the strips, all of them: without its notes what they wrote is only level.
+    const lines = new Map<string, Verb & { kind: 'setSourceStrip' }>();
+    for (const { sourceId, strip, before, after } of [...phrases].reverse().flatMap(({ bent }) => bent ?? [])) {
+        const source = arrangement.sources?.[sourceId];
+        const key = `${sourceId} ${strip}`;
+        const is = lines.has(key) ? lines.get(key)!.points : source?.kind === 'midi' ? source[strip] : undefined;
+        if (source?.kind === 'midi' && JSON.stringify(is ?? []) === JSON.stringify(after ?? [])) lines.set(key, { kind: 'setSourceStrip', sourceId, strip, points: before });
+    }
+    notes.push(...lines.values());
     const { sources } = next;
     const empty = holding.flatMap((clip): Verb[] => {
         const source = sources?.[clip.sourceId];
@@ -140,6 +149,11 @@ export const canDrop = (): boolean => playedJustNow(performance.now()).length > 
 /** Drop what is played now or was just played. Whether there was something. */
 export function dropPlayed(now = performance.now()): boolean {
     const all = playedJustNow(now);
+    // An edit waits for a drag to be over, and what is drawn goes with it.
+    if (all.length && useArrangementStore.getState().isGestureOpen()) {
+        void gestureOver().then(() => dropPlayed());
+        return true;
+    }
     const ends = (phrase: Phrase) => phraseEnd(phrase, now);
     const last = all.reduce<Phrase | undefined>((latest, phrase) => (latest && ends(latest) > ends(phrase) ? latest : phrase), undefined);
     if (!last) return false;

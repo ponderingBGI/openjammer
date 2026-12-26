@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { useHands } from '../../song/hands';
+import { useInk } from '../../song/ink';
 import type { CoreGraphBinding } from '../coreGraph';
+import type { CoreParts } from '../coreMode';
+import { coreParts, provideCoreParts } from '../coreParts';
 import { useCoreRuntime } from '../coreRuntime';
 import { parseTransportLine, useCoreTransport } from '../coreTransport';
 import { CORE_KIND_KEY } from '../nodeKeys';
@@ -55,6 +59,19 @@ describe('the words that are open', () => {
         await stepLine(1);
         expect(words()).toBe('[2] One\n[3] Two\n[4.2] Three');
         expect(useWordsOpen.getState().tapping).toBeNull();
+    });
+
+    it('start the song also while something is still being played, whose Stop is not meant', async () => {
+        stands('stopped');
+        const toggled = vi.fn();
+        const were = coreParts();
+        provideCoreParts({ transport: { toggleCoreTransport: toggled } } as unknown as CoreParts);
+        useHands.setState({ playing: true, clock: { from: 0, since: 0, ticksPerMs: 2 } });
+        const ended = vi.spyOn(useInk.getState(), 'end').mockImplementation(() => useHands.setState({ playing: false, clock: null }));
+        await startTapping();
+        expect(ended).toHaveBeenCalledOnce();
+        expect(toggled).toHaveBeenCalledOnce();
+        provideCoreParts(were);
     });
 
     it('keep what was tapped when they are closed halfway', async () => {
