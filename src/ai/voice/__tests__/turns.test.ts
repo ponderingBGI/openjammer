@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { _resetAsksForTests, useAskStore } from '../../../store/askStore';
 import { RATE } from '../ear';
-import type { CallLine, Take } from '../talkback';
-import { aloud, talkInTurns } from '../turns';
+import type { Take } from '../talkback';
+import { aloud, talkInTurns, type WordedLine } from '../turns';
 
 const AT = 48_000;
 const tone = (seconds: number, level: number) => Float32Array.from({ length: Math.round(seconds * AT) }, (_, i) => (i % 100 < 50 ? level : -level));
@@ -12,13 +12,16 @@ afterEach(_resetAsksForTests);
 function room(spoken: string[] = []) {
     const heard: string[] = [];
     const takes: Take[] = [];
-    const line: CallLine = {
+    const read: string[] = [];
+    const line: WordedLine = {
         rate: AT,
         onUp: () => heard.push('up'),
         onVoice: () => heard.at(-1) !== 'voice' && heard.push('voice'),
         onHush: () => heard.push('hush'),
         signal: (what) => heard.push(what),
         onEnd: () => {},
+        hangUp: () => {},
+        onWords: (who, words) => read.push(`${who}: ${words}`),
     };
     const call = talkInTurns(
         line,
@@ -35,12 +38,12 @@ function room(spoken: string[] = []) {
         for (let at = 0; at < sound.length; at += 2880) call.hear(sound.subarray(at, at + 2880), AT);
     };
     const settle = (change: object) => useAskStore.setState(({ asks }) => ({ asks: asks.map((ask) => ({ ...ask, ...change })) }));
-    return { heard, takes, call, hear, settle, spoken };
+    return { heard, takes, call, hear, settle, spoken, read };
 }
 
 describe('talking in turns', () => {
     it('takes what was said once they pause, and says the answer aloud', async () => {
-        const { heard, takes, hear, settle, spoken } = room();
+        const { heard, takes, hear, settle, spoken, read } = room();
         hear(tone(1, 0.001));
         hear(tone(1.2, 0.1));
         expect(takes).toHaveLength(0);
@@ -57,6 +60,7 @@ describe('talking in turns', () => {
         await vi.waitFor(() => expect(heard.at(-1)).toBe('voice'));
         expect(spoken).toEqual(['Darker now.']);
         expect(heard).toEqual(['up', 'hush', 'heard', 'voice']);
+        expect(read).toEqual(['they: …', 'they: x', 'it: Darker now.']);
     });
 
     it('does not answer over somebody who speaks again', async () => {

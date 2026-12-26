@@ -51,6 +51,7 @@ function work(): CallWork & { heard: unknown[] } {
         rate: 44_100,
         onUp: () => heard.push('up'),
         onVoice: (sound) => heard.push(['voice', sound]),
+        onWords: (who, words) => heard.push([who, words]),
         onTurn: (words) => (heard.push(['turn', words]), turn),
         onEnd: (why) => heard.push(['end', why]),
     };
@@ -93,6 +94,23 @@ it('hands on what is to be done, and says what came of it', async () => {
     expect(invoked).toContain('assistant_call_close');
     line({ line: 7, ended: '' });
     expect(doing.heard).not.toContainEqual(['end', expect.anything()]);
+});
+
+it('says what each of the two says as it is said', async () => {
+    const { thread, codex } = app();
+    const doing = work();
+    const held = holdCall(doing);
+    await vi.waitFor(() => expect(thread()).toBeDefined());
+    codex({ id: thread()!.id, result: { thread: { id: 't' } } });
+    await held;
+    const says = (role: string, delta: string) => codex({ method: 'thread/realtime/transcript/delta', params: { role, delta } });
+    says('user', ' ');
+    says('user', ' More');
+    says('assistant', ' On it');
+    says('user', ' bass ');
+    codex({ method: 'thread/realtime/transcript/done', params: { role: 'user', text: ' More bass , please ' } });
+    says('user', ' And');
+    expect(doing.heard).toEqual([['they', 'More'], ['it', 'On it'], ['they', 'More bass'], ['they', 'More bass, please'], ['they', 'And']]);
 });
 
 it('says why there is none', async () => {

@@ -92,8 +92,10 @@ The kinds, each as ${KINDS_LEGEND}
 ${kinds}`;
 }
 
-/** What the model hears first: how things are, then what was said. */
-export function askText({ patch, ask, before, known, inSong, played }: Pick<LoopWork, 'patch' | 'ask' | 'before' | 'known' | 'inSong' | 'played'>): string {
+type Now = Pick<LoopWork, 'patch' | 'before' | 'known' | 'inSong' | 'played'>;
+
+/** How things are as somebody begins to speak. */
+export function stateText({ patch, ask, before, known, inSong, played }: Now & { ask: Pick<AskWords, 'inside' | 'pointing' | 'chosen'> }): string[] {
     const parts = [`<patch>\n${patch || '(empty)'}\n</patch>`];
     if (known) parts.unshift(`<known>\n${known}\n</known>`);
     if (before.length) {
@@ -105,6 +107,13 @@ export function askText({ patch, ask, before, known, inSong, played }: Pick<Loop
     if (chosen.length) parts.push(`They have chosen: ${chosen.join(', ')}`);
     if (inSong) parts.push(`They have chosen on the timeline, and \`chosen\` lines work on it:\n${inSong}`);
     if (played) parts.push(`They have just played this by hand, and it is not in the song yet. If they mean it, the line \`played\` puts it there as they played it, and \`played loop\` loops it too, at that tempo:\n${played}`);
+    return parts;
+}
+
+/** What the model hears first: how things are, then what was said. */
+export function askText(work: Now & Pick<LoopWork, 'ask'>): string {
+    const { ask } = work;
+    const parts = stateText(work);
     if (ask.sound) parts.push('They say what you hear. When nobody says anything in it, change nothing and say "I heard no words."');
     else parts.push(`${ask.spoken ? 'They say (heard by a small recogniser, so a word may be one that sounds alike)' : 'They ask'}: ${ask.words}`);
     return parts.join('\n\n');

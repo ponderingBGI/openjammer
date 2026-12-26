@@ -11,8 +11,7 @@ There are two ways in, and one toolbox behind both.
   what you want about the thing you point at, and go on playing. Several asks
   can be at work at once (`src/store/askStore.ts`); the canvas shows each one
   where it works (`src/components/Ask`). Hold the key, or the pebble in the
-  corner, and it listens instead (`src/ai/voice`): Whisper runs in a worker on
-  the person's computer, so what they say never leaves it as sound. The name of
+  corner, and the two [talk](#talking-to-it) instead. The name of
   a command ("undo", "add reverb") is done at once, without a model.
 - **An agent of your own** (Claude Desktop, Claude Code, Codex) that comes in
   from outside. It gets the same tools.
@@ -167,7 +166,35 @@ In the desktop app it is `assistant-memory.md` among the app's own data, for the
 person to read and change; the panel shows it under **What it knows of you**.
 The instant commands of the field ask no model, and know nothing of it.
 
-## Talking to it from the stage
+## Talking to it
+
+Hold the pebble, hold Ctrl+K, or hit a pad: all three begin the same
+conversation, and it is always seen at the pebble. The assistant hears the
+person until they press it again, answers aloud, and changes the song as they
+talk.
+
+- **What is seen** (`src/components/Ask/AskTalk.tsx`): that it listens, what it
+  heard, what it is doing and what it answers. Once there was time to read that,
+  only the string is left, moving with whoever speaks. `askStore.talk` is the one
+  conversation there is, whoever began it.
+- **A pad**: hold the pebble and hit the pad, as with any button
+  ([devices.md](devices.md)). It is the word `talk` in the `does` of its
+  `midi.in`.
+- **Its microphone and its voice** (`src/ai/voice/here.ts`) need no card. On a
+  desktop the engine has both: it opens the input chosen in the settings for as
+  long as they talk, and the page reads it with `tap input` and speaks with
+  `pour output`. In a browser the page opens the microphone itself.
+- What its own voice sounds like in the room is not taken for the person: the
+  microphone counts as silent while it speaks, and 0.4 seconds longer. So it can
+  be interrupted only by somebody who has it in their headphones. Music from the
+  same speakers is still heard, so a loud room needs headphones or the
+  talkback below.
+
+### With an audience
+
+The voice comes out where the music does. Where an audience hears that, an
+`audio.talkback` in the patch takes its place: the same press then begins the
+call there, and nobody but the person hears it.
 
 `audio.talkback` stands between a microphone and all that it goes to. Added on
 the canvas it takes the microphone and the headphones there are, or brings them:
@@ -195,11 +222,10 @@ understood, two that rise when it is done, two that fall when it was not, the
 assistant's voice in a call, and whatever they wire into `mix`, which goes down
 while it speaks.
 
-### A call
+A pad on `call` begins a conversation and the next press ends it; its voice is
+in `ears`.
 
-A pad on `call` begins a call and the next press ends it. In between the
-assistant hears them all the while, answers aloud in `ears`, can be interrupted,
-and changes the song as they talk. The audience hears none of it.
+### Who talks
 
 With Codex it is Codex's own voice call, on the person's own sign-in
 (`src/ai/assistant/call.ts`). One model talks with them and hands what they want
@@ -212,8 +238,8 @@ That is only so with **My computer**. Codex refuses a call in a thread that is
 shut off from everything else, and one that is not reached files and the
 person's other tools when we tried. Do not loosen **Openjammer only** to get it.
 
-With every other assistant, and with Codex in **Openjammer only**, the same
-button has them talk in turns (`src/ai/voice/turns.ts`). A pause of 0.8 seconds
+With every other assistant, and with Codex in **Openjammer only**, they
+talk in turns (`src/ai/voice/turns.ts`). A pause of 0.8 seconds
 says that they are done; what they said is an ask like any other, heard by the
 ears below; and the answer is said aloud by a voice on this computer, Supertonic
 2 (`src/ai/voice/voice.worker.ts`). It is fetched the first time, 260 MB; until

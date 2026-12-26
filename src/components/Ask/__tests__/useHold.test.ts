@@ -1,4 +1,4 @@
-/** A tap opens, a hold does more, and letting go of either key ends it. */
+/** A tap opens, and a hold does something else. */
 
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,27 +7,29 @@ import { HELD_AFTER_MS, useHold } from '../useHold';
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
-const up = (code: string, key: string) => act(() => void window.dispatchEvent(new KeyboardEvent('keyup', { code, key })));
+const up = (code: string, key: string) => window.dispatchEvent(new KeyboardEvent('keyup', { code, key }));
 const wait = () => act(() => void vi.advanceTimersByTime(HELD_AFTER_MS));
+function pressed() {
+    const held = vi.fn();
+    const { result } = renderHook(() => useHold());
+    result.current('KeyK', held);
+    return held;
+}
 
 describe('a held key', () => {
-    it('is not held when it was a tap', () => {
-        const { result } = renderHook(() => useHold());
-        act(() => result.current.press('KeyK'));
-        up('KeyK', 'k');
+    it.each([['the key', 'KeyK', 'k'], ['Command, which hides the key coming up on a Mac', 'MetaLeft', 'Meta']])('is not held when %s came up before', (_, code, key) => {
+        const held = pressed();
+        up(code, key);
         wait();
-        expect(result.current.held).toBe(false);
+        expect(held).not.toHaveBeenCalled();
     });
 
-    it.each([['the key', 'KeyK', 'k'], ['Command, which hides the key coming up on a Mac', 'MetaLeft', 'Meta']])('is held until %s comes up', (_, code, key) => {
-        const { result } = renderHook(() => useHold());
-        act(() => result.current.press('KeyK'));
-        wait();
-        expect(result.current.held).toBe(true);
-        // A note on the computer's keyboard that ends meanwhile is another key.
+    it('is held once, whatever else comes up meanwhile', () => {
+        const held = pressed();
+        // A note on the computer's keyboard that ends is another key.
         up('KeyA', 'a');
-        expect(result.current.held).toBe(true);
-        up(code, key);
-        expect(result.current.held).toBe(false);
+        wait();
+        wait();
+        expect(held).toHaveBeenCalledOnce();
     });
 });

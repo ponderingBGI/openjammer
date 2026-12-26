@@ -1,0 +1,186 @@
+/**
+ * Talking with the assistant with nothing on the canvas for it: by the
+ * microphone and the speaker that are there. The engine has both on a desktop,
+ * whatever card the person chose for it; in a browser the page opens them. On
+ * a stage, where the audience is not to hear it, an `audio.talkback` takes
+ * their place (`talkback.ts`).
+ */
+
+import type { CoreSession } from '../../core/CoreSession';
+import { borrowInput } from '../../core/coreInput';
+import { inWebCore } from '../../core/coreSwitch';
+import type { Call } from '../assistant/call';
+import { base64, samplesOf } from './ear';
+import { saying } from './loudness';
+import { openMicrophone, takesOutMusic, whyNoMicrophone } from './microphone';
+import { EVERY_MS, RINGS_MS, type CallLine } from './talkback';
+
+/** A call that can also be told why it cannot go on. */
+export interface Begun extends Call {
+    lost: (why: string) => void;
+}
+
+type Hears = (sound: Float32Array, rate: number) => void;
+
+/** Where they talk. */
+interface Room {
+    /** What `say` takes. */
+    rate: number;
+    /** Whether its microphone hears what is said by its speaker. */
+    echoes: boolean;
+    /** Open the microphone until what this gives is called. Rejects with what they are told. */
+    open: (onPiece: Hears, onGone: () => void) => Promise<() => void>;
+    say: (samples: Float32Array) => void;
+    hush: () => void;
+    /** After what was said last. */
+    close: () => void;
+}
+
+/** What comes a little late is still heard without a gap. */
+const AHEAD_S = 0.06;
+const CLOSES_MS = 500;
+
+/** The short notes, as `audio.talkback` has them, and one for each end: how high each is. Soft, for they come over the music. */
+const NOTES = { open: [660, 880], heard: [880], done: [660, 990], failed: [440, 330], closed: [880, 660] } as const;
+const NOTE_S = 0.09;
+const LOUD = 0.05;
+
+function noteOf(which: keyof typeof NOTES, rate: number): Float32Array {
+    const highs = NOTES[which];
+    const long = Math.round(NOTE_S * rate);
+    return Float32Array.from({ length: long * (highs.length + 1) }, (_, i) => {
+        // Each rings on under the next.
+        return highs.reduce((sum, high, n) => {
+            const at = i / rate - n * NOTE_S;
+            const left = NOTE_S * 2 - at;
+            if (at < 0 || left < 0) return sum;
+            return sum + LOUD * Math.min(1, at / 0.006, left / 0.02) * Math.exp(-at / (NOTE_S * 0.6)) * Math.sin(2 * Math.PI * high * at);
+        }, 0);
+    });
+}
+
+/** The browser's own. */
+function pageRoom(): Room {
+    const context = new AudioContext();
+    // Begun by a pad, no hand has touched the page.
+    void context.resume();
+    let next = 0;
+    const playing = new Set<AudioBufferSourceNode>();
+    return {
+        rate: context.sampleRate,
+        echoes: !takesOutMusic(),
+        open: (onPiece, onGone) => openMicrophone(onPiece, onGone).catch((error: unknown) => Promise.reject(new Error(whyNoMicrophone(error)))),
+        say: (samples) => {
+            const buffer = context.createBuffer(1, samples.length, context.sampleRate);
+            buffer.getChannelData(0).set(samples);
+            const source = context.createBufferSource();
+            source.buffer = buffer;
+            source.connect(context.destination);
+            if (next < context.currentTime) next = context.currentTime + AHEAD_S;
+            source.start(next);
+            next += buffer.duration;
+            playing.add(source);
+            source.onended = () => playing.delete(source);
+        },
+        hush: () => {
+            for (const source of playing) source.stop();
+            playing.clear();
+            next = 0;
+        },
+        close: () => void setTimeout(() => void context.close(), CLOSES_MS),
+    };
+}
+
+/** The engine's: its sound input and its main output, with no card for either. */
+async function engineRoom(session: CoreSession): Promise<Room> {
+    const there = await session.pour('output');
+    if (!there) throw new Error('The engine plays nothing now.');
+    return {
+        rate: there.rate,
+        echoes: true,
+        open: async (onPiece, onGone) => {
+            const shut = await borrowInput(session);
+            let over = false;
+            let next: number | undefined;
+            let missed = 0;
+            const step = async () => {
+                const piece = await session.tap('input', next).catch(() => null);
+                if (over) return;
+                // One look may fail while the input is changed for another.
+                missed = piece ? 0 : missed + 1;
+                if (missed * EVERY_MS > 1_500) return onGone();
+                if (piece) next = piece.frame + piece.samples.length;
+                if (piece?.samples.length) onPiece(piece.samples, piece.rate);
+                setTimeout(() => void step(), EVERY_MS);
+            };
+            void step();
+            return () => {
+                over = true;
+                shut();
+            };
+        },
+        say: (samples) => void session.pour('output', base64(new Uint8Array(new Float32Array(samples).buffer))).catch(() => null),
+        hush: () => void session.pour('output', 'stop').catch(() => null),
+        close: () => {},
+    };
+}
+
+/** Begin a call by them. */
+export function talkHere(session: CoreSession, begin: (line: CallLine) => Begun, page = inWebCore()): void {
+    let room: Room | undefined;
+    const itself = saying();
+    let over = false;
+    let shut: (() => void) | undefined;
+    /** A note is no word of theirs either. */
+    const sign = (which: keyof typeof NOTES) => {
+        if (!room) return;
+        const note = noteOf(which, room.rate);
+        itself.add(note, room.rate);
+        room.say(note);
+    };
+    const end = () => {
+        if (over) return;
+        over = true;
+        shut?.();
+        room?.hush();
+        sign('closed');
+        room?.close();
+    };
+    const go = (there: Room): void => {
+        room = there;
+        const { rate, echoes, say, hush, open } = there;
+        const call = begin({
+            rate,
+            onUp: () => sign('open'),
+            onVoice: (sound) => {
+                const samples = samplesOf(sound);
+                itself.add(samples, rate);
+                say(samples);
+            },
+            onHush: () => {
+                itself.hush();
+                hush();
+            },
+            signal: sign,
+            onEnd: end,
+            hangUp: () => {
+                call.stop();
+                end();
+            },
+        });
+        open(
+            (sound, from) => call.hear(echoes && itself.heard(RINGS_MS) ? new Float32Array(sound.length) : sound, from),
+            () => call.lost('The microphone is gone.'),
+        ).then(
+            (close) => (over ? close() : (shut = close)),
+            (error: unknown) => call.lost(error instanceof Error ? error.message : String(error)),
+        );
+    };
+    if (page) go(pageRoom());
+    else {
+        void engineRoom(session).then(go, (error: unknown) => {
+            const nothing = () => {};
+            begin({ rate: 48_000, onUp: nothing, onVoice: nothing, onHush: nothing, signal: nothing, onEnd: nothing, hangUp: nothing }).lost(error instanceof Error ? error.message : String(error));
+        });
+    }
+}

@@ -30,7 +30,7 @@ const OWN: Readonly<Record<string, string>> = {
 export const PEDAL = '64';
 
 /** The words for the buttons, as a card says them. */
-export const PRESSES: Readonly<Record<string, string>> = { play: 'Play', stop: 'Stop', record: 'Record', loop: 'Loop', click: 'Metronome', tap: 'Tap tempo', stay: 'Stay here', next: 'Next song', line: 'Next line', sound: 'Next sound', before: 'Previous sound' };
+export const PRESSES: Readonly<Record<string, string>> = { play: 'Play', stop: 'Stop', record: 'Record', loop: 'Loop', click: 'Metronome', tap: 'Tap tempo', stay: 'Stay here', next: 'Next song', line: 'Next line', sound: 'Next sound', before: 'Previous sound', talk: 'Talk to the assistant' };
 
 export const ownDoes = (device: string | undefined): string => (device && OWN[device]) || '';
 

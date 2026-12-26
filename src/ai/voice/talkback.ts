@@ -14,6 +14,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useAskStore } from '../../store/askStore';
 import type { Call } from '../assistant/call';
 import { atRate, liveEar, RATE, samplesOf, type LiveEar } from './ear';
+import { saying } from './loudness';
 import { loudest } from './microphone';
 import { CUE_KIND } from '../../core/cue';
 import { splitRef } from '../../core/protocol';
@@ -21,7 +22,7 @@ import { splitRef } from '../../core/protocol';
 export const TALKBACK = 'audio.talkback';
 
 /** How often what is said is fetched: the engine keeps two seconds. */
-const EVERY_MS = 60;
+export const EVERY_MS = 60;
 /** How often its place is looked up while nobody talks. */
 const REST_MS = 900;
 /** Shorter than any word. */
@@ -38,13 +39,11 @@ export interface Take {
 }
 
 /** How long a room goes on with what was said in it. */
-const RINGS_MS = 400;
-/** Softer than this is nothing it says. */
-const SPOKEN = 0.004;
+export const RINGS_MS = 400;
 
 type Engine = Pick<CoreSession, 'tap' | 'pour' | 'on' | 'fire' | 'values'>;
 
-/** A call with the assistant, as the node takes part in it. */
+/** A call with the assistant, as whoever has the microphone and the loudspeaker takes part in it. */
 export interface CallLine {
     /** What the patch runs at. */
     rate: number;
@@ -57,6 +56,8 @@ export interface CallLine {
     signal: (what: 'heard' | 'done' | 'failed') => void;
     /** It is over without anybody here having ended it. */
     onEnd: () => void;
+    /** End it, as whoever began it would. */
+    hangUp: () => void;
 }
 export type OnCall = (line: CallLine) => Call;
 
@@ -81,8 +82,8 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
     /** The call that is on, and how many there were. */
     let call: Call | null = null;
     let calls = 0;
-    /** Until when the room is full of what it says itself. */
-    let speaks = 0;
+    /** What it says itself, which fills the room. */
+    const itself = saying();
 
     const signal = (what: 'heard' | 'done' | 'failed' | 'ended') => void engine.fire(`${node}.${what}`);
 
@@ -94,7 +95,7 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
         if (!pieces && !call) return;
         let sound = piece.channels > 1 ? piece.samples.filter((_, i) => i % piece.channels === 0) : piece.samples;
         // It would take its own voice for theirs, and stop to listen to it.
-        if (call) return call.hear(performance.now() < speaks && aloud() ? new Float32Array(sound.length) : sound, piece.rate);
+        if (call) return call.hear(itself.heard(RINGS_MS) && aloud() ? new Float32Array(sound.length) : sound, piece.rate);
         if (!pieces) return;
         if (!pieces.length) {
             const first = sound.findIndex((x) => x !== 0);
@@ -159,16 +160,16 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
             rate: open.rate,
             onUp: () => signal('heard'),
             onVoice: (sound) => {
-                const said = samplesOf(sound);
-                if (loudest(said) > SPOKEN) speaks = Math.max(performance.now(), speaks - RINGS_MS) + (said.length / open.rate) * 1000 + RINGS_MS;
+                itself.add(samplesOf(sound), open.rate);
                 void engine.pour(voice, sound).catch(() => null);
             },
             onHush: () => {
-                speaks = 0;
+                itself.hush();
                 void engine.pour(voice, 'stop').catch(() => null);
             },
             signal,
             onEnd: end,
+            hangUp: () => void engine.fire(`${node}.call`),
         });
         void step();
     }
@@ -219,6 +220,10 @@ function follow(id: number, signal: (what: 'heard' | 'done' | 'failed') => void)
     const off = useAskStore.subscribe(look);
     look();
 }
+
+/** The talkback of the patch that somebody can talk through: it has a microphone, and what they are told goes somewhere. */
+export const talkbackOf = ({ patch }: Pick<CoreSession, 'patch'>): string | undefined =>
+    [...patch.nodes].find(([id, { kind }]) => kind === TALKBACK && patch.wires.has(`${id}.audio`) && [...patch.wires.values()].includes(`${id}.ears`))?.[0];
 
 /** Follow every talkback of the patch as they come and go. `onSome` is told when there is one: somebody is going to talk. */
 export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine: Engine, hub: Pick<CoreValueHub, 'subscribe'>, onTake: (take: Take) => number | null, onCall: OnCall, onSome: () => void): () => void {

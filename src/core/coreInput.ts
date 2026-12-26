@@ -33,6 +33,27 @@ export async function openInput(session: CoreSession | null): Promise<boolean> {
     return changeAudio(session, 'input', 'default');
 }
 
+/**
+ * Hear the input for somebody who talks, with no card for it: not kept for the
+ * next start, and shut again by what this gives, unless a card takes it by
+ * then. Throws the engine's reason.
+ */
+export async function borrowInput(session: CoreSession): Promise<() => void> {
+    if (useCoreLive.getState().input) return () => {};
+    const name = chosen();
+    const open = async (one: string) => {
+        const { audio, input, answer } = await session.changeAudio('input', one);
+        if (answer.ok && input) useCoreLive.setState({ audio, input, audioKnown: true });
+        return answer.ok && input ? null : answer.reasons.join(' ') || 'No microphone found.';
+    };
+    const refused = name && name !== 'off' && !(await open(name)) ? null : await open('default');
+    if (refused) throw new Error(refused);
+    return () => {
+        if ([...session.patch.nodes.values()].some(({ kind }) => kind === AUDIO_IN_KIND)) return;
+        void session.changeAudio('input', 'off').then(({ audio, answer }) => answer.ok && useCoreLive.setState({ audio, input: null }), () => {});
+    };
+}
+
 /** The nodes `start` leads to by `next`, itself included, through whatever stands in between. */
 function reached(start: string, next: (node: string) => readonly string[]): Set<string> {
     const seen = new Set([start]);

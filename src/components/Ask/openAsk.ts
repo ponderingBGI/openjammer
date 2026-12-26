@@ -17,3 +17,8 @@ export interface OpenAsk {
 export function openAsk(detail: OpenAsk = {}): void {
     window.dispatchEvent(new CustomEvent('openjammer:ask', { detail }));
 }
+
+/** Begin to talk with the assistant, or end it: what the pebble does when it is held, and a pad that stands for it. */
+export function pressTalk(): void {
+    window.dispatchEvent(new CustomEvent('openjammer:talk'));
+}

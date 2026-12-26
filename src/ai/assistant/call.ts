@@ -40,6 +40,8 @@ export interface CallWork {
     rate: number;
     onUp: () => void;
     onVoice: (sound: string) => void;
+    /** What they say, or what it says, as far as it is known: it grows as they speak. */
+    onWords: (who: 'they' | 'it', words: string) => void;
     onTurn: (words: string) => Turn;
     /** It is over, and nobody here ended it. */
     onEnd: (why: string) => void;
@@ -162,6 +164,8 @@ export async function holdCall(work: CallWork): Promise<Call> {
     /** What was handed on before its turn began. */
     let words = '';
     let said = '';
+    /** What each of the two is saying now. */
+    const saying = { they: '', it: '' };
 
     const stop = () => {
         if (over.signal.aborted) return;
@@ -199,6 +203,15 @@ export async function holdCall(work: CallWork): Promise<Call> {
                 if (turn) turn.more(asked);
                 else words = asked;
                 return undefined;
+            }
+            case 'thread/realtime/transcript/delta':
+            case 'thread/realtime/transcript/done': {
+                const who = params.role === 'user' ? 'they' : 'it';
+                const whole = typeof params.text === 'string';
+                const now = whole ? String(params.text) : saying[who] + String(params.delta ?? '');
+                saying[who] = whole ? '' : now;
+                const read = now.replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
+                return read ? work.onWords(who, read) : undefined;
             }
             case 'turn/started':
                 now();

@@ -123,6 +123,9 @@ export function heldIsJoined(): void {
     if (useDevices.getState().learning) wait(null);
 }
 
+/** Whether a pad was joined to what is held, or was held last: whoever held it wanted that, and nothing else. */
+export const heldWasJoined = () => joinedHeld;
+
 const noClick = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();

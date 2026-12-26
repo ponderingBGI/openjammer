@@ -103,10 +103,18 @@ function outcome(id: number, onHeard: () => void): Promise<{ text: string; faile
     });
 }
 
+/** A call whose words are seen as well: what each says, as far as it is known. */
+export interface WordedLine extends CallLine {
+    onWords: (who: 'they' | 'it', words: string) => void;
+}
+
+/** Their words while they speak: that they do is known before what they say. */
+export const SPEAKS = '…';
+
 /** With tests' own ears and voice in place of these. */
 const OURS = { ears: liveEar as () => LiveEar | null, ready: readyVoice, speak };
 
-export function talkInTurns(line: CallLine, onTake: (take: Take) => number | null, { ears, ready, speak: say } = OURS): Call {
+export function talkInTurns(line: WordedLine, onTake: (take: Take) => number | null, { ears, ready, speak: say } = OURS): Call {
     let over = false;
     let pieces: Float32Array[] = [];
     let rate = RATE;
@@ -127,10 +135,18 @@ export function talkInTurns(line: CallLine, onTake: (take: Take) => number | nul
     }
 
     async function answer(id: number, mine: number): Promise<void> {
-        const now = await outcome(id, () => line.signal('heard'));
+        const now = await outcome(id, () => {
+            line.signal('heard');
+            const words = useAskStore.getState().asks.find((one) => one.id === id)?.words;
+            if (mine === turn) line.onWords('they', words ?? '');
+        });
         if (over || !now) return;
         // Nobody spoke after all: a cough, a chair. Nothing is said of it.
-        if (now.failed && useAskStore.getState().asks.find((one) => one.id === id)?.unheard) return useAskStore.getState().clear(id);
+        if (now.failed && useAskStore.getState().asks.find((one) => one.id === id)?.unheard) {
+            if (mine === turn) line.onWords('they', '');
+            return useAskStore.getState().clear(id);
+        }
+        if (mine === turn) line.onWords('it', now.text || 'Done.');
         const spoken = mine === turn && now.text ? await say(aloud(now.text)) : null;
         if (over) return;
         if (spoken && mine === turn) pour(spoken);
@@ -141,6 +157,7 @@ export function talkInTurns(line: CallLine, onTake: (take: Take) => number | nul
         begin: () => {
             turn++;
             line.onHush();
+            line.onWords('they', SPEAKS);
             pieces = [];
             ear = busy ? null : ears();
         },
@@ -157,6 +174,7 @@ export function talkInTurns(line: CallLine, onTake: (take: Take) => number | nul
             busy = words?.finally(() => (busy = undefined));
             const id = onTake({ sound: atRate(whole, rate, RATE), words });
             if (id !== null) void answer(id, turn);
+            else line.onWords('they', '');
         },
     });
     return {

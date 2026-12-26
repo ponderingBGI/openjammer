@@ -7,7 +7,7 @@
 export { drawDevice } from './devices';
 export { holdCall, holdsCalls, readyCall } from '../assistant/call';
 export { readyAssistant } from '../assistant/conversation';
-export { plain, runAsk, systemText } from './loop';
+export { plain, runAsk, stateText, systemText } from './loop';
 export { printPlayed } from './played';
 export { printKinds } from './patchText';
 export { printAll, printInSong, runAskTool } from './runTool';

@@ -67,22 +67,6 @@
     stroke: var(--accent-primary);
 }
 
-.ask-field__words[data-listening='true'] {
-    gap: 0;
-}
-
-.ask-field__words[data-listening='true'] .ask-strand {
-    margin-block: -9px;
-}
-
-.ask-field__words[data-listening='true'] textarea {
-    opacity: 0;
-}
-
-.ask-field__deaf.ask-who__wrong {
-    margin: 0 12px 12px;
-}
-
 .ask-field__words textarea {
     flex: 1;
     min-width: 0;
@@ -636,6 +620,110 @@
     }
 }
 
+/* ---- a conversation: what the pebble opens into while they talk ---- */
+
+.ask-corner__over {
+    transition: transform var(--motion-spring);
+}
+
+.ask-talk {
+    z-index: 2;
+    display: flex;
+    /* It grows up from the string, or in the bar down from it: that stays where it is. */
+    align-items: flex-end;
+    border-radius: 17px;
+}
+
+.ask-talk[data-under='true'] {
+    align-items: flex-start;
+    justify-content: flex-end;
+}
+
+.ask-talk__inside {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: max-content;
+}
+
+.ask-talk[data-under='true'] .ask-talk__inside {
+    flex-direction: column-reverse;
+}
+
+.ask-talk__inside[data-open='true'] {
+    width: 312px;
+}
+
+.ask-talk__words {
+    display: grid;
+    gap: 4px;
+    max-height: 220px;
+    padding: 13px 16px 1px 11px;
+    overflow-y: auto;
+    font-size: var(--text-md);
+    line-height: 20px;
+    overflow-wrap: anywhere;
+    scrollbar-width: none;
+    animation: ask-appear 180ms ease-out;
+}
+
+.ask-talk[data-under='true'] .ask-talk__words {
+    padding: 1px 16px 13px 11px;
+}
+
+.ask-talk__words p {
+    margin: 0;
+}
+
+.ask-talk__theirs {
+    color: var(--text-secondary);
+}
+
+.ask-talk__its {
+    font-size: var(--text-lg);
+    line-height: 22px;
+}
+
+.ask-talk__quiet {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
+.ask-talk__row {
+    display: flex;
+    align-items: center;
+    height: var(--pebble);
+}
+
+.ask-talk__string {
+    display: grid;
+    flex: 1;
+    height: 100%;
+    /* The string starts where that of the pebble does. */
+    padding: 0 10px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    background: none;
+    border: 0;
+    place-items: center start;
+}
+
+.ask-talk__string:focus-visible {
+    outline: 0;
+    border-radius: 17px;
+    box-shadow: inset var(--focus-ring);
+}
+
+.ask-talk .ask-talk__end {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    min-height: 0;
+    padding: 0;
+    margin-right: 8px;
+}
+
 /* ---- the pebble ---- */
 
 /*
@@ -647,6 +735,8 @@
     --ask-room: calc(100vh - var(--oj-topbar-height) - 140px - var(--oj-dock-rise));
     --ask-beside: calc(50vw - 188px);
     --ask-top: 3px;
+    /* In the bar it is as tall as the transport. */
+    --pebble: clamp(42px, 42px + var(--ask-room), 46px);
 
     position: fixed;
     inset: 0;
@@ -672,9 +762,6 @@
 }
 
 .ask-pebble {
-    /* In the bar it is as tall as the transport. */
-    --pebble: clamp(42px, 42px + var(--ask-room), 46px);
-
     position: absolute;
     z-index: 1;
     display: grid;

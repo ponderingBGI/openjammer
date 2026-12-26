@@ -15,7 +15,6 @@ import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
 import { Strand } from './Strand';
 import { HELD_AFTER_MS } from './useHold';
 import { useMorph, type Box } from './useMorph';
-import { useVoice } from './useVoice';
 import { Who } from './Who';
 import { canvasBox } from './onScreen';
 
@@ -35,18 +34,13 @@ interface AskFieldProps extends FieldPlace {
     context: () => ActionCtx;
     /** Ask for it. Resolves to whether it went off, or waits for an account. */
     onAsk: (words: string, box: Box) => Promise<'going' | 'held'>;
-    /** The person holds on: listen to them. */
-    talking: boolean;
-    /** What they said by the time they let go. */
-    onSaid: (sound: Float32Array<ArrayBuffer>, box: Box, words?: Promise<string | null>) => void;
     onClose: () => void;
 }
 
-export function AskField({ from, place, start, words, offer, context, talking, onSaid, onAsk, onClose }: AskFieldProps) {
+export function AskField({ from, place, start, words, offer, context, onAsk, onClose }: AskFieldProps) {
     const { box, inside, now } = useMorph(place, from);
     const [showing, setShowing] = useState(start);
     const [text, setText] = useState(words);
-    const { level, deaf } = useVoice(talking, (sound, words) => onSaid(sound, now(), words));
     const [offered, setOffered] = useState(offer === 'now');
     useEffect(() => {
         if (offer !== 'soon') return;
@@ -84,13 +78,12 @@ export function AskField({ from, place, start, words, offer, context, talking, o
     return (
         <div ref={box} className="ask-box ask-field" role="dialog" aria-label="Ask" onKeyDown={onKeyDown}>
             <div ref={inside} className="ask-field__inside">
-                {showing === 'who' && !level ? (
+                {showing === 'who' ? (
                     <Who onDone={onClose} />
                 ) : (
                     <Words
                         text={text}
-                        level={level}
-                        offer={offered && !talking}
+                        offer={offered}
                         onText={setText}
                         context={context}
                         onAsk={async (said) => {
@@ -100,22 +93,15 @@ export function AskField({ from, place, start, words, offer, context, talking, o
                         onClose={onClose}
                     />
                 )}
-                {deaf && (
-                    <p className="ask-who__wrong ask-field__deaf" role="alert">
-                        {deaf}
-                    </p>
-                )}
             </div>
         </div>
     );
 }
 
-/** While they talk the string is as wide as the field, and swings over all of its height. */
-const LISTENING = { width: 310, height: 40 };
 /** Where the arrows go: along a row, or from one to the next. */
 const STEPS: Readonly<Record<string, { by: 1 | -1; row?: true }>> = { ArrowDown: { by: 1, row: true }, ArrowUp: { by: -1, row: true }, ArrowRight: { by: 1 }, ArrowLeft: { by: -1 } };
 
-function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: string; level: (() => number) | null; offer: boolean; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
+function Words({ text, offer, onText, context, onAsk, onClose }: { text: string; offer: boolean; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
     const list = useId();
     const input = useRef<HTMLTextAreaElement>(null);
     // Kinds an engine learns of while the field is open are commands too.
@@ -123,7 +109,7 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
     useEffect(() => subscribe(() => setLearnt((n) => n + 1)), []);
     const [ctx] = useState(context);
     /** Before a word is typed there is a shelf of things to take. */
-    const shelf = offer && !text.trim() && !level;
+    const shelf = offer && !text.trim();
     const fitting = useMemo(() => {
         void learnt;
         return shelf ? firstCommands(ctx) : fittingCommands(text, ctx);
@@ -174,8 +160,8 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
 
     return (
         <>
-            <div className="ask-field__words" data-chosen={chosen === -1 && text.trim() !== ''} data-listening={level !== null}>
-                <Strand mood={level ? 'listening' : 'still'} level={level ?? undefined} width={level ? LISTENING.width : undefined} height={level ? LISTENING.height : undefined} pluck={plucked} />
+            <div className="ask-field__words" data-chosen={chosen === -1 && text.trim() !== ''}>
+                <Strand mood="still" pluck={plucked} />
                 <textarea
                     ref={input}
                     rows={1}

@@ -17,8 +17,11 @@ import { printMemory, recall, REMEMBER, remember } from '../ai/memory';
 import { isTauri } from '../ai/tauri';
 import { programOf } from '../ai/assistant/programs';
 import type { Call } from '../ai/assistant/call';
-import { asSound, hears, wordsIn } from '../ai/voice/ear';
+import { asSound, hears, samplesOf, wordsIn } from '../ai/voice/ear';
+import type { Begun } from '../ai/voice/here';
+import { saying, seen } from '../ai/voice/loudness';
 import type { CallLine } from '../ai/voice/talkback';
+import type { WordedLine } from '../ai/voice/turns';
 import { wasUndone } from './historyStore';
 import { logError } from '../utils/log';
 
@@ -45,6 +48,21 @@ export interface Ask extends AskWords {
     unheard?: boolean;
 }
 
+/** A conversation that is on. */
+export interface Talk {
+    /** Whether it hears them already. */
+    up: boolean;
+    /** What each of the two said last, as far as it is known: it grows as they speak. */
+    theirs: string;
+    its: string;
+    /** How loud each of them is at this moment, 0 to 1. */
+    hears: () => number;
+    says: () => number;
+    /** The asks after this one were made in it. */
+    since: number;
+    end: () => void;
+}
+
 /** Something said, that may turn out to be the name of a command. */
 interface Said {
     sound: Float32Array<ArrayBuffer>;
@@ -59,12 +77,16 @@ interface AskState {
     asks: Ask[];
     /** An ask that waits for an account, and why the last one did not do. */
     held: (AskWords & { why?: string }) | null;
+    /** The conversation that is on, if any. */
+    talk: Talk | null;
     /** Ask for something. Resolves to the ask's id once it is on its way, or null when it waits for an account. */
     ask: (words: AskWords) => Promise<number | null>;
     /** Take what was said, and ask for it once the words are known. The ask is there at once. */
     hear: (said: Said) => number;
+    /** Whether there is somebody to ask. */
+    pays: () => Promise<boolean>;
     /** Call the assistant: the two talk until one ends it, and what it is told to do meanwhile are asks like any other. `about` is where they are as each begins, and `turns` talks for an assistant that holds no calls of its own. */
-    call: (line: CallLine, about: () => Omit<AskWords, 'words' | 'spoken'>, onAsk: (id: number) => void, turns: (line: CallLine) => Call) => Call;
+    call: (line: CallLine, about: () => Omit<AskWords, 'words' | 'spoken'>, turns: (line: WordedLine) => Call) => Begun;
     /** Have what an ask needs ready, and with `calls` what a call needs: the first one then waits for nothing. */
     ready: (calls?: boolean) => Promise<void>;
     stop: (id: number) => void;
@@ -74,6 +96,8 @@ interface AskState {
     drop: () => void;
 }
 
+/** So soon after something is done the voice of a call begins to say so. */
+const SAYS_SO_MS = 1_800;
 /** How many asks before this one a model is told of. */
 const TOLD_BEFORE = 4;
 
@@ -202,7 +226,7 @@ export const useAskStore = create<AskState>()((set, get) => {
     }
 
     /** Take up the call. Throws what the person is told when there is none. */
-    async function dial(line: CallLine, about: () => Omit<AskWords, 'words' | 'spoken'>, onAsk: (id: number) => void, onEnd: (why: string) => void, turns: (line: CallLine) => Call): Promise<Call> {
+    async function dial(line: WordedLine, about: () => Omit<AskWords, 'words' | 'spoken'>, onEnd: (why: string) => void, turns: (line: WordedLine) => Call): Promise<Call> {
         const binding = useCoreRuntime.getState().binding;
         const account = await whoPays();
         const work = await loadAskWork();
@@ -210,20 +234,21 @@ export const useAskStore = create<AskState>()((set, get) => {
         if (!account) throw new work.TalkError('Choose your assistant in the settings first.');
         if (!(await work.holdsCalls(account))) return turns(line);
         const notes = await known();
+        const { inSong, ...begins } = about();
         return work.holdCall({
             account,
             system: work.systemText(work.printKinds(binding.model().kinds)),
             tools: toolsOf(work.ASK_TOOLS),
-            now: `${notes && `<known>\n${notes}\n</known>\n\n`}<patch>\n${work.printAll(binding) || '(empty)'}\n</patch>`,
+            now: work.stateText({ patch: work.printAll(binding), ask: begins, before: [], known: notes, inSong: work.printInSong(binding, inSong), played: '' }).join('\n\n'),
             rate: line.rate,
             onUp: line.onUp,
             onVoice: line.onVoice,
+            onWords: line.onWords,
             onEnd,
             onTurn: (words) => {
                 const ask = begin({ ...about(), words, spoken: true }, 'working');
                 const { at, inside, inSong, asked } = ask;
                 const place = { at, inside, inSong, asked, label: words.slice(0, 60) };
-                onAsk(ask.id);
                 const now = () => get().asks.find((one) => one.id === ask.id);
                 return {
                     more: (said) => change(ask.id, { words: `${now()?.words ?? words} ${said}`.trim() }),
@@ -238,8 +263,14 @@ export const useAskStore = create<AskState>()((set, get) => {
                         const said = work.plain(text);
                         tell(now()?.words ?? words, said, now()?.touched ?? [], place);
                         change(ask.id, { phase: 'done', text: said });
+                        // The voice mostly says it in its own words. Where it keeps silent, it is read.
+                        const { its } = get().talk ?? {};
+                        setTimeout(() => said && get().talk?.its === its && line.onWords('it', said), SAYS_SO_MS);
                     },
-                    failed: (why) => change(ask.id, { phase: 'failed', text: why }),
+                    failed: (why) => {
+                        change(ask.id, { phase: 'failed', text: why });
+                        line.onWords('it', why);
+                    },
                     // They hung up on it, and need not be told.
                     left: () => get().clear(ask.id),
                 };
@@ -250,6 +281,7 @@ export const useAskStore = create<AskState>()((set, get) => {
     return {
         asks: [],
         held: null,
+        talk: null,
         ask: async (asked) => {
             if (!asked.words.trim()) return null;
             const account = await whoPays();
@@ -267,18 +299,52 @@ export const useAskStore = create<AskState>()((set, get) => {
             void understand(ask, said);
             return ask.id;
         },
-        call: (line, about, onAsk, turns) => {
+        pays: async () => (await whoPays()) !== null,
+        call: (line, about, turns) => {
             let over = false;
             let call: Call | undefined;
+            /** It is there, but no sound of theirs came yet. */
+            let answered = false;
+            let theirs = 0;
+            const its = saying();
+            const talk: Talk = { up: false, theirs: '', its: '', hears: () => theirs, says: its.level, since: count, end: line.hangUp };
+            const tell = (part: Partial<Talk>) => set((state) => (over || !state.talk || state.talk.since !== talk.since ? {} : { talk: { ...state.talk, ...part } }));
+            const finish = () => {
+                // What it answered was read there; what it is still at goes on by itself.
+                set((state) => ({ talk: null, asks: state.asks.filter((ask) => ask.id <= talk.since || atWork(ask)) }));
+                over = true;
+            };
             const end = (why: string) => {
                 if (over) return;
-                over = true;
+                call?.stop();
+                finish();
                 const ask = begin({ ...about(), words: '', spoken: true }, 'failed');
                 change(ask.id, { text: why });
-                onAsk(ask.id);
                 line.onEnd();
             };
-            dial(line, about, onAsk, end, turns).then(
+            set({ talk });
+            const worded: WordedLine = {
+                ...line,
+                onUp: () => {
+                    answered = true;
+                    line.onUp();
+                },
+                onVoice: (sound) => {
+                    its.add(samplesOf(sound), line.rate);
+                    line.onVoice(sound);
+                },
+                onHush: () => {
+                    its.hush();
+                    line.onHush();
+                },
+                onWords: (who, words) => {
+                    if (who === 'it') return tell({ its: words });
+                    const { theirs: before = '' } = get().talk ?? {};
+                    // Something new they say: the answer to what was before is past.
+                    tell(words && before && words.startsWith(before) ? { theirs: words } : words === before ? {} : { theirs: words, its: '' });
+                },
+            };
+            dial(worded, about, end, turns).then(
                 (made) => (over ? made.stop() : (call = made)),
                 (error: unknown) => {
                     logError('ask', 'A call did not begin.', { error: error instanceof Error ? error.message : String(error) });
@@ -286,11 +352,18 @@ export const useAskStore = create<AskState>()((set, get) => {
                 },
             );
             return {
-                hear: (sound, rate) => call?.hear(sound, rate),
-                stop: () => {
-                    over = true;
-                    call?.stop();
+                hear: (sound, rate) => {
+                    if (over) return;
+                    theirs = seen(sound);
+                    if (answered && !get().talk?.up) tell({ up: true });
+                    call?.hear(sound, rate);
                 },
+                stop: () => {
+                    if (over) return;
+                    call?.stop();
+                    finish();
+                },
+                lost: end,
             };
         },
         ready: async (calls) => {
@@ -334,5 +407,5 @@ export function _resetAsksForTests(): void {
     earlier = [];
     count = 0;
     start = undefined;
-    useAskStore.setState({ asks: [], held: null });
+    useAskStore.setState({ asks: [], held: null, talk: null });
 }
