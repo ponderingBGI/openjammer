@@ -1,6 +1,6 @@
 /** The conversation at the pebble: what is seen of it, whoever began it. */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { _resetAsksForTests, useAskStore, type Ask, type Talk } from '../../../store/askStore';
 import { AskTalk } from '../AskTalk';
@@ -18,6 +18,8 @@ beforeEach(() => {
     render(<AskTalk pebble={{ x: 0, y: 0, width: 46, height: 46 }} under={false} pad="Tap" strand={() => {}} onTall={() => {}} onShown={shown} />);
 });
 afterEach(() => {
+    // Before the clock is real again: what still waits would end in the next test.
+    cleanup();
     vi.useRealTimers();
     vi.clearAllMocks();
     _resetAsksForTests();
