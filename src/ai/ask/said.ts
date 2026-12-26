@@ -4,7 +4,7 @@
  * assistant that runs on another program from now on knows what was going on.
  */
 
-import { wasUndone } from '../../store/historyStore';
+import { useHistoryStore, wasUndone } from '../../store/historyStore';
 import type { AskBefore } from './loop';
 
 const KEPT = 'openjammer.assistant.said';
@@ -41,8 +41,17 @@ export function nowSaid(one: Said, told: readonly AskBefore[] = []): void {
     const before = read().map((old) => (old.in === one.in && undone.has(same(old)) ? { ...old, toldUndone: true } : old));
     all = [...before, one].slice(-MOST);
     sinceNote++;
-    localStorage.setItem(KEPT, JSON.stringify(now().map(({ deed: _, ...rest }) => rest)));
+    write();
 }
+
+function write(): void {
+    const kept = JSON.stringify(saidBefore());
+    if (kept !== localStorage.getItem(KEPT)) localStorage.setItem(KEPT, kept);
+}
+// What they take back is so after a new start too, when nobody can tell any more by the history.
+useHistoryStore.subscribe(({ cursor }, before) => {
+    if (cursor !== before.cursor && all?.some(({ deed }) => deed)) write();
+});
 
 /** It kept a note. */
 export const noteKept = (): void => void (sinceNote = 0);

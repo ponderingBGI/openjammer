@@ -194,6 +194,17 @@ it('goes on in one conversation, and is told only what it does not know', async 
     expect(three).toContain('They took this back');
 });
 
+it('is another conversation in another folder, and the same one again back in the first', async () => {
+    let folder = '/a';
+    let count = 0;
+    codex({ assistant_state: () => ({ here: ['codex'], folder, unasked: false }), assistant_open: () => ({ id: ++count, on: count > 2 }) });
+    const [a, b] = [await run(work('codex')), (folder = '/b', await run(work('codex')))];
+    folder = '/a';
+    const again = await run(work('codex'));
+    expect(b.in).not.toBe(a.in);
+    expect(again.in).toBe(a.in);
+});
+
 it('asks one beside it while it is at something', async () => {
     let go = () => {};
     const here = codex({}, () => new Promise<void>((resolve) => { const last = go; go = () => (last(), resolve()); }));

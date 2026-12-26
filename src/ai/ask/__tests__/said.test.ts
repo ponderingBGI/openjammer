@@ -1,6 +1,7 @@
 /** What was asked is told to whoever does not know it, also after a new start, and a note is asked for now and then. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { partsOfDeed, useHistoryStore } from '../../../store/historyStore';
 import { unheard } from '../loop';
 import { noteIsDue, noteKept, nothingSaid, nowSaid, saidBefore } from '../said';
 
@@ -28,6 +29,16 @@ describe('what was said', () => {
         nowSaid(said('softer', 'codex a'), undone);
         const later = saidBefore().map((one) => ({ ...one, undone: one.words === 'louder' }));
         expect(unheard(later, 'codex a').map(({ words }) => words)).toEqual(['by claude']);
+    });
+
+    it('is taken back after a new start too, when that was the last thing they did', async () => {
+        const deed = {};
+        useHistoryStore.getState().record([{ domain: 'core', verb: { lines: [] } }], [{ domain: 'core', verb: { lines: [] } }], 'louder');
+        partsOfDeed(useHistoryStore.getState().entries, deed);
+        nowSaid({ ...said('louder', 'codex a'), deed });
+        useHistoryStore.getState().undo();
+        vi.resetModules();
+        expect((await import('../said')).saidBefore()).toMatchObject([{ words: 'louder', undone: true }]);
     });
 
     it('is nothing where what is kept cannot be read', async () => {

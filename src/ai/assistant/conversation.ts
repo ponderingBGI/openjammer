@@ -55,7 +55,7 @@ export function wayOf(account: Account, system: string, all: readonly AskTool[])
     const mind = mindOf(account);
     // Codex is told how long to think with each thing it is asked.
     const key = JSON.stringify([who, mind.model, who === 'codex' ? '' : mind.level, folder, unasked, instructions, tools.map(({ name }) => name)]);
-    return { who, key, mind, instructions, tools };
+    return { who, folder, key, mind, instructions, tools };
 }
 
 /** What it runs on now. */

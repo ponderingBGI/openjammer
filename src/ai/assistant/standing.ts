@@ -17,6 +17,8 @@ import { openAssistant, type FromAssistant, type Mind, type Pipe, type Program }
 /** What makes one another: who it is, how far it reaches, what it is told and what it can do. */
 export interface Way {
     who: Program;
+    /** The folder it works in, which has a conversation of its own; null when it has Openjammer alone. */
+    folder: string | null;
     key: string;
     mind: Mind;
     instructions: string;
@@ -36,13 +38,14 @@ export interface Standing {
     back: (whole: boolean) => void;
 }
 
-/** The name the conversation of each program has, over a new start of the app too. */
+/** The name the conversation of each program has in each folder, as the shell tells them apart, over a new start of the app too. */
 const NAMED = 'openjammer.assistant.talk';
-const nameOf = (who: Program, on: boolean): string => {
-    const kept = localStorage.getItem(`${NAMED}.${who}`);
+const nameOf = ({ who, folder }: Way, on: boolean): string => {
+    const at = `${NAMED}.${who}${folder ? ` ${folder}` : ''}`;
+    const kept = localStorage.getItem(at);
     if (on && kept) return kept;
     const name = `${who} ${crypto.randomUUID()}`;
-    localStorage.setItem(`${NAMED}.${who}`, name);
+    localStorage.setItem(at, name);
     return name;
 };
 
@@ -87,7 +90,7 @@ async function begin(way: Way, how: 'on' | 'anew' | 'aside', back: Standing['bac
         });
     }
     return {
-        name: how === 'aside' ? '' : nameOf(who, pipe.on),
+        name: how === 'aside' ? '' : nameOf(way, pipe.on),
         pipe,
         dialect,
         hear: (listener) => {
