@@ -105,7 +105,7 @@ pub fn read(words: &str) -> Result<Vec<Vec<u8>>, String> {
 }
 
 fn bytes(word: &str) -> Option<Vec<u8>> {
-    let whole = word.is_ascii() && word.len() % 2 == 0 && word.len() <= 2 * LONGEST;
+    let whole = word.is_ascii() && word.len().is_multiple_of(2) && word.len() <= 2 * LONGEST;
     let pairs = whole.then(|| (0..word.len()).step_by(2))?;
     pairs
         .map(|at| u8::from_str_radix(&word[at..at + 2], 16).ok())
