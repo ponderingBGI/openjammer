@@ -663,7 +663,9 @@ impl Engine {
         let pour = &mut self.pours[at];
         pour.buffer = (self.streams.len() / self.block) as u32;
         self.streams.resize(self.streams.len() + self.block, 0.0);
-        self.program.steps[pour.step].ins[pour.input].slot = Slot::Stream(pour.buffer);
+        let input = &mut self.program.steps[pour.step].ins[pour.input];
+        // One buffer is one channel, whatever the input takes from a wire.
+        (input.slot, input.channels) = (Slot::Stream(pour.buffer), 1);
     }
 
     /// Give `samples`, at the engine's rate, to a stream input nothing is

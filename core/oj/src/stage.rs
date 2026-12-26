@@ -61,6 +61,8 @@ pub struct Stage {
     pub ear: crate::ear::Ear,
     /// What is said to whoever plays, over all that the main output plays.
     pub voice: Voice,
+    /// A sound that is heard by itself, over the same output: its left and right.
+    pub heard: [Voice; 2],
     /// The nodes routed to a device of their own.
     pub sides: Sides,
     /// MIDI devices, once the patch has a `midi.in` node.
@@ -402,6 +404,7 @@ impl Stage {
             first: false,
             ear: crate::ear::Ear::default(),
             voice: Voice::default(),
+            heard: Default::default(),
             since: 0,
             waits,
             going: None,
@@ -516,12 +519,20 @@ impl Stage {
 
     /// Put what is said over the block that was made.
     fn say(&mut self, frames: usize) {
-        if self.voice.silent() {
+        let [left, right] = &mut self.heard;
+        if [&self.voice, left, right].iter().all(|one| one.silent()) {
             return;
         }
-        let mut said = [0.0; BLOCK];
-        let said = &mut said[..frames];
-        self.voice.fill(said, self.rate as f32);
+        let rate = self.rate as f32;
+        let mut said = [[0.0; BLOCK]; 2];
+        let mut both = [0.0; BLOCK];
+        self.voice.fill(&mut both[..frames], rate);
+        for (voice, side) in [left, right].into_iter().zip(&mut said) {
+            voice.fill(&mut side[..frames], rate);
+            side.iter_mut()
+                .zip(&both)
+                .for_each(|(side, both)| *side += both);
+        }
         let sandbox = &mut self.player.sandbox;
         let (made, channels) = match self.mixed.is_empty() {
             true => (&mut sandbox.output, sandbox.channels.max(1)),
@@ -529,8 +540,15 @@ impl Stage {
         };
         // A patch with no output makes nothing: it is heard there too.
         made.resize(frames * channels, 0.0);
-        for (frame, said) in made.chunks_exact_mut(channels).zip(said) {
-            frame.iter_mut().take(2).for_each(|sample| *sample += *said);
+        for (at, frame) in made.chunks_exact_mut(channels).enumerate() {
+            match frame {
+                [one] => *one += (said[0][at] + said[1][at]) / 2.0,
+                [left, right, ..] => {
+                    *left += said[0][at];
+                    *right += said[1][at];
+                }
+                [] => {}
+            }
         }
     }
 

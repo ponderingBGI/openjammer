@@ -2037,8 +2037,13 @@ fn serve_one(
     }
     if let Some(sound) = &mut service.stage.sound {
         if !sound.waiting() {
-            // Started before the ring was filled.
-            sound.restore_counts([0; 4]);
+            // It was started before the ring was filled, and took what was
+            // on it while the input was opened: it is full again before
+            // anything of it is counted, or handed to the thread.
+            service.stage.fill();
+            if let Some(sound) = &mut service.stage.sound {
+                sound.restore_counts([0; 4]);
+            }
         } else if let Err(e) = sound.start() {
             // Nothing is served: no endpoint is left behind.
             let _ = std::fs::remove_file(&at);
@@ -10651,7 +10656,9 @@ impl Service {
 
     /// A `pour` request: sound for a stream input nothing is wired into, as
     /// 32-bit floats in base64, mono at the rate the patch runs at, or `stop`
-    /// to let go of what waits. `output` is the main output, over all it plays.
+    /// to let go of what waits. `output` is the main output, over all it plays;
+    /// `heard` is the same for a sound that is heard by itself, left and right
+    /// in turn.
     /// Playing is not editing, as for a note.
     fn pour(&mut self, port: &str, sound: &str) -> Result<String, Vec<String>> {
         let refuse = |why: String| vec![why];
@@ -10667,6 +10674,22 @@ impl Service {
                 Some(each.iter().map(|b| f32::from_le_bytes(*b)).collect())
             }
         };
+        if port == "heard" {
+            let rate = self.stage.rate;
+            let sides = &mut self.stage.heard;
+            if samples.is_none() {
+                sides.iter_mut().for_each(oj_core::pour::Voice::hush);
+            }
+            let samples = samples.unwrap_or_default();
+            for (at, side) in sides.iter_mut().enumerate() {
+                let own: Vec<f32> = samples.iter().skip(at).step_by(2).copied().collect();
+                if !side.add(&own, rate as f32) {
+                    let most = oj_core::pour::MOST;
+                    return Err(refuse(format!("{most} seconds wait there already")));
+                }
+            }
+            return Ok(format!("pour heard {rate} {}", sides[0].waits()));
+        }
         if port == "output" {
             let rate = self.stage.rate;
             let voice = &mut self.stage.voice;

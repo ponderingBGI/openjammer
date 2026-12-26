@@ -94,9 +94,9 @@ impl Serving {
             .spawn()
             .expect("oj serve starts");
         let serving = Serving(child);
-        let sock = format!("{patch}.sock");
+        // One that was killed leaves its socket behind: only a new one answers there.
         let started = Instant::now();
-        while !Path::new(&sock).exists() {
+        while oj::serve::connect(Path::new(patch)).is_err() {
             assert!(
                 started.elapsed().as_secs() < 60,
                 "the engine never listened"
@@ -2099,12 +2099,17 @@ fn the_input_is_heard_and_a_voice_played_with_no_node_for_either() {
         let line = said.lines().find(|l| l.starts_with("pour output 48000 "));
         line.unwrap().rsplit(' ').next().unwrap().parse().unwrap()
     };
-    let held: usize = (0..4).map(|_| waits(&piece)).last().unwrap();
+    let held: usize = (0..4).fold(0, |_, _| waits(&piece));
     assert!(held > 24_000, "{held} wait");
     std::thread::sleep(Duration::from_millis(200));
     let left = waits("pour output");
     assert!(left > 0 && left < held - 4_800, "{left} of {held} wait");
     assert_eq!(waits("pour output stop"), 0);
+    // A sound that is heard by itself waits beside it: half as many frames as samples.
+    let beside = piece.replace("pour output", "pour heard");
+    let (ok, said) = oj(&["tell", &patch, &beside]);
+    assert!(ok && said.contains("pour heard 48000 6000"), "{said}");
+    assert_eq!(waits("pour output"), 0);
     let (ok, said) = oj(&["tell", &patch, "pour output abc"]);
     assert!(!ok && said.contains("base64"), "{said}");
     serving.stop(&patch);
@@ -2147,6 +2152,17 @@ fn an_input_that_cannot_be_opened_at_the_start_gives_way_with_or_default() {
         "{said}"
     );
     assert!(!said.contains("input device="), "{said}");
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_card_that_is_started_early_has_sound_when_it_is_handed_over() {
+    let scratch = Scratch::new("early");
+    let patch = scratch.write("p.oj", "node out audio.out\n");
+    let args = ["--device", "null", "--input", "null", "--or-default"];
+    let serving = Serving::start(&patch, &args);
+    let (ok, said) = oj(&["tell", &patch, "audio"]);
+    assert!(ok && said.contains(" underruns=0 "), "{said}");
     serving.stop(&patch);
 }
 
