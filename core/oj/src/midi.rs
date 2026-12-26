@@ -591,6 +591,20 @@ mod system {
         Ok(input)
     }
 
+    /// ALSA has 64 queues for the whole computer. `midir` takes one for each
+    /// device it opens, and ends the engine where none is left.
+    #[cfg(target_os = "linux")]
+    fn has_a_queue() -> bool {
+        alsa::Seq::open(None, None, true)
+            .and_then(|seq| seq.alloc_queue().and_then(|queue| seq.free_queue(queue)))
+            .is_ok()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn has_a_queue() -> bool {
+        true
+    }
+
     impl Backend for System {
         /// By name, and two of the same name by their ids: the order is
         /// the same every time it is asked.
@@ -618,6 +632,9 @@ mod system {
         }
 
         fn connect(&mut self, id: &str, mut deliver: Deliver) -> Result<Connection, String> {
+            if !has_a_queue() {
+                return Err("other programs use all the MIDI connections of this computer".into());
+            }
             let input = client()?;
             let port = id.split(' ').next().unwrap_or(id);
             let port = input.find_port_by_id(port).ok_or("it went away")?;
