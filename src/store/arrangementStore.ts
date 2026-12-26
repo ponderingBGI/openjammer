@@ -565,8 +565,7 @@ interface ArrangementStore {
     armTrack: (trackId: string, on: boolean, as?: 'midi' | 'audio') => { ok: boolean; message?: string };
     record: () => Promise<void>;
     receiveTransportFrame: (frame: TransportFrame) => void;
-    /** Visual interpolation from the last complete engine snapshot. */
-    /** Where the song is now, or was at `at`, by the clock of `performance.now()`. */
+    /** Where the song is now, or was at `at`, by the clock of `performance.now()`: from the last complete engine snapshot on. */
     currentTick: (at?: number) => number;
 }
 
@@ -579,10 +578,12 @@ const LATE_MS = 150;
  * When the song was where the engine says it is. This page may have been busy and read it late: the song goes on
  * evenly, so what comes later than the last word lets one expect was only read later.
  */
-function frameAt({ transportMotion, transportSample, transportFrameAtMs }: Pick<ArrangementStore, 'transportMotion' | 'transportSample' | 'transportFrameAtMs'>, frame: TransportFrame, rate: number): number {
+function frameAt({ transportMotion, transportSample, transportFrameAtMs }: Pick<ArrangementStore, 'transportMotion' | 'transportSample' | 'transportFrameAtMs'>, frame: TransportFrame, rate: number, loop: number): number {
     const now = visualNow();
-    if (transportFrameAtMs === null || transportMotion !== 1 || frame.motion !== 1 || frame.sample <= transportSample) return now;
-    const due = transportFrameAtMs + ((frame.sample - transportSample) * 1000) / rate;
+    // Come round, it went as much further as the loop is long.
+    const went = frame.sample - transportSample + loop;
+    if (transportFrameAtMs === null || transportMotion !== 1 || frame.motion !== 1 || went <= 0) return now;
+    const due = transportFrameAtMs + (went * 1000) / rate;
     // A little nearer each time, for a card whose clock is slower than this one.
     return now > due && now - due < LATE_MS ? Math.min(now, due + 0.5) : now;
 }
@@ -1220,7 +1221,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const tick = Math.max(0, sampleToTick(map, frame.sample));
             const went = !pending && state.transportMotion === 1 && frame.motion === 1;
             if (!went || !frame.loop_on) cameRound = false;
-            else if (frame.sample < state.transportSample) cameRound = true;
+            const loop = went && frame.loop_on && frame.sample < state.transportSample ? arr.locations?.find(({ kind }) => kind === 'loop') : undefined;
+            if (loop) cameRound = true;
             // This frame post-dates the command, so the send -> first-ack window
             // is over and the stale-frame guard has done its whole job. Left
             // armed it would go on dropping every later `motion: 0` at that
@@ -1230,7 +1232,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 playheadTick: tick,
                 transportSample: frame.sample,
                 transportMotion: frame.motion,
-                transportFrameAtMs: frameAt(state, frame, map.sample_rate),
+                transportFrameAtMs: frameAt(state, frame, map.sample_rate, loop?.endTick === undefined ? 0 : tickToSample(map, loop.endTick) - tickToSample(map, loop.startTick)),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,

@@ -596,6 +596,19 @@ describe('arrangementStore — playing and recording on the core transport', () 
         expect(store().currentTick(store().transportFrameAtMs! - 10)).toBeCloseTo(3859.2, 0);
     });
 
+    it('goes on evenly where the loop comes round and that is read late', () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+        store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 3840 }] });
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });
+        store().play();
+        at(3840 - 192);
+        // 200 ms on in the song, and read 90 ms after that.
+        now.mockReturnValue(10_290);
+        at(192);
+        expect(store().currentTick()).toBeCloseTo(192 + 90 * 1.92, -1);
+        now.mockRestore();
+    });
+
     it('was at the end of a loop from the start of the song too', () => {
         store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 3840 }] });
         const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });

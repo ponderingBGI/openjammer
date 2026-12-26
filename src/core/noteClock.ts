@@ -11,27 +11,29 @@ import type { CoreSession } from './CoreSession';
 
 /** The engine is asked for its time as it comes, and again after this: a page is at its busiest as a song opens. */
 const ASKED_MS = [0, 700, 2500];
-/** After so long without a word the clocks may have drifted apart, and it is asked again. */
+/** After so long the clocks may have drifted apart, and it is asked again: its answer waits less than a note may have. */
 const LONG_MS = 20_000;
 /** How fast they are thought to drift apart: a card's clock is up to this much slower or faster. */
 const DRIFT = 2e-4;
-/** So much later than it was due, it is not late: the engine counts from elsewhere now. */
-const ELSEWHERE_MS = 3000;
+/** So much later than it was due, it is not late: the engine counts from elsewhere now. A page may well stand still for some seconds. */
+const ELSEWHERE_MS = 10_000;
 
 export function noteClock(session: Pick<CoreSession, 'time' | 'on' | 'status'>): { at: (words: readonly string[]) => number; stop: () => void } {
     let rate = 0;
     /** What the clock of this page is ahead of the frames, in milliseconds, and when that was found. */
     let ahead: number | undefined;
     let found = 0;
+    let asked = 0;
     let timers: ReturnType<typeof setTimeout>[] = [];
     const meet = (frame: number, now: number): number => {
         const ms = (frame * 1000) / rate;
         const is = now - ms;
-        const was = ahead === undefined || Math.abs(is - ahead) > ELSEWHERE_MS ? Infinity : ahead + (now - found) * DRIFT;
+        const was = ahead === undefined || is - ahead > ELSEWHERE_MS ? Infinity : ahead + (now - found) * DRIFT;
         [ahead, found] = [Math.min(is, was), now];
         return ms + ahead;
     };
     const ask = async () => {
+        asked = performance.now();
         const time = await session.time();
         if (!time?.rate) return;
         // Counted at another rate, no frame is where it was.
@@ -53,7 +55,7 @@ export function noteClock(session: Pick<CoreSession, 'time' | 'on' | 'status'>):
             const now = performance.now();
             const frame = Number(words.find((word) => word.startsWith('heard='))?.slice('heard='.length) ?? NaN);
             if (!rate || !Number.isFinite(frame)) return now;
-            if (now - found > LONG_MS) void ask();
+            if (now - asked > LONG_MS) void ask();
             return Math.min(now, meet(frame, now));
         },
         stop: () => { timers.forEach(clearTimeout); offs.forEach((off) => off()); },

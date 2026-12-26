@@ -42,6 +42,33 @@ it('says when each was played, however late it is read', async () => {
     clock.stop();
 });
 
+it('keeps how long a note was where the page stood still for seconds', async () => {
+    const { session, at } = engine();
+    const clock = noteClock(session);
+    await pass(3000);
+    const began = now;
+    now += 4000;
+    const [down, up] = [0, 200].map((ms) => clock.at(heard(at(began + ms))));
+    expect(up! - down!).toBeCloseTo(200, 0);
+    clock.stop();
+});
+
+it('asks for the time now and then while somebody plays on and on', async () => {
+    const { session, at } = engine();
+    const clock = noteClock(session);
+    await pass(3000);
+    // Each is read 100 ms late, for ten minutes.
+    let last = 0;
+    for (let i = 0; i < 600; i++) {
+        await pass(1000);
+        const played = now - 100;
+        last = clock.at(heard(at(played))) - played;
+        await pass(0);
+    }
+    expect(Math.abs(last)).toBeLessThan(10);
+    clock.stop();
+});
+
 it('takes what says no time as played when it is read', async () => {
     const { session } = engine();
     const clock = noteClock(session);
