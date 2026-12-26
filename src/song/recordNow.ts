@@ -4,12 +4,8 @@ import { hearsOthers } from './groups';
 import { endTake } from './hands';
 import { useInk } from './ink';
 
-/** The tracks Record armed by itself: the next take asks anew what the hands play. */
-let own: ReadonlySet<string> = new Set();
-
 /**
- * Record, whatever is there. With no song it starts one. A track armed by hand
- * is the one that is meant; with none, the take goes where the hands are: into
+ * Record, whatever is there. With no song it starts one. The take goes where the hands are: into
  * the tracks the keyboards play now, or into a new one for an instrument that
  * has none, never over the part of another. A microphone is one of these when it
  * is chosen, was sung into last, or is all there is. `instrument` is recorded alone.
@@ -18,11 +14,10 @@ let own: ReadonlySet<string> = new Set();
 export function recordNow(instrument?: string): void {
     if (instrument === undefined && endTake()) return;
     const { isRecording, armedTrackIds, armTrack } = useArrangementStore.getState();
-    if (!isRecording && (instrument !== undefined || armedTrackIds.every((id) => own.has(id)))) {
+    if (!isRecording) {
         const into = takesOf(instrument === undefined ? [...sungInto(), ...inHands()] : [instrument]);
         for (const id of armedTrackIds) if (!into.includes(id)) armTrack(id, false);
         if (!into.map((id) => armedTrackIds.includes(id) || armTrack(id, true).ok).some(Boolean)) return;
-        own = new Set(into);
     }
     void useArrangementStore.getState().record();
 }

@@ -350,8 +350,15 @@ test('what is recorded goes into the track of the instrument the keyboard plays,
 
     await byName(page, 'record piano');
     await expect(pill(page, 'Stop')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Disarm Piano for MIDI recording' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Disarm/ })).toHaveCount(1);
+    // It alone, and the keyboard is on it: what is played now is seen in its lane, and in no other.
+    await inHand('piano');
+    await keyboardOn(page);
+    await page.waitForTimeout(2_300);
+    await page.keyboard.press('KeyZ', { delay: 250 });
+    await page.keyboard.press('Escape');
+    const taken = page.locator('.arrangement-record-ghost > span');
+    await expect(taken).toHaveCount(1);
+    await expect(page.locator('.arrangement-track').filter({ has: page.locator('.arrangement-track__name', { hasText: 'Piano' }) }).locator('.arrangement-record-ghost > span')).toHaveCount(1);
     await byName(page, 'stop');
 });
 

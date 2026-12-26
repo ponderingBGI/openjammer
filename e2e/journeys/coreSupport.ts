@@ -447,6 +447,25 @@ export async function isRolling(page: Page): Promise<boolean> {
     return (await page.locator('.oj-transport__play').getAttribute('aria-label')) === 'Stop';
 }
 
+async function press(page: Page, name: string): Promise<void> {
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type(name.toLowerCase());
+    await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+    await page.keyboard.press('Enter');
+}
+
+/** Records, by the word in the search window: there is no button for it, and nothing to arm. The transport rolls, or counts in. */
+export async function startRecording(page: Page): Promise<void> {
+    await press(page, 'Record');
+    await expect.poll(() => isRolling(page), { timeout: 10_000 }).toBe(true);
+}
+
+/** Ends the take, by its word. */
+export async function stopRecording(page: Page): Promise<void> {
+    await press(page, 'Stop recording');
+    await expect.poll(() => isRolling(page), { timeout: 10_000 }).toBe(false);
+}
+
 /** Stops what is being played by hand, which Play shows as playing for as long as the hands are not at rest. The next Play has it. */
 export async function endPlaying(page: Page): Promise<void> {
     if (await isRolling(page)) await page.keyboard.press('Space');
