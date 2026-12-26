@@ -16,6 +16,11 @@ There are two ways in, and one toolbox behind both.
 - **An agent of your own** (Claude Desktop, Claude Code, Codex) that comes in
   from outside. It gets the same tools.
 
+**From a terminal** the same program takes one command and says its answer:
+`openjammer-agent look patch`, `openjammer-agent edit - < verse.txt`,
+`openjammer-agent listen Chorus only=lead`, and `openjammer-agent help`
+(`packages/oj-door/src/cli.ts`). The person is asked about it once, as about any agent.
+
 ## The tools
 
 `src/ai/ask/toolbox.ts` is the list, with the words an agent reads;
