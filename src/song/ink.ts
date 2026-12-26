@@ -172,6 +172,11 @@ export interface InkState {
 
 const ticksAt = (phrase: Phrase, at: number): number => Math.max(0, Math.round((at - phrase.startedAt) * phrase.ticksPerMs));
 const endOf = (phrase: Phrase): number => (phrase.take ? Math.round(phrase.take.seconds * 1000 * phrase.ticksPerMs) : Math.max(0, ...phrase.notes.map((note) => note.tick + note.durTick)));
+/** Its notes as they are written: one still held is as long as it is held until `at`. */
+export function notesUntil({ notes, startedAt, ticksPerMs }: Phrase, at: number): InkNote[] {
+    const until = Math.round((at - startedAt) * ticksPerMs);
+    return notes.map(({ tick, durTick, pitch, vel, down }) => ({ tick, durTick: down ? Math.max(1, until - tick) : durTick, pitch, vel }));
+}
 const isDown = (phrase: Phrase): boolean => phrase.notes.some((note) => note.down);
 
 /** Whether a note at `at` goes on with `phrase`, or begins another. */

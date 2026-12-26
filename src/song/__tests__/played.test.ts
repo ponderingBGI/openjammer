@@ -140,6 +140,20 @@ describe('what was played', () => {
         expect([...again!.sound()[0]!]).toEqual([...take.sound()[0]!]);
     });
 
+    it('ends a note that is still held as it is written, and has its whole length once it is let go', async () => {
+        ink().press('keys', 60, 90, now, place, 'synth');
+        await pass(500);
+        ink().setKept(ink().phrases[0]!.id, true);
+        await pass(1500);
+        expect(takes()[0]!.notes).toEqual([expect.not.objectContaining({ down: expect.anything() as unknown })]);
+        const { durTick } = takes()[0]!.notes[0]!;
+        expect(durTick).toBeGreaterThan(900);
+        await pass(500);
+        ink().release('keys', 60, now);
+        await pass(1500);
+        expect(takes()[0]!.notes[0]!.durTick).toBeGreaterThan(durTick);
+    });
+
     it('goes nowhere when its project was left while its sound was read', async () => {
         ink().sound('mic', Object.assign(sung(2), { over: true }), now, place);
         await pass(6000);

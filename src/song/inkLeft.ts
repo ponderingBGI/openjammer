@@ -6,7 +6,7 @@
  * What a microphone heard goes elsewhere, being large (`soundLeft.ts`).
  */
 
-import { PHRASE_GAP_MS, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
+import { notesUntil, PHRASE_GAP_MS, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
 import { began, followPlayed } from './played';
 import { followSounds } from './soundLeft';
 
@@ -31,10 +31,8 @@ function leftNow(at: number): Left[] {
     return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((lane) => {
         const phrase = shownPhrase(ink, lane);
         if (!phrase?.notes.length || phrase.keeping) return [];
-        const { node, on, startTick, room, along, inside, looped, startedAt, ticksPerMs, strips, pace } = phrase;
-        const until = Math.round((at - startedAt) * ticksPerMs);
-        const notes = phrase.notes.map(({ tick, durTick, pitch, vel, down }) => ({ tick, durTick: down ? Math.max(1, until - tick) : durTick, pitch, vel }));
-        return [{ node, on, startTick, along, inside, looped, ticksPerMs, notes, strips, at: began(phrase), ...(pace && { pace, room }) }];
+        const { node, on, startTick, room, along, inside, looped, ticksPerMs, strips, pace } = phrase;
+        return [{ node, on, startTick, along, inside, looped, ticksPerMs, notes: notesUntil(phrase, at), strips, at: began(phrase), ...(pace && { pace, room }) }];
     });
 }
 

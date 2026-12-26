@@ -13,7 +13,7 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { logger } from '../utils/log';
 import { laneOf } from './beginSong';
-import { PHRASE_GAP_MS, phraseEnd, useInk, type InkNote, type Phrase } from './ink';
+import { notesUntil, PHRASE_GAP_MS, phraseEnd, useInk, type InkNote, type Phrase } from './ink';
 import { Take } from './soundInk';
 
 const log = logger('played');
@@ -80,7 +80,7 @@ export const began = ({ at, startedAt }: Pick<Phrase, 'at' | 'startedAt'>): numb
 function takeOf(phrase: Phrase, at: number): Played {
     const { node, on, startTick, ticksPerMs, strips, pace, bpm, take } = phrase;
     return {
-        at, node, on, startTick, ticksPerMs, strips, pace, bpm, name: nameOf(on), notes: phrase.notes, kept: phrase.kept,
+        at, node, on, startTick, ticksPerMs, strips, pace, bpm, name: nameOf(on), notes: notesUntil(phrase, performance.now()), kept: phrase.kept,
         ms: take ? take.seconds * 1000 : phraseEnd(phrase, performance.now()) - phrase.startedAt,
         ...(take && { sound: { rate: take.rate, lead: take.lead, samples: take.frames * take.channels, peaks: peaksOf(take.sound()) } }),
     };
