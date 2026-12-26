@@ -46,7 +46,9 @@ import { printPlayed, takePlayed } from './played';
 import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
 import { madeBy, takeBack } from './takeBack';
 import { barsAsked, barsOfSections } from './sectionBars';
-import { isAskToolName } from './toolbox';
+import type { Mending } from '../assistant/ears';
+import { systemText } from './loop';
+import { ASK_TOOLS, isAskToolName } from './toolbox';
 import { WRITE, writeNode } from './writeNode';
 
 export interface ToolAnswer {
@@ -58,7 +60,7 @@ export interface ToolAnswer {
     /** It changed something the person can take back. */
     changed?: true;
     /** What it heard, as a `data:` address, and what is to be said of it: for the model itself, or one that hears for it. */
-    sound?: { url: string; about: string };
+    sound?: { url: string; about: string; mend?: Mending };
     /** What it will know of the person from now on. */
     learnt?: string[];
 }
@@ -113,6 +115,9 @@ export async function runAskTool(name: string, args: unknown, place: ToolPlace =
     }
 }
 
+/** What one works with that puts the sound right for another. */
+const MENDS_WITH: ReadonlySet<string> = new Set(['edit', 'look', 'listen']);
+
 async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolName>[0], args: Record<string, unknown>, place: ToolPlace): Promise<ToolAnswer> {
     switch (name) {
         case 'edit':
@@ -133,7 +138,17 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
             const heard = await listenToSong(binding, args);
             const { sound } = heard;
             const question = typeof args.question === 'string' ? args.question.trim() : '';
-            return { ...said({ ok: heard.ok, summary: heard.summary }), ...(sound ? { sound: { url: sound, about: `${question ? `What is asked: ${question}\n` : ''}${heard.summary}` } } : {}) };
+            const asked = typeof args.mend === 'string' ? args.mend.trim() : '';
+            const { kinds } = binding.model();
+            const mend: Mending | undefined = asked ? {
+                asked,
+                system: systemText(printKinds(kinds)),
+                patch: printAll(binding),
+                tools: ASK_TOOLS.filter(({ name }) => MENDS_WITH.has(name)),
+                // As a part of what the one who asked is at: taken back with it.
+                run: (name, given) => (MENDS_WITH.has(name) ? runAskTool(name, { ...given, mend: undefined }, place) : Promise.resolve(no(`There is no tool ${name}.`))),
+            } : undefined;
+            return { ...said({ ok: heard.ok, summary: heard.summary }), ...(sound ? { sound: { url: sound, about: `${question ? `What is asked: ${question}\n` : ''}${heard.summary}`, ...(mend ? { mend } : {}) } } : {}), ...(mend && sound ? { changed: true } : {}) };
         }
         case 'export_song':
             return said(await exportSong(binding, args));

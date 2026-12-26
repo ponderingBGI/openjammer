@@ -22,7 +22,9 @@ const LARGEST_FRAME = 1 << 20;
 /** How long a call may take. Writing a node builds it, and a song is rendered. */
 const CALL_MS = 60_000;
 const LONG_CALL_MS = 120_000;
-const LONG_CALLS = new Set(['write_node', 'export_song', 'listen']);
+/** Somebody may listen, mend and listen again. */
+const LISTEN_MS = 9 * 60_000;
+const LONG_CALLS: Readonly<Record<string, number>> = { write_node: LONG_CALL_MS, export_song: LONG_CALL_MS, listen: LISTEN_MS };
 /** How long the person is waited for: under the 60 s after which many clients give up on a tool. */
 const PERSON_MS = 50_000;
 
@@ -167,7 +169,7 @@ export class Pages {
                 done({ ok: false, text });
             };
             const aborted = () => giveUp(say.dropped);
-            const timer = setTimeout(() => giveUp(say.slow), LONG_CALLS.has(tool) ? LONG_CALL_MS : CALL_MS);
+            const timer = setTimeout(() => giveUp(say.slow), LONG_CALLS[tool] ?? CALL_MS);
             const done = (answer: Answer) => {
                 clearTimeout(timer);
                 signal?.removeEventListener('abort', aborted);

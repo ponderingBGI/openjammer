@@ -6,6 +6,7 @@
  */
 
 import type { ToolAnswer } from '../ask/runTool';
+import type { AskTool } from '../ask/toolbox';
 import { DIALECTS } from './dialects';
 import { useModels, type Model } from './models';
 import { lookForAssistants, openAssistant, type Program } from './shell';
@@ -16,6 +17,22 @@ const EARS: ReadonlyArray<readonly [who: 'codex' | 'agy', fits: (model: Model) =
     ['agy', ({ id }) => id.startsWith('gemini-') && id.includes('neon') && !id.includes('orchestrator'), 'gemini-4-neon'],
 ];
 const LONGEST_MS = 75_000;
+/** One that mends listens again and again. */
+const MEND_MS = 8 * 60_000;
+
+/** What stands before a sound it asked for. */
+export const HEARD = 'This is what `listen` heard. Go on with what you are at.';
+
+/** What one that puts the sound right needs. */
+export interface Mending {
+    /** What it is to do. */
+    asked: string;
+    /** How Openjammer works, and how things are. */
+    system: string;
+    patch: string;
+    tools: readonly AskTool[];
+    run: (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
+}
 
 const TOLD = `You are the ears of a music producer's assistant, which cannot hear and works by what you tell it. You are given a sound from the song it works on, with what is known of it: where the bars and sections are in it, what plays, what was measured. Say what you hear and what to do about it, as an experienced producer would to a colleague. If something is asked, answer that first and in full.
 
@@ -25,9 +42,32 @@ const TOLD = `You are the ears of a music producer's assistant, which cannot hea
 
 Give each place by its bar, counted from the seconds you were given. Where you hear instruments one after the other, say a sentence on each by its name. Say what you are not sure of: exact pitches and counts are easily misheard, and it has the notes in writing. If it is silent or broken, say only that. Plain sentences, at most 220 words.`;
 
-/** What `who` says of `sound`; null where it says nothing. */
-async function listens(who: Program, model: string, sound: string, about: string, signal?: AbortSignal): Promise<string | null> {
-    const mind = { model, level: 'low' };
+/** What one that mends is told on top of how Openjammer works. */
+const MENDS = `
+
+You can hear, and the assistant that asks you cannot. It leads: the story of the song, its parts, which notes are played and when. You are its ears and its hands for the sound, and it trusts what you decide there: which instrument and how it is set, levels, sides, tone, room, effects, how hard and how long notes are played, what makes room for what. Change the notes themselves only where they clash or where it asks you to.
+
+- You were given the sound of the part it is about. \`listen\` gives you more: \`each\` for the instruments by themselves, \`only\` for a few together, and the same part again after you changed it.
+- Change what is wrong with \`edit\`, listen again, and go on until you would put your name to it: three to five rounds. Compare with what it was, and take back what made it worse.
+- Mind how loud the whole is: do not make it better by making it louder.
+- The person may be listening to the song as you work. Never leave it broken between two edits.
+
+When you are done, tell the assistant in at most 200 words what you heard, what you changed, how it sounds now, and what you would want from it: a part that is missing, a melody that does not carry, a section that says nothing new, each by its bars. What stands in your instructions about one short sentence does not hold here.`;
+
+interface Asked {
+    told: string;
+    words: string;
+    sound: string;
+    level: string;
+    longestMs: number;
+    /** What it can do besides answering. */
+    tools?: readonly AskTool[];
+    run?: (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
+}
+
+/** What `who` answers; null where it says nothing. */
+async function askOne(who: Program, model: string, { told, words, sound, level, longestMs, tools = [], run }: Asked, signal?: AbortSignal): Promise<string | null> {
+    const mind = { model, level };
     const dialect = DIALECTS[who]();
     return new Promise((resolve) => {
         let said = '';
@@ -35,61 +75,90 @@ async function listens(who: Program, model: string, sound: string, about: string
         let asked = false;
         const open: { pipe?: Awaited<ReturnType<typeof openAssistant>> } = {};
         const early: Parameters<Parameters<typeof openAssistant>[5]>[0][] = [];
-        const end = (words: string | null) => {
+        const end = (last: string | null) => {
             if (over) return;
             over = true;
             clearTimeout(timer);
             signal?.removeEventListener('abort', stop);
             void open.pipe?.close();
-            resolve(words?.trim() || null);
+            resolve(last?.trim() || null);
         };
         const stop = () => end(null);
-        const timer = setTimeout(stop, LONGEST_MS);
+        const timer = setTimeout(stop, longestMs);
         signal?.addEventListener('abort', stop);
+        const uses = async (name: string, args: Record<string, unknown> | null, answer: (ok: boolean, text: string) => void) => {
+            const did = args && run ? await run(name, args) : { ok: false, text: 'The arguments are not whole JSON. Send the call again.' };
+            if (over) return;
+            const heard = await heardBy(dialect.ears?.told, did, signal);
+            answer(did.ok, heard.text);
+            if (heard.sound) dialect.ears?.give(HEARD, heard.sound).forEach((line) => open.pipe?.say(line));
+        };
         const hear = (from: (typeof early)[number]) => {
             const { pipe } = open;
             if (!pipe) return void early.push(from);
             if (over) return;
-            if (!('line' in from)) return 'ended' in from ? stop() : undefined;
+            if ('ended' in from) return stop();
+            if ('call' in from) return void uses(from.name, from.args, (ok, text) => pipe.answer(from.call, ok, text));
             for (const meant of dialect.hear(from.line)) {
                 if ('text' in meant) said += meant.text;
                 else if ('anew' in meant) said = '';
                 else if ('done' in meant) end(meant.done ?? said);
                 else if ('failed' in meant) stop();
+                else if ('tool' in meant) void uses(meant.tool, meant.args, (ok, text) => pipe.say(meant.answer(ok, text)));
                 else if ('may' in meant) pipe.say(meant.answer(false));
             }
             dialect.later?.().forEach(pipe.say);
             // Codex takes a question once it has a thread; Antigravity keeps it until it can.
             if (!asked && (!dialect.thread || dialect.thread())) {
                 asked = true;
-                dialect.ask(about, sound).forEach(pipe.say);
+                dialect.ask(words, sound).forEach(pipe.say);
             }
         };
-        openAssistant(who, mind, TOLD, [], 'aside', hear).then((pipe) => {
+        openAssistant(who, mind, told, tools, 'aside', hear).then((pipe) => {
             if (over) return void pipe.close();
             open.pipe = pipe;
             early.splice(0).forEach(hear);
-            dialect.begin(TOLD, [], mind).forEach(pipe.say);
+            dialect.begin(told, tools, mind).forEach(pipe.say);
         }, stop);
     });
 }
 
-/** What somebody with ears says of `sound`; null where there is nobody to listen. */
-export async function borrowEars(sound: string, about: string, signal?: AbortSignal): Promise<string | null> {
+/** The first of the person's assistants that hears and answers; null where there is none. */
+async function askEars(asked: Asked, signal?: AbortSignal): Promise<string | null> {
     const { here } = await lookForAssistants();
     for (const [who, fits, otherwise] of EARS) {
         if (signal?.aborted || !here.includes(who)) continue;
-        const words = await listens(who, useModels.getState().of[who]?.find(fits)?.id ?? otherwise, sound, about, signal);
+        const words = await askOne(who, useModels.getState().of[who]?.find(fits)?.id ?? otherwise, asked, signal);
         if (words) return words;
     }
     return null;
 }
 
+/** What somebody with ears says of `sound`. */
+const borrowEars = (sound: string, about: string, signal?: AbortSignal) => askEars({ told: TOLD, words: about, sound, level: 'low', longestMs: LONGEST_MS }, signal);
+
+/** Have somebody with ears put the sound right, and say what they did. */
+const borrowHands = ({ url, about, mend }: NonNullable<ToolAnswer['sound']> & { mend: Mending }, signal?: AbortSignal) =>
+    askEars({
+        told: mend.system + MENDS,
+        words: `<patch>\n${mend.patch}\n</patch>\n\nWhat you hear is this:\n${about}\n\nThe assistant asks you: ${mend.asked}`,
+        sound: url,
+        level: 'medium',
+        longestMs: MEND_MS,
+        tools: mend.tools,
+        run: mend.run,
+    }, signal);
+
 /** An answer with what was heard in it: as sound for one with ears, who is told so by `ears`, and for another in words. */
 export async function heardBy(ears: string | undefined, { text, sound }: Pick<ToolAnswer, 'text' | 'sound'>, signal?: AbortSignal): Promise<{ text: string; sound?: string }> {
     if (!sound) return { text };
     // First, for an agent that uses it in a script may print no more than the beginning.
-    if (ears) return { text: `${ears}\n${text}`, sound: sound.url };
+    if (ears) return { text: `${ears}\n${text}${sound.mend ? '\nYou hear it, so mend it yourself: `mend` is for one that does not.' : ''}`, sound: sound.url };
+    const { mend } = sound;
+    if (mend) {
+        const did = await borrowHands({ ...sound, mend }, signal);
+        return { text: did ? `Somebody with ears worked on it and says:\n${did}\n\nThe patch has changed: \`look\` before you go on.` : 'Nobody here with ears could take this on, or they did not finish: `look` at the patch, for some of it may be changed.' };
+    }
     const words = await borrowEars(sound.url, sound.about, signal);
     return { text: words ? `Somebody with ears listened to it for you, and says (of exact notes and counts it is a guess; the patch has them):\n${words}\n\nWhat is known of it:\n${text}` : `${text}\nNobody here can hear it for you: go by the numbers and the notes. With Codex or Antigravity on this computer, one of their models would.` };
 }

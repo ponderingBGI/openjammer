@@ -25,7 +25,7 @@ it('takes the lines of an edit as they are, or from a pipe', async () => {
 
 it('says what there is, and why nobody let it in', async () => {
     const pages = { call: async () => ({ ok: true, text: '' }), isIn: false, letIn: async () => ({ ok: false, text: 'not open' }) };
-    expect((await runCommand(['help'], pages, async () => '')).text).toContain('look [patch|kinds|node|mix|sound] [of]');
+    expect((await runCommand(['help'], pages, async () => '')).text).toContain('look [patch|song|lines|kinds|node|mix|sound] [of]');
     expect((await runCommand(['sing'], pages, async () => '')).ok).toBe(false);
     expect(await runCommand(['look', 'patch'], pages, async () => '')).toEqual({ ok: false, text: 'not open' });
 });

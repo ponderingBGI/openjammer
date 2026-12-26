@@ -10,6 +10,7 @@ import { levelOf, useAccount, type Account } from '../ask/account';
 import { TalkError, type Call, type Conversation, type Reply } from '../ask/talk';
 import type { AskTool } from '../ask/toolbox';
 import { hears } from '../voice/ear';
+import { HEARD } from './ears';
 import { ask } from './allow';
 import { NAMES, programOf, SIGN_IN } from './programs';
 import { lookForAssistants, useReach, type Mind, type Program } from './shell';
@@ -46,9 +47,6 @@ export function short(who: Program, tools: readonly AskTool[]): { tools: readonl
 export const outside = (folder: string) => `
 
 You also have your own tools, and you work in ${folder} on this computer. Use them when what they ask for is there: a file, a recording, a script, another program. What is on the canvas is changed with the tools of Openjammer alone, which are the ones described above, never by editing its files.`;
-
-/** What stands before a sound it asked for. */
-export const HEARD = 'This is what `listen` heard. Go on with what you are at.';
 
 /** For one that has ears: it may have been told, or have said, that it has none. */
 const EARS = `
