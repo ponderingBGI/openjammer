@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -26,19 +27,21 @@ function clipsOf(track: Arrangement['tracks'][number], row: number, least: numbe
  * pulled along, its ends are pulled for more or less of the song, and a press
  * beside it goes there. It is there while some of the song is out of sight.
  */
-export function SongStrip({ arrangement, lengthTicks, field, left, shown, view, goTo, showNow }: {
+export const SongStrip = memo(function SongStrip({ arrangement, lengthTicks, field, left, hasClips, goTo, showNow }: {
     arrangement: Arrangement;
     lengthTicks: number;
     /** How wide it is, as wide as what it is about, and where that begins. */
     field: number;
     left: number;
-    /** Some of the song is out of sight. */
-    shown: boolean;
-    view: TimeView;
+    /** There is something to show, where some of the song is out of sight. */
+    hasClips: boolean;
     /** Go there and be seen going, or be there with the hand. */
     goTo: (view: TimeView) => void;
     showNow: (view: TimeView) => void;
 }) {
+    // It follows the view by itself: what else there is does not render for a step along.
+    const view = useEditingContextStore(useShallow(({ viewports: { arrangement: { leftTick, pxPerTick } } }): TimeView => ({ leftTick, pxPerTick })));
+    const shown = hasClips && (view.leftTick > 0.5 || (lengthTicks - view.leftTick) * view.pxPerTick > field + 1);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const playhead = useRef<HTMLSpanElement>(null);
     const [held, setHeld] = useState(false);
@@ -99,4 +102,4 @@ export function SongStrip({ arrangement, lengthTicks, field, left, shown, view, 
             <span className="song-strip__frame" style={{ width, transform: `translate3d(${x}px,0,0)` }} />
         </div>
     );
-}
+});
