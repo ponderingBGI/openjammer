@@ -5,14 +5,14 @@ import type { Step } from '../../steps/recipe';
 
 export const TILE = 32;
 /** A step that only moved cards about. */
-const TICK = 10;
+export const TICK = 10;
 const GAP = 4;
 /** After a rest of this long, in milliseconds, the line says when it goes on. */
 const REST = 10 * 60_000;
 /** About how wide a letter of the words above the line is, and one of a script with wide letters. What is wider still is cut there. */
 const LETTER = 7.4;
 const WIDE = 14;
-const wide = (text: string) => [...text].reduce((sum, letter) => sum + (letter > '\u1100' ? WIDE : LETTER), 0);
+export const wide = (text: string) => [...text].reduce((sum, letter) => sum + (letter > '\u1100' ? WIDE : LETTER), 0);
 
 export interface Spot {
     /** 0: what the project began as. */
