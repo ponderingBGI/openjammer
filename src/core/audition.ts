@@ -16,6 +16,7 @@
 
 import { create } from 'zustand';
 import type { SpeakerNodeData } from '../engine/types';
+import { graphToday } from '../steps/look';
 import { useGraphStore } from '../store/graphStore';
 import { parseBlobRef } from './coreLive';
 import type { CoreTake } from './coreLiveStore';
@@ -101,7 +102,7 @@ let turn = 0;
 
 /** How loud the speaker of the canvas is set. */
 export function speakerLevel(): number {
-    const speaker = [...useGraphStore.getState().nodes.values()].find((node) => node.type === 'speaker' && !node.parentId);
+    const speaker = [...graphToday().nodes.values()].find((node) => node.type === 'speaker' && !node.parentId);
     const { volume = 1, isMuted = false } = (speaker?.data ?? {}) as Partial<SpeakerNodeData>;
     return isMuted ? 0 : volume;
 }
