@@ -26,7 +26,7 @@ import { AskPebble } from './AskPebble';
 import { AskTalk } from './AskTalk';
 import { AskTrace } from './AskTrace';
 import { useCommandSources } from './useCommandSources';
-import { canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, onDock, pebbleBox, wholeCanvas } from './onScreen';
+import { fieldHeight, inWindow, canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, onDock, pebbleBox, wholeCanvas } from './onScreen';
 import type { OpenAsk } from './openAsk';
 import { useDockRest, useFollowsDock } from '../Dock/dockMotion';
 import { usePressedBy } from '../Shell/usePressedBy';
@@ -78,14 +78,8 @@ const hangsUnder = (pebble: Box): boolean => pebble.y + pebble.height < GROWS;
 
 const nodeUnder = (x: number, y: number): string | undefined => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
 
-/** Within the canvas, with room to grow down. */
-function within(x: number, y: number, width: number, grows = GROWS): { x: number; y: number } {
-    const canvas = canvasBox();
-    return {
-        x: Math.max(canvas.x + EDGE, Math.min(canvas.x + canvas.width - width - EDGE, x)),
-        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - grows, y)),
-    };
-}
+/** Under the bar at the top, with room for all it may become. */
+const within = (x: number, y: number, width: number) => inWindow({ x, y: Math.max(canvasBox().y + EDGE, y) }, { width, height: fieldHeight() });
 
 /** Under the node, over it or beside it, never on it: where it lies on no other card, and best where it may still grow. */
 function besideNode(id: string, node: DOMRect, width: number, height: number): { x: number; y: number } {
@@ -144,14 +138,11 @@ export function AskHost() {
         const canvas = canvasBox();
         const inside = point && onCanvas(point) ? point : null;
         const node = inside ? nodeUnder(inside.x, inside.y) : undefined;
-        const at = inside ?? { x: canvas.x + canvas.width / 2 - 170, y: canvas.y + canvas.height * 0.36 };
-        // As tall as it was at its tallest: its words stay where they are as the list gets shorter.
-        let tallest = GROWS;
+        const at = inside ?? { x: canvas.x + canvas.width / 2 - 235, y: canvas.y + canvas.height * 0.18 };
         const place: FieldPlace['place'] = ({ width, height }) => {
-            tallest = Math.max(tallest, height + EDGE);
             const box = node ? nodeOnScreen(node) : null;
             // Its string comes to lie under the pointer.
-            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width, tallest);
+            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width);
         };
         setOpen({
             id: ++openings.current,
@@ -333,6 +324,9 @@ export function AskHost() {
             <div className="ask">
                 <AskLines lines={lines} />
                 {traces(false)}
+            </div>
+            {/* Over everything else: while it is open it is what is looked at. */}
+            <div className="ask is-over">
                 {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} onAsk={onAsk} onClose={close} />}
             </div>
             <div ref={corner} className="ask-corner" hidden={aside && !talkShown}>

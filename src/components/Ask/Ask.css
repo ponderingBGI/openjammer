@@ -9,6 +9,9 @@
     font-family: var(--font-sans);
 }
 
+/* Over the timeline and the controls. */
+.ask.is-over { z-index: calc(var(--z-panel) + 3); }
+
 /* ---- the box that changes shape: the field, and the slip it leaves behind ---- */
 
 .ask-box {
@@ -49,7 +52,9 @@
 }
 
 .ask-field__inside {
-    width: 340px;
+    /* One width for all it shows: nothing jumps while words are typed. */
+    width: 526px;
+    max-width: calc(100vw - 24px);
 }
 
 .ask-field__words {
@@ -176,6 +181,24 @@
     translate: 0 -50%;
 }
 
+/* The way to the assistant, as one more thing to choose. */
+.ask-field__ask { padding: 8px 12px 8px 44px; margin: 0 8px 8px; font-size: var(--text-md); line-height: 20px; color: var(--text-secondary); cursor: pointer; border-radius: 14px; }
+.ask-field__ask[aria-selected='true'] { color: var(--text-primary); background: var(--bg-tertiary); }
+
+/* What the keys do now. */
+.ask-does { display: flex; gap: var(--space-md); align-items: center; min-height: 20px; padding: 7px 16px 8px; margin: 0; font-size: var(--text-sm); line-height: 18px; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); }
+.ask-does__about { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-does__key { flex: none; white-space: nowrap; }
+.ask-field__fitting li[data-say] { align-items: center; justify-content: flex-start; color: var(--text-secondary); }
+.ask-field__fitting li[data-say] kbd { margin-left: auto; }
+
+/* The person's own sounds, as the library has them. */
+.ask-sounds { padding: 0 8px 8px; }
+.ask-sounds .sound-row { position: relative; font-weight: 400; border-radius: 14px; }
+.ask-sounds .ask-field__fitting { padding: 0; }
+.ask-found h3 small { margin-left: var(--space-sm); font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--text-muted); }
+.ask-field:has(.ask-found[data-carried]) { pointer-events: none; opacity: 0; transition: opacity var(--motion-fast); }
+
 /* ---- what the search can be made smaller to: words to press ---- */
 
 .ask-scopes { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px 10px; }
@@ -186,7 +209,6 @@ p.ask-field__none { padding: 0 16px 14px; margin: 0; font-size: var(--text-md); 
 
 /* ---- the settings: tiles that are flicked ---- */
 
-.ask-field__inside:has(.ask-tiles, .ask-scopes) { width: 526px; max-width: calc(100vw - 24px); }
 .ask-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 12px 12px; margin: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; scrollbar-width: none; }
 .ask-tiles li { display: flex; flex-direction: column; gap: 6px; justify-content: space-between; min-height: 62px; padding: 9px 12px 10px; cursor: pointer; user-select: none; background: var(--bg-secondary); border-radius: 14px; transition: background-color var(--motion-fast); }
 .ask-tiles li[aria-selected='true'] { background: var(--bg-tertiary); }

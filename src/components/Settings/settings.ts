@@ -206,7 +206,7 @@ const SETTINGS: readonly Listed[] = [
         read: () => {
             const { updateChannel, pinnedVersion, setUpdateChannel } = useUpdatePreferences.getState();
             if (pinnedVersion) return null;
-            return { is: 'choice', value: updateChannel, options: [{ value: 'stable', label: 'Stable' }, { value: 'canary', label: 'Canari' }], pick: (to) => setUpdateChannel(to as UpdateChannel) };
+            return { is: 'choice', value: updateChannel, options: [{ value: 'stable', label: 'Stable' }, { value: 'canary', label: 'Canari' }], careful: true, pick: (to) => setUpdateChannel(to as UpdateChannel) };
         },
     },
 ];

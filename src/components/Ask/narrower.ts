@@ -28,6 +28,8 @@ const within = (where: string, families: readonly Family[]) => families.map(({ i
 export const SCOPES: readonly Scope[] = [
     scope('instruments', 'Instruments', ['instrument'], within('instruments', INSTRUMENTS)),
     scope('effects', 'Effects', ['effect', 'fx'], within('effects', EFFECTS)),
+    scope('sounds', 'Sounds', ['samples', 'my sounds', 'my samples', 'recordings', 'my recordings']),
+    scope('songs', 'Songs', ['projects', 'my songs', 'my projects']),
     scope('io', 'In and out', ['inputs', 'outputs', 'inputs and outputs']),
     scope('notes', 'Notes', ['note tools', 'midi effects']),
     scope('control', 'Control', ['controls', 'modulators']),
@@ -73,6 +75,14 @@ export function scopeSaid(text: string): Scoped | undefined {
         if (part) return { path: [whole, part], rest: '' };
     }
     return undefined;
+}
+
+/** What the words may be the beginning of: "bra" of brass, "set" of the settings. The largest first. */
+export function scopesBegun(text: string): { path: readonly Scope[]; called: string }[] {
+    const words = spelt(text);
+    if (words.length < 2) return [];
+    const begun = (one: Scope, ...path: Scope[]) => one.words.filter((name) => name.startsWith(words)).slice(0, 1).map((called) => ({ path: [...path, one], called }));
+    return [...SCOPES.flatMap((one) => begun(one)), ...SCOPES.flatMap((top) => top.parts.flatMap((part) => begun(part, top)))];
 }
 
 /** The words that say it: what stands in the field when it is pressed. */

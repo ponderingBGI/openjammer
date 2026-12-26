@@ -7,7 +7,8 @@ import { kindActions } from '../../../core/kindActions';
 import type { Kind } from '../../../core/protocol';
 import { _resetForTests, registerAll, type ActionCtx } from '../../../store/commandRegistry';
 import { settingActions } from '../../Settings/settings';
-import { nameOf, scopeOf, sectionsIn } from '../commands';
+import type { ShelfRow } from '../../Library/shelf';
+import { fittingCommands, moreOf, nameOf, scopeOf, sectionsIn, soundsFor } from '../commands';
 import { nextScope, SCOPES, scopeSaid, wordsFor } from '../narrower';
 
 const kind = (id: string, more: Partial<Kind> = {}) => ({ id, in: [], out: [], ...more }) as unknown as Kind;
@@ -66,6 +67,44 @@ describe('the words that make it smaller', () => {
         expect(words).toBe('instruments keyboards');
         words = nextScope(scopeSaid(words), -1)!;
         expect([words, nextScope(scopeSaid(words), -1)]).toEqual(['instruments', '']);
+    });
+});
+
+describe('the rows that show more', () => {
+    const more = (text: string) => moreOf(text, fittingCommands(text, ctx), ctx).map(({ action, say, count }) => [action.title, say, count]);
+
+    it('lead to the group whose name was begun', () => {
+        expect(more('bra')).toEqual([['All brass', 'instruments brass', 4]]);
+        expect(more('reverb')).toEqual([['All reverbs', 'effects space', 4]]);
+        expect(more('make the brass louder')).toEqual([]);
+    });
+
+    it('stand for the pages of the settings too', () => {
+        registerAll([{ id: 'app.settings.look', title: 'Look settings', group: 'App', aka: ['appearance'], targets: ['global'], place: 'pages', run: () => {} }]);
+        expect(fittingCommands('appearance', ctx)[0]).toMatchObject({ say: 'settings look' });
+    });
+});
+
+describe('the words that put a level somewhere', () => {
+    it('name it and say how much', () => {
+        expect(fittingCommands('velocity 60', ctx)).toMatchObject([{ level: 0.6, named: true }]);
+        expect(fittingCommands('key velocity to 45%', ctx)).toMatchObject([{ level: 0.45 }]);
+        expect(fittingCommands('velocity 600', ctx).some(({ level }) => level !== undefined)).toBe(false);
+    });
+});
+
+describe('the sounds of the person', () => {
+    const row = (name: string, found = name) => ({ id: name, name, found: found.toLowerCase(), keys: new Set(), tags: [], groups: [] }) as unknown as ShelfRow;
+    const rows = [row('Old kick'), row('Boom', 'Boom kicks'), row('Kick 2'), row('Kick'), row('Kicker'), row('Snare')];
+    const names = (words: string, alone = false) => soundsFor(words, rows, () => {}, alone)?.things.map(({ action, sound, say }) => (sound ? action.title : say));
+
+    it('are those called so before those that only lie there, and where there are more a row leads to all', () => {
+        expect(names('kick')).toEqual(['Kick', 'Kick 2', 'Kicker', 'sounds kick']);
+        expect(names('kick', true)).toEqual(['Kick', 'Kick 2', 'Kicker', 'Old kick', 'Boom']);
+        // A letter more, and one less again.
+        expect(names('kicke')).toEqual(['Kicker']);
+        expect(names('kick', true)).toHaveLength(5);
+        expect(names('zither')).toBeUndefined();
     });
 });
 

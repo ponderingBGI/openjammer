@@ -16,9 +16,10 @@ import { keysSaid } from './keysCommands';
 import { soundCommands } from './soundCommands';
 import { keySaid, panSaid, timeSaid } from './songCommands';
 import { allShortcuts, shortcutActions } from '../Settings/settings';
+import { searched, type ShelfRow } from '../Library/shelf';
 import { orderOf } from '../../core/families';
 import { CATEGORIES } from '../../store/setting';
-import { actionsIn, placeIn, scopeSaid, SCOPES, type Scope, type Scoped } from './narrower';
+import { actionsIn, placeIn, scopesBegun, scopeSaid, SCOPES, wordsFor, type Scope, type Scoped } from './narrower';
 
 /** How many are shown at once. */
 const MOST = 5;
@@ -43,6 +44,14 @@ export interface Fitting {
     action: Action;
     /** The words name it: Enter runs it rather than asking. */
     named: boolean;
+    /** It is no thing but a way to see more of them: the words that show those. */
+    say?: string;
+    /** How many there are. */
+    count?: number;
+    /** A sound of the person's own. */
+    sound?: ShelfRow;
+    /** What a level is put to, where the words say it: "velocity 60". */
+    level?: number;
 }
 
 /** "hi-hat" and "hi hat" are one word for it. */
@@ -171,7 +180,31 @@ function waysToSay(query: string): string[] {
     return [...new Set([query, short || query, wishOf(short) ?? query])];
 }
 
+/** The pages of the settings: in the search what is on them is shown there. */
+const PAGE = /^app\.settings\.(\w+)$/;
+const inPlace = (fit: Fitting): Fitting => {
+    const page = PAGE.exec(fit.action.id)?.[1];
+    const scope = page && SCOPES.find(({ id }) => id === 'settings')!;
+    return scope ? { ...fit, say: wordsFor([scope, ...scope.parts.filter(({ id }) => id === page)]) } : fit;
+};
+
+/** "velocity 60": the level they name, and what it is to be. */
+function levelSaid(query: string, ctx: ActionCtx): Fitting[] {
+    const [, name, number] = /^(.+?)\s+(?:to\s+)?(\d{1,3})\s*%?$/.exec(query.trim()) ?? [];
+    if (!name) return [];
+    return queryActions(ctx, { surface: 'palette' }).flatMap((action) => {
+        const control = action.setting && (names(name, action) || calledSo(name, action)) ? action.setting.read() : undefined;
+        const level = Number(number) / 100;
+        return control?.is === 'level' && level >= control.min && level <= control.max ? [{ action, named: true, level }] : [];
+    });
+}
+
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
+    const levels = levelSaid(query, ctx);
+    return levels.length ? levels : allFitting(query, ctx).map(inPlace);
+}
+
+function allFitting(query: string, ctx: ActionCtx): Fitting[] {
     const keys = shortcutActions(query, MOST);
     if (keys.length) return keys.map((action) => ({ action, named: true }));
     const found = namedCommands(query, ctx);
@@ -291,7 +324,7 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
 }
 
 /** What it is called where it is clear that a press adds it. */
-export const nameOf = (action: Action): string => action.title.replace(/^Add /, '');
+export const nameOf = (action: Action): string => (action.kind ? action.title.replace(/^Add /, '') : action.title);
 
 /** Whether what it adds can play on a track of its own. */
 export const hasATrack = (action: Action): boolean => action.plays === true || action.kind === 'audio.in';
@@ -343,12 +376,83 @@ export function scopeOf(text: string, ctx: ActionCtx): Scoped | undefined {
     return family && { path: [instruments!, family], rest: one };
 }
 
+/** How many of it there are where the words are the rest of what is said. */
+const countIn = (path: readonly Scope[], rest: string, ctx: ActionCtx) => sectionsIn({ path, rest }, ctx).reduce((sum, { name, things }) => sum + (name === PRESETS ? 0 : things.length), 0);
+
+const WAYS = 2;
+const look = (path: readonly Scope[], rest: string, count: number, called = path.at(-1)!.name.toLowerCase()): Fitting => {
+    const words = wordsFor(path, rest);
+    return { action: { id: `look.${words}`, title: `All ${called}`, group: '', targets: ['global'], run: () => {} }, named: false, say: words, count };
+};
+
+/**
+ * Where there is more than the best few: the group whose name was begun
+ * ("bra": all brass), or all the instruments or effects the words fit.
+ */
+export function moreOf(text: string, shown: readonly Fitting[], ctx: ActionCtx): Fitting[] {
+    const begun = scopesBegun(text).flatMap(({ path, called }) => {
+        const count = path[0]!.id === 'sounds' ? 0 : countIn(path, '', ctx);
+        return count ? [look(path, '', count, called)] : [];
+    });
+    if (begun.length) return begun.slice(0, WAYS);
+    if (plain(text).length < 3) return [];
+    return SCOPES.slice(0, 2).flatMap((top) => {
+        const here = shown.filter(({ action }) => placeIn(action).startsWith(top.place)).length;
+        const count = here ? countIn([top], plain(text), ctx) : 0;
+        return count > here ? [look([top], plain(text), count)] : [];
+    });
+}
+
+/** How many sounds stand under what else the words fit, and at most where they are all that is looked at. */
+const [SOUNDS_BESIDE, SOUNDS_ALL] = [3, 150];
+
+/** So many are asked what they have in common. */
+const SOME = 2000;
+
+const soundAction = (sound: ShelfRow, place: (sound: ShelfRow, ctx: ActionCtx) => void): Action => ({ id: `mine.${sound.id}`, title: sound.name, group: 'Sounds', targets: ['global'], run: (ctx) => place(sound, ctx!) });
+
+/** What fitted last: with a letter more it is some of those. */
+let last: { rows: readonly ShelfRow[]; said: string; fits: readonly ShelfRow[] } | null = null;
+function fitting(said: string, rows: readonly ShelfRow[]): readonly ShelfRow[] {
+    // Short words are keys too ("am"), and those of numbers a tempo: more of them is not less.
+    const goesOn = last?.rows === rows && said.startsWith(last.said) && /\p{L}{3}$/u.test(last.said);
+    const fits = searched(goesOn ? last!.fits : rows, { words: said, tags: [] });
+    last = { rows, said, fits };
+    return fits;
+}
+
+/** The person's own sounds the words fit: those that are called so before those that lie in a folder of that name. */
+export function soundsFor(words: string, rows: readonly ShelfRow[], place: (sound: ShelfRow, ctx: ActionCtx) => void, alone: boolean): Section | undefined {
+    const said = words.trim().toLowerCase();
+    if (!alone && said.length < 2) return undefined;
+    const fits = fitting(said, rows);
+    const most = alone ? SOUNDS_ALL : SOUNDS_BESIDE;
+    const best: ShelfRow[][] = [[], [], [], []];
+    for (const row of fits) {
+        const name = said ? row.name.toLowerCase() : '';
+        const at = name === said ? 0 : name.startsWith(said) ? 1 : name.includes(said) ? 2 : 3;
+        if (best[at]!.length < most) best[at]!.push(row);
+        if (best[0]!.length === most) break;
+    }
+    const things = best.flatMap((some, at) => some.map((sound) => ({ action: soundAction(sound, place), named: at < 2, sound }))).slice(0, most);
+    if (!things.length) return undefined;
+    const [all] = SCOPES.filter(({ id }) => id === 'sounds');
+    return { name: 'Your sounds', as: 'sounds', things: !alone && fits.length > things.length ? [...things, look([all!], said, fits.length)] : things, count: fits.length, some: alone && fits.length > SOME ? Array.from({ length: SOME }, (_, n) => fits[Math.floor(n * fits.length / SOME)]!) : fits };
+}
+
 /** Some of what was found, under a name of its own. */
 export interface Section {
     name?: string;
-    as: 'pictures' | 'rows' | 'tiles';
+    /** How many there are, where not all are shown. */
+    count?: number;
+    /** Some of all there are, from first to last: what they have in common is what all have. */
+    some?: readonly ShelfRow[];
+    as: 'pictures' | 'rows' | 'tiles' | 'sounds';
     things: Fitting[];
 }
+
+/** What the sounds of plugins stand under. */
+const PRESETS = 'Sounds of your plugins';
 
 const isPlugin = ({ kind = '' }: Action) => /^(clap|vst3|au)\./.test(kind);
 
@@ -370,7 +474,7 @@ export function sectionsIn(scoped: Scoped, ctx: ActionCtx): Section[] {
     const families = part || rest || !top.parts.length ? [{ as: 'pictures' as const, things: own }]
         : top.parts.map(({ name, place }) => ({ name, as: 'pictures' as const, things: own.filter(({ action }) => placeIn(action) === place) }));
     const sounds = top.id === 'instruments' && (rest || part) ? soundCommands(rest || single(part!.name), ctx, true, SOUNDS_WITH) : [];
-    return sections(...families, { name: 'Plugins', as: 'rows', things: things.filter(({ action }) => isPlugin(action)) }, { name: 'Sounds of your plugins', as: 'rows', things: sounds });
+    return sections(...families, { name: 'Plugins', as: 'rows', things: things.filter(({ action }) => isPlugin(action)) }, { name: PRESETS, as: 'rows', things: sounds });
 }
 
 const sections = (...all: Section[]) => all.filter(({ things }) => things.length);
