@@ -27,7 +27,7 @@ export { NodeShell } from './components/NodeShell/NodeShell';
 export type { NodeShellProps } from './components/NodeShell/NodeShell';
 export { NodeFold } from './components/NodeShell/NodeFold';
 export { useTells } from './components/NodeShell/useTells';
-export { NodeRestContext, useNodeRest } from './components/NodeShell/nodeRest';
+export { NodeRestContext, useFoldShut, useNodeRest } from './components/NodeShell/nodeRest';
 export type { NodeRest } from './components/NodeShell/nodeRest';
 
 // ── Surfaces & feedback ──────────────────────────────────────────────────────

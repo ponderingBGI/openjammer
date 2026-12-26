@@ -752,6 +752,9 @@ pub struct Library {
     /// The modules built ahead of time for the shipped kinds, and the folder
     /// of kinds they are for. `None` builds every kind here.
     pub(crate) prebuilt: Option<Prebuilt>,
+    /// Shared copy of the manifests built once when discovered, so callers do
+    /// not clone every plugin's ports on scans, edits, or renders.
+    pub(crate) cached_specs: Option<Arc<Kinds>>,
 }
 
 /// Where the modules built ahead of time lie, and which kinds they serve.
@@ -948,6 +951,7 @@ impl Library {
                 dir: prebuilt_root(),
                 serves: shipped_root(),
             }),
+            cached_specs: None,
         };
         for text in HOST_KINDS {
             let spec = parse_kind(text).expect("host kind manifests are valid");
@@ -1067,6 +1071,7 @@ impl Library {
             lib.problems
                 .extend(Arc::make_mut(found).take_ports(roots, id).err());
         }
+        lib.cached_specs = Some(Arc::new(lib.specs()));
         lib
     }
 
@@ -1076,6 +1081,21 @@ impl Library {
             .iter()
             .map(|(id, f)| (id.clone(), f.spec.clone()))
             .collect()
+    }
+
+    /// The manifests shared by `Arc`, reusing the copy built on discovery when
+    /// available so scans, edits, and renders avoid cloning plugin port lists.
+    pub fn shared_specs(&self) -> Arc<Kinds> {
+        match &self.cached_specs {
+            Some(specs) => Arc::clone(specs),
+            None => Arc::new(self.specs()),
+        }
+    }
+
+    /// Put a kind back in place and drop any cached specs.
+    pub(crate) fn replace_kind(&mut self, id: String, found: Arc<Found>) {
+        self.kinds.insert(id, found);
+        self.cached_specs = None;
     }
 
     /// Read the source of each of `ids` that is built from one, and build
@@ -1111,6 +1131,7 @@ impl Library {
             problems: Vec::new(),
             held: self.held.clone(),
             prebuilt: self.prebuilt.clone(),
+            cached_specs: None,
         };
         for id in ids {
             if let Some(found) = self.kinds.get(id).filter(|found| found.written()) {
@@ -1215,6 +1236,7 @@ impl Library {
             return Err(format!("'{id}' is no longer a kind made of a patch"));
         }
         self.kinds.insert(id.to_string(), again.into());
+        self.cached_specs = None;
         Ok(())
     }
 
@@ -1226,6 +1248,7 @@ impl Library {
             return Err(format!("'{id}' is not a new kind made of a patch"));
         }
         self.kinds.insert(id.to_string(), found.into());
+        self.cached_specs = None;
         Ok(())
     }
 
@@ -1234,7 +1257,9 @@ impl Library {
     /// be hundreds of plugins), and the same for that kind.
     pub fn take_ports(&mut self, id: &str, roots: &[PathBuf]) -> Result<(), String> {
         let found = (self.kinds.get_mut(id)).ok_or_else(|| format!("unknown kind '{id}'"))?;
-        Arc::make_mut(found).take_ports(roots, id)
+        let res = Arc::make_mut(found).take_ports(roots, id);
+        self.cached_specs = None;
+        res
     }
 
     /// Whether the person has allowed this exact version of a kind to run

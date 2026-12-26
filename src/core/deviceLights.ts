@@ -312,7 +312,7 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
             }
             if (more.length) tell(one.port, more);
         }
-        // With no device that has lights there is nothing to look after.
+        // With no lights there is nothing to look at again: a device that comes is drawn as it does (`look`).
         if (lit.length) timer = setTimeout(draw, now.moves || flashes ? FRAME_MS : CALM_MS);
     };
 

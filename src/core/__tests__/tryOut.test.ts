@@ -3,7 +3,8 @@ import { useInk } from '../../song/ink';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { installCoreKeys, pressKey, releaseKey } from '../coreKeys';
 import { recordedOf } from '../recorded';
-import { triedKey, tryOut } from '../tryOut';
+import { triedKey } from '../triedKey';
+import { tryOut } from '../tryOut';
 import { useSoundsComing } from '../web/soundsComing';
 import { closePatch, openPatch, type OpenPatch } from './corePatch';
 

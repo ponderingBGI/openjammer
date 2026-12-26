@@ -20,7 +20,7 @@ import type { UpdateStatus } from '../../hooks/useNativeUpdater';
 import { useAskStore } from '../../store/askStore';
 import { useAudioStore } from '../../store/audioStore';
 import type { Action } from '../../store/commandRegistry';
-import { keybindingActions, useKeybindingsStore } from '../../store/keybindingsStore';
+import { keybindingActions, keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import { CATEGORIES, type Category, type Setting } from '../../store/setting';
 import { setInTime, useInTime } from '../../song/inTime';
 import { setTempoFollows, useTempoFollows } from '../../song/tempoFollow';
@@ -206,7 +206,7 @@ const SETTINGS: readonly Listed[] = [
         read: () => {
             const { updateChannel, pinnedVersion, setUpdateChannel } = useUpdatePreferences.getState();
             if (pinnedVersion) return null;
-            return { is: 'choice', value: updateChannel, options: [{ value: 'stable', label: 'Stable' }, { value: 'canary', label: 'Canari' }], pick: (to) => setUpdateChannel(to as UpdateChannel) };
+            return { is: 'choice', value: updateChannel, options: [{ value: 'stable', label: 'Stable' }, { value: 'canary', label: 'Canari' }], careful: true, pick: (to) => setUpdateChannel(to as UpdateChannel) };
         },
     },
 ];
@@ -251,6 +251,17 @@ const keysOf = ({ id, label }: (typeof keybindingActions)[number]): Listed => ({
         return { is: 'keys', combo: getBinding(id), put: (combo) => setBinding(id, combo) };
     },
 });
+
+/** The keys that do what an action does, where there are any: it is called the same in both. */
+export function keysFor(title: string): string | undefined {
+    const name = title.toLowerCase();
+    const same = keybindingActions.find(({ label }) => label.toLowerCase() === name);
+    const combo = same && useKeybindingsStore.getState().getBinding(same.id);
+    return combo ? keyComboToString(combo) : undefined;
+}
+
+/** The keys of all the app does, as actions. */
+export const allShortcuts = (): Action[] => keybindingActions.map((action) => actionOf(keysOf(action)));
 
 /** All of them, those there is nothing to set of now too. */
 export const allSettings = (): readonly Listed[] => [...SETTINGS, ...keybindingActions.map(keysOf)];

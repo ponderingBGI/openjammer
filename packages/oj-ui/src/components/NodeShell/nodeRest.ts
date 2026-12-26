@@ -22,3 +22,12 @@ export interface NodeRest {
 export const NodeRestContext = createContext<NodeRest>({ open: true });
 
 export const useNodeRest = (): NodeRest => useContext(NodeRestContext);
+
+/** Whether keyboard focus inside a card holds its folds open. */
+export const NodeKeyedContext = createContext(false);
+
+/** Whether the enclosing NodeFold is closed (invisible on a resting card). */
+export const NodeFoldContext = createContext(false);
+
+/** True when inside a closed NodeFold so live subscriptions can rest until opened. */
+export const useFoldShut = (): boolean => useContext(NodeFoldContext);

@@ -40,6 +40,8 @@ import { useCoreRelink } from "../Dialogs/coreRelinkStore";
 import { CATEGORIES, type Category } from "../../store/setting";
 import { useSettingsPanel } from "../Settings/settingsOpen";
 import { settingActions } from "../Settings/settings";
+import { pickFolder } from "../../folders/folderSource";
+import { addFolder } from "../Library/useSound";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { useArrangementStore } from "../../store/arrangementStore";
 import { playedForSong, useInk } from "../../song/ink";
@@ -55,6 +57,8 @@ const settingsPages: readonly Action[] = [{ id: "", name: "Settings", words: ["p
   keywords: [],
   targets: ["global"],
   surfaces: ["palette"],
+  // In no group: what is on it is shown there.
+  place: "pages",
   run: () => (id ? useSettingsPanel.getState().show(id as Category) : useSettingsPanel.setState({ open: true, asked: null })),
 }));
 
@@ -154,6 +158,17 @@ export function buildAppCommands(): Array<Command | Action> {
       targets: ["global"],
       surfaces: ["palette"],
       run: () => useCoreLibraryPanel.getState().show(),
+    },
+    {
+      id: "app.library.folder",
+      title: "Add a folder of sounds…",
+      group: "App",
+      aka: ["add folder", "add my samples", "sample folder"],
+      keywords: ["samples", "sounds", "files", "import"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      place: "sounds",
+      run: () => void addFolder(pickFolder()),
     },
     ...settingsPages,
     {
@@ -295,7 +310,7 @@ function loopersCommand(id: "pause" | "resume", title: string, keywords: string[
 
 /** Going to another project, by its name. Every edit is kept by itself, so there is nothing to save. */
 export function projectCommands(others: OtherProject[], examples: OtherProject[], thrown: ReturnType<typeof useThrownProjects> = []): Action[] {
-  const command = (id: string, title: string, keywords: string[], run: () => void, more: Pick<Action, "aka" | "enabled"> = {}): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run, ...more });
+  const command = (id: string, title: string, keywords: string[], run: () => void, more: Pick<Action, "aka" | "enabled"> = {}): Action => ({ id: `app.project.${id}`, title, group: "Projects", ...(id === "clear" ? {} : { place: "songs" }), keywords, targets: ["global"], surfaces: ["palette"], run, ...more });
   return [
     command("all", "Songs", ["projects", "recent", "file"], openSongs, { aka: ["all songs", "my songs", "projects", "open", "open project", "recent projects"], enabled: keepsSongs }),
     command("copy", "Save a copy", ["backup", "folder"], () => void saveCopy(), { aka: ["save as", "save project", "save my set", "save my song", "download project"] }),

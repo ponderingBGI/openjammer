@@ -4,8 +4,9 @@
  * drag on it moves the song there.
  */
 
-import { useEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { WaveformCanvas } from '@openjammer/oj-ui';
+import { SightContext, whileSeen } from '../../core/inSight';
 import { meterAt, timebase } from '../../song/time';
 import { reach, trackPeaks } from '../../song/trackPeaks';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
@@ -33,6 +34,7 @@ function Wave({ arrangement, track }: { arrangement: Arrangement; track: Arrange
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const playheadTick = useArrangementStore((state) => state.playheadTick);
     const head = useRef<HTMLSpanElement>(null);
+    const sight = useContext(SightContext);
     const { sources, tempoBpm, tempos, ppq } = arrangement;
     const peaks = useMemo(() => trackPeaks({ sources, tempoBpm, tempos, ppq }, track, WIDTH), [sources, tempoBpm, tempos, ppq, track]);
     const { start, end } = reach(track);
@@ -45,10 +47,10 @@ function Wave({ arrangement, track }: { arrangement: Arrangement; track: Arrange
             head.current.style.transform = `translateX(${(at * WIDTH).toFixed(2)}px)`;
             head.current.hidden = at < 0 || at > 1;
         };
-        if (isPlaying) return registerTimelineFrameWriter(put);
+        if (isPlaying) return whileSeen(sight, () => registerTimelineFrameWriter(put));
         put();
         return undefined;
-    }, [isPlaying, playheadTick, start, end]);
+    }, [isPlaying, playheadTick, start, end, sight]);
 
     const seek = (tick: number) => useArrangementStore.getState().seek(Math.round(Math.min(end, Math.max(start, tick))));
     const seekTo = (event: ReactPointerEvent<HTMLDivElement>) => {

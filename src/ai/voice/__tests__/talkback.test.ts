@@ -12,12 +12,14 @@ afterEach(() => _resetAsksForTests());
 function engine() {
     let frame = 0;
     let stream: number[] = [];
+    let fetched = 0;
     let tell: (ref: string, value: string) => void = () => {};
     const fired: string[] = [];
     const poured: Array<[string, string | undefined]> = [];
     return {
         fired,
         poured,
+        fetched: () => fetched,
         says: (samples: number[]) => (stream = [...stream, ...samples]),
         talking: (on: boolean) => tell('talk.talking', on ? '1' : '0'),
         calling: (on: boolean) => {
@@ -25,7 +27,9 @@ function engine() {
             tell('talk.talking', on ? '1' : '0');
         },
         engine: {
-            tap: async (_: string, since = 0) => {
+            // Without a frame it is from now on, as the engine has it.
+            tap: async (_: string, since = stream.length) => {
+                fetched++;
                 const samples = new Float32Array(stream.slice(since));
                 frame = since;
                 return { frame, rate: 48_000, channels: 1, samples };
@@ -67,6 +71,21 @@ it('hands over all that was said and none of the silence before, and says how it
     expect(from.fired).toEqual(['talk.heard']);
     ask('done');
     expect(from.fired).toEqual(['talk.heard', 'talk.done']);
+    stop();
+});
+
+it('asks the engine for nothing while nobody talks: each time the sound waits for it', async () => {
+    const from = engine();
+    const stop = followOne('talk', from.engine, () => null);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(from.fetched()).toBe(0);
+    from.talking(true);
+    await vi.waitFor(() => expect(from.fetched()).toBeGreaterThan(1));
+    from.talking(false);
+    await vi.waitFor(() => expect(from.fired).toEqual(['talk.failed']));
+    const then = from.fetched();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(from.fetched()).toBe(then);
     stop();
 });
 

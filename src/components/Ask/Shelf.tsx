@@ -29,8 +29,13 @@ export function Picture({ action, lively }: { action: Action; lively: boolean })
     return <KindToy kind={kind} lively={lively} />;
 }
 
-export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
+export function Shelf({ id, name, start = 0, room, things, chosen, onPoint, onPick, onPulled }: {
     id: string;
+    /** What this part of a longer list is called, and how many stand before it. */
+    name?: string;
+    start?: number;
+    /** How tall it is at most, where it is the whole list. */
+    room?: number;
     things: readonly Fitting[];
     chosen: number;
     onPoint: (index: number) => void;
@@ -54,7 +59,7 @@ export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
     const move = (event: PointerEvent<HTMLElement>, index: number) => {
         const [held, at] = [press.current, { x: event.clientX, y: event.clientY }];
         if (!held) {
-            if (index !== chosen) onPoint(index);
+            if (start + index !== chosen) onPoint(start + index);
             return;
         }
         if (held.pointer !== event.pointerId || (!pulled.current && Math.hypot(at.x - held.from.x, at.y - held.from.y) < PULLED)) return;
@@ -88,21 +93,21 @@ export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
 
     return (
         <>
-            <ul id={id} className={`ask-shelf${hand ? ' is-pulled' : ''}`} role="listbox" aria-label="Commands">
+            <ul id={name === undefined ? id : undefined} className={`ask-shelf${hand ? ' is-pulled' : ''}`} role={name === undefined ? 'listbox' : 'group'} aria-label={name ?? 'Commands'} style={{ maxHeight: room }}>
                 {things.map((thing, i) => (
                     <li
                         key={thing.action.id}
-                        id={`${id}-${i}`}
+                        id={`${id}-${start + i}`}
                         role="option"
-                        aria-selected={i === chosen}
-                        ref={i === chosen ? (tile) => tile?.scrollIntoView?.({ block: 'nearest' }) : undefined}
+                        aria-selected={start + i === chosen}
+                        ref={start + i === chosen ? (tile) => tile?.scrollIntoView?.({ block: 'nearest' }) : undefined}
                         onPointerDown={(event) => down(event, i)}
                         onPointerMove={(event) => move(event, i)}
                         onPointerUp={up}
                         onPointerCancel={up}
                         onClick={() => { if (!pulled.current) onPick(thing); }}
                     >
-                        <span className="ask-shelf__picture"><Picture action={thing.action} lively={i === chosen && !hand} /></span>
+                        <span className="ask-shelf__picture"><Picture action={thing.action} lively={start + i === chosen && !hand} /></span>
                         <span className="ask-shelf__name">{nameOf(thing.action)}</span>
                     </li>
                 ))}

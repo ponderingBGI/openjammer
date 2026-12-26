@@ -550,10 +550,10 @@ impl Held {
 }
 
 /// A blob up to this large is copied in one run, whoever waits.
-const AT_ONCE: usize = 1 << 20;
+const AT_ONCE: usize = 64 << 10;
 
 /// How much of a larger one is copied in a run that the sound waits for.
-pub const PIECE: usize = 512 << 10;
+pub const PIECE: usize = 64 << 10;
 
 /// How many more nodes of a kind find room below its shelf ([`Shelf::place`]).
 pub const MORE_NODES: usize = 16;
@@ -710,6 +710,88 @@ impl Shelf {
         }
         placed.end = self.end();
         true
+    }
+
+    /// Put `blobs` on the shelf ahead of the audio thread, copying at most
+    /// `max_bytes` in this call. Returns `(fits, all_copied, copied_bytes)`.
+    pub fn stage<'a>(
+        &mut self,
+        states: usize,
+        spare: usize,
+        blobs: impl Iterator<Item = &'a Blob> + Clone,
+        room: usize,
+        max_bytes: usize,
+        placed: &mut Placed,
+    ) -> (bool, bool, usize) {
+        let start = match self.tight {
+            true => states,
+            false if self.start >= states => self.start,
+            false => match spare.min(room / 16) {
+                0 => states,
+                spare => (states + spare).next_multiple_of(16),
+            },
+        };
+        placed.at.clear();
+        placed.copy.clear();
+        let used = |blob: &Blob| blobs.clone().any(|b| Blob::ptr_eq(b, blob));
+        self.held
+            .retain(|held| Arc::strong_count(&held.blob) > 1 || used(&held.blob));
+        if start != self.start {
+            self.start = start;
+            let mut at = start;
+            for held in &mut self.held {
+                held.whole |= held.there == held.blob.len();
+                (held.at, held.there) = (at, 0);
+                at = held.end();
+            }
+        }
+        for blob in blobs.clone() {
+            if self.held.iter().any(|h| Blob::ptr_eq(&h.blob, blob)) {
+                continue;
+            }
+            let size = blob.len().next_multiple_of(16);
+            let mut at = self.start;
+            let mut index = 0;
+            for held in &self.held {
+                if held.at >= at + size {
+                    break;
+                }
+                at = held.end();
+                index += 1;
+            }
+            self.held.insert(index, Held::new(blob, at));
+        }
+        if self.end() > room && start > states {
+            self.tight = true;
+            return self.stage(states, 0, blobs, room, max_bytes, placed);
+        }
+        if self.end() > room {
+            return (false, true, 0);
+        }
+        let mut budget = max_bytes;
+        let mut copied = 0;
+        let mut all_done = true;
+        for blob in blobs {
+            let Some(held) = self.held.iter_mut().find(|h| Blob::ptr_eq(&h.blob, blob)) else {
+                continue;
+            };
+            let left = blob.len() - held.there;
+            if left > 0 {
+                let now = left.min(budget);
+                budget -= now;
+                copied += now;
+                if now > 0 {
+                    let part = held.there..held.there + now;
+                    placed.copy.push((held.at + part.start, blob.clone(), part));
+                    held.there += now;
+                }
+            }
+            let all = held.there == blob.len();
+            all_done &= all;
+            placed.at.push((held.at, if all { blob.len() } else { 0 }));
+        }
+        placed.end = self.end();
+        (true, all_done, copied)
     }
 }
 

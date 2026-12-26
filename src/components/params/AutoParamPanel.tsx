@@ -67,7 +67,7 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
         // that crawls at the bottom and leaps at the top is a knob that lies.
         const log = param.min > 0 && param.max / param.min >= 100;
         const hint = hints?.(param.name);
-        return <PortDial key={`knob:${param.id}`} node={node.id} port={param.name} from={driven[param.name]} value={value}>{(dialled, turn) => {
+        return <PortDial key={`knob:${param.id}`} node={node.id} port={param.name} from={driven[param.name]} value={value} imperative>{(dialled, turn) => {
             const knob = <Knob
                 {...dialled}
                 label={label}

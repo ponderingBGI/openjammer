@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Spring } from '../../motion/spring';
 import { useEditingContextStore, zoomAroundPointer } from '../../store/editingContextStore';
-import { registerScrollWriter, writeScrollTransforms } from './usePlayheadTransform';
+import { registerScrollWriter, writeScrollTransforms, type ScrollPlace } from './usePlayheadTransform';
+import { STRETCH_PX } from './geometry';
 import { onPinch } from './pinch';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -48,17 +49,26 @@ const viewNow = (): TimeView => {
 };
 const showView = (view: TimeView & { yOrigin?: number }): void => useEditingContextStore.getState().setViewport('arrangement', view);
 
-export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { headerWidth: number; rulerHeight: number; ticksPerBar: number }) {
+export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar, exact }: {
+    headerWidth: number;
+    rulerHeight: number;
+    ticksPerBar: number;
+    /** What is rendered is just what is seen, for a clip that is open; else it is for up to `STRETCH_PX` more. */
+    exact: boolean;
+}) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const originRef = useRef<HTMLDivElement>(null);
     const [size, setSize] = useState({ width: 1000, height: 600 });
     /** Something takes the lanes up or down, and is to be followed exactly. */
     const [led] = useState(() => ({ lanes: false }));
-    const { leftTick, pxPerTick, top, ledTo } = useEditingContextStore(useShallow(({ viewports: { arrangement: { leftTick, pxPerTick, yOrigin } } }) => ({
-        leftTick, pxPerTick, top: Math.floor(Math.max(0, yOrigin) / LANES_STEP) * LANES_STEP, ledTo: led.lanes ? yOrigin : null,
-    })));
     /** Where the scroller is, as it was read or written last: read among other writes it makes the browser lay the page out again. */
-    const place = useRef({ left: 0, top: 0 });
+    const [place] = useState<ScrollPlace>(() => ({ left: 0, top: 0 }));
+    // Along, as up and down: what a hand scrolled to is there. Only one that is led, or an open clip, is followed exactly.
+    const { ahead, left, pxPerTick, top, ledTo } = useEditingContextStore(useShallow(({ viewports: { arrangement: { leftTick, pxPerTick, yOrigin } } }) => ({
+        ahead: Math.abs(leftTick * pxPerTick - place.left) < 1 ? null : leftTick,
+        left: exact ? leftTick * pxPerTick : Math.floor(Math.max(0, leftTick * pxPerTick) / STRETCH_PX) * STRETCH_PX,
+        pxPerTick, top: Math.floor(Math.max(0, yOrigin) / LANES_STEP) * LANES_STEP, ledTo: led.lanes ? yOrigin : null,
+    })));
     const frame = useRef<number | null>(null);
     const fade = useRef<number | null>(null);
     const zoom = useRef<{ pointer: number; factor: number; pan: number } | null>(null);
@@ -73,8 +83,8 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
      * a React render later would draw the playhead a frame away from the clips.
      */
     const writeOrigin = useCallback(() => {
-        if (originRef.current) originRef.current.style.transform = `translate3d(${-headerWidth - place.current.left}px,${-rulerHeight - place.current.top}px,0)`;
-    }, [headerWidth, rulerHeight]);
+        if (originRef.current) originRef.current.style.transform = `translate3d(${-headerWidth - place.left}px,${-rulerHeight - place.top}px,0)`;
+    }, [headerWidth, rulerHeight, place]);
     useLayoutEffect(() => {
         writeOrigin();
         return registerScrollWriter(writeOrigin);
@@ -83,12 +93,12 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
     useLayoutEffect(() => {
         const scroll = scrollRef.current;
         if (!scroll) return;
-        const want = leftTick * pxPerTick;
-        if (Math.abs(place.current.left - want) >= 1) scroll.scrollLeft = place.current.left = want;
-        if (lifted.current) scroll.scrollTop = place.current.top = useEditingContextStore.getState().viewports.arrangement.yOrigin;
+        const want = (ahead ?? 0) * pxPerTick;
+        if (ahead !== null && Math.abs(place.left - want) >= 1) scroll.scrollLeft = place.left = want;
+        if (lifted.current) scroll.scrollTop = place.top = useEditingContextStore.getState().viewports.arrangement.yOrigin;
         lifted.current = false;
-        writeScrollTransforms(place.current);
-    }, [leftTick, pxPerTick, ledTo]);
+        writeScrollTransforms(place);
+    }, [place, ahead, pxPerTick, ledTo]);
 
     useEffect(() => {
         const element = scrollRef.current;
@@ -118,13 +128,14 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
                 return;
             }
             led.lanes = false;
-            place.current = { left: scroll.scrollLeft, top: scroll.scrollTop };
+            place.left = scroll.scrollLeft;
+            place.top = scroll.scrollTop;
             const { leftTick: left, pxPerTick: scale } = viewNow();
             // The scroller stands on whole pixels; a place it only rounded is not a new one.
             const moved = Math.abs(scroll.scrollLeft - left * scale) >= 1;
             context.setViewport('arrangement', { ...(moved ? { leftTick: scroll.scrollLeft / scale } : {}), yOrigin: scroll.scrollTop });
         });
-    }, [ticksPerBar, led]);
+    }, [ticksPerBar, led, place]);
 
     /** Under a hand the view stays where it is; what went along is there at once. */
     const stopGlide = useCallback(() => {
@@ -218,13 +229,14 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
 
     const onScroll = useCallback((event: React.UIEvent<HTMLElement>) => {
         const target = event.currentTarget;
-        place.current = { left: target.scrollLeft, top: target.scrollTop };
-        writeScrollTransforms(place.current);
+        place.left = target.scrollLeft;
+        place.top = target.scrollTop;
+        writeScrollTransforms(place);
         target.classList.add('is-scrolling');
         if (fade.current !== null) window.clearTimeout(fade.current);
         fade.current = window.setTimeout(() => target.classList.remove('is-scrolling'), 200);
         schedule();
-    }, [schedule]);
+    }, [schedule, place]);
 
     useEffect(() => () => {
         stopGlide();
@@ -253,6 +265,6 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         glideTo({ leftTick: start, pxPerTick: Math.min(scale, (field * 0.95) / (to - start)) });
     }, [field, glideTo]);
 
-    const view = useMemo(() => ({ ...size, left: leftTick * pxPerTick, top }), [size, leftTick, pxPerTick, top]);
+    const view = useMemo(() => ({ ...size, left, top }), [size, left, top]);
     return { scrollRef, place, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight };
 }

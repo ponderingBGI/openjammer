@@ -59,7 +59,7 @@ export function PlayheadLayer({ pxPerTick, scrollRef, pageWidth, height, within 
  * keeps its place in the bars row and can never reach the 200px corner. Sitting
  * outside the content is what lets it counter-translate itself from the LIVE
  * scroll offset, in the same `onScroll` call that moves the line's pane: the
- * content's own `translateX` is React state committed a frame later, and while
+ * content's own `translateX` was React state committed a frame later, and while
  * the cap rode it a single wheel notch pulled the cap 150px off its own line
  * (W4-TBb §2). `offsetX` is that counter-translation, and it is the only reason
  * the cap is not simply a child of `.arrangement-ruler-content`.

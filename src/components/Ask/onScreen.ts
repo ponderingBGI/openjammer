@@ -18,6 +18,20 @@ export function canvasBox(): Box {
     return { x, y: y + top, width, height: Math.max(0, height - top - bottom) };
 }
 
+/** How far the field stays from the edges of the window. */
+const FIELD_EDGE = 16;
+/** The line that is typed in. */
+const FIELD_LINE = 46;
+/** What the field has room for under its words. It lies over the timeline and the controls: while it is open it is what is looked at. */
+export const fieldRoom = (): number => Math.max(220, Math.min(500, window.innerHeight - canvasBox().y - 2 * FIELD_EDGE - FIELD_LINE));
+/** As tall as it may become. It is put where that fits, so that its words stay where they are. */
+export const fieldHeight = (): number => fieldRoom() + FIELD_LINE;
+/** A place where all of it is in the window. */
+export const inWindow = ({ x, y }: { x: number; y: number }, { width, height }: { width: number; height: number }): { x: number; y: number } => ({
+    x: Math.max(FIELD_EDGE, Math.min(window.innerWidth - width - FIELD_EDGE, x)),
+    y: Math.max(FIELD_EDGE, Math.min(window.innerHeight - height - FIELD_EDGE, y)),
+});
+
 /** Whether a place on the screen is on the canvas, and not on the dock over it. */
 export function onCanvas({ x, y }: { x: number; y: number }): boolean {
     const whole = wholeCanvas();

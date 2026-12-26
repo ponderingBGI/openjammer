@@ -58,7 +58,7 @@ import { takeRows } from '../../song/takes';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
 import { chooseAll, copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, moveChosenDown, muteSelection, nameChosenTime, nudgeChosen, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
-import { FIRST_BARS, laneFor, stretchInSight, virtualizationWindow } from './geometry';
+import { FIRST_BARS, laneFor, STRETCH_PX, stretchInSight, virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
 import { hearsOthers, isGroup } from '../../song/groups';
@@ -69,6 +69,19 @@ import { chosenGroup, fold, groupChosen, inSight, tracksOfLanes, ungroupChosen }
 const WAITING_LANE_HEIGHT = 34;
 /** So far above and below what can be seen there are lanes, at least: a row is there before it is scrolled to. */
 const LANES_AROUND = 600;
+
+/** What the lanes are drawn for: how close, and which stretch of time. */
+interface Drawn { pxPerTick: number; visibleStartTick: number; visibleEndTick: number }
+
+/** `now`, once it has been the same for a moment. */
+function useSettled({ pxPerTick, visibleStartTick, visibleEndTick }: Drawn): Drawn {
+    const [settled, setSettled] = useState<Drawn>({ pxPerTick, visibleStartTick, visibleEndTick });
+    useEffect(() => {
+        const timer = setTimeout(() => setSettled((was) => (was.pxPerTick === pxPerTick && was.visibleStartTick === visibleStartTick && was.visibleEndTick === visibleEndTick ? was : { pxPerTick, visibleStartTick, visibleEndTick })), 120);
+        return () => clearTimeout(timer);
+    }, [pxPerTick, visibleStartTick, visibleEndTick]);
+    return settled;
+}
 
 /** A clip in the bar at `tick`, or in as much of it as the clips beside it leave free. */
 function clipInBar(song: Arrangement, trackId: string, tick: number): void {
@@ -140,8 +153,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     /** They stand low, so that those of a big patch do not push the song out of sight, until something is played on them. */
     const waitingHeight = (lane: OpenLane) => (played.includes(lane.instrument) ? LANE_HEIGHT : WAITING_LANE_HEIGHT);
     const follow = useFollowsDock<HTMLDivElement>();
-    // Not how far down it is: that is the scroller's, which moves what is here already.
-    const viewport = useEditingContextStore(useShallow(({ viewports: { arrangement: { leftTick, pxPerTick, tool, selection } } }) => ({ leftTick, pxPerTick, tool, selection })));
+    // Not where it is: that is the scroller's, which moves what is here already.
+    const viewport = useEditingContextStore(useShallow(({ viewports: { arrangement: { pxPerTick, tool, selection } } }) => ({ pxPerTick, tool, selection })));
     const gridUnit = useEditingContextStore((state) => state.gridUnit);
     const snapMode = useEditingContextStore((state) => state.snapMode);
     const laneHeights = useTrackLaneViewStore((state) => state.laneHeights);
@@ -160,7 +173,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const lengthTicks = arrangementLengthTicks(arrangement);
     const sections = useMemo(() => (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch'), [arrangement.locations]);
     const ruler = rulerHeight(sections);
-    const { scrollRef, place, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
+    const { scrollRef, place, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar, exact: Object.keys(openClips).length > 0 });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
     /** All of what came out of a loop is in sight, wherever the hand that pulled it had the view, and stays with what plays. */
@@ -280,7 +293,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     useEffect(() => () => abortOwnedPointerGestures(), []);
 
     // Always a screen more than there is to see: time does not end where the last clip does.
-    const contentWidth = Math.max(lengthTicks * viewport.pxPerTick, view.left + field) + field;
+    const contentWidth = Math.max(lengthTicks * viewport.pxPerTick, view.left + STRETCH_PX + field) + field;
     const loop = (arrangement.locations ?? []).find((location) => location.kind === 'loop');
     const punch = (arrangement.locations ?? []).find((location) => location.kind === 'punch');
     const fieldHeight = Math.max(0, view.height - ruler);
@@ -310,7 +323,13 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     );
     const pinnedTrackIndices = dragActive ? arrangement.tracks.map((track, index) => track.clips.some((clip) => clip.id && activeClipDragIds.includes(clip.id)) ? index : -1).filter((index) => index >= 0) : [];
     const { offsets, visibleStartTick, visibleEndTick } = virtual;
-    const stretch = stretchInSight(view.left, field);
+    const drawnFor = ({ from, to }: { from: number; to: number }): Drawn => ({ pxPerTick: viewport.pxPerTick, visibleStartTick: from / viewport.pxPerTick, visibleEndTick: to / viewport.pxPerTick });
+    // With more on both sides than is seen, so that a clip is there before it is scrolled to.
+    const wide = drawnFor(stretchInSight(view.left - STRETCH_PX, field + 2 * STRETCH_PX));
+    // While it is zoomed every clip is drawn again for each step: only those in sight, and the lanes that cannot be seen once it holds still.
+    const settled = useSettled(wide);
+    const closed = settled.pxPerTick === viewport.pxPerTick ? wide : drawnFor(stretchInSight(view.left, field + STRETCH_PX));
+    const seen = virtualizationWindow(heights, { ...view, height: view.height + LANES_STEP }, viewport.pxPerTick, headerWidth, ruler);
     // A card chosen on the canvas has its lane in sight.
     const chosenCard = useGraphStore((state) => (state.selectedNodeIds.size === 1 ? [...state.selectedNodeIds][0] : undefined));
     const showLane = useRef((_card: string) => {});
@@ -351,7 +370,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     // Where the lanes end in the grid, which stays while they go up and down over it.
     const gridRef = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
-        const end = () => gridRef.current?.style.setProperty('--lanes-end', `${Math.max(0, lanesEnd - place.current.top)}px`);
+        const end = () => gridRef.current?.style.setProperty('--lanes-end', `${Math.max(0, lanesEnd - place.top)}px`);
         end();
         return registerScrollWriter(end);
     }, [place, lanesEnd]);
@@ -514,12 +533,12 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" {...exporting}><IconDownload size={15} /></button></Hint>}
                         </>}
                     />
-                    <div ref={gridRef} className="arrangement-grid-anchor" style={{ width: field, height: fieldHeight, marginBottom: -fieldHeight, transform: `translate3d(${view.left}px,0,0)` }}>
-                        <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} timebase={tb} gridUnit={gridUnit} sections={sections} />
+                    <div ref={gridRef} className="arrangement-grid-anchor" style={{ width: field + STRETCH_PX, height: fieldHeight, marginBottom: -fieldHeight, transform: `translate3d(${view.left}px,0,0)` }}>
+                        <GridLayer width={field + STRETCH_PX} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} timebase={tb} gridUnit={gridUnit} sections={sections} />
                     </div>
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(topLane), height: lanesEnd }}>
-                        {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} pxPerTick={viewport.pxPerTick} {...(openClips[track.id ?? track.ref] ? { visibleStartTick, visibleEndTick } : { visibleStartTick: stretch.from / viewport.pxPerTick, visibleEndTick: stretch.to / viewport.pxPerTick })} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
-                        {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} />)}
+                        {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} {...(openClips[track.id ?? track.ref] ? { pxPerTick: viewport.pxPerTick, visibleStartTick, visibleEndTick } : topLane + offset >= seen.firstLane && topLane + offset < seen.lastLane ? closed : settled)} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
+                        {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} {...closed} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} />)}
                         <LanesToBe top={lanesEnd} />
                         {!inside && <NextLane top={lanesEnd} />}
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
@@ -550,10 +569,10 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     <DragGhostLayer bounds={{ left: headerWidth, top: ruler, right: headerWidth + field, bottom: ruler + fieldHeight }} />
                 </div>
             </div>
-            {master !== undefined && <MasterLane master={master} pxPerTick={viewport.pxPerTick} scrollLeft={view.left} scrollRef={scrollRef} width={field} headerWidth={headerWidth} ppq={tb.ppq} />}
+            {master !== undefined && <MasterLane master={master} pxPerTick={viewport.pxPerTick} place={place} width={field} headerWidth={headerWidth} ppq={tb.ppq} />}
             {song && <SongStrip
-                arrangement={arrangement} lengthTicks={lengthTicks} field={field} left={headerWidth} view={viewport} goTo={glideTo} showNow={showNow}
-                shown={hasClips && (viewport.leftTick > 0.5 || (lengthTicks - viewport.leftTick) * viewport.pxPerTick > field + 1)}
+                arrangement={arrangement} lengthTicks={lengthTicks} field={field} left={headerWidth} goTo={glideTo} showNow={showNow}
+                hasClips={hasClips}
             />}
             {ring}
         </div>
