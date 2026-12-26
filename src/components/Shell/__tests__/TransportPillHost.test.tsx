@@ -78,9 +78,10 @@ describe('TransportPillHost', () => {
             expect(screen.getByRole('button', { name: 'Playhead at 2.2' }).textContent).toBe('2.2');
         });
 
-        it('has Record only once a track is armed, and it records with one press', () => {
+        it('has Record for a track that is armed, and records into it with one press', () => {
             const record = vi.spyOn(useArrangementStore.getState(), 'record').mockResolvedValue(undefined);
             render(<TransportPillHost />);
+            // All that is played is recorded: nothing has to be pressed for it.
             expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
             act(() => useArrangementStore.setState({ armedTrackIds: ['track-1'] }));
             fireEvent.click(screen.getByRole('button', { name: 'Record' }));

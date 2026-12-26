@@ -5,7 +5,7 @@ import { expect, test } from './helpers/coreTest';
 import { bring } from './helpers/bringSong';
 import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
-import { askEngine, editsSaved, hideTimeline, loudness, touchPage } from './journeys/coreSupport';
+import { askEngine, editsSaved, endPlaying, hideTimeline, loudness, touchPage } from './journeys/coreSupport';
 
 /**
  * A song in the page's own engine (`audio.player`): its file is read in a
@@ -218,6 +218,7 @@ test('a song that was played to comes back with Play when only what was played a
     await page.waitForTimeout(3000);
     await note();
     await page.waitForTimeout(500);
+    await endPlaying(page);
     await page.keyboard.press('Space');
     const clips = async () => (await askEngine(page, 'song')).filter((line) => / clip /.test(line));
     await expect.poll(async () => (await clips()).length, { timeout: 15_000 }).toBe(1);

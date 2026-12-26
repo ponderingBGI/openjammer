@@ -567,6 +567,9 @@ test('the pads of a controller play the drums, and its keys the instrument', asy
     await send([0x90, 60, 100], [0x80, 60, 0]);
     await showArrangement(page);
     await expect(page.getByTestId('ink')).toHaveCount(2);
+    // What is being played is stopped first, as a song is, and then played.
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Play', exact: true })).toBeVisible();
     await page.keyboard.press('Space');
     await expect.poll(wires).toEqual(expect.arrayContaining([expect.stringMatching(/^keys\.pads -> track-\d+\.input$/), expect.stringMatching(/^keys\.notes -> track-\d+\.input$/)]));
     await page.keyboard.press('Space');

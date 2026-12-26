@@ -80,7 +80,7 @@ describe('recordNow', () => {
             useGraphStore.setState({ selectedNodeIds: new Set() });
             recordNow();
             expect(taken()[0]).toEqual(['piano']);
-            useInk.getState().sound('mic', new Take(48_000, 1, 0, 0), 0, { tick: 0, rolling: false, ticksPerMs: 2 });
+            useInk.getState().sound('mic', new Take(48_000, 1, 0, 0), 0, { tick: 0, rolling: true, ticksPerMs: 2 });
             recordNow();
             expect(taken()[0]).toEqual(['piano', 'mic']);
             useInk.getState().clear();

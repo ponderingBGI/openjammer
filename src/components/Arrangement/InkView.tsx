@@ -100,6 +100,8 @@ export function InkView({ phrase, on, track, pxPerTick, timebase: tb, laneHeight
         const at = all.findIndex((item) => item.id === phrase.id);
         return { before: at > 0, after: at >= 0 && at < all.length - 1 };
     }, [wet, phrase.on, phrase.id]);
+    // Escape is about what was played last, which an earlier one looked at is not.
+    const last = useInk((state) => state.phrases.at(-1)?.id === phrase.id);
     const { look, wipe } = useInk.getState();
     const what = phrase.take ? 'what was heard' : phrase.notes.length === 1 ? 'the note you played' : `the ${phrase.notes.length} notes you played`;
 
@@ -117,7 +119,7 @@ export function InkView({ phrase, on, track, pxPerTick, timebase: tb, laneHeight
             <div className="arrangement-ink__more">
                 {before && <button type="button" aria-label="The phrase before" onClick={() => look(phrase.on, -1)}><IconChevronRight size={12} className="is-back" /></button>}
                 {after && <button type="button" aria-label="The phrase after" onClick={() => look(phrase.on, 1)}><IconChevronRight size={12} /></button>}
-                <button type="button" aria-label="Wipe it away" onClick={() => wipe(phrase.id)}><IconClose size={12} /></button>
+                <Hint {...(last ? HINTS.dropInk : HINTS.wipeInk)}><button type="button" aria-label="Wipe it away" onClick={() => wipe(phrase.id)}><IconClose size={12} /></button></Hint>
             </div>
         </div>
     );

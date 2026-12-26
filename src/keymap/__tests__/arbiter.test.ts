@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { endWalk, resolveKeydown } from '../arbiter';
 import { clearBindingSetsForTests, registerBindingSet } from '../registry';
+import { ownPointerGesture } from '../../components/Arrangement/pointerGestureLifetime';
+import { useEditingContextStore } from '../../store/editingContextStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 import { keybindingActions, UNBOUND_KEY, useKeybindingsStore } from '../../store/keybindingsStore';
@@ -28,6 +30,30 @@ describe('keymap arbiter', () => {
         const input = document.createElement('input');
         expect(resolveKeydown(key('z', { ctrlKey: true }, input))).toBe(false);
         expect(run).not.toHaveBeenCalled();
+    });
+
+    it('asks what was just done before the surface, unless something is held', () => {
+        const surface = vi.fn(() => true);
+        const first = vi.fn(() => true);
+        registerBindingSet({ id: 'canvas', scope: 'surface', surface: 'canvas', entries: [{ actionId: 'canvas.escape', run: surface }] });
+        registerBindingSet({ id: 'ink', scope: 'global', entries: [{ actionId: 'timeline.dropInk', first: true, run: first }] });
+        resolveKeydown(key('Escape'));
+        expect([first.mock.calls.length, surface.mock.calls.length]).toEqual([1, 0]);
+        useCanvasStore.setState({ isDragging: true });
+        resolveKeydown(key('Escape'));
+        expect([first.mock.calls.length, surface.mock.calls.length]).toEqual([1, 1]);
+        useCanvasStore.setState({ isDragging: false });
+        // Neither while a clip or a track's edge is held, also where nobody else wants the key.
+        surface.mockReturnValue(false);
+        const letGo = ownPointerGesture(1, { commit: () => {}, abort: () => {} });
+        resolveKeydown(key('Escape'));
+        letGo();
+        useEditingContextStore.setState({ dragActive: true });
+        resolveKeydown(key('Escape'));
+        useEditingContextStore.setState({ dragActive: false });
+        expect(first).toHaveBeenCalledTimes(1);
+        resolveKeydown(key('Escape'));
+        expect(first).toHaveBeenCalledTimes(2);
     });
 
     it('falls through unhandled sets and stops at the first handled set', () => {

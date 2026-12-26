@@ -82,10 +82,13 @@ describe('where the song is at a frame', () => {
 });
 
 describe('what a microphone hears', () => {
-    it('is ink where the playhead stands, and as long as the sound', async () => {
+    it('is put aside while the song stands, as long as the sound, and is ink at the playhead once it is fetched', async () => {
         const { session, done } = engine(sing(7, [1, 2.5]));
         detach = attachSoundInk(session, 0);
         await done();
+        expect(useInk.getState().phrases).toEqual([]);
+        useInk.getState().fetch(0);
+        expect(useInk.getState().aside).toEqual([]);
         const [phrase] = useInk.getState().phrases;
         expect(phrase).toMatchObject({ node: 'mic', along: false, startTick: 0, take: { over: true } });
         expect(seconds(phrase!.take)).toBe(1.9);
@@ -100,7 +103,7 @@ describe('what a microphone hears', () => {
             // Nothing asks the microphone when it is only measured.
             await Promise.race([done(), new Promise((resolve) => setTimeout(resolve, 300))]);
             detach();
-            return useInk.getState().phrases.length;
+            return useInk.getState().aside.length;
         };
         expect(await inks('wire mic.audio -> tuner.audio')).toBe(0);
         expect(await inks('wire mic.audio -> tuner.audio', 'wire mic.audio -> out.audio')).toBe(1);
@@ -114,7 +117,7 @@ describe('what a microphone hears', () => {
             detach = attachSoundInk(session, 0);
             await done();
             detach();
-            return useInk.getState().phrases.map(({ node }) => node);
+            return useInk.getState().aside.map(({ node }) => node);
         };
         expect(await heardBy('node second audio.in')).toEqual(['second']);
         expect(await heardBy('node second audio.in mute=1')).toContain('mic');
@@ -141,14 +144,14 @@ describe('what a microphone hears', () => {
         // Play keeps what there is, and the song begins half a second later.
         const { tap } = session;
         session.tap = (ref, since) => {
-            if (since === 96_000) useInk.getState().phrases[0]!.take!.stop();
+            if (since === 96_000) useInk.getState().aside[0]!.take!.stop();
             return tap(ref, since);
         };
         detach = attachSoundInk(session, 0);
         await done();
-        const phrases = useInk.getState().phrases.filter(({ wiped }) => !wiped);
-        expect(phrases.map(({ along, startTick }) => [along, startTick])).toEqual([[false, 0], [true, 0]]);
-        expect(useInk.getState().phrases).toHaveLength(3);
+        const { phrases, aside } = useInk.getState();
+        // The little that was sung until the song began is in the lead of what was sung to it.
+        expect([aside, phrases].map((all) => all.map(({ along, startTick }) => [along, startTick]))).toEqual([[[false, 0]], [[true, 0]]]);
     });
 
     it('puts a voice that comes in before the first beat where it was sung, with what came before in its lead', async () => {
@@ -211,6 +214,22 @@ describe('what a microphone hears', () => {
         expect(useInk.getState().phrases.map((phrase) => seconds(phrase.take))).toEqual([2.8]);
     });
 
+    it('is one take until Stop, whatever pauses are in it', async () => {
+        const { session, done } = engine(sing(12, [1, 2], [7, 8]), [[0, line('playing', 0, 0)], [400_000, line('stopped', 0, 400_000)]]);
+        detach = attachSoundInk(session, 0);
+        await done();
+        expect(useInk.getState().phrases.map((phrase) => seconds(phrase.take))).toEqual([7.4]);
+    });
+
+    it('is not what somebody says after Stop', async () => {
+        const { session, done } = engine(sing(9, [1, 8]), [[0, line('playing', 0, 0)], [144_000, line('stopped', 0, 144_000)]]);
+        detach = attachSoundInk(session, 0);
+        await done();
+        const { phrases, aside } = useInk.getState();
+        expect(seconds(phrases[0]!.take)).toBeCloseTo(3.5, 0);
+        expect([phrases.length, aside.length]).toEqual([1, 1]);
+    });
+
     /** The song takes the sounds that are kept, and a click is heard or not. */
     const taking = (files: File[], beatHeard = false) => {
         setSongTransportDriver({
@@ -232,6 +251,7 @@ describe('what a microphone hears', () => {
         const { session, done } = engine(sing(7, [2, 3.5]));
         detach = attachSoundInk(session, 0);
         await done();
+        useInk.getState().fetch(0);
         const [phrase] = useInk.getState().phrases;
         // A second press while it is on its way does nothing.
         void keepPhrase(phrase!, lane);
@@ -252,7 +272,7 @@ describe('what a microphone hears', () => {
 
     it.each([[true, 120], [false, undefined]])('sung to the rolling song with a click (%p), it goes along with the tempo from then on', async (click, bpm) => {
         taking([], click);
-        const { session, done } = engine(sing(7, [2, 3.5]), [[0, line('playing', 0, 0)]]);
+        const { session, done } = engine(sing(7, [2, 3.5]), [[0, line('playing', 0, 0)], [172_800, line('stopped', 0, 172_800)]]);
         detach = attachSoundInk(session, 0);
         await done();
         // Another tempo before it is kept is not the one it was sung to, and stays the song's.

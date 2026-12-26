@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { handsTick, useHands } from '../../song/hands';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
 /**
@@ -61,23 +62,26 @@ export function usePlayheadTransform(
     onWrite?: (tick: number) => void,
     counterScrollX?: () => number,
 ) {
+    // In a song that stands still it goes along with what is played.
+    const byHand = useHands((state) => state.clock !== null);
+    const moves = isPlaying || byHand;
     useEffect(() => {
         // Asked for once and then only as it scrolls: asked in a frame, where other
         // writers have moved things already, it makes the browser lay the whole
         // page out again, sixty times a second, for a number that did not change.
         let scrolled = counterScrollX?.() ?? 0;
         const write = () => {
-            const tick = useArrangementStore.getState().currentTick();
+            const tick = handsTick() ?? useArrangementStore.getState().currentTick();
             if (ref.current) ref.current.style.transform = `translate3d(${tick * pxPerTick - scrolled}px,0,0)`;
             onWrite?.(tick);
         };
         const unregister = counterScrollX ? registerScrollWriter(() => { scrolled = counterScrollX(); write(); }) : undefined;
-        if (!isPlaying) {
+        if (!moves) {
             write();
             const unsubscribe = useArrangementStore.subscribe((state, previous) => { if (state.playheadTick !== previous.playheadTick) write(); });
             return () => { unregister?.(); unsubscribe(); };
         }
         const stopFrame = registerTimelineFrameWriter(write);
         return () => { unregister?.(); stopFrame(); };
-    }, [ref, isPlaying, pxPerTick, onWrite, counterScrollX]);
+    }, [ref, moves, pxPerTick, onWrite, counterScrollX]);
 }

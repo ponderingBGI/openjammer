@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { keyboardOn } from './helpers/keyboardOn';
-import { loudness, showArrangement, showCanvas } from './journeys/coreSupport';
+import { endPlaying, loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
  * A drum kit is played by hitting it (`src/components/Nodes/drawn/DrumKit.tsx`),
@@ -134,6 +134,7 @@ test('lanes that would wear one colour are told apart, on their cards too, and k
     // In the order they were played, before and after there is a song, and above those nobody played yet.
     const lanes = () => page.locator('.arrangement-track__header').evaluateAll((heads) => heads.map((head) => getComputedStyle(head).getPropertyValue('--track-tint')).slice(0, 2));
     expect(await lanes()).toEqual(waiting);
+    await endPlaying(page);
     await page.keyboard.press('Space');
     await expect(page.locator('.arrangement-clip[data-clip-id]')).toHaveCount(2);
     expect(await tints()).toEqual(waiting);

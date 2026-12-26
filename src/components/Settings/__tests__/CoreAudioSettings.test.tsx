@@ -32,7 +32,7 @@ describe('the Audio tab on the core', () => {
         live(asked);
         render(<CoreAudioSettings />);
         expect(screen.getByText('USB interface')).toBeInTheDocument();
-        expect(screen.queryByRole('checkbox')).toBeNull();
+        expect(screen.queryByRole('checkbox', { name: /latency/i })).toBeNull();
         await act(async () => {
             fireEvent.click(screen.getByRole('tab', { name: '96 kHz' }));
         });

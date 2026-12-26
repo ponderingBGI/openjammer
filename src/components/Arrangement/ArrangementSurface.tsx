@@ -36,6 +36,7 @@ import { prefersReducedMotion } from '../../motion/spring';
 import { cardsOfTrack, waitingLanes } from './cardLanes';
 import { chosenInSongAt } from '../../song/chosen';
 import { levelled } from '../../song/stretch';
+import { dropPlayed, hearTempo } from '../../song/hands';
 import { keepLatest, phraseLies, playedOn, useInk } from '../../song/ink';
 import { playSong } from '../../song/playInk';
 import { pointAt, pointBack } from '../../song/pointed';
@@ -191,7 +192,12 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         entries: [{
             actionId: 'timeline.keepInk',
             guard: (event: KeyboardEvent) => visible && !event.repeat && !(event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [role="button"], [role="slider"], [data-port-id]')),
-            run: () => keepLatest(),
+            run: () => { hearTempo(); return keepLatest(); },
+        }, {
+            actionId: 'timeline.dropInk',
+            first: true,
+            guard: (event: KeyboardEvent) => visible && !event.repeat && !(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')),
+            run: () => dropPlayed(),
         }],
     }), [visible]));
     useBindingSet(useMemo(() => ({

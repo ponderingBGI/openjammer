@@ -8,8 +8,8 @@
  *     shared animation frame, so a rolling transport costs zero renders.
  *
  * Before there is a song it is already the transport of the one that Play, a
- * clip or a take will start: bar 1, 120. Record is there once a track is armed:
- * what is played is kept without it.
+ * clip or a take will start: bar 1, 120. What is played is kept without Record,
+ * and its light says so while it is.
  */
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -43,6 +43,8 @@ import { useFollowsDock } from '../Dock/dockMotion';
 import { beginSong } from '../../song/beginSong';
 import { emptySong } from '../../song/emptySong';
 import { recordNow } from '../../song/recordNow';
+import { meanTempo } from '../../song/tempoSet';
+import { handsTick, useHands } from '../../song/hands';
 import { releaseChromeFocus } from './chromeFocus';
 import { useDevices } from '../../midi/deviceStore';
 import { usePressedBy } from './usePressedBy';
@@ -77,6 +79,9 @@ export function TransportPillHost() {
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const isRecording = useArrangementStore((state) => state.isRecording);
     const armed = useArrangementStore((state) => state.armedTrackIds.length > 0);
+    /** What is played is kept: that is a recording, and looks like one. */
+    const handsPlay = useHands((state) => state.playing);
+    const byHand = useHands((state) => state.clock !== null);
     const transportPending = useArrangementStore((state) => state.transportPending);
     const transportError = useArrangementStore((state) => state.transportError);
     const playheadTick = useArrangementStore((state) => state.playheadTick);
@@ -121,17 +126,25 @@ export function TransportPillHost() {
     // The readout. While the transport is still we write once; while it rolls we
     // ride the shared frame. Either way React never sees the number.
     useEffect(() => {
-        if (!arrangement) return;
+        if (!arrangement && !byHand) return;
         const write = () => {
             const state = useArrangementStore.getState();
-            if (state.arrangement) writeText(positionRef.current, readout(state.arrangement, state.currentTick()));
+            const text = readout(state.arrangement ?? blank, handsTick() ?? state.currentTick());
+            writeText(positionRef.current, text);
+            // At rest and in the song its name is React's.
+            if (byHand) positionRef.current?.setAttribute('aria-label', `Playhead at ${text}`);
         };
+        if (byHand) {
+            const stop = registerTimelineFrameWriter(write);
+            // Back where the song stands, which nobody else says again.
+            return () => { stop(); if (!useArrangementStore.getState().isPlaying) queueMicrotask(write); };
+        }
         if (!isPlaying) {
             write();
             return;
         }
         return registerTimelineFrameWriter(write);
-    }, [arrangement, isPlaying, playheadTick]);
+    }, [arrangement, isPlaying, byHand, playheadTick]);
 
     // The metronome's rod swings with the beat that is heard. A count-in is heard with the metronome off too; the song stands still in it, so the time is counted.
     const rodRef = useRef<SVGGElement>(null);
@@ -217,6 +230,7 @@ export function TransportPillHost() {
      * its way (Escape still stops it).
      */
     const recordStarting = isRecording && transportPending === 'play';
+    const takes = handsPlay && !isRecording;
 
     const punch = arrangement?.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const outsidePunch = punchRecordState(punchEnabled, punch, playheadTick) === 'outside';
@@ -251,7 +265,9 @@ export function TransportPillHost() {
     );
     // By name (`songCommands.ts`): the tempo said, or its number opened to be typed.
     const openTempo = useRef<(() => void) | null>(null);
-    const setTempo = tempo?.onCommit;
+    const commitTempo = tempo?.onCommit;
+    // Said, typed or tapped, it is meant, also where it is the one the song goes at anyway.
+    const setTempo = useMemo(() => commitTempo && ((bpm: number) => { commitTempo(bpm); meanTempo(); }), [commitTempo]);
     const shownTempo = tempo?.value;
     useEffect(() => {
         const heard = (event: Event) => {
@@ -265,7 +281,9 @@ export function TransportPillHost() {
             if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 document.querySelector('.oj-transport-host .oj-transport__tempo')?.animate([{ transform: 'scale(1.25)' }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
             }
-            if (bpm && Math.round(shownTempo ?? 0) !== bpm) setTempo?.(bpm);
+            if (!bpm) return;
+            if (Math.round(shownTempo ?? 0) !== bpm) setTempo?.(bpm);
+            else meanTempo();
         };
         window.addEventListener('openjammer:tempo', heard);
         window.addEventListener('openjammer:tap', tapped);
@@ -277,7 +295,7 @@ export function TransportPillHost() {
     // Put somewhere while nothing plays, it is there: the engine's own number follows when it answers.
     const placed = useArrangementStore((state) => !state.isPlaying && (state.transportPending ?? state.transportAwaitedCommand) === 'seek');
     // A place typed here is put there by hand, so it is the song's: Stop returns to it.
-    const position = (coreClock && songPosition ? { ...coreClock.position, ...(placed && { display: songPosition.display }), onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
+    const position = (coreClock?.position && songPosition ? { ...coreClock.position, ...(placed && { display: songPosition.display }), onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
     const looped = arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined);
     // There is something to go round: in the song, or played just now.
     const played = useInk((state) => state.phrases.some((phrase) => !phrase.kept && !phrase.wiped && !phrase.looped));
@@ -301,22 +319,23 @@ export function TransportPillHost() {
             onClick={releaseChromeFocus}
         >
             <TransportPill
-                playing={holdsSound ? Boolean(coreAudio && !coreAudio.muted) : rolling}
+                playing={takes || (holdsSound ? Boolean(coreAudio && !coreAudio.muted) : rolling)}
                 hints={words}
                 faultReason={faultReason}
                 onPlayToggle={toggleTransport}
                 playLabel={holdsSound ? 'Start sound' : 'Play'}
-                stopLabel={holdsSound ? 'Hold all sound' : arrangement ? 'Stop' : 'Pause'}
+                stopLabel={takes ? 'Stop' : holdsSound ? 'Hold all sound' : arrangement ? 'Stop' : 'Pause'}
                 record={isRecording || armed || learning ? {
                     recording: isRecording && !recordStarting,
                     outsidePunch,
                     onToggle: () => {
+                        // A press that comes while its start is on its way would end the take before it began.
                         if (!recordStarting) recordNow();
                     },
                 } : undefined}
                 position={position}
                 positionRef={positionRef}
-                tempo={tempo && { ...tempo, openRef: openTempo }}
+                tempo={tempo && { ...tempo, ...(setTempo && { onCommit: setTempo }), onConfirm: meanTempo, openRef: openTempo }}
                 loop={loops || learning ? { on: loopEnabled, onToggle: toggleLoop } : undefined}
                 metronome={
                     arrangement || learning

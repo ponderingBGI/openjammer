@@ -88,6 +88,8 @@ export const HINTS = {
     markGrid: { hint: 'Grid', keys: '[ ]' },
     keepPhrase: { hint: 'The last phrase, on a pad' },
     keepInk: { hint: 'Keep', keys: 'Enter' },
+    dropInk: { hint: 'Drop', keys: 'Esc' },
+    wipeInk: { hint: 'Drop this one' },
     arrangementNextLane: { hint: 'Add a track', explain: 'Pick what plays on it. It comes with its card on the canvas.' },
     arrangementSections: { hint: 'Pull to move it with its music', explain: 'With Ctrl it leaves a copy. Double-click to rename. Alt+double-click to add a marker.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },

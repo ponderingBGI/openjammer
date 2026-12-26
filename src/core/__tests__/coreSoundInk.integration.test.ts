@@ -87,7 +87,11 @@ describe.skipIf(skipWithoutOj())('a voice on a served patch', () => {
     });
 
     it('is in the song as it was sung, once it is kept, and still heard', async () => {
-        const phrase = await until('the voice', () => useInk.getState().phrases.find((item) => item.take?.over));
+        // The song stands: what is sung waits aside, and is fetched.
+        const aside = await until('the voice', () => useInk.getState().aside.find((item) => item.take?.over));
+        expect(useInk.getState().phrases.filter((item) => item.take)).toEqual([]);
+        useInk.getState().fetch(0);
+        const phrase = useInk.getState().phrases.find((item) => item.take === aside.take)!;
         void keepPhrase(phrase, { keys: 'mic', instrument: 'mic', also: [], name: 'Mic' });
         const clip = await until('its clip', () => useArrangementStore.getState().arrangement?.tracks.find((item) => item.ref === 'mic')?.clips[0]);
         await binding.idle();

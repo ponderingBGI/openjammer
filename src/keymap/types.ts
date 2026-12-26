@@ -20,6 +20,8 @@ export interface BindingEntry {
     inherit?: boolean;
     /** About the song and not about what is chosen in the timeline: it answers while the hands are on the canvas too, the timeline open or not. */
     fromCanvas?: boolean;
+    /** Asked before everything that has the same key, while nothing is held or open: what it is about was just done. */
+    first?: boolean;
     guard?: (event: KeyboardEvent) => boolean;
     run: (event: KeyboardEvent) => boolean;
 }

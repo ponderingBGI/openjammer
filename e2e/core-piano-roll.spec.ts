@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { keyboardOn } from './helpers/keyboardOn';
-import { goInsideClip, insideClip, loudness, settleField, showArrangement } from './journeys/coreSupport';
+import { endPlaying, goInsideClip, insideClip, loudness, settleField, showArrangement } from './journeys/coreSupport';
 
 /**
  * Making a part by hand inside a clip, with a real mouse and real keys on the
@@ -98,6 +98,7 @@ test('what is played with a clip open is seen in it, and Play plays it', async (
         expect(y + height).toBeLessThanOrEqual(field.y + field.height);
     }
     await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+    await endPlaying(page);
     await page.keyboard.press('Space');
     await expect.poll(async () => (await notes(page)).map((note) => note.pitch)).toEqual([48, 72, 52, 55]);
     await expect.poll(() => loudness(page), { intervals: [50] }).toBeGreaterThan(0.01);

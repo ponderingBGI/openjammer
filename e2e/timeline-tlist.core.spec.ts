@@ -57,6 +57,7 @@ import {
     goInsideClip,
     historyLength,
     insideClip,
+    endPlaying,
     isRolling,
     loudness,
     loadCoreFixture,
@@ -918,6 +919,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         }
         await expect(ink.locator('i')).toHaveCount(3);
         await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+        await endPlaying(page);
         await page.keyboard.press('Space');
         await expect(ink).toHaveCount(0);
         await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
@@ -932,6 +934,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await page.keyboard.up('v');
         await expect(ink.locator('i')).toHaveCount(1);
         await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+        await endPlaying(page);
         await page.keyboard.press('Space');
         await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
         expect(await clipCount(page)).toBe(2);
@@ -1087,6 +1090,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await device.turn(FADER, 40, 60, 100);
         await expect(tag).toHaveCount(0);
 
+        await endPlaying(page);
         await page.keyboard.press('Space');
         await expect.poll(() => isRolling(page)).toBe(true);
         await device.turn(FADER, 60, 120);

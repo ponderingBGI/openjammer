@@ -60,7 +60,14 @@ export interface LooperVerb {
     drop: { layer: number; take: number }[];
 }
 
+/** What was played and dropped, or has it back: phrases of the ink, by their numbers (`src/song/hands.ts` plays these). */
+export interface InkVerb {
+    ids: number[];
+    wiped: boolean;
+}
+
 export type EditVerb =
+    | { domain: 'ink'; verb: InkVerb }
     | { domain: 'core'; verb: CoreVerb }
     | { domain: 'looper'; verb: LooperVerb }
     | { domain: 'arrangement'; verb: Verb }
@@ -105,7 +112,7 @@ export function registerHistoryDriver(driver: Driver): () => void {
  * `document` and `arrangement` verbs — but that is ordering WITHIN one driver, and
  * it does not and cannot generalise across them.
  *
- * Harmless today: the four domains are disjoint, so no verb depends on another
+ * Harmless today: the domains are disjoint, so no verb depends on another
  * domain's having been applied first. It stops being harmless the moment one does
  * — e.g. a library verb that reads a document field the same entry swapped. If you
  * need that, the fix is to sequence at the ENTRY level (two entries, or an

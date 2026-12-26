@@ -43,6 +43,8 @@ const HEARS_SONG = 400;
 const LOST = 0.4;
 /** Nearer than this to an edge of the punch, in beats, it is on it. */
 const NEAR = 0.001;
+/** So long after Stop what was sung to the song may ring on, in seconds. */
+const RINGS = 1.5;
 /** The song has begun this soon after Play, in seconds, also where something is kept for it first. */
 const BEGUN = 2;
 
@@ -102,6 +104,8 @@ interface Hearing {
     again?: SongAgain;
     /** Its phrase in the ink, by how many frames it came in late, whether the song rolled as it began, and whether it goes on from the one before without a gap. */
     phrase?: { id: number; take: Take; late: number; rolling: boolean; goesOn: boolean };
+    /** Since when the song stands still under a phrase that was sung to it. */
+    stopped?: number;
     /** The frame the last phrase ended at. */
     ended?: number;
     /** Until where the place in the song was looked at. */
@@ -186,16 +190,15 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             ticksPerMs: ((tempoNow() ?? 120) * ppq) / 60000,
             looped: goesIntoLoop(session, node) || undefined,
         };
-        useInk.getState().sound(node, take, performance.now(), place);
-        hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late, rolling: beats !== null, goesOn };
+        hearing.phrase = { id: useInk.getState().sound(node, take, performance.now(), place), take, late, rolling: beats !== null, goesOn };
         hearing.seen = from;
     };
     const told = (node: string, hearing: Hearing, take: Take) => {
         if (!take.over) begins(node, hearing, take);
         else if (hearing.phrase?.take === take) {
             hearing.ended = take.at + take.frames;
-            const { phrases, turned } = useInk.getState();
-            const phrase = phrases.find((one) => one.id === hearing.phrase!.id);
+            const { phrases, aside, turned } = useInk.getState();
+            const phrase = [...phrases, ...aside].find((one) => one.id === hearing.phrase!.id);
             turned(hearing.phrase.id, phrase && { bpm: tempoSungTo(phrase) });
             delete hearing.phrase;
         }
@@ -219,6 +222,14 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
         if (!phrase || !ear || ear.take !== phrase.take) return;
         const { rate } = phrase.take;
         const to = ear.next - phrase.late;
+        // It rings on after Stop, but what is said then is no longer the song's.
+        if (phrase.rolling && clock.at(to, rate) === null) {
+            hearing.stopped ??= to;
+            if (to - hearing.stopped < RINGS * rate) return;
+            ear.cut(Math.round(hearing.stopped + RINGS * rate + phrase.late));
+            return;
+        }
+        delete hearing.stopped;
         // What began before the song did ends where that begins, also where it is told only later how near that was.
         const was = phrase.rolling ? clock.at(hearing.seen, rate) : null;
         const edges = punch();
@@ -253,6 +264,8 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             if (!piece.samples.length) return;
             hearing.ear ??= new Ear(piece.rate, piece.channels, (take) => told(node, hearing, take));
             (hearing.heard ??= new Slowly(piece.rate)).hear(piece.frame, piece.samples, piece.channels);
+            // From its first sound to Stop it is one take, whatever pauses are in it.
+            hearing.ear.along = clock.at(hearing.next - lateness(piece.rate), piece.rate) !== null;
             hearing.ear.hear(piece.frame, piece.samples);
             record(node, hearing, piece.rate);
             follow(hearing);

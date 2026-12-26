@@ -144,6 +144,7 @@ export const keybindingActions: KeybindingAction[] = [
         defaultBinding: { key: String(bars), alt: true },
         scope: 'global',
     })),
+    { id: 'timeline.dropInk', label: 'Drop What You Played', category: 'Arrangement', defaultBinding: { key: 'Escape' }, scope: 'global' },
     { id: 'timeline.keepInk', label: 'Keep What You Played', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'global' },
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
     { id: 'commandBar.toggle', label: 'Open Command Bar', category: 'View', defaultBinding: { key: 'k', ctrl: true }, scope: 'global' },

@@ -46,6 +46,8 @@ export interface TransportTempo {
     max?: number;
     /** Fired ONCE when the gesture ends — one undo step per drag. */
     onCommit: (bpm: number) => void;
+    /** Opened and confirmed with Enter as it was: this is the tempo they want. */
+    onConfirm?: () => void;
     /** No song, no tempo. Dimmed and inert, with a reason instead of a shrug. */
     disabled?: boolean;
     disabledReason?: string;
@@ -279,11 +281,13 @@ function TempoZone({ tempo, words, onRoom }: { tempo: TransportTempo; words: Hin
 
     useImperativeHandle(tempo.openRef, () => openEditor);
 
-    const commitEditor = () => {
+    const commitEditor = (confirmed = false) => {
         const parsed = Number.parseFloat(draft);
         setEditing(false);
         // Left as it was, it asks for nothing: a number shown rounded is not a new one.
-        if (!tempo.led && Number.isFinite(parsed) && parsed !== shown) tempo.onCommit(clamp(hundredths(parsed)));
+        if (tempo.led || !Number.isFinite(parsed)) return;
+        if (parsed !== shown) tempo.onCommit(clamp(hundredths(parsed)));
+        else if (confirmed) tempo.onConfirm?.();
     };
 
     const names = inTime.length > 0 && (
@@ -318,7 +322,7 @@ function TempoZone({ tempo, words, onRoom }: { tempo: TransportTempo; words: Hin
                     onFocus={(e) => { if (!tempo.led) e.currentTarget.select(); }}
                     onKeyDown={(e) => {
                         const step = { ArrowUp: 1, ArrowDown: -1 }[e.key];
-                        if (e.key === 'Enter') { e.preventDefault(); commitEditor(); }
+                        if (e.key === 'Enter') { e.preventDefault(); commitEditor(true); }
                         else if (step && !tempo.led) { e.preventDefault(); setDraft((was) => String(hundredths(clamp((Number.parseFloat(was) || current) + step)))); }
                     }}
                 />

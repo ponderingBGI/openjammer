@@ -3,7 +3,7 @@
 import { hearTake } from '../../core/audition';
 import { coreParts } from '../../core/coreParts';
 import { backwards, toFullLevel } from '../../core/workOnSounds';
-import { silence, toggleTransport } from '../../core/toggleTransport';
+import { playNow, silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
 import { bringIn } from '../../song/bringIn';
 import { chosenInSong } from '../../song/chosen';
@@ -13,6 +13,7 @@ import { playedForSong, useInk } from '../../song/ink';
 import { addMarker, deleteTime, moveTime } from '../../song/ops';
 import { fadedOut } from '../../song/fadeOut';
 import { goBySections, goTo, plainName, sectionMeant, sectionNamed, stayHere, stayIn, staying } from '../../song/goTo';
+import { canDrop, dropPlayed } from '../../song/hands';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
@@ -135,11 +136,11 @@ export function songCommands(): Action[] {
     return [
         command('edit.undo', 'Undo', () => useGraphStore.getState().undo(), { aka: ['cancel', 'cancel that', 'oops', 'take that back', 'never mind'], keywords: ['back'] }),
         command('edit.redo', 'Redo', () => useGraphStore.getState().redo()),
-        command('transport.play', 'Play', toggleTransport, { aka: ['start'], enabled: () => !song().isPlaying }),
+        command('transport.play', 'Play', playNow, { aka: ['start'], enabled: () => !song().isPlaying }),
         command('transport.stop', 'Stop', toggleTransport, { aka: ['pause'], enabled: () => song().isPlaying }),
         command('transport.from-start', 'Play from the start', () => {
             song().returnToStart();
-            if (!song().isPlaying) toggleTransport();
+            if (!song().isPlaying) playNow();
         }, { aka: ['from the top', 'play from the top', 'from the beginning', 'start over', 'start again'], enabled: () => song().arrangement !== null || showsInk() }),
         command('transport.to-start', 'Go to the start', () => song().returnToStart(), { aka: ['rewind', 'go to start', 'back to the start', 'back to the top'], enabled: () => song().arrangement !== null }),
         command('transport.to-end', 'Go to the end', () => song().seek(endOfSong()), { aka: ['go to end', 'end of the song', 'to the end', 'last bar'], enabled: () => endOfSong() > 0 }),
@@ -256,7 +257,9 @@ export function songCommands(): Action[] {
             command(`note.${id}`, `${does} notes`, notes, { aka: aka.flatMap((word) => [word, `${word} notes`]), enabled: notesChosen }),
         ]),
         command('song.repeat', 'Repeat the song', onAll(repeatSong), { aka: ['repeat', 'duplicate', 'twice', 'repeat it', 'again', 'repeat everything', 'duplicate song', 'double the song'], enabled: () => !chosenInSong() && (endOfSong() > 0 || justPlayed()) }),
+        command('song.drop', 'Drop what you played', () => void dropPlayed(), { aka: ['drop that', 'scrap that', 'not that one', 'delete the last take', 'forget that take'], enabled: canDrop }),
         command('song.quantize', 'Quantize', onAll(quantizeClips), { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && hasNotes() }),
+        command('song.fetch', 'Get back what I just sang', () => { const { playheadTick, playOriginTick, transportPending } = song(); useInk.getState().fetch(transportPending === 'seek' ? playOriginTick : playheadTick); }, { aka: ['keep what I just sang', 'use what I just sang', 'that was good', 'bring back my voice', 'the last recording'], keywords: ['voice', 'microphone', 'sing', 'vocals', 'take'], enabled: () => useInk.getState().aside.length > 0 && !song().isPlaying }),
         command('song.swing', 'Swing notes', onAll(swingTunes), { aka: ['swing', 'shuffle', 'groove'], enabled: hasNotes }),
         command('song.humanize', 'Humanize', onAll(loosenTunes), { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: hasNotes }),
         ...([

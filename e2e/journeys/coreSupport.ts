@@ -447,6 +447,12 @@ export async function isRolling(page: Page): Promise<boolean> {
     return (await page.locator('.oj-transport__play').getAttribute('aria-label')) === 'Stop';
 }
 
+/** Stops what is being played by hand, which Play shows as playing for as long as the hands are not at rest. The next Play has it. */
+export async function endPlaying(page: Page): Promise<void> {
+    if (await isRolling(page)) await page.keyboard.press('Space');
+    await expect.poll(() => isRolling(page)).toBe(false);
+}
+
 /**
  * A file the core rendered of a song `songSeconds` long at `bpm`: the song,
  * then the automatic tail (`oj-render`), which ends once the sound past the

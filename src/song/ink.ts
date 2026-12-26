@@ -16,10 +16,11 @@ import { dropSounds, tempoPlayedTo, useArrangementStore } from '../store/arrange
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
-import { drawNotes, ownNotes, type OpResult } from './ops';
+import { asKept } from './inTime';
+import { drawNotes, ownNotes, type Bent, type GaveWay, type OpResult } from './ops';
 import { lengthOfRound, roundAt, roundsOf, tickInSource } from './rounds';
 import { MOST_SAMPLES, type Take } from './soundInk';
-import { begun, from as linesFrom, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
+import { begun, from as linesFrom, moved, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
 import { barEnd, barStart, meterAt, timebase, type Timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import { applyVerbs, type Verb } from './verbs';
@@ -69,12 +70,20 @@ export interface Phrase {
     keeping?: boolean;
     /** It is in the song now. */
     kept?: boolean;
+    /** A hand kept it, and not the song as it went on: Escape leaves it. */
+    meant?: boolean;
     /** The notes or the clip it was made there, also while undo has taken them out. */
     made?: readonly string[];
+    /** The notes there that made room for it. */
+    gaveWay?: readonly GaveWay[];
+    /** What its strips wrote over in a clip that was there. */
+    bent?: readonly Bent[];
     /** From where to where in the song it went. */
     lies?: readonly [from: number, to: number];
     /** Wiped away by hand. */
     wiped?: boolean;
+    /** Stop was pressed under it: what comes next is another. */
+    over?: boolean;
 }
 
 /** Where the song is when a note is played. */
@@ -114,6 +123,8 @@ export interface Heard {
 
 export interface InkState {
     phrases: Phrase[];
+    /** What microphones heard while the song stood still: kept, and in nobody's way. It is in no lane and Play leaves it out, until it is fetched. */
+    aside: Phrase[];
     /** For an instrument whose earlier phrase is looked at: which. */
     looked: Record<string, number>;
     pedals: Record<string, boolean>;
@@ -125,8 +136,12 @@ export interface InkState {
     pedal: (node: string, on: boolean, at: number) => void;
     /** A strip of `node` is pushed to `value`, which the instruments `on` hear. */
     push: (node: string, strip: Strip, value: number, at: number, on: readonly string[]) => void;
-    /** A phrase begins to sound at a microphone, at `place` in the song. */
-    sound: (node: string, take: Take, at: number, place: InkPlace) => void;
+    /** A phrase begins to sound at a microphone, at `place` in the song. Which one it is. */
+    sound: (node: string, take: Take, at: number, place: InkPlace) => number;
+    /** The latest that was sung while the song stood goes into its lane, at `tick`. */
+    fetch: (tick: number) => void;
+    /** Stop was pressed at `at`: what the hands play is over, also what they still hold. */
+    end: (ids: readonly number[], at: number) => void;
     /** What a phrase holds has ended, or it goes into the song. */
     turned: (id: number, how?: Pick<Phrase, 'keeping' | 'looped' | 'bpm'>) => void;
     /** The song was at `startTick` at `at`, and the phrase begins there. What was struck before that is the first beat, struck early. */
@@ -134,7 +149,11 @@ export interface InkState {
     /** Look at the phrase before (-1) or after (1) the one shown. */
     look: (on: string, by: -1 | 1) => void;
     wipe: (id: number) => void;
-    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'lies'>) => void;
+    /** They want these gone, or have them after all. */
+    wipeAll: (ids: readonly number[], wiped: boolean) => void;
+    /** The song got another tempo: these were played as fast as they were, and stand on its beats. */
+    retime: (ids: readonly number[], ticksPerMs: number) => void;
+    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'gaveWay' | 'bent' | 'lies' | 'meant'>) => void;
     /** Phrases of an earlier page, drawn again. */
     bring: (phrases: readonly Omit<Phrase, 'id'>[]) => void;
     clear: () => void;
@@ -147,7 +166,7 @@ const isDown = (phrase: Phrase): boolean => phrase.notes.some((note) => note.dow
 /** Whether a note at `at` goes on with `phrase`, or begins another. */
 function goesOn(phrase: Phrase, at: number, place: InkPlace): boolean {
     // One that was in the song is what redo puts back: what comes after undo is its own.
-    if (phrase.notes.length >= PHRASE_NOTES || phrase.kept || phrase.made || phrase.wiped || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.looped !== place.looped || phrase.ticksPerMs !== place.ticksPerMs) return false;
+    if (phrase.notes.length >= PHRASE_NOTES || phrase.kept || phrase.made || phrase.wiped || phrase.over || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.looped !== place.looped || phrase.ticksPerMs !== place.ticksPerMs) return false;
     if (place.rolling) {
         if (Math.abs(phrase.startTick + ticksAt(phrase, at) - place.tick) > LOST_MS * place.ticksPerMs) return false;
     } else if (Math.round(place.tick) !== phrase.startTick) return false;
@@ -184,6 +203,7 @@ function latest(phrases: Phrase[]): Phrase[] {
 
 export const useInk = create<InkState>((set) => ({
     phrases: [],
+    aside: [],
     looked: {},
     pedals: {},
     stand: {},
@@ -210,11 +230,34 @@ export const useInk = create<InkState>((set) => ({
         }
         return { looked, phrases };
     }),
-    sound: (node, take, at, { tick, rolling, looped, ticksPerMs }) => set((state) => {
-        const { [node]: _looked, ...looked } = state.looked;
-        return { looked, phrases: latest([...state.phrases, { id: ++lastId, node, on: node, startTick: Math.round(tick), along: rolling, looped, startedAt: at, ticksPerMs, notes: [], take }]) };
+    sound: (node, take, at, { tick, rolling, looped, ticksPerMs }) => {
+        const id = ++lastId;
+        const phrase: Phrase = { id, node, on: node, startTick: Math.round(tick), along: rolling, looped, startedAt: at, ticksPerMs, notes: [], take };
+        set((state) => {
+            // A room is never silent: what it says to a song that stands still moves nothing.
+            if (!rolling && !looped) return { aside: latest([...state.aside, phrase]) };
+            const { [node]: _looked, ...looked } = state.looked;
+            return { looked, phrases: latest([...state.phrases, phrase]) };
+        });
+        return id;
+    },
+    fetch: (tick) => set((state) => {
+        const phrase = state.aside.filter(({ wiped }) => !wiped).at(-1);
+        if (!phrase) return {};
+        // Fetched while it still sounds, it is as long as it is now.
+        if (!phrase.take?.over) phrase.take?.stop();
+        const { [phrase.on]: _looked, ...looked } = state.looked;
+        return { looked, aside: state.aside.filter((one) => one !== phrase), phrases: latest([...state.phrases, { ...phrase, startTick: Math.round(tick) }]) };
     }),
-    turned: (id, how) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, ...how } : phrase)) })),
+    end: (ids, at) => set((state) => ({
+        phrases: state.phrases.map((phrase) => (ids.includes(phrase.id)
+            ? { ...phrase, over: true, notes: phrase.notes.map((note) => (note.down ? { ...ended(note), durTick: Math.max(1, ticksAt(phrase, at) - note.tick) } : note)) }
+            : phrase)),
+    })),
+    turned: (id, how) => set((state) => {
+        const turn = (all: Phrase[]) => (all.some((phrase) => phrase.id === id) ? all.map((phrase) => (phrase.id === id ? { ...phrase, ...how } : phrase)) : all);
+        return { phrases: turn(state.phrases), aside: turn(state.aside) };
+    }),
     release: (node, key, at, channel) => set((state) => {
         const phrases = lift(state.phrases, node, at, (note) => {
             if (note.down !== 'key' || (key !== null && (keyOf(note) !== key || note.channel !== channel))) return null;
@@ -253,14 +296,22 @@ export const useInk = create<InkState>((set) => ({
         const next = all[at + by];
         return next ? { looked: { ...state.looked, [on]: next.id } } : {};
     }),
-    wipe: (id) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, wiped: true } : phrase)) })),
+    wipe: (id) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, wiped: true } : phrase)), aside: state.aside.filter((phrase) => phrase.id !== id) })),
+    wipeAll: (ids, wiped) => set((state) => ({ phrases: state.phrases.map((phrase) => (ids.includes(phrase.id) ? { ...phrase, wiped } : phrase)) })),
+    retime: (ids, ticksPerMs) => set((state) => ({
+        phrases: state.phrases.map((phrase) => {
+            if (!ids.includes(phrase.id) || phrase.ticksPerMs === ticksPerMs) return phrase;
+            const to = (tick: number) => Math.round((tick * ticksPerMs) / phrase.ticksPerMs);
+            return { ...phrase, ticksPerMs, notes: phrase.notes.map((note) => ({ ...note, tick: to(note.tick), durTick: Math.max(1, to(note.durTick)) })), ...(phrase.strips && { strips: moved(phrase.strips, to) }) };
+        }),
+    })),
     setKept: (id, kept, how) => set((state) => ({
         phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, keeping: false, kept, ...how } : phrase)),
         // Taken out again, it is no longer the one looked at.
         looked: Object.fromEntries(Object.entries(state.looked).filter(([, looked]) => kept || looked !== id)),
     })),
     bring: (phrases) => set((state) => ({ phrases: latest([...phrases.map((phrase) => ({ ...phrase, id: ++lastId })), ...state.phrases]) })),
-    clear: () => set({ phrases: [], looked: {}, pedals: {}, stand: {} }),
+    clear: () => set({ phrases: [], aside: [], looked: {}, pedals: {}, stand: {} }),
 }));
 
 /** The phrases played on an instrument that are not in the song yet, the latest last. */
@@ -287,6 +338,9 @@ export const playedForSong = (ink: Pick<InkState, 'phrases' | 'looked'>): string
 
 /** When a phrase was over, or `at` while it still sounds. */
 export const phraseEnd = (phrase: Phrase, at: number): number => (isDown(phrase) ? at : phrase.startedAt + endOf(phrase) / phrase.ticksPerMs);
+
+/** A phrase whose held notes are as long as they are held now: put on the beat, they stay so. */
+const soFar = (phrase: Phrase, at: number): Phrase => (isDown(phrase) ? { ...phrase, notes: phrase.notes.map((note) => (note.down ? { ...ended(note), durTick: Math.max(1, ticksAt(phrase, at) - note.tick) } : note)) } : phrase);
 
 /** How long a phrase is, its held notes as long as they are held now. */
 function phraseTicks(phrase: Phrase, at: number): number {
@@ -415,6 +469,8 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     const put = (more: Verb[]) => { verbs.push(...more); now = applyVerbs(now, more).next; };
     const selectedClipIds: string[] = [];
     const selectedNoteIds: string[] = [];
+    const gaveWay: GaveWay[] = [];
+    const bent: Bent[] = [];
     const found = landings(phrase, track.clips, tb, at);
     const begins = phrase.along || phrase.inside ? phrase.startTick : found[0]?.from ?? 0;
     const ends = begins + Math.max(phraseTicks(phrase, at), ...STRIPS.map((strip) => phrase.strips?.[strip]?.at(-1)?.tick ?? 0));
@@ -433,10 +489,17 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
             const drawn = drawNotes(now, clip.id!, notes.map((note) => ({
                 tick: tickInSource(clip, note.tick), durTick: Math.min(note.durTick, roundAt(clip, note.tick).to - note.tick), pitch: note.pitch, vel: note.vel,
             })), mintId);
-            put(drawn.verbs);
             const own = now.tracks.flatMap((item) => item.clips).find((item) => item.id === clip.id)!.sourceId;
+            const there = () => { const source = now.sources![own]!; return source.kind === 'midi' ? source.notes : []; };
+            const were = there();
+            put(drawn.verbs);
+            const are = new Map(there().map((note) => [note.id, note]));
+            for (const before of were) if (are.get(before.id) !== before) gaveWay.push({ sourceId: own, before, after: are.get(before.id) });
             const lines = stripsWritten(source, phrase.strips, roundsOf(clip).map((round) => stretch(round.from, round.to, round.origin - (clip.sourceStart ?? 0))));
-            put(Object.entries(lines).map(([strip, points]) => ({ kind: 'setSourceStrip', sourceId: own, strip: strip as Strip, points })));
+            for (const [strip, points] of Object.entries(lines) as [Strip, NonNullable<StripLines[Strip]>][]) {
+                bent.push({ sourceId: own, strip, before: source[strip], after: points });
+                put([{ kind: 'setSourceStrip', sourceId: own, strip, points }]);
+            }
             selectedNoteIds.push(...drawn.selectedNoteIds ?? []);
             selectedClipIds.push(clip.id!);
             continue;
@@ -453,7 +516,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
         ]);
         selectedClipIds.push(clipId);
     }
-    return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds };
+    return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds, gaveWay, bent };
 }
 
 /** The tempo of the song that what a microphone heard was sung to, asked as it ends: 0 where nothing kept time, or the tempo was moved meanwhile. */
@@ -483,7 +546,7 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
         return { trackIds: [trackId], verbs };
     }, from, [{ file, name, lead: take.lead, layer: lies ? heardLayer(track!, from, to) + (over ? 1 : 0) : 0, bpm: phrase.bpm ?? tempoSungTo(phrase) }]);
     if (clipIds.length) {
-        setKept(phrase.id, true, { made: clipIds, lies: [from, to] });
+        setKept(phrase.id, true, { made: clipIds, lies: [from, to], meant: choose });
         if (choose) chooseKept(phrase, clipIds);
         return;
     }
@@ -507,7 +570,7 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
     const { mintId } = useArrangementStore.getState();
     const { song, trackId, verbs } = laneTrack(on, mintId);
     const tb = timebase(song);
-    const made = phraseEdit(song, trackId, phrase, tb, at, mintId);
+    const made = phraseEdit(song, trackId, asKept(soFar(phrase, at), tb.ppq), tb, at, mintId);
     if (!made.selectedNoteIds) return;
     const lies = phraseLies(phrase, song.tracks.find((track) => (track.id ?? track.ref) === trackId), tb, at);
     // One step under one name, whether or not a track came with it.
@@ -517,7 +580,7 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
     } finally {
         useHistoryStore.getState().commit();
     }
-    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, lies });
+    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, gaveWay: made.gaveWay, bent: made.bent, lies, meant: choose !== false });
     if (choose) chooseKept(phrase, made.selectedClipIds, choose === 'too');
 }
 
