@@ -13,6 +13,7 @@ import { score } from '../../store/paletteScore';
 import { cardSaid, pairSaid } from './cardCommands';
 import { dialSaid } from './dialCommands';
 import { keysSaid } from './keysCommands';
+import { soundAsked } from './soundWords';
 import { soundCommands } from './soundCommands';
 import { keySaid, panSaid, timeSaid } from './songCommands';
 import { allShortcuts, shortcutActions } from '../Settings/settings';
@@ -460,9 +461,10 @@ function fitting(said: string, rows: readonly ShelfRow[]): readonly ShelfRow[] {
 
 /** The person's own sounds the words fit: those that are called so before those that lie in a folder of that name. */
 export function soundsFor(words: string, rows: readonly ShelfRow[], place: (sound: ShelfRow, ctx: ActionCtx) => void, alone: boolean): Section | undefined {
-    const said = words.trim().toLowerCase();
-    if (!alone && said.length < 2) return undefined;
-    const fits = fitting(said, rows);
+    if (!alone && words.trim().length < 2) return undefined;
+    const { words: said, asks } = soundAsked(words);
+    const named = fitting(said, rows);
+    const fits = asks ? named.filter(asks) : named;
     const most = alone ? SOUNDS_ALL : SOUNDS_BESIDE;
     const best: ShelfRow[][] = [[], [], [], []];
     for (const row of fits) {
@@ -474,7 +476,7 @@ export function soundsFor(words: string, rows: readonly ShelfRow[], place: (soun
     const things = best.flatMap((some, at) => some.map((sound) => ({ action: soundAction(sound, place), named: at < 2, sound }))).slice(0, most);
     if (!things.length) return undefined;
     const [all] = SCOPES.filter(({ id }) => id === 'sounds');
-    return { name: 'Your sounds', as: 'sounds', things: !alone && fits.length > things.length ? [...things, look([all!], said, fits.length)] : things, count: fits.length, some: alone && fits.length > SOME ? Array.from({ length: SOME }, (_, n) => fits[Math.floor(n * fits.length / SOME)]!) : fits };
+    return { name: 'Your sounds', as: 'sounds', things: !alone && fits.length > things.length ? [...things, look([all!], words.trim().toLowerCase(), fits.length)] : things, count: fits.length, some: alone && fits.length > SOME ? Array.from({ length: SOME }, (_, n) => fits[Math.floor(n * fits.length / SOME)]!) : fits };
 }
 
 /** Some of what was found, under a name of its own. */

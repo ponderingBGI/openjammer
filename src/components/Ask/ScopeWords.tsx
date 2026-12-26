@@ -6,8 +6,8 @@
  */
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { TagChoice } from '../Library/shelf';
 import { SCOPES, wordsFor, type Scoped } from './narrower';
+import type { SoundWord } from './soundWords';
 
 interface Word {
     key: string;
@@ -62,14 +62,14 @@ function Line({ label, words, onSay }: { label: string; words: readonly Word[]; 
     );
 }
 
-export function Scopes({ scoped, tags, has, onSay }: { scoped: Scoped | undefined; tags?: readonly TagChoice[]; has: (place: string) => boolean; onSay: (words: string) => void }) {
+export function Scopes({ scoped, tags, has, onSay }: { scoped: Scoped | undefined; tags?: readonly SoundWord[]; has: (place: string) => boolean; onSay: (words: string) => void }) {
     const [top, part] = scoped?.path ?? [];
     if (!top) return <Line key="all" label="Look among" onSay={onSay} words={SCOPES.filter(({ place }) => has(place)).map((one) => ({ key: one.place, name: one.name, says: wordsFor([one]) }))} />;
     const { rest } = scoped!;
     if (tags) {
         // Sounds have no families but the words the person has for them.
-        const without = (name: string) => rest.split(' ').filter((word) => word !== name).join(' ');
-        return tags.length ? <Line key={top.id} label="Of your sounds" onSay={onSay} words={tags.map(({ key, name, pressed }) => ({ key, name, pressed, says: wordsFor([top], pressed ? without(name.toLowerCase()) : [rest, name.toLowerCase()].filter(Boolean).join(' ')) }))} /> : null;
+        const without = (word: string) => ` ${rest} `.replace(` ${word} `, ' ').trim();
+        return tags.length ? <Line key={top.id} label="Of your sounds" onSay={onSay} words={tags.map(({ key, name, pressed, says }) => ({ key, name, pressed, says: wordsFor([top], pressed ? without(says) : [rest, says].filter(Boolean).join(' ')) }))} /> : null;
     }
     const parts = top.parts.filter((one) => one === part || has(one.place));
     if (!parts.length) return null;
