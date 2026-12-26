@@ -163,10 +163,12 @@ export function followPlayed(key: string): () => void {
     const bring = async (played: Played): Promise<boolean> => {
         if (!base) return false;
         const { at, node, on, ticksPerMs, strips, pace, bpm, notes, sound, ms } = played;
-        const phrase: Omit<Phrase, 'id'> = { node, on, at, startTick: Math.round(useArrangementStore.getState().playheadTick), along: false, startedAt: performance.now() - ms - PHRASE_GAP_MS, ticksPerMs, strips, pace, bpm, notes, over: true };
+        const startTick = Math.round(useArrangementStore.getState().playheadTick);
+        const phrase: Omit<Phrase, 'id'> = { node, on, at, startTick, ...(pace && { room: startTick }), along: false, startedAt: performance.now() - ms - PHRASE_GAP_MS, ticksPerMs, strips, pace, bpm, notes, over: true };
         if (sound) {
             const sides = await answered<Float32Array[] | undefined>(base.transaction(SOUNDS).objectStore(SOUNDS).get([key, at, on]));
-            if (!sides?.[0]) return false;
+            // Another project may be open by now.
+            if (gone || !sides?.[0]) return false;
             const samples = new Float32Array(sides[0].length * sides.length);
             for (const [side, one] of sides.entries()) for (let i = 0; i < one.length; i++) samples[i * sides.length + side] = one[i]!;
             phrase.take = new Take(sound.rate, sides.length, 0, sound.lead);

@@ -140,6 +140,25 @@ describe('what was played', () => {
         expect([...again!.sound()[0]!]).toEqual([...take.sound()[0]!]);
     });
 
+    it('goes nowhere when its project was left while its sound was read', async () => {
+        ink().sound('mic', Object.assign(sung(2), { over: true }), now, place);
+        await pass(6000);
+        const bringing = usePlayed.getState().bring(takes()[0]!);
+        leave();
+        ink().clear();
+        expect(await bringing).toBe(false);
+        expect(ink().phrases).toEqual([]);
+        leave = () => {};
+    });
+
+    it('has its place in the song also where it was played at a tempo of its own', async () => {
+        await strike(60);
+        await pass(5000);
+        useArrangementStore.setState({ playheadTick: 3840 });
+        await usePlayed.getState().bring({ ...takes()[0]!, pace: [{ tick: 0, bpm: 90 }] });
+        expect(shownPhrase(ink(), 'synth')).toMatchObject({ startTick: 3840, room: 3840 });
+    });
+
     it('says what of it is in the song, also when that was taken out again', async () => {
         await strike(60);
         await pass(5000);
