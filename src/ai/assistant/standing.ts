@@ -154,8 +154,10 @@ export function ready(way: Way): void {
 export function letGo(): void {
     const was = main;
     main = undefined;
-    // One that is at something is closed as it is given back.
-    if (was && !was.busy) leaving = Promise.all([leaving, was.begun.then(({ pipe }) => pipe.close(), () => {})]);
+    // One that is at something is closed as it is given back. One that is not up yet may never be: nobody waits for it.
+    if (!was || was.busy) return;
+    was.stop();
+    leaving = Promise.all([leaving, was.begun.then(({ pipe }) => pipe.close(), () => {})]);
 }
 
 /**

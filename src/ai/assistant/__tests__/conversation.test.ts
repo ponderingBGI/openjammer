@@ -248,6 +248,16 @@ it('is ended where it never comes up and they do not wait for it any more', asyn
     expect(opened(here)).toEqual(['on', 'on']);
 });
 
+it('does not wait for one that stood by and never came up', async () => {
+    const here = app((line, write) => {
+        if (line.type === 'user') write({ line: { type: 'result', subtype: 'success', is_error: false, result: 'Yes.' } });
+    });
+    await conversation.readyAssistant(work('codex').account, '', work('codex').tools);
+    await vi.waitFor(() => expect(here.said().at(-1)?.method).toBe('thread/start'));
+    expect((await run(work('claudecode'))).text).toBe('Yes.');
+    expect(here.did).toContainEqual(['assistant_close', { id: 1 }]);
+});
+
 it('starts again where it was after it was stopped in the middle', async () => {
     const here = codex({}, () => new Promise(() => {}));
     const stop = new AbortController();
