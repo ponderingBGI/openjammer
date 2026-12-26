@@ -8,7 +8,8 @@ import { useAccount } from '../../ai/ask/account';
 import { loadAskWork } from '../../ai/ask/loadWork';
 import { useQuestions } from '../../ai/assistant/allow';
 import { readyEar } from '../../ai/voice/ear';
-import { followTalkbacks } from '../../ai/voice/talkback';
+import { followTalkbacks, type Take } from '../../ai/voice/talkback';
+import { talkInTurns } from '../../ai/voice/turns';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { drawUnknownDevices } from '../../ai/unknownDevices';
 import type { Position } from '../../engine/types';
@@ -140,7 +141,7 @@ export function AskHost() {
             const from = pebbleBox(canvasBox());
             setMade((all) => new Map([...all].slice(-20)).set(id, { spot: { x: 0, y: 0 }, from, atPebble: true }));
         };
-        return followTalkbacks(binding, binding.session, hub, (take) => {
+        const onTake = (take: Take) => {
             const id = hear({
                 ...take,
                 about: about(),
@@ -153,7 +154,8 @@ export function AskHost() {
             });
             atPebble(id);
             return id;
-        }, (line) => call(line, about, atPebble), () => void ready(true).then(readyEar).catch(() => {}));
+        };
+        return followTalkbacks(binding, binding.session, hub, onTake, (line) => call(line, about, atPebble, (one) => talkInTurns(one, onTake)), () => void ready(true).then(readyEar).catch(() => {}));
         // Whoever does the asking now is made ready too.
     }, [binding, hub, account]);
 

@@ -112,6 +112,13 @@ export function letCallGo(): void {
     spare = undefined;
 }
 
+/** Whether this assistant holds calls: only Codex does, and only where it may use the computer, since it refuses one in a thread that is closed off. */
+export async function holdsCalls({ service }: Account): Promise<boolean> {
+    if (service !== 'codex') return false;
+    await lookForAssistants();
+    return !!useReach.getState().folder;
+}
+
 /** Codex as a call wants it, or why it holds none. */
 async function ways({ service, model }: Account, system: string, tools: readonly AskTool[]) {
     if (service !== 'codex') throw new TalkError('For a call your assistant runs on Codex. Choose it under Assistant in the settings.');

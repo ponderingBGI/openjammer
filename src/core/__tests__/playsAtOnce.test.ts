@@ -18,6 +18,19 @@ const START = ['node keys keys.in', 'node voice audio.voice', 'node out audio.ou
 const add = (kind: string, patch: string[] = START, beside?: string, sets?: ReadonlyMap<string, number | string>) =>
     playsAtOnce({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), kind, sets, beside);
 
+describe('what talks to the assistant', () => {
+    it('brings a microphone and headphones, and nobody hears the microphone', () => {
+        expect(add('audio.talkback')).toEqual(['node talkback audio.talkback', 'node in audio.in', 'node cue audio.cue', 'wire in.audio -> talkback.audio', 'wire talkback.ears -> cue.audio']);
+    });
+
+    it('goes behind the microphone there is, and speaks over what is in the headphones', () => {
+        const stage = [...START, 'node mic audio.in', 'node room audio.reverb', 'node phones audio.cue', 'wire mic.audio -> room.audio', 'wire voice.audio -> phones.audio'];
+        expect(add('audio.talkback', stage)).toEqual(['node talkback audio.talkback', 'wire mic.audio -> talkback.audio', 'wire talkback.audio -> room.audio', 'wire voice.audio -> talkback.mix', 'wire talkback.ears -> phones.audio']);
+        // With two microphones it is the one that is chosen.
+        expect(add('audio.talkback', [...stage, 'node other audio.in'], 'other')).toContain('wire other.audio -> talkback.audio');
+    });
+});
+
 describe('an effect', () => {
     it('goes before the speaker, where it is heard in all that plays', () => {
         expect(add('audio.reverb')).toEqual(['node reverb audio.reverb', 'wire voice.audio -> reverb.audio', 'wire reverb.audio -> out.audio']);

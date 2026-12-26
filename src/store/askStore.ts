@@ -41,6 +41,8 @@ export interface Ask extends AskWords {
     doing?: string;
     /** How much of the speech model is here, 0 to 1, the first time. */
     fetched?: number;
+    /** There were no words in what was heard. */
+    unheard?: boolean;
 }
 
 /** Something said, that may turn out to be the name of a command. */
@@ -61,8 +63,8 @@ interface AskState {
     ask: (words: AskWords) => Promise<number | null>;
     /** Take what was said, and ask for it once the words are known. The ask is there at once. */
     hear: (said: Said) => number;
-    /** Call the assistant: the two talk until one ends it, and what it is told to do meanwhile are asks like any other. `about` is where they are as each begins. */
-    call: (line: CallLine, about: () => Omit<AskWords, 'words' | 'spoken'>, onAsk: (id: number) => void) => Call;
+    /** Call the assistant: the two talk until one ends it, and what it is told to do meanwhile are asks like any other. `about` is where they are as each begins, and `turns` talks for an assistant that holds no calls of its own. */
+    call: (line: CallLine, about: () => Omit<AskWords, 'words' | 'spoken'>, onAsk: (id: number) => void, turns: (line: CallLine) => Call) => Call;
     /** Have what an ask needs ready, and with `calls` what a call needs: the first one then waits for nothing. */
     ready: (calls?: boolean) => Promise<void>;
     stop: (id: number) => void;
@@ -187,7 +189,7 @@ export const useAskStore = create<AskState>()((set, get) => {
             return change(ask.id, { phase: 'failed', text: navigator.onLine ? 'I could not listen.' : 'The first time, listening needs a connection.' });
         }
         if (gone()) return;
-        if (!words) return change(ask.id, { phase: 'failed', text: 'I heard no words.' });
+        if (!words) return change(ask.id, { phase: 'failed', text: 'I heard no words.', unheard: true });
         const ran = command(words);
         if (ran) return change(ask.id, { phase: 'done', words, text: ran });
         change(ask.id, { phase: 'working', words });
@@ -200,12 +202,13 @@ export const useAskStore = create<AskState>()((set, get) => {
     }
 
     /** Take up the call. Throws what the person is told when there is none. */
-    async function dial(line: CallLine, about: () => Omit<AskWords, 'words' | 'spoken'>, onAsk: (id: number) => void, onEnd: (why: string) => void): Promise<Call> {
+    async function dial(line: CallLine, about: () => Omit<AskWords, 'words' | 'spoken'>, onAsk: (id: number) => void, onEnd: (why: string) => void, turns: (line: CallLine) => Call): Promise<Call> {
         const binding = useCoreRuntime.getState().binding;
         const account = await whoPays();
         const work = await loadAskWork();
         if (!binding) throw new work.TalkError('Openjammer is still starting.');
         if (!account) throw new work.TalkError('Choose your assistant in the settings first.');
+        if (!(await work.holdsCalls(account))) return turns(line);
         const notes = await known();
         return work.holdCall({
             account,
@@ -264,7 +267,7 @@ export const useAskStore = create<AskState>()((set, get) => {
             void understand(ask, said);
             return ask.id;
         },
-        call: (line, about, onAsk) => {
+        call: (line, about, onAsk, turns) => {
             let over = false;
             let call: Call | undefined;
             const end = (why: string) => {
@@ -275,7 +278,7 @@ export const useAskStore = create<AskState>()((set, get) => {
                 onAsk(ask.id);
                 line.onEnd();
             };
-            dial(line, about, onAsk, end).then(
+            dial(line, about, onAsk, end, turns).then(
                 (made) => (over ? made.stop() : (call = made)),
                 (error: unknown) => {
                     logError('ask', 'A call did not begin.', { error: error instanceof Error ? error.message : String(error) });

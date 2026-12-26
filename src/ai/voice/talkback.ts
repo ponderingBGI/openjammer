@@ -44,6 +44,10 @@ export interface CallLine {
     onUp: () => void;
     /** A piece of what it says, for {@link CoreSession.pour}. */
     onVoice: (sound: string) => void;
+    /** What it still had to say is not said: they speak. */
+    onHush: () => void;
+    /** One of the short notes. */
+    signal: (what: 'heard' | 'done' | 'failed') => void;
     /** It is over without anybody here having ended it. */
     onEnd: () => void;
 }
@@ -141,6 +145,8 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
             rate: open.rate,
             onUp: () => signal('heard'),
             onVoice: (sound) => void engine.pour(voice, sound).catch(() => null),
+            onHush: () => void engine.pour(voice, 'stop').catch(() => null),
+            signal,
             onEnd: end,
         });
         void step();

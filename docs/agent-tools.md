@@ -169,7 +169,8 @@ The instant commands of the field ask no model, and know nothing of it.
 
 ## Talking to it from the stage
 
-`audio.talkback` stands between a microphone and all that it goes to:
+`audio.talkback` stands between a microphone and all that it goes to. Added on
+the canvas it takes the microphone and the headphones there are, or brings them:
 
 ```
 node mic    audio.in
@@ -200,18 +201,25 @@ A pad on `call` begins a call and the next press ends it. In between the
 assistant hears them all the while, answers aloud in `ears`, can be interrupted,
 and changes the song as they talk. The audience hears none of it.
 
-It is Codex's own voice call, on the person's own sign-in
+With Codex it is Codex's own voice call, on the person's own sign-in
 (`src/ai/assistant/call.ts`). One model talks with them and hands what they want
 on to the thread, which has our tools. The page starts that thread before
 anybody calls, so that a call is answered in about a second. The shell carries
 the sound over WebRTC (`src-tauri/src/assistant/call.rs`); the engine fills
 `voice` with it (`pour`).
 
-- Only Codex holds one. On another assistant the press says so.
-- Only with **My computer**. Codex refuses a call in a thread that is shut off
-  from everything else, and one that is not reached files and the person's other
-  tools when we tried. So **Openjammer only** has no calls: do not loosen it to
-  get them.
+That is only so with **My computer**. Codex refuses a call in a thread that is
+shut off from everything else, and one that is not reached files and the
+person's other tools when we tried. Do not loosen **Openjammer only** to get it.
+
+With every other assistant, and with Codex in **Openjammer only**, the same
+button has them talk in turns (`src/ai/voice/turns.ts`). A pause of 0.8 seconds
+says that they are done; what they said is an ask like any other, heard by the
+ears below; and the answer is said aloud by a voice on this computer, Supertonic
+2 (`src/ai/voice/voice.worker.ts`). It is fetched the first time, 260 MB; until
+it is there the short notes tell how it went. Who speaks is told by how loud it
+is beside the room, so a microphone that also hears the monitors needs a gate in
+front.
 
 Who listens, the first that can (`src/ai/voice/ear.ts`):
 

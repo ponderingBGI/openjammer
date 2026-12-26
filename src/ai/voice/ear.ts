@@ -48,7 +48,7 @@ export function small(sound: Float32Array): Uint8Array {
     return new Uint8Array(samples.buffer);
 }
 
-const base64 = (bytes: Uint8Array): string => {
+export const base64 = (bytes: Uint8Array): string => {
     let text = '';
     for (let from = 0; from < bytes.length; from += 0x8000) text += String.fromCharCode(...bytes.subarray(from, from + 0x8000));
     return btoa(text);
