@@ -161,7 +161,7 @@ export interface InkState {
     /** The song got another tempo: these were played as fast as they were, and stand on its beats. */
     retime: (ids: readonly number[], ticksPerMs: number) => void;
     /** They were played at a tempo of their own, and stand on its beats, `room` on in the song. */
-    pace: (ids: readonly number[], pace: Pace, since: number, room: number) => void;
+    pace: (ids: readonly number[], pace: Pace, since: number, room: number, at: number) => void;
     setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'gaveWay' | 'bent' | 'turnedTempo' | 'lies' | 'meant'>) => void;
     /** One that was played before is what its lane shows. */
     again: (phrase: Omit<Phrase, 'id'>) => void;
@@ -321,7 +321,7 @@ export const useInk = create<InkState>((set) => ({
             return { ...phrase, ticksPerMs, notes: phrase.notes.map((note) => ({ ...note, tick: to(note.tick), durTick: Math.max(1, to(note.durTick)) })), ...(phrase.strips && { strips: moved(phrase.strips, to) }) };
         }),
     })),
-    pace: (ids, { tempos, tickAt }, since, room) => set((state) => ({
+    pace: (ids, { tempos, tickAt }, since, room, at) => set((state) => ({
         phrases: state.phrases.map((phrase) => {
             if (!ids.includes(phrase.id)) return phrase;
             const began = phrase.startedAt - since;
@@ -330,7 +330,9 @@ export const useInk = create<InkState>((set) => ({
                 const tick = to(note.tick);
                 return { ...note, tick, durTick: Math.max(1, to(note.tick + note.durTick) - tick) };
             });
-            const [was, is] = [endOf(phrase), endOf({ ...phrase, notes })];
+            // What is still held is counted from the start until it is let go, which is about now.
+            const held = isDown(phrase) ? ticksAt(phrase, at) : 0;
+            const [was, is] = held ? [held, to(held)] : [endOf(phrase), endOf({ ...phrase, notes })];
             return { ...phrase, notes, room, pace: tempos, ticksPerMs: was ? (phrase.ticksPerMs * is) / was : phrase.ticksPerMs, ...(phrase.strips && { strips: moved(phrase.strips, to) }) };
         }),
     })),

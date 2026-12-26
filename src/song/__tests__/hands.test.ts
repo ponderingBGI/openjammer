@@ -454,6 +454,22 @@ describe('a tempo that follows', () => {
         heardAt().forEach((ms, i) => expect(Math.abs(ms - when[i]!)).toBeLessThan(3));
     });
 
+    it('keeps how long a note was that is still held as it is kept', () => {
+        store().setArrangement(songWith());
+        slower(120, 84, 32);
+        pass(257);
+        said.get('noted')!('note keys on 72 0.8');
+        pass(2000);
+        endTake();
+        const { arrangement } = store();
+        const map = buildTempoMap(arrangement!);
+        const clip = clips().at(-1)!;
+        const source = arrangement!.sources![clip.sourceId]!;
+        const last = source.kind === 'midi' ? source.notes.find(({ pitch }) => pitch === 72)! : undefined;
+        const [from, to] = [last!.tick, last!.tick + last!.durTick].map((tick) => tickToSeconds(map, clip.startTick + tick) * 1000);
+        expect(Math.abs(to! - from! - 2000)).toBeLessThan(15);
+    });
+
     it('leaves with a take that is dropped once Play took it along', () => {
         store().setArrangement(songWith({ tempoBpm: 100 }));
         slower(130, 100, 32);

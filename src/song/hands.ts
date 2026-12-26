@@ -70,7 +70,7 @@ function paced(all: readonly Phrase[], song: Arrangement | null): Pace | null {
     const at = Math.max(...all.map((phrase) => phraseWindow(phrase, song?.tracks.find((track) => (track.id ?? track.ref) === laneOf(phrase.on)), tb).notesAt));
     if (song?.tracks.some(({ clips }) => clips.some((clip) => clip.startTick + clip.lengthTick > at))) return null;
     const pace = paceOf(all.flatMap(({ startedAt, ticksPerMs, notes }) => notes.map(({ tick }) => startedAt - since + tick / ticksPerMs)), tb.ppq);
-    if (pace) useInk.getState().pace(all.map(({ id }) => id), pace, since, at);
+    if (pace) useInk.getState().pace(all.map(({ id }) => id), pace, since, at, performance.now());
     return pace;
 }
 
