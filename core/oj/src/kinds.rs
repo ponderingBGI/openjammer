@@ -1209,6 +1209,17 @@ impl Library {
         Ok(())
     }
 
+    /// Take in a kind made of a patch whose folder was made just now: cheaper
+    /// than finding every kind again, and the same when no kind is called that.
+    pub fn take_in(&mut self, id: &str, dir: &Path) -> Result<(), String> {
+        let found = read(dir)?;
+        if found.spec.id != id || found.spec.patch.is_none() || self.kinds.contains_key(id) {
+            return Err(format!("'{id}' is not a new kind made of a patch"));
+        }
+        self.kinds.insert(id.to_string(), found);
+        Ok(())
+    }
+
     /// Read the ports a patch chose for one plugin kind again, after they
     /// were changed here: cheaper than finding every kind again (there can
     /// be hundreds of plugins), and the same for that kind.

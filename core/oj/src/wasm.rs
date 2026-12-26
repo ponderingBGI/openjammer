@@ -4,7 +4,7 @@
 //! of the thread that runs them: the engine's ([`crate::sandbox`]) or the one
 //! that makes pictures beside it ([`crate::beside`]).
 
-use oj_core::abi::{Layout, Placed, Shelf, PAGE};
+use oj_core::abi::{Layout, Placed, Shelf, MORE_NODES, PAGE};
 use oj_core::{Io, KindSpec, Slot, Step};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -594,6 +594,11 @@ impl Wasm {
             if loaded.layout.publishes_blobs {
                 loaded.shelf.clear();
             }
+            // Room below them for the states of nodes put in later.
+            let spare = match loaded.layout.publishes_blobs {
+                true => 0,
+                false => MORE_NODES * loaded.state_bytes,
+            };
             let mut grown = false;
             // Blobs kept for other nodes may leave no room to grow into:
             // then this run's blobs are placed again, alone.
@@ -603,7 +608,7 @@ impl Wasm {
                 }
                 let have = loaded.memory.data_size(&self.store);
                 let (room, placed) = (loaded.room, &mut loaded.placed);
-                let fits = (loaded.shelf).place(arena, blobs.clone(), room, hurry, placed);
+                let fits = (loaded.shelf).place(arena, spare, blobs.clone(), room, hurry, placed);
                 let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
                 grown = fits && (pages == 0 || loaded.memory.grow(&mut self.store, pages).is_ok());
                 if grown || !fits {

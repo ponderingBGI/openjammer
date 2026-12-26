@@ -55,7 +55,9 @@ serde_json = "1.0.150"
 cpal = { version = "0.18.1", optional = true }
 # MIDI controllers, behind the `midir` feature. On Linux it needs the ALSA
 # headers (libasound2-dev) to build, so it is off by default. MIT.
-midir = { version = "0.11.2", optional = true }
+# What it stamps on each message is not read, and for the stamps each device
+# would take one of the 64 queues ALSA has for the whole computer.
+midir = { version = "0.11.2", optional = true, features = ["avoid_timestamping"] }
 # Light over the network (`light.rs`): the networks this computer is on, and
 # the one a packet for everybody leaves through, which the standard library
 # cannot choose. MIT OR BSD-3-Clause, and MIT OR Apache-2.0.
