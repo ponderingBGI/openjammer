@@ -47,13 +47,17 @@ export function unevenBars(tb: Timebase, track: string, op: { bar: number; beat:
     const wrong: string[] = [];
     let [from, bar] = [1 - op.beat, op.bar];
     for (const line of [...op.lines, beats]) {
-        const [has, wants] = [line - from, long(bar)];
+        const has = line - from;
+        // A note that is held over a bar line leaves none between the bars, so two may stand as one.
+        let [wants, bars] = [long(bar), 1];
+        while (has > wants + 0.01) wants += long(bar + bars++);
         // Two in a row, and one at either end, stand around the music. What comes behind the last may be the start of a bar, unless it comes again.
         if (line <= Math.max(0, from)) continue;
         const open = line === beats && op.times === 1;
-        if (has > wants + 0.01 || (has < wants - 0.01 && !open)) wrong.push(`bar ${bar} has ${short(has)} beats`);
+        const fits = has > wants - 0.01 || (open && bars === 1);
+        if (!fits) wrong.push(`bar ${bar} has ${short(has)} beats`);
         from = line;
-        bar++;
+        bar += fits ? bars : 1;
     }
     return wrong.length ? [`${track}: ${wrong.slice(0, MOST_BARS).join(', ')}, and the meter ${short(long(op.bar))}.`] : [];
 }
