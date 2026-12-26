@@ -1,0 +1,7 @@
+# One cello, bowed. The recordings have no vibrato: the hand is `wheel`.
+node player audio.multisample sound=blob:51ef0ea08051760d6b1635d7f1e1c455bdd86159d36ab68a9ed49fe93a2d9818:cello
+node space  audio.reverb size=0.7 damping=0.55
+node hands  ctl.vibrato rate=5.1
+
+wire hands.bend   -> player.bend
+wire player.audio -> space.audio
