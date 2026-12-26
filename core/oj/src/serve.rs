@@ -5365,7 +5365,13 @@ impl Service {
                 (1.., Play::On(..) | Play::Off(..)) => format!(" row={row}"),
                 _ => String::new(),
             };
-            let line = format!("played {node} {}{row}", play.words());
+            // When it was played, by the clock of `time`: one that reads this
+            // late still knows.
+            let heard = match when {
+                When::Now => format!(" heard={}", self.stage.heard(at) as u64),
+                When::At(_) => String::new(),
+            };
+            let line = format!("played {node} {}{row}{heard}", play.words());
             let others: Vec<u64> = self
                 .clients
                 .iter()
