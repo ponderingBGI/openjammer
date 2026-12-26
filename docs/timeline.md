@@ -931,7 +931,7 @@ if the hand is on it, or else for the clip or note under the hand alone. On the 
 | Left | mute, or let it be heard again | | the same |
 | Up and left | cut it where the hand is | the same | its automation, or put it away |
 | Up and right | go inside | | |
-| Down and right | of takes, keep what is heard | onto the grid (`Q`), when one is off it | record into it, or no longer |
+| Down and right | of takes, keep what is heard | onto the grid (`Q`), when one is off it | |
 | Down and left | its takes, open under the lane | | |
 
 On a line of automation: right makes it go in steps or glide, down takes it out of the song, left
