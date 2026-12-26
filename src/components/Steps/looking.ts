@@ -31,31 +31,42 @@ export function showMarked(ids: readonly string[]): (() => void) | undefined {
 
 const PRESSES = ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu'] as const;
 /** Keys that look or listen, and change nothing. */
-const FREE = new Set(['Escape', 'ArrowLeft', 'ArrowRight', 'Enter', 'Tab', ' ']);
+const FREE = new Set(['Escape', 'Enter', 'Tab', ' ']);
+/** What is drawn as it was. */
+const DRAWN = '.node-canvas, .arrangement-surface';
 
 /** A press on the canvas or the timeline picks what is there, and does nothing else. Returns what lets the hands in again. */
 export function shield(pick: (id: string | null) => void): () => void {
     const press = (event: Event) => {
         const target = event.target as Element;
         // The middle button and the wheel move the canvas about, as ever.
-        if (!target.closest?.('.node-canvas, .arrangement-surface') || (event as MouseEvent).button === 1) return;
+        if (!target.closest?.(DRAWN) || (event as MouseEvent).button === 1) return;
         event.preventDefault();
         event.stopPropagation();
         if (event.type !== 'click') return;
         pick(target.closest<HTMLElement>('[data-clip-id]')?.dataset.clipId ?? target.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot ?? null);
     };
     const key = (event: KeyboardEvent) => {
-        if ((event.target as Element).closest?.('input, textarea, [contenteditable]')) return;
-        if (FREE.has(event.key) && !event.ctrlKey && !event.metaKey) return;
-        // From one version to another, where the hand is on the line; elsewhere they move what is chosen.
-        if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && (event.target as Element).closest?.('.oj-steps')) return;
+        const target = event.target as Element;
+        if (target.closest?.('input, textarea, [contenteditable]')) return;
+        // The line of steps goes by the arrows; elsewhere they move and turn what is chosen.
+        const free = FREE.has(event.key) || (event.key.startsWith('Arrow') && target.closest?.('.oj-steps'));
+        if (free && !event.ctrlKey && !event.metaKey) return;
         event.stopPropagation();
         if (event.key === 'Delete' || event.key === 'Backspace') event.preventDefault();
     };
+    // No dial or field in there is held: keys and the wheel would turn today's by what it was then.
+    const hold = () => {
+        const held = document.activeElement;
+        if (held instanceof HTMLElement && held.closest(DRAWN)) held.blur();
+    };
+    hold();
     for (const kind of PRESSES) window.addEventListener(kind, press, true);
     window.addEventListener('keydown', key, true);
+    window.addEventListener('focusin', hold, true);
     return () => {
         for (const kind of PRESSES) window.removeEventListener(kind, press, true);
         window.removeEventListener('keydown', key, true);
+        window.removeEventListener('focusin', hold, true);
     };
 }
