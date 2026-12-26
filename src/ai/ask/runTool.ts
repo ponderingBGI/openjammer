@@ -27,6 +27,7 @@ import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { listenToSong } from './hear';
+import { lineHelp } from './lineHelp';
 import { levelOf, lookAtNode, lookAtSound, saysNow, unseen } from './listen';
 import { lookAtMix } from './mix';
 import { piecesSaid } from './pieces';
@@ -387,6 +388,10 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
             if (typeof bars === 'string') return no(`look: ${bars}`);
             return { ok: true, text: printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind, sendsOf(model.patch), bars) };
         }
+        case 'lines': {
+            const help = lineHelp(of);
+            return 'refused' in help ? no(`look: ${help.refused}`) : { ok: true, text: help.text };
+        }
         case 'kinds': {
             const words = of.toLowerCase().split(/\s+/).filter(Boolean);
             if (!words.length) return { ok: true, text: `${KINDS_LEGEND}\n\n${printKinds(model.kinds)}` };
@@ -412,7 +417,7 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
         case 'sound':
             return said(await lookAtSound(binding));
         default:
-            return no('look: what is patch, song, kinds, node, mix or sound.');
+            return no('look: what is patch, song, lines, kinds, node, mix or sound.');
     }
 }
 

@@ -8,6 +8,7 @@
 
 import { swung, unswung } from '../../song/feel';
 import { barStart, type Timebase } from '../../song/time';
+import { PLAIN } from './barLines';
 
 /** A note as it is heard in the song. */
 export interface HeardNote {
@@ -34,7 +35,6 @@ const STEPS = [1, 2, 3, 4, 6, 8] as const;
 const FINE = [8, 6] as const;
 /** What is as hard as that, more or less, is as hard. */
 const EVEN = 15;
-const PLAIN = 96;
 
 const mean = (row: readonly number[]) => row.reduce((sum, value) => sum + value, 0) / row.length;
 const nearest = (tick: number, step: number) => Math.round(tick / step) * step;

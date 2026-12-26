@@ -415,6 +415,58 @@ describe('music lines', () => {
         expect(copied.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 11_520], [15_360, 3840]]);
     });
 
+    describe('bar by bar', () => {
+        const keys = 'track keys -> piano\n';
+        const beat = 'track beat -> drums\n';
+        const notes = (text: string, song = EMPTY) => print(write(text, song).song).filter((line) => /^(notes|chords) /.test(line));
+
+        it('chords go by their names over one rhythm, each near the one before', () => {
+            const { song } = write(`key D minor\n${keys}chords keys 1 1.5!78 1!66 1.5!72 | Dm9 | Bbmaj7 | F | C9sus |`);
+            expect(notesOf(song).slice(0, 5)).toEqual([[0, 1440, 53, 78], [0, 1440, 57, 78], [0, 1440, 60, 78], [0, 1440, 64, 78], [1440, 960, 53, 66]]);
+            // Read by their keys, over the same rhythm, and written back as they were.
+            expect(print(song).at(-1)).toBe('chords keys 1 1.5!78 1!66 1.5!72 | F3+A3+C4+E4 | F3+A3+Bb3+D4 | F3+A3+C4 | F3+G3+Bb3+D4');
+            expect(notesOf(write(print(song).join('\n')).song)).toEqual(notesOf(song));
+            // One bar anew takes the place of what was there, near the chord before it, and leaves the rest.
+            const anew = write('chords keys 2 1.5!78 1!66 1.5!72 | Gm7', song).song;
+            expect(print(anew).at(-1)).toBe('chords keys 1 1.5!78 1!66 1.5!72 | F3+A3+C4+E4 | F3+G3+Bb3+D4 | F3+A3+C4 | F3+G3+Bb3+D4');
+        });
+
+        it('chords are held where no rhythm is said, share a bar, and are spelt out', () => {
+            expect(notes(`${keys}chords keys 1 Dm7 G7 | C:3 - | Dm9=D3+C4+E4+F4 | Dm9!60`)).toEqual(['notes keys 1 A3+C4+D4+F4:2 G3+B3+D4+F4 | G3+C4+E4:3 -:1 | D3+C4+E4+F4:4 | D3+C4+E4+F4!60']);
+            // Two in a bar are struck by one rhythm, each in its half.
+            expect(notes(`${keys}chords keys 1 x2 1 1 1 -:0.5 0.5 | Dm7 G7 | C Am`)).toEqual(['chords keys 1 x2 1 1 1 -:0.5 0.5 | A3+C4+D4+F4 G3+B3+D4+F4 | G3+C4+E4 A3+C4+E4']);
+            for (const [line, why] of [
+                ['chords keys 1 | Dm8', 'Dm8 is no chord'], ['chords keys 1 2 3 | Dm', 'the rhythm is 5 beats long, and bar 1 has 4'],
+                ['chords keys 1 | Dm:3 G:2', 'the chords of bar 1 are longer than its 4 beats'], ['chords keys 1 | Dm=D3+X4', 'behind = stand the keys'], ['chords keys 1', 'a line is one of: chords'],
+            ]) expect(plan(keys + line), line).toMatchObject({ refused: expect.stringContaining(why!) });
+        });
+
+        it('drums are a grid of the bar, and take the place of the same drums alone', () => {
+            const { song } = write(`${beat}drums beat 1 x2 | kick x--xx--- snare --X---x- hat xoxo xoxo`);
+            expect(notes(print(song).join('\n'))).toEqual(expect.arrayContaining(['notes beat 1 x2 hat:0.5 hat!60 hat hat!60 hat hat!60 hat hat!60', 'notes beat 1 x2 kick:0.5 -:1 kick:0.5 kick -:1.5']));
+            expect(notesOf(song).filter(([, , key]) => key === 38)).toEqual([[960, 480, 38, 115], [2880, 480, 38, 96], [4800, 480, 38, 115], [6720, 480, 38, 96]]);
+            const anew = write('drums beat 2 | kick x---x---x---x--- | hat ooo', song).song;
+            expect(print(anew).filter((line) => !line.includes('hat') || line.includes('beat 3'))).toEqual(expect.arrayContaining([
+                'notes beat 1 kick:0.5 -:1 kick:0.5 kick -:1.5 | kick:0.25 -:0.75 kick:0.25 -:0.75 kick:0.25 -:0.75 kick:0.25', 'notes beat 3 hat:1.333!60 hat!60 hat!60',
+            ]));
+            expect(notesOf(anew).filter(([, , key]) => key === 38)).toHaveLength(4);
+            expect(plan(`${beat}drums beat 1 | kik x---`)).toMatchObject({ refused: expect.stringContaining('kik is neither a drum nor its grid') });
+            expect(plan(`${beat}drums beat 1 | kick`)).toMatchObject({ refused: expect.stringContaining('a line is one of: drums') });
+        });
+
+        it('a bar is the same as another by its number, of the line or of the song', () => {
+            expect(notes(`${keys}notes keys 1 C4 D4 E4 F4 | G4:4 | =1 | =2`)).toEqual(['notes keys 1 x2 C4 D4 E4 F4 | G4:4']);
+            const { song } = write(`${keys}notes keys 1 C4 D4 E4 F4 | G4:3 A4:1`);
+            expect(notes('notes keys 5 =1 | =2 | C5:4', song)).toEqual(['notes keys 1 C4 D4 E4 F4 | G4:3 A4:1', 'notes keys 5 C4 D4 E4 F4 | G4:3 A4:1 | C5:4']);
+            expect(notes('chords keys 3 | C | =3 | =1', song)).toEqual(['notes keys 1 C4 D4 E4 F4 | G4:3 A4:1', 'notes keys 3 x2 G3+C4+E4:4', 'notes keys 5 C4 D4 E4 F4']);
+            expect(notes(`${beat}drums beat 1 | kick x-x- | =1 | snare x--- | =3`)).toEqual(['notes beat 1 x2 kick - kick -', 'notes beat 3 x2 snare -:3']);
+            expect(plan('notes keys 5 =4', song)).toEqual({ refused: 'there is nothing in bar 4 for =4 to be the same as' });
+            expect(plan('notes keys 1 =2 | C4:4', song)).toEqual({ refused: '=2 is the same as bar 2, and that comes later in this line' });
+            // Nothing is said of bars that add up, and a bar of the same takes the bar the meter has.
+            expect(write('notes keys 3 =1 | C4:4 | =2', song).said).toEqual([]);
+        });
+    });
+
     describe('of a song that is played loosely', () => {
         const verse = 'key D minor\ntrack beat -> drums\ntrack keys -> piano\ntrack lead -> bass\n'
             + 'notes beat 1 x8 kick:2 kick\nnotes beat 1 x8 -:1 snare -:1 snare\nnotes beat 1 x8 hat:0.5!80 hat!55 hat!80 hat!55 hat!80 hat!55 hat!80 hat!55\n'

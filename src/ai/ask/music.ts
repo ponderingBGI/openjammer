@@ -38,6 +38,7 @@ import { SLICER } from '../../core/sampleHits';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE, withoutRemark } from './patchText';
 import { BARS_LINE, CHOSEN_LINE, heldOf, isEarly, isWithin, planChosen, STRETCH_LINE, wayTo, type ChosenOp, type Held, type Place } from './chosen';
+import { CHORDS_LINE, DRUMS_LINE, layBars, PLAIN, printBars, readChords, readDrums, sameAs, sameBar, type BarOf, type ChordsOp, type DrumsOp, type Laid, type Struck } from './barLines';
 import { barsOfSections, withBars } from './sectionBars';
 import { straightened, type HeardNote, type Straight } from './straight';
 import { unevenBars, whatIsWrong, type Written } from './wrong';
@@ -50,8 +51,6 @@ const DRUM_NAMES = new Map(Object.entries(DRUMS).map(([name, key]) => [key, name
 /** The kinds whose keys are drums, not pitches. */
 const DRUM_KINDS = new Set(['audio.drums', ...DRUM_KITS]);
 
-/** How hard a note is played when nothing says so. */
-const PLAIN = 96;
 /** The most notes one edit writes, and the most of one track an agent is shown. */
 const MOST_NOTES = 4000;
 const MOST_SHOWN = 240;
@@ -70,6 +69,8 @@ const BARS_A_LINE = 4;
 export const MUSIC_LINES = [
     'track <id> -> <node>',
     'notes <track> <bar.beat> [x<times>] <note> <note> ...',
+    CHORDS_LINE,
+    DRUMS_LINE,
     'clear <track> [<first bar> <last bar>]',
     'clear <track> from <bar.beat> to <bar.beat>',
     'tempo <bpm>',
@@ -112,13 +113,6 @@ export const MUSIC_LINES = [
     STRETCH_LINE,
 ];
 
-/** One or more keys struck together, or a rest, for so many beats. */
-interface Struck {
-    keys: number[];
-    beats: number;
-    vel: number;
-}
-
 /** A number at a place in the song. */
 interface Placed extends Place {
     value: number;
@@ -127,6 +121,8 @@ interface Placed extends Place {
 export type MusicOp =
     | { op: 'track'; id: string; to: string }
     | { op: 'notes'; track: string; bar: number; beat: number; times: number; struck: Struck[]; lines?: number[] }
+    | ChordsOp
+    | DrumsOp
     | { op: 'clear'; track: string; from?: Place; to?: Place }
     | { op: 'tempo'; bpm: number }
     | { op: 'tempos'; steps: boolean; points: Placed[] }
@@ -152,7 +148,7 @@ export type MusicOp =
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'key', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'bring', 'drop', 'share', 'at']);
+const WORDS = new Set(['track', 'notes', 'chords', 'drums', 'clear', 'tempo', 'meter', 'key', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'bring', 'drop', 'share', 'at']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined, kinds?: ReadonlyMap<string, Kind>): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -320,12 +316,17 @@ export function parseMusic(line: string): MusicOp | string {
             if (beat < 1) return `${at}: beats are counted from 1`;
             const times = rest.map((word) => /^x(\d{1,4})$/.exec(word)?.[1]).filter((n) => n !== undefined).map(Number);
             const struck: Struck[] = [];
-            /** Where a bar line stands, in beats from the first note. */
+            /** Before which of them a bar line stands. */
             const lines: number[] = [];
             for (const word of rest) {
                 if (/^x\d+$/.test(word)) continue;
                 if (word === '|') {
-                    lines.push(struck.reduce((sum, { beats }) => sum + beats, 0));
+                    lines.push(struck.length);
+                    continue;
+                }
+                const same = sameAs(word);
+                if (same) {
+                    struck.push({ keys: [], beats: struck.at(-1)?.beats ?? 1, vel: PLAIN, same });
                     continue;
                 }
                 const one = struckOf(word, struck.at(-1)?.beats ?? 1);
@@ -334,6 +335,16 @@ export function parseMusic(line: string): MusicOp | string {
             }
             if (!struck.length || times.length > 1 || times[0] === 0) return shape;
             return { op, track, bar: Number(place[1]), beat, times: times[0] ?? 1, struck, ...(lines.length ? { lines } : {}) };
+        }
+        case 'chords':
+        case 'drums': {
+            const [track, first, ...rest] = words;
+            const from = bar(first);
+            const times = rest.flatMap((word) => /^x([1-9]\d{0,3})$/.exec(word)?.[1] ?? []).map(Number);
+            if (!track || !from || times.length > 1) return shape;
+            const at = { track, bar: from, times: times[0] ?? 1 };
+            const said = rest.filter((word) => !/^x\d+$/.test(word));
+            return (op === 'chords' ? readChords(at, said, { keyOf, numberOf }) : readDrums(at, said, keyOf)) ?? shape;
         }
         case 'clear': {
             const track = words[0]!;
@@ -568,7 +579,7 @@ export function byWhen(ops: readonly MusicOp[]): { when: number | string | null;
 }
 
 /** What can wait for a place in the song, for the rest is about the whole of it, or done by who plays it. */
-const CAN_WAIT = new Set<MusicOp['op']>(['track', 'notes', 'clear', 'automate', 'level', 'heard', 'name', 'take', 'chosen', 'section', 'bring', 'drop']);
+const CAN_WAIT = new Set<MusicOp['op']>(['track', 'notes', 'chords', 'drums', 'clear', 'automate', 'level', 'heard', 'name', 'take', 'chosen', 'section', 'bring', 'drop']);
 const INSTEAD: Partial<Record<MusicOp['op'], string>> = {
     tempo: 'a tempo that changes on the way is said by its bars: tempo 1=120 17=140 steps',
     del: 'drop the track there, and take it out later',
@@ -654,22 +665,30 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 put(...unplayed(now, track));
                 break;
             }
-            case 'notes': {
+            case 'notes':
+            case 'chords':
+            case 'drums': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);
                 if (hearsOthers(now.tracks, nameOf(track))) return { refused: `${op.track} plays no notes: it is what the sound of other tracks goes through` };
-                const { notes, start, end } = laidOut(tb, op);
+                const laid = op.op === 'notes' ? laidOut(tb, op, barsOf(track)) : layBars(tb, op, barsOf(track), chordBefore(track, barToTick(tb, op.bar)));
+                if (typeof laid === 'string') return { refused: laid };
+                const { notes, start, end, instead } = laid;
                 if ((count += notes.length) > MOST_NOTES) return { refused: `that is more than ${MOST_NOTES} notes: write fewer bars and loop them` };
                 // One clip holds what the whole edit writes, not one for each line.
-                const later = ops.slice(at).flatMap((other) => (other.op === 'notes' && find(other.track) === track ? [laidOut(tb, other)] : []));
+                const later = ops.slice(at).flatMap((other) => ((other.op === 'notes' || other.op === 'chords' || other.op === 'drums') && find(other.track) === track ? [reachOf(tb, other)] : []));
                 const span = {
                     from: Math.min(...later.map(({ start }) => barStart(tb, start))),
                     to: Math.max(...later.map((other) => barEnd(tb, other.end))),
                 };
+                for (const { from, to, keys } of instead) {
+                    sayEach(partly(find(op.track)!.clips, from, to));
+                    put(...clearing(now, find(op.track)!, from, to, keys, true));
+                }
                 const refused = write(track, notes, span);
                 if (refused) return { refused };
                 written.push({ track: songId(nameOf(track)), start, end });
-                plan.said.push(...unevenBars(tb, songId(nameOf(track)), op, op.struck.reduce((sum, { beats }) => sum + beats, 0)));
+                if (op.op === 'notes') plan.said.push(...unevenBars(tb, songId(nameOf(track)), op, beatsIn(tb, op)));
                 break;
             }
             case 'loop': {
@@ -839,7 +858,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             }
         }
     }
-    if (ops.some(({ op }) => op === 'notes' || op === 'chosen')) {
+    if (written.length || ops.some(({ op }) => op === 'chosen')) {
         plan.said.push(...whatIsWrong(song, now, written, {
             // The keys of a slicer are the pieces of a sample.
             pitched: ({ ref }) => ![...DRUM_KINDS, SLICER].includes(players.kindOf(ref) ?? ''),
@@ -850,6 +869,23 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     }
     plan.after = now;
     return plan;
+
+    /** The notes of a track in one bar of the song. */
+    function barsOf(track: ArrangementTrack): BarOf {
+        return (bar) => {
+            const tb = timebase(now);
+            return heldOf(now, { range: { trackIds: [nameOf(track)], fromTick: barToTick(tb, bar), toTick: barToTick(tb, bar + 1) } }).flatMap(({ clip, notes }) => (clip.mute ? [] : notes.map(({ note, at, end }) => ({ tick: at, durTick: end - at, pitch: note.pitch, vel: note.vel }))));
+        };
+    }
+
+    /** The chord a track strikes last before a place, for the next to lie near it. */
+    function chordBefore(track: ArrangementTrack, tick: number): number[] | undefined {
+        const bar = barOf(timebase(now), tick) - 1;
+        const notes = bar < 1 ? [] : barsOf(track)(bar);
+        const last = Math.max(...notes.map((note) => note.tick));
+        const keys = notes.filter((note) => note.tick > last - (now.ppq ?? DEFAULT_PPQ) / 8).map(({ pitch }) => pitch);
+        return keys.length > 2 ? keys : undefined;
+    }
 
     /** A new last track that plays `ref`, called what `word` says. Its id is free. */
     function addTrack(word: string, ref: string): string {
@@ -944,24 +980,50 @@ function meantAt(tb: Timebase, { tick, durTick }: ArrangementNote): number {
     return isEarly(tick, tick + durTick, line, tb.ppq) ? line : tick;
 }
 
-/** The notes of a line on the timeline, one after another, as often as it says. */
-function laidOut(tb: Timebase, op: Extract<MusicOp, { op: 'notes' }>): { notes: ArrangementNote[]; start: number; end: number } {
+type NotesOp = Extract<MusicOp, { op: 'notes' }>;
+
+/** Where each note of a line begins, in beats from the first, and where the last ends. A bar that is the same as another is as long as the meter has it. */
+function beatsIn(tb: Timebase, op: NotesOp): number[] {
     const line = barToTick(tb, op.bar);
     const { ticksPerBeat } = meterAt(tb, line);
+    const starts = [0];
+    for (const { beats, same } of op.struck) {
+        const at = starts.at(-1)!;
+        starts.push(at + (same ? meterAt(tb, Math.round(line + (op.beat - 1 + at) * ticksPerBeat)).ticksPerBar / ticksPerBeat : beats));
+    }
+    return starts;
+}
+
+/** What stretch of the song a line is about. */
+function reachOf(tb: Timebase, op: NotesOp | ChordsOp | DrumsOp): { start: number; end: number } {
+    const line = barToTick(tb, op.bar);
+    if (op.op !== 'notes') return { start: line, end: barToTick(tb, op.bar + op.times * op.bars.length) };
+    const { ticksPerBeat } = meterAt(tb, line);
     const start = line + (op.beat - 1) * ticksPerBeat;
+    return { start: Math.round(start), end: Math.round(start + op.times * beatsIn(tb, op).at(-1)! * ticksPerBeat) };
+}
+
+/** The notes of a line on the timeline, one after another, as often as it says. */
+function laidOut(tb: Timebase, op: NotesOp, barOfTrack: BarOf): Laid | string {
+    const { ticksPerBeat } = meterAt(tb, barToTick(tb, op.bar));
+    const start = barToTick(tb, op.bar) + (op.beat - 1) * ticksPerBeat;
+    const starts = beatsIn(tb, op);
+    const last = barOf(tb, reachOf(tb, op).end - 1);
     const notes: ArrangementNote[] = [];
     // Counted in beats and rounded once, so that thirds of a beat do not drift.
-    let beats = 0;
     const tickAt = (at: number) => Math.round(start + at * ticksPerBeat);
     for (let time = 0; time < op.times && notes.length <= MOST_NOTES; time++) {
-        for (const { keys, beats: long, vel } of op.struck) {
-            const tick = tickAt(beats);
-            const durTick = Math.max(1, tickAt(beats + long) - tick);
-            for (const pitch of keys) notes.push({ tick, durTick, pitch, vel });
-            beats += long;
+        for (const [i, { keys, vel, same }] of op.struck.entries()) {
+            const [from, to] = [starts[i]!, starts[i + 1]!].map((at) => tickAt(time * starts.at(-1)! + at)) as [number, number];
+            if (same) {
+                const those = sameBar(tb, same, from, op.bar, last, notes, barOfTrack);
+                if (typeof those === 'string') return those;
+                notes.push(...those);
+            }
+            for (const pitch of keys) notes.push({ tick: from, durTick: Math.max(1, to - from), pitch, vel });
         }
     }
-    return { notes, start: Math.round(start), end: tickAt(beats) };
+    return { notes, ...reachOf(tb, op), instead: [] };
 }
 
 /** The clips one can write in that reach into a stretch of the song and out of it. */
@@ -981,13 +1043,15 @@ function cutSounds(song: Arrangement, trackIds: readonly string[], edges: readon
     return verbs;
 }
 
-/** The verbs that empty a part of a track, or of some of its keys: a clip that lies in it goes, one that reaches out of it loses its notes there. */
-function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: number, keys?: ReadonlySet<number>): Verb[] {
+/** The verbs that empty a part of a track, or of some of its keys: a clip that lies in it goes, unless it is to `stay` for others, and one that reaches out of it loses its notes there. */
+function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: number, keys?: ReadonlySet<number>, stay = false): Verb[] {
     const verbs: Verb[] = [];
     for (const clip of track.clips) {
         const end = clip.startTick + clip.lengthTick;
         if (clip.locked || end <= from || clip.startTick >= to) continue;
-        if (!keys && clip.startTick >= from && end <= to) {
+        // Another clip may play the same notes: those stay with it.
+        const lent = song.tracks.some(({ clips }) => clips.some((other) => other !== clip && other.sourceId === clip.sourceId));
+        if (!keys && (!stay || lent) && clip.startTick >= from && end <= to) {
             verbs.push({ kind: 'removeClip', clipId: clip.id! });
             continue;
         }
@@ -1106,12 +1170,21 @@ function noteLines(tb: Timebase, id: string, notes: readonly HeardNote[], drums:
     const keyName = (key: number) => (drums && DRUM_NAMES.get(key)) || nameIn(key);
     const lines: string[] = [];
     let shown = 0;
-    for (const { tick, times, chords, end } of voicesOf(notes, drums).flatMap((voice) => partsOf(tb, voice))) {
+    const voices = voicesOf(notes, drums);
+    const parts = voices.flatMap((voice) => partsOf(tb, voice).map((part) => ({ ...part, voice })));
+    for (const { tick, times, chords, end, voice } of parts) {
         if ((shown += chords.length) > most) {
             lines.push(`# ${id} has more notes than these: read_song`);
             break;
         }
-        lines.push(`notes ${id} ${placeOf(tb, tick)} ${times > 1 ? `x${times} ` : ''}${printChords(tb, chords, tick, end, keyName)}`);
+        const often = times > 1 ? `x${times} ` : '';
+        const line = `notes ${id} ${placeOf(tb, tick)} ${often}${printChords(tb, chords, tick, end, keyName)}`;
+        // A line of chords takes the place of all there is in its bars, so nothing else may lie there.
+        const until = barEnd(tb, tick + (end - tick) * times);
+        const alone = !drums && voices.every((other) => other === voice || other.every((chord) => chord.end <= tick || chord.tick >= until));
+        const bars = alone && printBars(tb, chords, tick, barEnd(tb, end), keyName, short);
+        const other = bars && `chords ${id} ${placeOf(tb, tick)} ${often}${bars}`;
+        lines.push(other && other.length < line.length ? other : line);
     }
     return lines;
 }
