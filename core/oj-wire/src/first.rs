@@ -491,8 +491,12 @@ mod linux {
                             place.raised.store(false, SeqCst);
                         }
                     }
-                    // It ended meanwhile.
-                    Err(_) if pauses(thread).is_none() => {}
+                    // It ended meanwhile, or this process may not look at its
+                    // own threads, as a confined plugin host: counted, or it
+                    // would be asked for again and again without a pause.
+                    Err(_) if pauses(thread).is_none() => {
+                        place.asked.fetch_add(1, SeqCst);
+                    }
                     Err(_) => {
                         place.asked.fetch_add(1, SeqCst);
                         refused = true;

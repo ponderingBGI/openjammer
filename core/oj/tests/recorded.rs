@@ -167,7 +167,7 @@ fn sustains(kind: &str) -> bool {
 #[test]
 fn every_instrument_that_ships_plays_at_once_and_as_loud_as_the_others() {
     let all = instruments();
-    assert!(all.len() >= 28, "{}", all.len());
+    assert!(all.len() >= 30, "{}", all.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for worker in 0..4 {
@@ -178,7 +178,7 @@ fn every_instrument_that_ships_plays_at_once_and_as_loud_as_the_others() {
                     all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                 {
                     let key = match kind.as_str() {
-                        "instrument.drums" => 38,
+                        "instrument.drums" | "instrument.brushes" => 38,
                         "instrument.bass" | "instrument.double-bass" => 40,
                         "instrument.glockenspiel" => 84,
                         "instrument.tubular-bells" => 69,

@@ -1,0 +1,5 @@
+# A drum kit played with brushes, on the keys of General MIDI, in a room.
+node player audio.multisample sound=blob:af6e838e1dc7a36a101af46d4c598dae994269a498fb61afbd94202409300cd5:brushes
+node space  audio.reverb size=0.35 damping=0.55
+
+wire player.audio -> space.audio

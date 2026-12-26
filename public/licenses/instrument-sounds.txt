@@ -28,3 +28,5 @@ A glockenspiel: Versilian Community Sample Library, CC0. Changed: cut, looped, e
 Tubular bells: Versilian Community Sample Library, CC0. Changed: cut, looped, evened out.
 A kalimba from Kenya: Versilian Community Sample Library, CC0. Changed: cut, looped, evened out.
 A drum kit and hand percussion, on the keys of General MIDI: Virtuosity Drums by Versilian Studios and Karoryfer Samples, CC0; claps from the Versilian Community Sample Library, CC0. Changed: microphones mixed, cut, evened out.
+One cello, bowed: Karoryfer x bigcat cello, played by Kamila Borowiak, CC0. Changed: cut, looped, evened out.
+A drum kit played with brushes, on the keys of General MIDI: Swirly Drums by Karoryfer Samples (D. Smolken), CC0. Changed: microphones mixed, cut, evened out.
