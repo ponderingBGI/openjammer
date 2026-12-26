@@ -7105,9 +7105,7 @@ impl Service {
         // of megabytes) and given when they are: meanwhile the inputs that
         // name them are empty, and no job made from them is asked.
         for hash in self.stage.player.stock_held(&mut self.store) {
-            if self.stocking.contains(&hash)
-                || self.staging.iter().any(|(h, _)| *h == hash)
-            {
+            if self.stocking.contains(&hash) || self.staging.iter().any(|(h, _)| *h == hash) {
                 continue;
             }
             let lack = match self.unreadable.get(&hash) {
@@ -10831,10 +10829,7 @@ impl Service {
             return Ok(format!("tap input {}", piece.say(rate)));
         }
         let Output { node, at, .. } = self.output(port)?;
-        let (rate, heard) = (
-            self.stage.rate,
-            self.stage.player.overhear(node, at, since),
-        );
+        let (rate, heard) = (self.stage.rate, self.stage.player.overhear(node, at, since));
         // Two seconds take some milliseconds to write down: the sound does
         // not wait for that.
         self.stage.leave();

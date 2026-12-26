@@ -86,9 +86,8 @@ impl Piece {
                 b0[0], b0[1], b0[2], b0[3], b1[0], b1[1], b1[2], b1[3], b2[0], b2[1], b2[2], b2[3],
             ];
             for chunk in bytes.as_chunks::<3>().0 {
-                let n = (u32::from(chunk[0]) << 16)
-                    | (u32::from(chunk[1]) << 8)
-                    | u32::from(chunk[2]);
+                let n =
+                    (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
                 buf.extend_from_slice(&[
                     LETTERS[((n >> 18) & 63) as usize],
                     LETTERS[((n >> 12) & 63) as usize],
