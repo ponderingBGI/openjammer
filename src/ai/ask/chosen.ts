@@ -6,6 +6,7 @@
  * bars it names itself: a chorus comes again, or goes up a step.
  */
 
+import { stepInKey, type Key } from '../../music/key';
 import type { ChosenInSong } from '../../song/chosen';
 import { ticksPerMsAt } from '../../song/tempoMap';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
@@ -29,6 +30,8 @@ export interface ChosenOp {
     /** Moved, or copied, to begin there: with no beat, in that bar at the place in the bar it has now. */
     to?: { bar: number; beat?: number; copy: boolean };
     semitones?: number;
+    /** Up or down in the key of the song. */
+    steps?: number;
     /** How hard: so much, or so much more. */
     vel?: { set: number } | { by: number };
     /** Onto a grid of so many beats. */
@@ -53,7 +56,7 @@ export const isEarly = (at: number, end: number, line: number, ppq: number): boo
 /** Whether a note belongs to a stretch of the song: it begins there, or a little before, and not a little before what follows. */
 export const isWithin = ({ at, end }: { at: number; end: number }, from: number, to: number, ppq: number): boolean => (at >= from || isEarly(at, end, from, ppq)) && at < to && !isEarly(at, end, to, ppq);
 
-const CHANGES = '[copy <bar>] [move <bar>] [del] [+<semitones>] [!<how hard>] [snap <beats>] [swing <percent> [<beats>]] [loose <ms>]';
+const CHANGES = '[copy <bar>] [move <bar>] [del] [+<semitones>] [+<n> steps] [!<how hard>] [snap <beats>] [swing <percent> [<beats>]] [loose <ms>]';
 export const CHOSEN_LINE = `chosen ${CHANGES}`;
 export const BARS_LINE = `bars <first bar> <last bar> [<track> ...] ${CHANGES}`;
 export const STRETCH_LINE = `bars from <bar.beat> to <bar.beat> [<track> ...] ${CHANGES}`;
@@ -85,6 +88,9 @@ export function heldOf(song: Arrangement, chosen: ChosenInSong, every = 'range' 
     return held;
 }
 
+/** The tracks of which only some keys are meant, by their ids: the hat of a kit. */
+export type Only = ReadonlyMap<string, ReadonlySet<number>>;
+
 export interface PlannedChosen {
     verbs: Verb[];
     /** Notes to write on a track afterwards, at their places in the song. */
@@ -98,14 +104,22 @@ export const wayTo = (to: NonNullable<ChosenOp['to']>, first: number, tb: Timeba
     barToTick(tb, to.bar) + (to.beat === undefined ? first - barStart(tb, first) : (to.beat - 1) * meterAt(tb, barToTick(tb, to.bar)).ticksPerBeat) - first;
 
 /** What the line comes to, or why it cannot be done. */
-export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, op: ChosenOp, tb: Timebase, mint: (prefix: string) => string): PlannedChosen | { refused: string } {
+export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, op: ChosenOp, tb: Timebase, mint: (prefix: string) => string, { key = null, only = new Map() }: { key?: Key | null; only?: Only } = {}): PlannedChosen | { refused: string } {
     if (!chosen) return { refused: 'nothing is chosen on the timeline: use the lines that name a track' };
-    const held = heldOf(song, chosen);
+    if (op.steps && !key) return { refused: 'steps are those of a key, and the song has none yet: write one first, key D minor' };
+    // Of a track with only some of its keys meant, a clip is not whole when it goes somewhere or is taken away.
+    const held = heldOf(song, chosen).flatMap((one) => {
+        const keys = only.get(one.track.id ?? one.track.ref);
+        if (!keys) return [{ ...one, others: [] }];
+        const notes = one.notes.filter(({ note }) => keys.has(note.pitch));
+        return notes.length ? [{ ...one, notes, whole: one.whole && !op.to && !op.del, others: one.notes.filter((other) => !notes.includes(other)) }] : [];
+    });
     if (!held.length) return { refused: op.bars ? `there is nothing ${saidOf(op.bars)} of ${op.bars.tracks.join(', ') || 'any track'}` : 'what they had chosen on the timeline is not there any more' };
     const plan: PlannedChosen = { verbs: [], written: [] };
-    const { to, semitones = 0, vel, snap, swing, loose = 0 } = op;
+    const { to, semitones = 0, steps = 0, vel, snap, swing, loose = 0 } = op;
+    const moved = (pitch: number) => (steps ? stepInKey(pitch, steps, key!) : pitch) + semitones;
     const timed = Boolean(swing || loose);
-    const played = semitones !== 0 || vel !== undefined || snap !== undefined || timed;
+    const played = semitones !== 0 || steps !== 0 || vel !== undefined || snap !== undefined || timed;
     // A stretch of time begins where it was drawn, also when its first bar is a rest.
     const first = 'range' in chosen ? chosen.range.fromTick : Math.min(...held.map(({ whole, clip, notes }) => (whole ? clip.startTick : Math.min(...notes.map(({ at }) => at)))));
     const by = to ? wayTo(to, first, tb) : 0;
@@ -114,13 +128,13 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
     const swings = (tick: number) => (swing ? swung(tick, swing.step * ticksPerBeat, swing.share) : tick);
     const drift = loose * ticksPerMsAt(song, first);
 
-    for (const { track, clip, whole, notes } of held) {
+    for (const { track, clip, whole, notes, others } of held) {
         const copy = to?.copy ?? false;
         const called = `the clip ${clip.name ?? `on ${track.name ?? track.ref}`}`;
         if (clip.locked && !copy) return { refused: `${called} is locked: they can unlock it, or it can be copied` };
         const source = song.sources?.[clip.sourceId];
         if (source?.kind !== 'midi' && played) return { refused: `${called} is a recording and has no notes to change` };
-        if (notes.some(({ note }) => note.pitch + semitones < 0 || note.pitch + semitones > 127)) return { refused: 'that is past the last key there is' };
+        if (notes.some(({ note }) => moved(note.pitch) < 0 || moved(note.pitch) > 127)) return { refused: 'that is past the last key there is' };
         if (op.del) {
             if (whole) plan.verbs.push({ kind: 'removeClip', clipId: clip.id! });
             else plan.verbs.push(...notes.map(({ note }): Verb => ({ kind: 'removeNote', noteId: note.id! })));
@@ -138,7 +152,7 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
                 note,
                 at: from,
                 durTick: timed ? end - from : note.durTick,
-                pitch: note.pitch + semitones,
+                pitch: moved(note.pitch),
                 vel: hard === undefined ? hard : Math.max(1, Math.min(127, Math.round(hard))),
             };
         });
@@ -153,7 +167,7 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
         // A clip that others play the notes of gets notes of its own, or theirs would change with it.
         if (whole && source?.kind === 'midi' && (copy || (played && shared))) {
             const sourceId = mint('src:midi');
-            const own = after.map(({ note, at, durTick, pitch, vel: hard }) => ({ ...note, id: mint('note'), tick: Math.max(0, at - startTick), durTick, pitch, vel: hard }));
+            const own = [...after, ...others.map(({ note, at }) => ({ ...note, note, at: at + by }))].map(({ note, at, durTick, pitch, vel: hard }) => ({ ...note, id: mint('note'), tick: Math.max(0, at - startTick), durTick, pitch, vel: hard }));
             if (!copy) plan.verbs.push({ kind: 'removeClip', clipId: clip.id! });
             plan.verbs.push({
                 kind: 'compound',
@@ -169,8 +183,8 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
             continue;
         }
         if (played) {
-            const moved = { ...clip, startTick };
-            plan.verbs.push(...after.map(({ note, at, durTick, pitch, vel: hard }): Verb => ({ kind: 'editNote', noteId: note.id!, patch: { tick: Math.max(0, tickInSource(moved, at)), pitch, ...(hard === undefined ? {} : { vel: hard }), ...(timed ? { durTick } : {}) } })));
+            const there = { ...clip, startTick };
+            plan.verbs.push(...after.map(({ note, at, durTick, pitch, vel: hard }): Verb => ({ kind: 'editNote', noteId: note.id!, patch: { tick: Math.max(0, tickInSource(there, at)), pitch, ...(hard === undefined ? {} : { vel: hard }), ...(timed ? { durTick } : {}) } })));
         }
         if (whole && by) plan.verbs.push({ kind: 'moveClip', clipId: clip.id!, startTick });
     }

@@ -687,6 +687,32 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await edit('loop off', 'del anew-lead', 'del echo', 'del anew', 'del other');
     });
 
+    it('takes back its own last change with `undo`, and nothing that came after it', async () => {
+        await given(START);
+        const by = (who: string, lines: string) => runAskTool('edit', { lines }, { label: who });
+        const has = (line: string) => patchNow().nodes.has(line);
+        expect((await by('Pi', 'undo')).text).toContain('no change of yours');
+        await by('Pi', 'node one audio.gain');
+        await by('Pi', 'node drums instrument.drums\nwire drums.audio -> out.audio\ntrack beat -> drums\nnotes beat 1 kick snare');
+        expect(useArrangementStore.getState().arrangement?.tracks).toHaveLength(1);
+        expect(await by('Pi', 'undo')).toMatchObject({ ok: true, changed: true });
+        expect([has('drums'), has('one')]).toEqual([false, true]);
+        expect(useArrangementStore.getState().arrangement?.tracks ?? []).toHaveLength(0);
+        // What somebody else did after it stays, and so does what lies under that.
+        await by('Codex', 'node two audio.gain');
+        expect(await by('Pi', 'undo')).toMatchObject({ ok: false, text: expect.stringContaining('"Codex" came after your last change') });
+        expect(await by('Codex', 'undo\nnode three audio.gain')).toMatchObject({ ok: true });
+        await until('the patch file', () => has('three'));
+        expect([has('one'), has('two')]).toEqual([true, false]);
+        // Taken back by the person, there is nothing more to take back.
+        history().undo();
+        await binding.idle();
+        expect(await by('Codex', 'undo')).toMatchObject({ ok: false, text: expect.stringContaining('took your last change back themselves') });
+        expect(await by('Pi', 'node four audio.gain\nundo')).toMatchObject({ ok: false, text: expect.stringContaining('first line') });
+        expect(await by('Pi', 'undo')).toMatchObject({ ok: true });
+        await until('the patch file', () => !has('one'));
+    });
+
     describe('write_node', () => {
         /** What the fake app was asked, command by command. */
         let asked: Array<{ command: string; args?: Record<string, unknown> }> = [];
