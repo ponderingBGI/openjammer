@@ -13,6 +13,7 @@ import { NodeFold, useNodeRest } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { readCable } from '../../../core/cableFeed';
 import { useCoreRuntime } from '../../../core/coreRuntime';
+import { useSeenOutput } from '../../../core/inSight';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { holdDial } from '../../../midi/deviceStore';
 import { everyLiveInCard } from '../../../motion/live';
@@ -303,18 +304,18 @@ function useSpeaker(svg: { current: SVGSVGElement | null }, node: string, rotor:
                 return true;
             });
         };
-        return { draw, wake };
+        const hear = (said: string | undefined) => {
+            const heard = said === undefined ? undefined : readCable({ flow: 'stream', type: 'audio' }, said);
+            const peak = heard?.carries === 'sound' ? heard.peak : 0;
+            // As the ear hears it: a sound half as loud is not half as bright.
+            svg.current?.style.setProperty('--loud', String(Math.min(1, peak ** 0.5)));
+            if (peak > SILENT) wake();
+        };
+        return { draw, wake, hear };
     });
     useLayoutEffect(() => run.draw(), [run]);
     useEffect(() => () => { stop.current?.(); stop.current = null; }, []);
-    const hub = useCoreRuntime((state) => state.hub);
-    useEffect(() => hub?.subscribe(`${node}.audio`, (said) => {
-        const heard = said === undefined ? undefined : readCable({ flow: 'stream', type: 'audio' }, said);
-        const peak = heard?.carries === 'sound' ? heard.peak : 0;
-        // As the ear hears it: a sound half as loud is not half as bright.
-        svg.current?.style.setProperty('--loud', String(Math.min(1, peak ** 0.5)));
-        if (peak > SILENT) run.wake();
-    }), [hub, node, run, svg]);
+    useSeenOutput(`${node}.audio`, run.hear);
     return run;
 }
 

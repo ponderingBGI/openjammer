@@ -7,12 +7,13 @@
  * (`core/looperTakes.ts`).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { Hint, IconButton, IconClose, IconMute, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { LOOPER_KIND } from '../../../core/coreLoopers';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
+import { SightContext, whileSeen } from '../../../core/inSight';
 import { soundLetGo } from '../../../core/coreSamples';
 import { LOOPER_LAYERS, LOOPER_STATES, looperLayer, looperMute } from '../../../core/kindPorts';
 import { loadLayer } from '../../../core/looperFiles';
@@ -71,6 +72,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
     const rows = Math.max(1, layers.length + (recording || state === LOOPING.waiting ? 1 : 0));
     const wanted = length.value;
 
+    const sight = useContext(SightContext);
     // What moves with the sound is written straight to the page.
     useEffect(() => {
         const seen = looperSeen(hub, node.id);
@@ -96,9 +98,9 @@ export function LoopTape({ node }: { node: GraphNode }) {
             if (clockRef.current) clockRef.current.textContent = (first ? seconds : along * span).toFixed(1);
         };
         move();
-        const stop = rolling ? everyLiveInCard(() => { move(); return false; }) : undefined;
+        const stop = rolling ? whileSeen(sight, () => everyLiveInCard(() => { move(); return false; })) : undefined;
         return () => { stop?.(); off(); };
-    }, [hub, node.id, state, first, wanted, kept]);
+    }, [hub, node.id, state, first, wanted, kept, sight]);
 
     const fire = useCallback(async (...ports: string[]) => {
         setProblem('');

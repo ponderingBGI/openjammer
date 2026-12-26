@@ -18,6 +18,7 @@ import { prefersReducedMotion } from '../../../motion/spring';
 import { useDialled } from '../useDialled';
 import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, letterAt, pieceOf, recordedKey, recordedPieceOf, under as placeUnder, type Piece } from './kit';
 import { Letter } from './Letter';
+import { put, putStyle } from './put';
 import { useHands } from './useHands';
 import './DrumKit.css';
 
@@ -150,34 +151,34 @@ function draw(svg: SVGSVGElement | null, motion: KitMotion, size: number): void 
         const now = motion.pieces[i]!;
         const swing = still ? 0 : now.swing;
         const part = (name: string) => group.querySelector(`[data-part="${name}"]`);
-        group.style.setProperty('--lit', now.lit.toFixed(3));
+        putStyle(group, '--lit', now.lit.toFixed(3));
         const moves = part('moves');
         switch (one.make) {
             case 'skin': {
-                moves?.setAttribute('transform', `translate(${one.x} ${one.y}) scale(${(size * (1 - swing)).toFixed(4)})`);
+                put(moves, 'transform', `translate(${one.x} ${one.y}) scale(${(size * (1 - swing)).toFixed(4)})`);
                 const ripple = part('ripple');
-                ripple?.setAttribute('cx', String(now.at[0] * one.r));
-                ripple?.setAttribute('cy', String(now.at[1] * one.r));
-                ripple?.setAttribute('r', String(still ? 0 : now.ripple * one.r * 1.7));
-                group.style.setProperty('--ripple', (1 - now.ripple).toFixed(3));
+                put(ripple, 'cx', String(now.at[0] * one.r));
+                put(ripple, 'cy', String(now.at[1] * one.r));
+                put(ripple, 'r', String(still ? 0 : now.ripple * one.r * 1.7));
+                putStyle(group, '--ripple', (1 - now.ripple).toFixed(3));
                 break;
             }
             case 'cymbal': {
                 const { disc, dome } = leaning(one, { ...now, swing });
-                moves?.setAttribute('transform', disc);
-                part('dome')?.setAttribute('transform', `translate(${dome[0].toFixed(2)} ${dome[1].toFixed(2)})`);
+                put(moves, 'transform', disc);
+                put(part('dome'), 'transform', `translate(${dome[0].toFixed(2)} ${dome[1].toFixed(2)})`);
                 break;
             }
             case 'hands': {
                 // Apart, and together with the clap.
                 const apart = Math.max(0, 1 - Math.abs(swing) * 1.8);
-                moves?.setAttribute('transform', `translate(${one.x} ${one.y})`);
-                part('left')?.setAttribute('transform', `translate(${(-2 - 4.5 * apart).toFixed(2)} 0) rotate(${(-8 - 14 * apart).toFixed(1)})`);
-                part('right')?.setAttribute('transform', `translate(${(2 + 4.5 * apart).toFixed(2)} 0) rotate(${(8 + 14 * apart).toFixed(1)})`);
+                put(moves, 'transform', `translate(${one.x} ${one.y})`);
+                put(part('left'), 'transform', `translate(${(-2 - 4.5 * apart).toFixed(2)} 0) rotate(${(-8 - 14 * apart).toFixed(1)})`);
+                put(part('right'), 'transform', `translate(${(2 + 4.5 * apart).toFixed(2)} 0) rotate(${(8 + 14 * apart).toFixed(1)})`);
                 break;
             }
             case 'egg':
-                moves?.setAttribute('transform', `translate(${(one.x - swing * 4).toFixed(2)} ${(one.y - swing * 7).toFixed(2)}) rotate(${(-30 + swing * 26).toFixed(1)})`);
+                put(moves, 'transform', `translate(${(one.x - swing * 4).toFixed(2)} ${(one.y - swing * 7).toFixed(2)}) rotate(${(-30 + swing * 26).toFixed(1)})`);
         }
     });
 }

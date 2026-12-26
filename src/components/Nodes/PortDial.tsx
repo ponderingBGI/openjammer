@@ -17,7 +17,7 @@ import type { Swing } from '@openjammer/oj-ui';
 import { splitStoreId } from '../../core/coreGroups';
 import { swayOf } from '../../core/nodeKeys';
 import { swayed, swingOf } from '../../core/sway';
-import { useCoreValue } from '../../core/useCoreValue';
+import { useSeenValue } from '../../core/useCoreValue';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useGestureBracket } from './nodeControls';
@@ -51,7 +51,7 @@ function useSwing(node: string, port: string, value: number): Swing | undefined 
     const gesture = useGestureBracket();
     const { holder } = splitStoreId(node);
     const id = sway && (holder === null ? sway.node : `${holder}/${sway.node}`);
-    const by = Number(useCoreValue(id ? `${id}.move` : null) ?? NaN);
+    const by = Number(useSeenValue(id ? `${id}.move` : null) ?? NaN);
     if (!sway || !id) return undefined;
     return {
         ends: swingOf(sway, value),

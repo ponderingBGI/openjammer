@@ -29,6 +29,8 @@ interface CanvasStore {
     /** Whether any card is a tile (`turnCards.ts`). */
     tiled: boolean;
     canvasRect: { left: number; top: number; width: number; height: number };
+    /** How much of it the dock hides, from the bottom up, in pixels. */
+    underDock: number;
 
     // Interaction State
     isDragging: boolean;
@@ -113,6 +115,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     pan: { ...HOME },
     zoom: DEFAULT_ZOOM,
     canvasRect: { left: 0, top: 0, width: 0, height: 0 },
+    underDock: 0,
     isDragging: false,
     isPanning: false,
     isConnecting: false,

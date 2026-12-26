@@ -21,6 +21,7 @@ import { heldSounds } from '../../../utils/droppedFiles';
 import { EmptyPad } from './EmptyPad';
 import { Letter } from './Letter';
 import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath } from './pads';
+import { putStyle } from './put';
 import { useFill } from './useFill';
 import { placeOn, useHands } from './useHands';
 import './SamplePads.css';
@@ -163,8 +164,8 @@ function draw(svg: SVGSVGElement | null, motion: PadsMotion): void {
     const still = prefersReducedMotion();
     svg.querySelectorAll<SVGGElement>('[data-pad]').forEach((group, i) => {
         const { push, lit, heard } = motion.pads[i]!;
-        group.style.setProperty('--lit', lit.toFixed(3));
-        group.style.setProperty('--ringing', heard < 1 ? '1' : '0');
+        putStyle(group, '--lit', lit.toFixed(3));
+        putStyle(group, '--ringing', heard < 1 ? '1' : '0');
         group.style.transform = still || !push ? '' : `scale(${(1 - push).toFixed(4)})`;
         const clip = group.querySelector<SVGRectElement>('[data-part="heard"]');
         if (clip) clip.style.transform = `scaleX(${heard.toFixed(4)})`;

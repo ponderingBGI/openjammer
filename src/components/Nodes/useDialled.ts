@@ -1,6 +1,6 @@
 import { heldBy, turnedBy } from '../../core/coreDevices';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { useCoreValue } from '../../core/useCoreValue';
+import { useSeenValue } from '../../core/useCoreValue';
 import { isMoving, swayOf } from '../../core/nodeKeys';
 import { turnInSong } from '../../song/turns';
 import { useGraphStore } from '../../store/graphStore';
@@ -28,7 +28,7 @@ export function useDialled(node: string, port: string | undefined, wired: string
     const binding = useCoreRuntime((state) => state.binding);
     const by = binding && from ? turnedBy(binding, node, from) : null;
     const held = binding && from ? heldBy(binding, node, from) : null;
-    const given = Number(useCoreValue(by?.from ?? held ?? from ?? null) ?? NaN);
+    const given = Number(useSeenValue(by?.from ?? held ?? from ?? null) ?? NaN);
     const ref = port && (!from || by) ? `${node}.${port}` : null;
     const sung = useSongValue(ref);
     if (ref && sung !== undefined) return { value: sung, driven: false, turn: by?.turn ?? ((next) => void turnInSong(ref, next)) };

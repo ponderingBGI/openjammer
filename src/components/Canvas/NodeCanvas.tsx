@@ -37,6 +37,7 @@ import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { CableLayer } from './CableLayer';
+import { CardInSight } from './cardsInSight';
 import { FarCards } from './FarCards';
 import { farness, isFar } from './farness';
 import { selectByBox } from './selectBox';
@@ -1477,7 +1478,7 @@ export function NodeCanvas() {
                     {/* Nodes Layer */}
                     <div className="nodes-layer" ref={nodesLayerRef} onKeyDown={handlePortKeyDown} onMouseDownCapture={pressSocket}>
                         {Array.from(nodes.values()).map((node) => (
-                            <NodeWrapper key={node.id} node={node} />
+                            <CardInSight key={node.id} id={node.id}><NodeWrapper node={node} /></CardInSight>
                         ))}
                         {AddonAsks && <AddonAsks />}
                         <MoveTag />

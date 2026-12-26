@@ -8,13 +8,13 @@
  */
 
 import { memo, useEffect, useRef } from 'react';
-import { Meter, NodeFold, type MeterHandle } from '@openjammer/oj-ui';
+import { Meter, NodeFold, useNodeRest, type MeterHandle } from '@openjammer/oj-ui';
 import { cssOfColour } from '../../core/colourLight';
 import type { KindPort } from '../../core/protocol';
 import { portWords } from '../../core/portWords';
 import { holdsNothing, isLevel, readout } from '../../core/readout';
 import { JOB_OUTPUTS } from '../../core/corePictures';
-import { useCoreMeter, useCoreValue } from '../../core/useCoreValue';
+import { useCoreMeter, useCoreValue, useSeenValue } from '../../core/useCoreValue';
 import { PictureThumb } from './CorePicture';
 import './CoreOutputs.css';
 
@@ -28,7 +28,9 @@ const LevelRow = memo(function LevelRow({ nodeId, port }: { nodeId: string; port
 });
 
 const ValueRow = memo(function ValueRow({ nodeId, port }: { nodeId: string; port: KindPort }) {
-    const value = useCoreValue(`${nodeId}.${port.name}`);
+    const { open } = useNodeRest();
+    // A number waits in the fold until the card is opened. A text in it says whether there is a row at all.
+    const value = useSeenValue(`${nodeId}.${port.name}`, port.type === 'number' && !open);
     // A text with nothing in it says nothing.
     if (port.type === 'text' && holdsNothing(value)) return null;
     return <li className="core-outputs__row">
