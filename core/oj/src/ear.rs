@@ -153,7 +153,7 @@ mod tests {
         let mut ear = Ear::default();
         ear.listen(u64::MAX, 6400);
         // A voice, and a guitar beside it that goes on.
-        let mut turn = |ear: &mut Ear, frames: usize| {
+        let turn = |ear: &mut Ear, frames: usize| {
             let mut heard = block([0.8, 0.1].repeat(frames), 2);
             ear.take(&heard, frames);
             ear.keep_back(&mut heard, frames, 6400);
