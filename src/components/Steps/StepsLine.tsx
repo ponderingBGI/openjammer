@@ -337,7 +337,7 @@ export function StepsLine() {
                             )}
                         </div>
                     )}
-                    {keeper.mine && toldOn === here.id && (
+                    {keeper.mine && (!story || toldOn === here.id) && (
                         <Hint {...HINTS.stepMark}>
                             <button type="button" className={`oj-steps__mark${drawn ? ' is-drawn' : ''}`} style={{ transform: `translateX(${markAt}px)` }} aria-label="Where the project stands" tabIndex={-1} {...grip} />
                         </Hint>
