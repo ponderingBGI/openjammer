@@ -24,8 +24,6 @@ export const TALKBACK = 'audio.talkback';
 
 /** How often what is said is fetched: the engine keeps two seconds. */
 export const EVERY_MS = 60;
-/** How often its place is looked up while nobody talks. */
-const REST_MS = 900;
 /** Shorter than any word. */
 const LEAST_S = 0.3;
 /** Below this nobody spoke. */
@@ -96,6 +94,8 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
     let calls = 0;
     /** The call goes on, and does not hear them. */
     let muted = false;
+    /** It is not known yet from where on the call hears. */
+    let opening = false;
     /** What it says itself, which fills the room. */
     const itself = saying();
 
@@ -120,13 +120,25 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
         }
     }
 
-    /** Fetch what came since. Whoever is not talking gives silence, and that is let go. */
+    /**
+     * Fetch what came since. Only while somebody talks: each fetch keeps the
+     * engine from its sound for a moment. As they begin it is all the engine has
+     * kept, so that no first word is lost: before it there is silence, and that is let go.
+     */
     async function fetch(): Promise<void> {
         if (asked) return;
-        const piece = await engine.tap(said, next).catch(() => null);
+        const piece = await engine.tap(said, next ?? (pieces ? 0 : undefined)).catch(() => null);
         if (!piece) return;
         next = piece.frame + piece.samples.length / Math.max(1, piece.channels);
         if (pieces || call) take(piece.channels > 1 ? piece.samples.filter((_, i) => i % piece.channels === 0) : piece.samples, piece.rate);
+    }
+
+    /** What was said until now is nothing the call is to hear. */
+    async function fromNow(): Promise<void> {
+        opening = true;
+        const piece = await engine.tap(said).catch(() => null);
+        if (piece) next = piece.frame + piece.samples.length / Math.max(1, piece.channels);
+        opening = false;
     }
 
     /** A piece of what they say. */
@@ -168,13 +180,13 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
             pieces = [];
             ear = ears();
         }
-        const inCall = call !== null && !muted;
+        const inCall = call !== null && !muted && !opening;
         if (talking || inCall) await listen(true);
-        await fetch();
+        if (pieces || inCall) await fetch();
         if (!on && pieces && !inCall) finish();
         if (!talking && !inCall) await listen(false);
         busy = false;
-        if (!over) timer = setTimeout(() => void step(), talking || pieces || call ? EVERY_MS : REST_MS);
+        if (!over && (talking || pieces || call)) timer = setTimeout(() => void step(), EVERY_MS);
     }
 
     /** The button of the call was pressed, or the other side let go of it. */
@@ -184,6 +196,7 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
             muted = !on;
             call.mute(muted);
             if (on) signal('heard');
+            if (on) await fromNow();
             return void step();
         }
         const mine = ++calls;
@@ -225,6 +238,7 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
                 void engine.pour(voice, 'stop').catch(() => null);
             },
         });
+        await fromNow();
         void step();
     }
 
