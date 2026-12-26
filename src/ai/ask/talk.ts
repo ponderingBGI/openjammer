@@ -37,6 +37,10 @@ export interface Conversation {
     next(signal: AbortSignal, onText: (delta: string) => void): Promise<Reply>;
     /** Nothing more is asked in it. */
     end?(): void;
+    /** One that goes on from ask to ask: what was asked in the one called so, it knows. */
+    name?: string;
+    /** What it was told last of how things are, by what it is about. */
+    told?: Map<string, string>;
 }
 
 /** Why a service did not answer, for the person to read. `account` when it is about who pays, `link` when there is a page to change it. */
@@ -59,8 +63,8 @@ export interface Link {
 /** The most a model may write in one turn. */
 const MOST_TOKENS = 16_000;
 
-export async function startConversation(account: Account, system: string, tools: readonly AskTool[]): Promise<Conversation> {
-    if (programOf(account.service)) return talkWithAssistant(account, system, tools);
+export async function startConversation(account: Account, system: string, tools: readonly AskTool[], signal?: AbortSignal): Promise<Conversation> {
+    if (programOf(account.service)) return talkWithAssistant(account, system, tools, signal);
     return account.service === 'claude' ? claude(account, system, tools) : responses(account, system, tools);
 }
 

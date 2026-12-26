@@ -32,6 +32,10 @@ export interface Dialect {
     hear: (line: Line) => Meant[];
     /** What had to wait for a line it has written since. */
     later?: () => Line[];
+    /** The number of the thread a call is held in, once it has one. */
+    thread?: () => string | undefined;
+    /** It thinks so long from the next ask on, without a new start. */
+    think?: (level: string) => void;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each is another program's, read word by word
@@ -89,6 +93,7 @@ function codex(): Dialect {
                 if (id !== begun) return [];
                 thread = result?.thread?.id as string;
                 if (waiting.length) later.push(turn(waiting));
+                waiting = [];
                 return [];
             }
             switch (method) {
@@ -113,6 +118,8 @@ function codex(): Dialect {
             later = [];
             return now;
         },
+        thread: () => thread,
+        think: (level) => (effort = level || 'low'),
     };
 }
 
@@ -161,6 +168,7 @@ function agy(): Dialect {
     const prompt = (parts: Line[]) => {
         const line = request('session/prompt', { sessionId: session, prompt: parts });
         turn = line.id;
+        did = refused = spoke = false;
         return line;
     };
     const first = (what: 'met' | 'session' | 'model', line: Line & { id: number }) => ((begun[line.id] = what), line);

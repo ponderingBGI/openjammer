@@ -60,8 +60,14 @@ let following: Promise<unknown> | undefined;
 export interface Pipe {
     say: (line: Line) => void;
     answer: (call: number, ok: boolean, text: string) => void;
-    close: () => void;
+    /** Resolves once it has ended: only then may another go on where it was. */
+    close: () => Promise<void>;
+    /** It knows what was said before: it goes on in its last conversation. */
+    on: boolean;
 }
+
+/** Where one begins: where the last one was, anew, or beside one that is at something, with nothing of it kept. */
+export type Begin = 'on' | 'anew' | 'aside';
 
 /** The model one runs on, and how long it thinks, as its program calls both; empty is what it is set to. */
 export interface Mind {
@@ -69,14 +75,14 @@ export interface Mind {
     level: string;
 }
 
-export async function openAssistant(who: Program, { model, level }: Mind, instructions: string, tools: readonly AskTool[], hear: (from: FromAssistant) => void): Promise<Pipe> {
+export async function openAssistant(who: Program, { model, level }: Mind, instructions: string, tools: readonly AskTool[], begin: Begin, hear: (from: FromAssistant) => void): Promise<Pipe> {
     following ??= tauriBridge()?.listen<FromAssistant & { id: number }>('assistant', ({ id, ...from }) => {
         const to = running.get(id);
         if (to) to(from as FromAssistant);
         else early.set(id, [...(early.get(id) ?? []), from as FromAssistant].slice(-50));
     });
     await following;
-    const id = await invoke<number>('assistant_open', { who, model, level, instructions, tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) });
+    const { id, on } = await invoke<{ id: number; on: boolean }>('assistant_open', { begin, who, model, level, instructions, tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) });
     running.set(id, hear);
     early.get(id)?.forEach(hear);
     early.clear();
@@ -86,8 +92,9 @@ export async function openAssistant(who: Program, { model, level }: Mind, instru
         answer: (call, ok, text) => void invoke('assistant_answer', { call, ok, text }).catch(() => {}),
         close: () => {
             running.delete(id);
-            void invoke('assistant_close', { id }).catch(() => {});
+            return invoke<void>('assistant_close', { id }).catch(() => {});
         },
+        on,
     };
 }
 

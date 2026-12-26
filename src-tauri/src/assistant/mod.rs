@@ -14,6 +14,7 @@ mod guard;
 pub mod models;
 mod programs;
 mod serve;
+mod talks;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -32,6 +33,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use programs::Who;
+use talks::{Begin, Talk};
 
 /// What the page hears of an assistant: a line it wrote, a tool it uses, or
 /// that it is gone.
@@ -63,6 +65,8 @@ struct Running {
     reach: Reach,
     /// How a session of it begins ([`guard::session`]).
     session: Value,
+    /// The conversation it is in.
+    talk: Talk,
     /// Its instructions and what else it reads at its start.
     room: PathBuf,
 }
@@ -299,9 +303,19 @@ pub fn assistant_memory_keep(app: AppHandle, text: String) -> Result<(), String>
     crate::fs::atomic_write_path(&file, text.as_bytes()).map_err(|e| e.to_string())
 }
 
+/// One that was started.
+#[derive(Debug, Serialize)]
+pub struct Opened {
+    id: u64,
+    /// It knows what was said before: it goes on in its last conversation.
+    on: bool,
+}
+
 /// Start one. `tools` is what Openjammer lets it do, as the page describes it;
 /// each use of one comes to the page as an event and waits for
 /// [`assistant_answer`].
+// Each is what the page says by its name.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn assistant_open(
     app: AppHandle,
@@ -311,7 +325,8 @@ pub async fn assistant_open(
     level: String,
     instructions: String,
     tools: Value,
-) -> Result<u64, String> {
+    begin: Begin,
+) -> Result<Opened, String> {
     let program =
         programs::find(who).ok_or_else(|| format!("{} is not on this computer.", who.name()))?;
     let reach = reach(&kept_in(&app)?);
@@ -330,6 +345,9 @@ pub async fn assistant_open(
 
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     let room = room_in(&cache, &instructions, &tools).map_err(|e| e.to_string())?;
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let talk = Talk::begin(&data, who, reach.folder.as_deref(), &tools, begin);
+    let on = talk.on.is_some();
     let session = guard::session(
         reach
             .folder
@@ -343,18 +361,19 @@ pub async fn assistant_open(
         &instructions,
     );
     let folder = reach.folder.clone();
-    let started = programs::command(who, &program, &model, &level, &room, &reach, &door).and_then(
-        |mut command| {
-            #[cfg(unix)]
-            command.process_group(0);
-            command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|e| format!("{} did not start: {e}", who.name()))
-        },
-    );
+    let started = programs::command(
+        who, &program, &model, &level, &room, &reach, &door, &talk, &data,
+    )
+    .and_then(|mut command| {
+        #[cfg(unix)]
+        command.process_group(0);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{} did not start: {e}", who.name()))
+    });
     let mut child = match started {
         Ok(child) => child,
         Err(why) => {
@@ -372,6 +391,7 @@ pub async fn assistant_open(
             who,
             reach,
             session,
+            talk: talk.clone(),
             room,
         },
     );
@@ -393,6 +413,11 @@ pub async fn assistant_open(
                 for line in lines(out) {
                     // Some print a word of greeting before they speak JSON.
                     if let Ok(line @ Value::Object(_)) = serde_json::from_str(&line) {
+                        if who == Who::Codex
+                            && let Some(id) = line["result"]["thread"]["id"].as_str()
+                        {
+                            talk.keep(id);
+                        }
                         let answer = (who == Who::Agy)
                             .then(|| guard::answered(folder.as_deref(), &line))
                             .flatten();
@@ -414,7 +439,7 @@ pub async fn assistant_open(
                 let _ = app.emit(EVENT, json!({ "id": id, "ended": why }));
             });
     }
-    Ok(id)
+    Ok(Opened { id, on })
 }
 
 /// A folder of its own for one start: what it is told, and an empty one to be
@@ -468,6 +493,7 @@ pub fn assistant_say(
         one.reach.folder.as_deref(),
         one.reach.unasked,
         &one.session,
+        &one.talk,
         line,
     )?;
     one.tell(&line)
@@ -540,6 +566,7 @@ mod tests {
             who: Who::Claude,
             reach: Reach::default(),
             session: Value::Null,
+            talk: Talk::default(),
             room: room.clone(),
         });
         // Whoever takes it off the list now may need a moment.
