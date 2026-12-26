@@ -10,6 +10,7 @@
  */
 
 import { dropSounds, useArrangementStore, type SoundDrop } from '../store/arrangementStore';
+import { graphToday } from '../steps/look';
 import { useGraphStore } from '../store/graphStore';
 import type { Arrangement, ArrangementTrack } from '../song/types';
 import { useCoreRuntime } from './coreRuntime';
@@ -44,9 +45,12 @@ export const useMaster = (): string | undefined => useGraphStore((state) => look
 /** Whether the finished song is what is heard now. */
 export const useComparing = (): boolean => useGraphStore((state) => look(state.nodes).comparing);
 
+/** The same, asked once. */
+export const isComparing = (): boolean => look(graphToday().nodes).comparing;
+
 /** Let the finished song be heard in place of the own one, or the own one again; with no word, the other of the two. */
 export async function compare(on?: boolean): Promise<void> {
-    if (on === false && !look(useGraphStore.getState().nodes).comparing) return;
+    if (on === false && !isComparing()) return;
     const beside = besideTrack(useArrangementStore.getState().arrangement);
     await useCoreRuntime.getState().binding?.applyEdit(({ patch }) => {
         const master = [...patch.nodes].find(([, { kind }]) => kind === MASTER);
