@@ -232,7 +232,7 @@ fn the_modulation_wheel_is_heard_on_every_instrument_with_a_pitch() {
         if name.starts_with("instrument.") {
             let ports = std::fs::read_to_string(kind.path().join("kind.oj")).unwrap();
             // Drums have no pitch that a vibrato would suit.
-            let drums = name.contains("drum");
+            let drums = name.contains("drum") || name == "instrument.brushes";
             assert_eq!(ports.contains("in  wheel "), !drums, "{name}");
             with.push(name);
         }
