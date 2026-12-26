@@ -554,9 +554,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const state = store.getState();
         const { looked } = useLook.getState();
         // What is played meanwhile goes by today's cables, and those may change too.
-        if (!looked) keepToday(null);
-        else if (waited) keepToday(keepUnchanged({ ...state, ...graphToday() }, projectAll(model(), view)));
-        else if (graphToday() === state) keepToday({ nodes: state.nodes, connections: state.connections });
+        if (looked && waited) keepToday(keepUnchanged({ ...state, ...graphToday() }, projectAll(model(), view)));
+        else if (looked && graphToday() === state) keepToday({ nodes: state.nodes, connections: state.connections });
         // Another moment is only looked at: it is drawn, and nothing goes by it.
         const slice = looked ? keepUnchanged(state, projectAll({ kinds: session.kinds, ...looked.state }, { insides: looked.state.insides, overlay: () => emptyOverlay(), panels }))
             : stale ? elsewhere(state, stale) : keepUnchanged(state, projectAll(model(), view));
@@ -575,6 +574,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 version: state.version + 1,
             });
         }
+        // Only now does the canvas show today again.
+        if (!looked) keepToday(null);
         const took = performance.now() - started;
         stats.reprojects++;
         stats.reprojectMs += took;

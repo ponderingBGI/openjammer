@@ -4,6 +4,10 @@ import { hearsOthers } from './groups';
 import { endTake } from './hands';
 import { useInk } from './ink';
 
+/** The track an agent made ready for a take (`record voice ready`): the next press of Record is for that one, while it is armed. */
+let ready: string | undefined;
+export const readyFor = (track: string): void => { ready = track; };
+
 /**
  * Record, whatever is there. With no song it starts one. The take goes where the hands are: into
  * the tracks the keyboards play now, or into a new one for an instrument that
@@ -15,7 +19,9 @@ export function recordNow(instrument?: string): void {
     if (instrument === undefined && endTake()) return;
     const { isRecording, armedTrackIds, armTrack } = useArrangementStore.getState();
     if (!isRecording) {
-        const into = takesOf(instrument === undefined ? [...sungInto(), ...inHands()] : [instrument]);
+        const meant = instrument === undefined && ready !== undefined && armedTrackIds.includes(ready) ? [ready] : undefined;
+        ready = undefined;
+        const into = meant ?? takesOf(instrument === undefined ? [...sungInto(), ...inHands()] : [instrument]);
         for (const id of armedTrackIds) if (!into.includes(id)) armTrack(id, false);
         if (!into.map((id) => armedTrackIds.includes(id) || armTrack(id, true).ok).some(Boolean)) return;
     }

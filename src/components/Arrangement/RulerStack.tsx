@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import { TimeRuler, type TimeRulerMark } from '@openjammer/oj-ui';
-import type { Location } from '../../song/types';
+import type { Location, SongTempo } from '../../song/types';
 import { barsInSight } from '../../song/rulerMarks';
 import { shiftSong } from '../../song/editingActions';
 import { barOf, type Timebase } from '../../song/time';
@@ -33,6 +33,7 @@ interface RulerStackProps {
     scrollRef?: RefObject<HTMLElement | null>;
     pxPerTick: number;
     timebase: Timebase;
+    tempos?: SongTempo[];
     gridUnit: GridUnit;
     snapOn: boolean;
     sections: Location[];
@@ -77,7 +78,6 @@ export function RulerStack(props: RulerStackProps) {
     const placedFrom = useRef(0);
     const loopEnabled = useArrangementStore((state) => state.loopEnabled);
     const punchEnabled = useArrangementStore((state) => state.punchEnabled);
-    const tempos = useArrangementStore((state) => state.arrangement?.tempos);
     const height = rulerHeight(props.sections);
 
     const tb = props.timebase;
@@ -281,7 +281,7 @@ export function RulerStack(props: RulerStackProps) {
                 <div className="arrangement-ruler-content" style={{ width: props.contentWidth, height, transform: `translateX(${-props.scrollLeft}px)`, clipPath: `inset(0 0 0 ${props.scrollLeft}px)` }}>
                     {props.sections.length > 0 && <SectionsRow locations={props.sections} songEnd={props.songEnd} timebase={tb} pxPerTick={props.pxPerTick} tickUnder={tickUnder} tickOnGrid={locationTick} clearGuide={clearGuide} />}
                     <div className="arrangement-bars-row"><TimeRuler marks={marks} width={props.contentWidth} />{meters.map(({ tick, bar, says }) => <span key={bar} className="arrangement-meter" style={{ left: tick * props.pxPerTick + 6 + (String(bar).length + 1) * NUMBER_PX }}>{says}</span>)}</div>
-                    <TempoLine tempos={tempos} width={props.contentWidth} pxPerTick={props.pxPerTick} tickAt={locationTick} sayPlace={(tick) => `bar ${barOf(tb, tick)}`} />
+                    <TempoLine tempos={props.tempos} width={props.contentWidth} pxPerTick={props.pxPerTick} tickAt={locationTick} sayPlace={(tick) => `bar ${barOf(tb, tick)}`} />
                     <div className="arrangement-braces-row" onPointerDown={(event) => { if (event.target === event.currentTarget) beginRange(event, event.altKey ? 'punch' : 'loop', 'create'); }}>
                         {[props.loop, props.punch].filter((location): location is Location => Boolean(location?.endTick)).map((location) => {
                             const kind = location.kind as 'loop' | 'punch';
