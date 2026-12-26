@@ -30,6 +30,8 @@ pub struct Course {
     late: usize,
     /// The transport a render of the song follows and the beat it ends on.
     follow: Option<(String, f64)>,
+    /// The beat it ends on when the song goes on after it.
+    until: f64,
     quiet_needed: usize,
     quiet: usize,
     looked: usize,
@@ -86,6 +88,7 @@ impl Course {
             tail_frames,
             late: 0,
             follow: None,
+            until: settings.until.unwrap_or(f64::INFINITY),
             quiet_needed: frames_of(QUIET_SECONDS) as usize,
             quiet: 0,
             looked: 0,
@@ -102,7 +105,8 @@ impl Course {
         follow: Option<(String, f64)>,
         late: usize,
     ) -> Result<(), Vec<String>> {
-        self.follow = follow;
+        let until = self.until;
+        self.follow = follow.map(|(transport, end)| (transport, end.min(until)));
         self.late = late;
         if self.stop.is_some_and(|stop| stop + late > self.most) {
             let most = self.most;
@@ -282,5 +286,24 @@ impl Course {
     /// The frames the host's sound comes out late, left out of the file.
     pub fn late(&self) -> usize {
         self.late
+    }
+}
+
+#[cfg(test)]
+mod until {
+    use super::*;
+
+    #[test]
+    fn a_part_ends_on_its_beat_and_never_after_the_song() {
+        for (said, ends) in [("8", 8.0), ("64", 32.0)] {
+            let mut settings = Settings::new(48_000);
+            settings.take("length", "song").unwrap();
+            settings.take("until", said).unwrap();
+            settings.take("from", "2.5").unwrap();
+            let mut course = Course::new(&settings, 64).unwrap();
+            course.follow(Some(("t".into(), 32.0)), 0).unwrap();
+            assert_eq!(course.follow, Some(("t".to_string(), ends)));
+        }
+        assert!(Settings::new(48_000).take("until", "-1").is_err());
     }
 }
