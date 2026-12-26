@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { useAskStore } from '../store/askStore';
+import { useGraphStore } from '../store/graphStore';
 import { graphToday } from '../steps/look';
 import { useCoreRuntime } from './coreRuntime';
 import type { CoreValueHub } from './coreValues';
