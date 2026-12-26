@@ -98,7 +98,10 @@ export function onDoorWork(listener: (work: DoorWork) => void): () => void {
 export async function runForAgent(agent: string, tool: string, args: unknown): Promise<{ ok: boolean; text: string }> {
     tell({ agent, tool, running: true, touched: [], text: '' });
     const { ok, text, touched = [] } = await loadAskWork().then(
-        ({ runAskTool }) => runAskTool(tool, args, { label: agent }),
+        async ({ runAskTool, heardBy }) => {
+            const answer = await runAskTool(tool, args, { label: agent });
+            return { ...answer, ...(await heardBy(false, answer)) };
+        },
         () => ({ ok: false, text: 'Openjammer could not load what carries this out: try again.', touched: [] }),
     );
     tell({ agent, tool, running: false, touched, text });

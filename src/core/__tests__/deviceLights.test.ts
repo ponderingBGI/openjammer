@@ -35,6 +35,47 @@ describe('the lights of a MiniLab 3', () => {
     });
 });
 
+describe('the lights of other devices', () => {
+    const says = (device: string, control: string, colour: readonly [number, number, number], port = 'mk3') => lightsOf(device, port)!.say(control, colour);
+
+    it('are told in the way of each', () => {
+        expect(says('novation-launchpad-mk2', 'n11', [1, 0, 0])).toBe('f000202902180b0b3f0000f7');
+        expect(says('novation-launchpad-pro-mk3', '91', [0, 1, 0])).toBe('f0002029020e03035b007f00f7');
+        expect(says('novation-launchpad', '104', [1, 0, 0])).toBe('b0680f');
+        expect(says('novation-launchpad', 'n0', [0, 1, 0])).toBe('90003c');
+        expect(says('akai-apc-mini-mk2', 'n5', [1, 1, 1])).toBe('f0477f4f2400080505017e017e017ef7');
+        expect(says('korg-nanokontrol2', '41', [0, 1, 0])).toBe('bf297f');
+        // The lamp of the first button in the row is 0, and the button sends 8.
+        expect(says('behringer-x-touch-mini', 'n8', [1, 0, 0])).toBe('9a0001');
+        expect(says('djtechtools-midi-fighter-twister', '3', [0, 0, 0])).toBe('b10300 b20311');
+    });
+
+    it('take the colour of a palette that is the nearest, and the first number for none', () => {
+        expect(says('novation-launchpad-mini-mk3', 'n36', [0, 0, 0])).toBe('902400');
+        const red = parseInt(says('akai-apc40-mk2', 'n0', [1, 0, 0]).slice(4), 16);
+        expect(red).toBe(5);
+    });
+
+    it('leave what rests dark where a lamp is only on or off', () => {
+        const rests = buttonLight('play', REST);
+        expect(says('akai-midimix', 'n1', rests as never)).toBe('900100');
+        expect(says('akai-midimix', 'n1', [0, 1, 0])).toBe('90017f');
+    });
+
+    it('go around a knob as far as it is turned, and are the right one of two on one number', () => {
+        const twister = lightsOf('djtechtools-midi-fighter-twister')!;
+        expect(twister.rings!.say('3', 0.5)).toBe('b00340');
+        expect(lightsAt(twister, readSource('3@1')!)).toEqual(['3']);
+        expect(lightsAt(twister, readSource('3@4')!)).toEqual([]);
+        expect(lightsOf('behringer-x-touch-mini')!.rings!.say('1', 1)).toBe('ba090d');
+    });
+
+    it('are none for an older device of the same name', () => {
+        expect(lightsOf('novation-launchpad-mini-mk3', 'Launchpad Mini')).toBeUndefined();
+        expect(lightsOf('novation-launchpad-mini-mk3', 'Launchpad Mini MK3 LPMiniMK3 MIDI')).toBeDefined();
+    });
+});
+
 describe('a pad that presses a button', () => {
     it('is lit while that is on, and low else', () => {
         expect(bright(buttonLight('play', REST))).toBeLessThan(0.5);
@@ -43,6 +84,12 @@ describe('a pad that presses a button', () => {
         const track = { colour: [0, 0, 1] as const, mute: false, solo: false };
         expect(buttonLight('mute.bass', REST, track)).toEqual([0, 0, 1]);
         expect(bright(buttonLight('mute.bass', REST, { ...track, mute: true }))).toBeLessThan(0.5);
+    });
+
+    it('blinks for a microphone that is too loud, and for nothing else', () => {
+        const loud = { ...REST, tooLoud: () => true };
+        expect([bright(buttonLight('mic', { ...loud, t: 0 })) > 0.9, bright(buttonLight('mic', { ...loud, t: 200 })) > 0.9]).toEqual([true, false]);
+        expect(bright(buttonLight('mic', { ...REST, t: 200 }))).toBe(1);
     });
 
     it('goes with the beat for Tap', () => {
@@ -100,7 +147,7 @@ describe('a pad that plays a drum', () => {
             if (line.startsWith('lights ')) said.push(line);
             return { ok: true, lines: [], reasons: [], undo: [] } as never;
         });
-        off = attachDeviceLights(session);
+        off = attachDeviceLights(session, { subscribe: () => () => {} } as never);
         return { session, said };
     };
 

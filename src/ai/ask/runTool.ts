@@ -26,6 +26,7 @@ import { splitRef } from '../../core/protocol';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
+import { listenToSong } from './hear';
 import { levelOf, lookAtNode, lookAtSound, saysNow, unseen } from './listen';
 import { lookAtMix } from './mix';
 import { piecesSaid } from './pieces';
@@ -53,6 +54,8 @@ export interface ToolAnswer {
     touched?: string[];
     /** It changed something the person can take back. */
     changed?: true;
+    /** What it heard, as a `data:` address, and what is to be said of it: for the model itself, or one that hears for it. */
+    sound?: { url: string; about: string };
     /** What it will know of the person from now on. */
     learnt?: string[];
 }
@@ -120,6 +123,12 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
         case 'edit_song': {
             const answer = said(editSong(binding, args));
             return answer.ok ? { ...answer, changed: true } : answer;
+        }
+        case 'listen': {
+            const heard = await listenToSong(binding, args);
+            const { sound } = heard;
+            const question = typeof args.question === 'string' ? args.question.trim() : '';
+            return { ...said({ ok: heard.ok, summary: heard.summary }), ...(sound ? { sound: { url: sound, about: `${question ? `What is asked: ${question}\n` : ''}${heard.summary}` } } : {}) };
         }
         case 'export_song':
             return said(await exportSong(binding, args));

@@ -117,6 +117,19 @@ pub struct Settings {
     /// The one track of the song that is heard, by its id, and without the
     /// master; none for all of it.
     pub only: Option<String>,
+    /// The second the file begins at, for one who listens to a part: the song
+    /// is made from its start all the same, for what rings on into it. None
+    /// for a file that is kept.
+    pub from: Option<f64>,
+    /// The beat a render of the song ends on, where that is before its end.
+    pub until: Option<f64>,
+}
+
+/// Where a part begins or ends.
+fn place(said: &str) -> Result<f64, String> {
+    (said.parse().ok())
+        .filter(|at: &f64| at.is_finite() && *at >= 0.0)
+        .ok_or_else(|| format!("a part goes from=<second> until=<beat>, not '{said}'"))
 }
 
 impl Settings {
@@ -130,6 +143,8 @@ impl Settings {
             bits: Bits::Float32,
             format: Format::Wav,
             only: None,
+            from: None,
+            until: None,
         }
     }
 
@@ -156,6 +171,8 @@ impl Settings {
             "bits" => self.bits = Bits::parse(value)?,
             "format" => self.format = Format::parse(value)?,
             "only" => self.only = Some(value.to_string()),
+            "from" => self.from = Some(place(value)?),
+            "until" => self.until = Some(place(value)?),
             _ => return Err(format!("unknown setting '{key}'")),
         }
         Ok(())

@@ -33,6 +33,30 @@ const KNOWN: &[Shape] = &[
         names: 0,
         rest: 1,
     },
+    // Novation Launchpad MK2: a light and its colour, 0 to 63.
+    Shape {
+        head: &[0xf0, 0x00, 0x20, 0x29, 0x02, 0x18, 0x0b],
+        names: 1,
+        rest: 3,
+    },
+    // Novation Launchpad Pro MK3: a light and its colour.
+    Shape {
+        head: &[0xf0, 0x00, 0x20, 0x29, 0x02, 0x0e, 0x03, 0x03],
+        names: 1,
+        rest: 3,
+    },
+    // AKAI APC mini mk2: from one pad to another, and a colour, each part of it in two.
+    Shape {
+        head: &[0xf0, 0x47, 0x7f, 0x4f, 0x24, 0x00, 0x08],
+        names: 2,
+        rest: 6,
+    },
+    // Korg nanoKONTROL2: whether its lights are the program's.
+    Shape {
+        head: &[0xf0, 0x42, 0x40, 0x00, 0x01, 0x13, 0x00, 0x00, 0x00],
+        names: 0,
+        rest: 1,
+    },
 ];
 
 /// Which light a message is about: a later one about the same takes its
@@ -42,7 +66,14 @@ pub fn light(message: &[u8]) -> Option<&[u8]> {
     match message {
         [status, rest @ ..] if matches!(status >> 4, 0x8 | 0x9 | 0xb) => {
             // A controller from 120 on is for all of a device: silence, reset.
-            let one = rest.len() == 2 && data(rest) && (status >> 4 != 0xb || rest[0] < 120);
+            // Novation's keep what they get from 100 on, on the channels 7
+            // and 16: which channel they play on, how bright they are.
+            let most = if matches!(status, 0xb6 | 0xbf) {
+                100
+            } else {
+                120
+            };
+            let one = rest.len() == 2 && data(rest) && (status >> 4 != 0xb || rest[0] < most);
             one.then(|| &message[..2])
         }
         [0xf0, inner @ .., 0xf7] if data(inner) => {
@@ -106,6 +137,31 @@ mod tests {
     use super::*;
 
     const RED: &str = "f000206b7f42020216347f0000f7";
+
+    #[test]
+    fn what_stores_something_in_a_device_is_no_light() {
+        for (said, is) in [
+            ("f0002029021 80b0b3f0000f7", true),
+            ("f00020290218220 0f7", false),
+            ("f0002029020e03030b7f0000f7", true),
+            ("f0002029020e0e01f7", false),
+            // What a Launchkey and a Launch Control keep over power-off.
+            ("b66f10", false),
+            ("bf6405", false),
+            ("b06810", true),
+            ("f0477f4f24000800000 17f00000000f7", true),
+            ("f0424000011300000001f7", true),
+            // A scene written to a nanoKONTROL2, one to an LPD8, the
+            // bootloader of a Twister, and which light a Launchpad stores.
+            ("f042400001130 01f1100f7", false),
+            ("f0477f4c010001f7", false),
+            ("f00001790301f7", false),
+            ("f0002029020e0800f7", false),
+        ] {
+            let said: String = said.split(' ').collect();
+            assert_eq!(read(&said).is_ok(), is, "{said}");
+        }
+    }
 
     #[test]
     fn only_lights_go_out() {

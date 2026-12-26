@@ -75,6 +75,7 @@ import { drumsUnder } from './keysOnDrums';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { attachDeviceLights } from './deviceLights';
+import { attachTooLoud } from './microphones';
 import { attachDevices, controlsOf, settleKnobs } from './coreDevices';
 import { controlWire, mapsBack } from './deviceEdits';
 import { useDevices } from '../midi/deviceStore';
@@ -2296,7 +2297,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
-    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub), attachPlays(session, hub), attachSteps(binding), ...(inWebCore() ? [] : [attachDeviceLights(session)]));
+    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub), attachPlays(session, hub), attachTooLoud(hub), attachSteps(binding), ...(inWebCore() ? [] : [attachDeviceLights(session, hub)]));
     return binding;
 }
 

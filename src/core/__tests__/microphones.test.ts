@@ -6,7 +6,7 @@ import { useAskStore } from '../../store/askStore';
 import { useGraphStore } from '../../store/graphStore';
 import { songId } from '../coreSongNotes';
 import { useCoreRuntime } from '../coreRuntime';
-import { micIsOn, talksAside } from '../microphones';
+import { attachTooLoud, micIsOn, talksAside, useTooLoud } from '../microphones';
 import { CORE_KIND_KEY } from '../nodeKeys';
 import { press, pressName } from '../presses';
 
@@ -54,4 +54,22 @@ it('is not for the song while somebody talks with the assistant, and is again on
     expect(talksAside()).toBe(true);
     useAskStore.setState({ talk: { muted: true } as never });
     expect(talksAside()).toBe(false);
+});
+
+it('says for a while that one is too loud, and stops once it was not again', () => {
+    vi.useFakeTimers();
+    project({ voice: 0 });
+    let say: (peak: string) => void = () => {};
+    const off = attachTooLoud({ subscribe: (_ref: string, to: (said: string | undefined) => void) => ((say = to), () => {}) } as never);
+    say('0.8');
+    expect(useTooLoud.getState().size).toBe(0);
+    say('1');
+    vi.advanceTimersByTime(4_000);
+    say('1.2');
+    vi.advanceTimersByTime(4_000);
+    expect([...useTooLoud.getState()]).toEqual(['voice']);
+    vi.advanceTimersByTime(1_500);
+    expect(useTooLoud.getState().size).toBe(0);
+    off();
+    vi.useRealTimers();
 });

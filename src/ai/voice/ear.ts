@@ -7,6 +7,7 @@
 
 import { writeWav } from '../../core/coreSamples';
 import { useAccount, type Account } from '../ask/account';
+import { useModels } from '../assistant/models';
 import { closeEar, earHears, earStops, openEar, transcribe } from '../assistant/shell';
 import { isTauri } from '../tauri';
 import { logger } from '../../utils/log';
@@ -58,10 +59,37 @@ export const base64 = (bytes: Uint8Array): string => {
 export const samplesOf = (piece: string): Float32Array => new Float32Array(Uint8Array.from(atob(piece), (letter) => letter.charCodeAt(0)).buffer);
 
 /** Whether the model of this account hears for itself. */
-export const hears = ({ service, model }: Account): boolean => (service === 'codex' && model.includes('astra')) || (service === 'antigravity' && model.startsWith('gemini'));
+export function hears({ service, model }: Account): boolean {
+    if (service === 'antigravity') return model.startsWith('gemini');
+    if (service !== 'codex') return false;
+    const said = useModels.getState().of.codex?.find(({ id }) => id === model)?.hears;
+    // An Astra from before 6.3 reads and sees, and does not hear.
+    const [, major = 0, minor = 0] = /^gpt-(\d+)(?:\.(\d+))?-astra/.exec(model) ?? [];
+    return said ?? Number(major) * 100 + Number(minor) >= 603;
+}
 
 /** What was said, as a model with ears takes it. */
 export const asSound = (sound: Float32Array): string => `data:audio/wav;base64,${base64(writeWav([sound], RATE))}`;
+
+/** Music, as a model with ears takes it: in 16 bits, for there is more of it than of speech. */
+export function asMusic(sound: Float32Array, rate: number): string {
+    const head = new DataView(new ArrayBuffer(44));
+    const samples = small(sound);
+    [...'RIFF    WAVEfmt '].forEach((letter, at) => head.setUint8(at, letter.charCodeAt(0)));
+    head.setUint32(4, 36 + samples.length, true);
+    head.setUint32(16, 16, true);
+    [1, 1].forEach((value, at) => head.setUint16(20 + 2 * at, value, true));
+    head.setUint32(24, rate, true);
+    head.setUint32(28, rate * 2, true);
+    head.setUint16(32, 2, true);
+    head.setUint16(34, 16, true);
+    [...'data'].forEach((letter, at) => head.setUint8(36 + at, letter.charCodeAt(0)));
+    head.setUint32(40, samples.length, true);
+    const bytes = new Uint8Array(44 + samples.length);
+    bytes.set(new Uint8Array(head.buffer));
+    bytes.set(samples, 44);
+    return `data:audio/wav;base64,${base64(bytes)}`;
+}
 
 /** The language of the person's system by its English name, as Claude Code is told it. */
 export function language(tag = navigator.language): string {

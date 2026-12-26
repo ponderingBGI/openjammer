@@ -22,6 +22,8 @@ export interface CallResult {
     id: string;
     ok: boolean;
     text: string;
+    /** What it asked to hear, as a `data:` address, for a model that has ears. */
+    sound?: string;
 }
 
 export interface Reply {
@@ -35,6 +37,8 @@ export interface Conversation {
     answer(results: readonly CallResult[]): void;
     /** The model's next words and calls. `onText` hears the words as they come. */
     next(signal: AbortSignal, onText: (delta: string) => void): Promise<Reply>;
+    /** It takes a sound with an answer. */
+    hears?: boolean;
     /** Nothing more is asked in it. */
     end?(): void;
     /** One that goes on from ask to ask: what was asked in the one called so, it knows. */

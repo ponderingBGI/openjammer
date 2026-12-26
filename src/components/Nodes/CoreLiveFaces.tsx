@@ -51,6 +51,7 @@ import { pressCard, RECORDER_KIND } from '../../core/takePress';
 import { openTakes } from '../../side/sideStore';
 import { hearYourself } from '../../core/hearYourself';
 import { InputString } from './drawn/InputString';
+import { useTooLoud } from '../../core/microphones';
 import { MuteButton } from './MuteButton';
 import { Piano } from './Piano';
 import { pointerVelocity } from './pointerVelocity';
@@ -348,6 +349,7 @@ function InputPanel({ node }: { node: GraphNode }) {
     const listed = useCoreAudioSettings((state) => state.listed);
     const changing = useCoreAudioSettings((state) => state.changing === 'input');
     const refused = useCoreAudioSettings((state) => state.refused);
+    const tooLoud = useTooLoud((loud) => loud.has(node.id));
     const [open, setOpen] = useState(false);
     const [asked, setAsked] = useState(false);
     useEffect(() => {
@@ -373,6 +375,7 @@ function InputPanel({ node }: { node: GraphNode }) {
             <MuteButton node={node.id} press={`mic.${songId(node.id)}`} what={nodeName(node)} muted={numberOf(node, 'mute', 0) >= 0.5} from={((node.data as Record<string, unknown>).coreDriven as Record<string, string> | undefined)?.mute} onMute={(muted) => updateNodeData<NodeData>(node.id, { mute: muted ? 1 : 0 })} />
             <InputString from={`${node.id}.audio`} name={nodeName(node)} open={Boolean(input)} busy={!session || changing} onOpen={() => { setAsked(true); void openInput(session); }} />
         </div>
+        {tooLoud && <p className="core-play__note core-play__note--problem" role="status">Too loud. Turn down the gain on your sound card.</p>}
         {(asked || !input) && refused && !changing && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
         <NodeFold><Hint {...HINTS.inputRoute} describe={false}><div className="core-input__route" onMouseDown={(event) => event.stopPropagation()}>
             <DeviceSelect

@@ -10,6 +10,8 @@ export interface Model {
     about?: string;
     /** How long it can think before it acts, from the shortest, as its program calls that. */
     levels?: readonly Level[];
+    /** It takes sound as it takes words. */
+    hears?: boolean;
 }
 
 export interface Level {

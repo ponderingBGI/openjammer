@@ -696,6 +696,8 @@ enum RenderNews {
 
 /// A render kept beside the patch.
 struct RenderDone {
+    /// It was made to be listened to, and goes when the next one comes.
+    passes: bool,
     hash: [u8; 32],
     /// The file it is kept in.
     file: PathBuf,
@@ -1369,6 +1371,8 @@ struct Service {
     song_unreadable: Option<Instant>,
     /// The render under way, if any: one at a time.
     rendering: Option<Rendering>,
+    /// The file somebody listened to last, which was made for that alone.
+    passing: Option<PathBuf>,
     /// The sounds being kept, in the order they were asked for.
     taking: std::collections::VecDeque<Taking>,
     /// Renders asked for so far, which numbers them.
@@ -1965,6 +1969,7 @@ fn serve_one(
         song_seen: None,
         song_unreadable: None,
         rendering: None,
+        passing: None,
         taking: Default::default(),
         renders: 0,
         rendered: Default::default(),
@@ -2281,7 +2286,7 @@ fn render_off_the_engine(
         cancel: Some(&fate.cancel),
         progress: Some(&mut progress),
     };
-    let done = match crate::render_as(loaded, &settings, None, Some(song), &mut watch) {
+    let mut done = match crate::render_as(loaded, &settings, None, Some(song), &mut watch) {
         Ok(done) => done,
         Err(_) if fate.cancelled() => return RenderNews::Cancelled,
         Err(why) => return RenderNews::Failed(why),
@@ -2297,6 +2302,14 @@ fn render_off_the_engine(
             "nothing reached an audio.out node, so there is no sound to write".to_string(),
         ]);
     }
+    if let Some(from) = settings.from {
+        let cut = ((from * f64::from(rate)).round() as usize).min(done.frames);
+        if cut == done.frames {
+            return RenderNews::Failed(vec![format!("the song is over before second {from}")]);
+        }
+        done.samples.drain(..cut * done.channels);
+        done.frames -= cut;
+    }
     let bytes = match crate::render::encode(&done.samples, done.channels, &settings) {
         Ok(bytes) => bytes,
         Err(why) => return RenderNews::Failed(vec![why]),
@@ -2306,6 +2319,9 @@ fn render_off_the_engine(
         return RenderNews::Cancelled;
     }
     let dir = crate::blobs::own_dir(&loaded.path);
+    let there = dir
+        .join(crate::hash::hex(&crate::hash::of(&bytes)))
+        .exists();
     let hash = match crate::blobs::put_render_in(&dir, &bytes) {
         Ok(hash) => hash,
         Err(why) => return RenderNews::Failed(vec![why]),
@@ -2323,6 +2339,7 @@ fn render_off_the_engine(
         ));
     }
     RenderNews::Done(Box::new(RenderDone {
+        passes: settings.from.is_some() && !there,
         hash,
         // Said whole, so that a program anywhere can copy it.
         file: {
@@ -4503,7 +4520,7 @@ impl Service {
         }
         let Some((first, rest)) = words.split_first() else {
             return Err(vec![
-                "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [only=<track>] [name=<file name>]".to_string(),
+                "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [only=<track>] [from=<seconds>] [until=<beat>] [name=<file name>]".to_string(),
             ]);
         };
         let mut settings = Settings::new(self.stage.rate);
@@ -4710,6 +4727,16 @@ impl Service {
             }
             RenderNews::Done(done) => {
                 self.rendered.insert(done.hash);
+                if done.settings.from.is_some() {
+                    let now = done.passes.then(|| done.file.clone());
+                    let before = std::mem::replace(&mut self.passing, now);
+                    if let Some(before) = before.filter(|file| *file != done.file) {
+                        let _ = std::fs::remove_file(before);
+                    }
+                } else if self.passing.as_ref() == Some(&done.file) {
+                    // Somebody wanted it to keep: it is no longer only listened to.
+                    self.passing = None;
+                }
                 for note in &done.notes {
                     self.tell_all(&format!("render {id} note {}", Const::Text(note.clone())));
                 }
@@ -8503,6 +8530,11 @@ impl Service {
                 Ok(Vec::new())
             }
             ["past", rest @ ..] => self.past(rest),
+            ["aside", on @ ("on" | "off")] => {
+                let rate = self.stage.rate;
+                self.stage.ear.aside(*on == "on", rate);
+                Ok(Vec::new())
+            }
             ["tap", port] => self.tap(port, "").map(|line| vec![line]),
             ["tap", port, since] => self.tap(port, since).map(|line| vec![line]),
             ["pour", port] => self.pour(port, "").map(|line| vec![line]),

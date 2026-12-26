@@ -11,7 +11,7 @@ import { atWork, useAskStore } from '../store/askStore';
 import { cardTint } from '../components/Arrangement/cardLanes';
 import { tintHex } from '../components/Arrangement/trackTint';
 import { at, between, lightsAt, lightsOf, rgbOf, vivid, type DeviceLights, type Rgb } from '../midi/lights';
-import { readMap } from '../midi/controls';
+import { partOf, readMap, type Entry } from '../midi/controls';
 import { hearsPort, onHeard, useDevices } from '../midi/deviceStore';
 import { deviceOf, portNamed, readSource } from '../midi/devices';
 import { readDoes } from '../midi/does';
@@ -22,12 +22,13 @@ import { sectionOf, spanAt } from '../song/goTo';
 import type { Arrangement } from '../song/types';
 import { parseNote } from './coreLive';
 import { idOfName } from './coreSongNotes';
-import { micIsOn, talksAside } from './microphones';
+import { micIsOn, talksAside, useTooLoud } from './microphones';
 import { useCoreClock } from './coreClock';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { quoteText } from './protocol';
 import { isTriedOut } from './tryOut';
 import type { CoreSession } from './CoreSession';
+import type { CoreValueHub } from './coreValues';
 
 const WHITE: Rgb = [1, 1, 1];
 const OFF: Rgb = [0, 0, 0];
@@ -44,6 +45,12 @@ const FRAME_MS = 33;
 const CALM_MS = 250;
 /** What a hand struck and what was played so soon after it are one, in milliseconds. */
 const SAME_MS = 60;
+/** The most messages said at once (`core/oj/src/pads.rs`). */
+const MOST = 256;
+/** After so long without a hand on it a knob shows what it is set to, in milliseconds. */
+const LEFT_MS = 400;
+/** How often a device that forgets is told all of it again, in milliseconds. */
+const AGAIN_MS = 3_000;
 
 /** Everything a light goes by, at one moment. */
 export interface Now {
@@ -59,6 +66,8 @@ export interface Now {
     talk: { up: boolean; muted: boolean; works: boolean; level: number } | null;
     /** Whether what a microphone hears is kept. */
     mic: (about?: string) => boolean;
+    /** Whether one is too loud. */
+    tooLoud?: (about?: string) => boolean;
 }
 
 const pulse = (t: number, every: number) => 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / every);
@@ -84,7 +93,11 @@ export function buttonLight(word: string, now: Now, track?: { colour: Rgb; mute:
         case 'click': return at(WHITE, now.clicks ? Math.max(REST, beats(now)) : REST / 2);
         case 'tap': return at(WHITE, Math.max(REST, beats(now)));
         case 'talk': return talkLight(now);
-        case 'mic': return on(RED, now.mic(word.includes('.') ? idOfName(word.slice(4)) : undefined));
+        case 'mic': {
+            const about = word.includes('.') ? idOfName(word.slice(4)) : undefined;
+            // Only what is wrong blinks.
+            return now.tooLoud?.(about) ? on(RED, now.t % 300 < 150) : on(RED, now.mic(about));
+        }
         case 'mute': case 'bring': return track ? on(track.colour, !track.mute) : at(WHITE, REST);
         case 'solo': return track ? on(track.colour, track.solo) : at(WHITE, REST);
         case 'section': return on(WHITE, part === true);
@@ -100,6 +113,10 @@ interface Lit {
     /** By the control: the button it presses, the card it plays or turns, and its colour. */
     jobs: Map<string, { word?: string; colour?: Rgb; plays?: string }>;
     said: Map<string, string>;
+    /** By the knob: what it turns, and the output that says how far. */
+    knobs: Map<string, { entry: Entry; output: string }>;
+    /** By the pads of the drum channel alone, where it has keys beside them that send the same notes. */
+    drums: boolean;
 }
 
 /** The notes the song plays on `card` after the tick `from` and up to `to`. */
@@ -122,7 +139,7 @@ export function playedBetween({ tracks, sources = {} }: Arrangement, card: strin
 }
 
 /** Follow the devices that have lights. Returns what lets go of them. */
-export function attachDeviceLights(session: CoreSession): () => void {
+export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub, 'subscribe'>): () => void {
     let lit: Lit[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
     let gone = false;
@@ -132,6 +149,8 @@ export function attachDeviceLights(session: CoreSession): () => void {
     /** The pad a note of a card is played by, once a hand showed it: what stands between the two may turn one into another. */
     const padOf = new Map<string, string>();
     let last: { pad: string; t: number } | null = null;
+    /** When every light was said last to those that forget. */
+    let toldAll = 0;
 
     /** The first card with a lane that `output` of `id` leads to. */
     const led = (id: string, output: string): { card: string; talks: boolean } | undefined => {
@@ -165,9 +184,9 @@ export function attachDeviceLights(session: CoreSession): () => void {
             const { name, map = '', does = '' } = node.data as { name?: unknown; map?: string; does?: string };
             if (node.data[CORE_KIND_KEY] !== 'midi.in' || typeof name !== 'string') continue;
             const device = deviceOf(library, name);
-            const lights = lightsOf(device?.id);
-            const port = lights && portNamed(name, outputs);
-            if (!device || !port || !portNamed(name, here) || now.some((one) => one.port === port)) continue;
+            const port = portNamed(name, outputs);
+            const lights = port ? lightsOf(device?.id, port) : undefined;
+            if (!device || !lights || !port || !portNamed(name, here) || now.some((one) => one.port === port)) continue;
             const jobs: Lit['jobs'] = new Map();
             const put = (source: string, job: { word?: string; colour?: Rgb; plays?: string }) => {
                 const read = readSource(source);
@@ -180,9 +199,14 @@ export function attachDeviceLights(session: CoreSession): () => void {
                 const to = led(node.id, output);
                 if (to) put(source, to.talks ? { word: 'talk' } : { colour: colourOf(to.card) });
             }
+            const knobs: Lit['knobs'] = new Map();
+            if (lights.rings) for (const [output, entry] of readMap(map)) {
+                const read = readSource(entry.source);
+                if (read && led(node.id, output)) for (const control of lightsAt({ all: lights.rings.all, channels: lights.channels }, read)) knobs.set(control, { entry, output: `${node.id}.${output}` });
+            }
             for (const [word, source] of readDoes(does)) put(source, { word });
             const before = lit.find((one) => one.port === port);
-            now.push({ port, name, lights, jobs, said: before?.said ?? new Map() });
+            now.push({ port, name, lights, jobs, knobs, drums: device.controls.some(([type]) => type === 'keys'), said: before?.said ?? new Map() });
         }
         for (const one of lit) if (!now.some(({ port }) => port === one.port)) {
             letGo(one);
@@ -193,13 +217,36 @@ export function attachDeviceLights(session: CoreSession): () => void {
             }
         }
         lit = now;
+        follow();
         draw();
     };
 
-    const tell = (port: string, messages: readonly string[]) => void session.request(`lights ${quoteText(port)} ${messages.join(' ')}`);
-    const letGo = ({ port, lights, said }: Lit) => {
-        if (lights.bye && said.size) tell(port, [...lights.all.map((control) => lights.say(control, OFF)), lights.bye]);
+    const tell = (port: string, messages: readonly string[]) => {
+        // The engine takes so many at once.
+        const all = messages.flatMap((message) => message.split(' '));
+        for (let from = 0; from < all.length; from += MOST) void session.request(`lights ${quoteText(port)} ${all.slice(from, from + MOST).join(' ')}`);
     };
+    const letGo = ({ port, lights, said }: Lit) => {
+        if (said.size) tell(port, [...lights.all.map((control) => lights.say(control, OFF)), ...(lights.bye?.split(' ') ?? [])]);
+    };
+
+    /** How far each knob with a ring is turned, by the output it gives. */
+    const turned = new Map<string, number>();
+    const followed = new Map<string, () => void>();
+    const follow = () => {
+        const wanted = new Set(lit.flatMap(({ knobs }) => [...knobs.values()].map(({ output }) => output)));
+        for (const [output, off] of followed) {
+            if (wanted.has(output)) continue;
+            off();
+            followed.delete(output);
+            turned.delete(output);
+        }
+        for (const output of wanted) if (!followed.has(output)) followed.set(output, hub.subscribe(output, (said) => {
+            if (said !== undefined && Number.isFinite(Number(said))) turned.set(output, Number(said));
+        }));
+    };
+    /** When a hand turned a knob last: it shows that itself. */
+    const hand = new Map<string, number>();
 
     const reading = (): Now & { moves: boolean } => {
         const t = performance.now();
@@ -207,12 +254,14 @@ export function attachDeviceLights(session: CoreSession): () => void {
         const { talk, asks } = useAskStore.getState();
         const rolls = song.isPlaying;
         const beat = rolls ? (song.currentTick() / (song.arrangement?.ppq ?? 960)) % 1 : null;
+        const loud = useTooLoud.getState();
         const works = talk !== null && asks.some((ask) => ask.id > talk.since && atWork(ask));
         return {
             t, rolls, beat, records: song.isRecording, loops: song.loopEnabled, clicks: song.clickEnabled,
             talk: talk && { up: talk.up, muted: talk.muted, works, level: Math.max(talk.hears(), talk.says()) },
             mic: (about) => micIsOn(about) && !talksAside(),
-            moves: rolls || talk !== null,
+            tooLoud: (about) => (about ? loud.has(about) : loud.size > 0),
+            moves: rolls || talk !== null || loud.size > 0,
         };
     };
 
@@ -224,7 +273,10 @@ export function attachDeviceLights(session: CoreSession): () => void {
         const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
         const part = now.rolls ? spanAt(useArrangementStore.getState().currentTick())?.location.id : undefined;
         let flashes = false;
+        const again = now.t - toldAll > AGAIN_MS;
+        if (again) toldAll = now.t;
         for (const one of lit) {
+            if (again && one.lights.again) one.said.clear();
             const more: string[] = [];
             for (const control of one.lights.all) {
                 const job = one.jobs.get(control);
@@ -247,6 +299,15 @@ export function attachDeviceLights(session: CoreSession): () => void {
                 if (one.said.get(control) === says) continue;
                 if (!one.said.size && one.lights.hello) more.push(one.lights.hello);
                 one.said.set(control, says);
+                more.push(says);
+            }
+            for (const control of one.lights.rings?.all ?? []) {
+                const knob = one.knobs.get(control);
+                const value = knob && turned.get(knob.output);
+                if (knob && now.t - (hand.get(knob.output) ?? -Infinity) < LEFT_MS) continue;
+                const says = one.lights.rings!.say(control, knob && value !== undefined ? partOf(knob.entry, value) : 0);
+                if (one.said.get(`ring ${control}`) === says) continue;
+                one.said.set(`ring ${control}`, says);
                 more.push(says);
             }
             if (more.length) tell(one.port, more);
@@ -304,7 +365,15 @@ export function attachDeviceLights(session: CoreSession): () => void {
             if (heard.what === 'bend') return;
             const one = lit.find(({ name }) => hearsPort(name, port));
             const control = `${heard.what === 'note' ? 'n' : ''}${heard.number}`;
-            if (!one?.jobs.has(control) || (heard.what === 'note' && heard.channel !== 10)) return;
+            if (!one || (one.lights.channels && !one.lights.channels.includes(heard.channel))) return;
+            const knob = heard.what === 'cc' && heard.channel === (one.lights.channels?.[0] ?? heard.channel) ? one.knobs.get(control) : undefined;
+            if (knob) {
+                hand.set(knob.output, performance.now());
+                return;
+            }
+            // What it did itself there is not what it was told.
+            if (one.lights.wipes && heard.value === 0) one.said.delete(control);
+            if (!one.jobs.has(control) || (one.drums && heard.what === 'note' && heard.channel !== 10)) return;
             const light = `${one.port} ${control}`;
             if (heard.value === 0) {
                 held.delete(light);
@@ -334,6 +403,6 @@ export function attachDeviceLights(session: CoreSession): () => void {
         gone = true;
         clearTimeout(timer);
         window.removeEventListener('pagehide', leave);
-        for (const off of offs) off();
+        for (const off of [...offs, ...followed.values()]) off();
     };
 }
