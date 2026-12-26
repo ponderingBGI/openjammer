@@ -10,11 +10,13 @@
 
 import type { Account } from '../ask/account';
 import type { AskTool } from '../ask/toolbox';
+import type { ToolAnswer } from '../ask/runTool';
 import { TalkError } from '../ask/talk';
-import { atRate, EAR_RATE, small } from '../voice/ear';
+import { atRate, EAR_RATE, hears, small } from '../voice/ear';
 import { ask } from './allow';
-import { wayOf, whyNot } from './conversation';
+import { HEARD, wayOf, whyNot } from './conversation';
 import type { Meant } from './dialects';
+import { heardBy } from './ears';
 import { NAMES } from './programs';
 import { answerLine, closeLine, lineHears, lookForAssistants, openLine, useReach } from './shell';
 import { take, type Way } from './standing';
@@ -23,7 +25,7 @@ import { take, type Way } from './standing';
 export interface Turn {
     /** They said more before it was done. */
     more: (words: string) => void;
-    run: (name: string, args: unknown) => Promise<{ ok: boolean; text: string }>;
+    run: (name: string, args: unknown) => Promise<ToolAnswer>;
     text: (text: string) => void;
     done: (text: string) => void;
     failed: (why: string) => void;
@@ -89,6 +91,7 @@ export async function holdCall(work: CallWork): Promise<Call> {
     const { pipe } = standing;
     const begins = work.now(standing.name);
 
+    const ears = hears(account) ? standing.dialect.ears : undefined;
     const over = new AbortController();
     let turn: Turn | undefined;
     /** What was handed on before its turn began. */
@@ -152,7 +155,12 @@ export async function holdCall(work: CallWork): Promise<Call> {
             else if ('anew' in meant) said = '';
             else if ('tool' in meant) {
                 const { tool, args, answer } = meant;
-                void (args ? now().run(tool, args) : Promise.resolve({ ok: false, text: 'The arguments are not whole JSON. Send the call again.' })).then(({ ok, text }) => pipe.say(answer(ok, text)));
+                const did: Promise<ToolAnswer> = args ? now().run(tool, args) : Promise.resolve({ ok: false, text: 'The arguments are not whole JSON. Send the call again.' });
+                void did.then(async (it) => {
+                    const { text, sound } = await heardBy(ears?.told, it, over.signal);
+                    pipe.say(answer(it.ok, text));
+                    if (sound && !over.signal.aborted) ears?.give(HEARD, sound).forEach(pipe.say);
+                });
             } else if ('may' in meant) void (meant.may ? ask(NAMES.codex, meant.may, over.signal) : Promise.resolve(false)).then((yes) => pipe.say(meant.answer(yes)));
             else {
                 if ('failed' in meant) now().failed(whyNot('codex', meant.failed).message);

@@ -39,6 +39,20 @@ const RUBS = new Set([1, 13]);
 const short = (value: number) => String(Math.round(value * 100) / 100);
 const inBars = (bars: readonly number[]) => (bars.length === 1 ? `Bar ${bars[0]}` : `Bars ${bars.slice(0, MOST_BARS).join(', ')}${bars.length > MOST_BARS ? ` and ${bars.length - MOST_BARS} more` : ''}`);
 
+/** The bars each track was written in: a line that means other bars than it says is seen at once. */
+export function whereWritten(tb: Timebase, written: readonly Written[]): string[] {
+    const spans = new Map<string, { from: number; to: number }[]>();
+    for (const { track, start, end } of [...written].sort((a, b) => a.start - b.start)) {
+        const those = spans.get(track) ?? [];
+        const [from, to] = [barOf(tb, start), barOf(tb, Math.max(start, end - 1))];
+        const last = those.at(-1);
+        if (last && from <= last.to + 1) last.to = Math.max(last.to, to);
+        else those.push({ from, to });
+        spans.set(track, those);
+    }
+    return spans.size ? [`Written: ${[...spans].map(([track, those]) => `${track} in ${those.length === 1 && those[0]!.from === those[0]!.to ? 'bar' : 'bars'} ${those.map(({ from, to }) => (from === to ? from : `${from} to ${to}`)).join(', ')}`).join('; ')}.`] : [];
+}
+
 /** The bars of a line that its `|` make longer or shorter than the meter. `lines` are before which notes they stand, and `starts` where each of those begins, in beats, and the last ends. */
 export function unevenBars(tb: Timebase, track: string, op: { bar: number; beat: number; times: number; lines?: readonly number[] }, starts: readonly number[]): string[] {
     if (!op.lines) return [];

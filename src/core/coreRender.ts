@@ -32,8 +32,8 @@ export interface RenderAsk {
     rate?: number;
     bits?: '16' | '24' | '32f';
     format?: 'wav' | 'flac';
-    /** The one track of the song that is heard, by its id, and without the master. */
-    only?: string;
+    /** The tracks of the song that are heard, by their ids, and without the master. */
+    only?: string | readonly string[];
     /** The second the file begins at, for one who listens to a part. Such a file is not kept. */
     from?: number;
     /** The beat a song is rendered up to. */
@@ -79,7 +79,7 @@ export function renderLine(ask: RenderAsk): string {
     if (ask.rate !== undefined) parts.push(`rate=${Math.round(ask.rate)}`);
     if (ask.bits) parts.push(`bits=${ask.bits}`);
     if (ask.format) parts.push(`format=${ask.format}`);
-    if (ask.only !== undefined) parts.push(`only=${songId(ask.only)}`);
+    if (ask.only !== undefined) parts.push(`only=${[ask.only].flat().map((id) => songId(id)).join(',')}`);
     if (ask.from !== undefined) parts.push(`from=${seconds(ask.from)}`);
     if (ask.until !== undefined) parts.push(`until=${seconds(ask.until)}`);
     if (ask.name !== undefined) parts.push(`name=${renderName(ask.name)}`);

@@ -37,8 +37,8 @@ export interface Conversation {
     answer(results: readonly CallResult[]): void;
     /** The model's next words and calls. `onText` hears the words as they come. */
     next(signal: AbortSignal, onText: (delta: string) => void): Promise<Reply>;
-    /** It takes a sound with an answer. */
-    hears?: boolean;
+    /** It takes a sound with an answer, and is told so in these words. */
+    hears?: string;
     /** Nothing more is asked in it. */
     end?(): void;
     /** One that goes on from ask to ask: what was asked in the one called so, it knows. */

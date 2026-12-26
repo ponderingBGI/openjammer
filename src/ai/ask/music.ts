@@ -41,7 +41,7 @@ import { BARS_LINE, CHOSEN_LINE, heldOf, isEarly, isWithin, planChosen, STRETCH_
 import { CHORDS_LINE, DRUMS_LINE, layBars, PLAIN, printBars, readChords, readDrums, sameAs, sameBar, type BarOf, type ChordsOp, type DrumsOp, type Laid, type Struck } from './barLines';
 import { barsOfSections, withBars } from './sectionBars';
 import { straightened, type HeardNote, type Straight } from './straight';
-import { unevenBars, whatIsWrong, type Written } from './wrong';
+import { unevenBars, whatIsWrong, whereWritten, type Written } from './wrong';
 
 /** The keys of the drums, as General MIDI and `instrument.drums` have them. */
 const DRUMS: Record<string, number> = {
@@ -859,7 +859,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         }
     }
     if (written.length || ops.some(({ op }) => op === 'chosen')) {
-        plan.said.push(...whatIsWrong(song, now, written, {
+        plan.said.push(...whereWritten(timebase(now), written), ...whatIsWrong(song, now, written, {
             // The keys of a slicer are the pieces of a sample.
             pitched: ({ ref }) => ![...DRUM_KINDS, SLICER].includes(players.kindOf(ref) ?? ''),
             reach: ({ ref }) => players.reach(ref),

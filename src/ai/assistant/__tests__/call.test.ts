@@ -97,6 +97,19 @@ it('hands on what is to be done, and says what came of it', async () => {
     expect(doing.heard).not.toContainEqual(['end', expect.anything()]);
 });
 
+it('gives what a tool heard as sound to the one who does the work', async () => {
+    const { said, thread, codex } = app();
+    const doing = { ...work(), account: { service: 'codex', key: '', model: 'gpt-6.3-astra' } as never };
+    doing.onTurn = () => ({ more: () => {}, run: async () => ({ ok: true, text: 'Bars 1 to 8.', sound: { url: 'data:audio/wav;base64,AA', about: '' } }), text: () => {}, done: () => {}, failed: () => {}, left: () => {} });
+    const held = holdCall(doing);
+    await vi.waitFor(() => expect(thread()).toBeDefined());
+    codex({ id: thread()!.id, result: { thread: { id: 't' } } });
+    await held;
+    codex({ id: 3, method: 'item/tool/call', params: { tool: 'listen', arguments: {} } });
+    await vi.waitFor(() => expect(said.at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 't', input: [{ type: 'text' }, { type: 'audio', url: 'data:audio/wav;base64,AA' }] } }));
+    expect((said.at(-2)!.result as { contentItems: Array<{ text: string }> }).contentItems[0]!.text).toMatch(/^You hear this yourself.*\nBars 1 to 8\.$/);
+});
+
 it('says what each of the two says as it is said', async () => {
     const { thread, codex } = app();
     const doing = work();

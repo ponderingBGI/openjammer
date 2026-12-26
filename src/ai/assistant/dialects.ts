@@ -29,6 +29,12 @@ export interface Dialect {
     begin: (instructions: string, tools: readonly AskTool[], mind: Mind) => Line[];
     /** Ask it, with what was said as a sound where it has ears. */
     ask: (words: string, sound?: string) => Line[];
+    /** How it gets a sound in the middle of its work, where it takes one. None passes on what a tool gives, so it comes as something they say. */
+    ears?: {
+        /** Told with the answer of the tool, before anything else, since an agent may read no more of it. */
+        told: string;
+        give: (words: string, sound: string) => Line[];
+    };
     hear: (line: Line) => Meant[];
     /** What had to wait for a line it has written since. */
     later?: () => Line[];
@@ -68,6 +74,11 @@ function codex(): Dialect {
     const turn = (input: Line[]) => request('turn/start', { threadId: thread, input, effort });
     let begun = -1;
     return {
+        // It takes it into the turn it is in.
+        ears: {
+            told: 'You hear this yourself: the sound comes to you as the next message.',
+            give: (words, sound) => [turn([{ type: 'text', text: words, text_elements: [] }, { type: 'audio', url: sound }])],
+        },
         begin: (instructions, tools, { model, level }) => {
             effort = level || effort;
             const start = request('thread/start', {
@@ -164,6 +175,9 @@ function agy(): Dialect {
     let did = false;
     let refused = false;
     let spoke = false;
+    /** What it is to hear once this turn is over. */
+    let hearing: Line[] = [];
+    const audio = (sound: string): Line => ({ type: 'audio', mimeType: 'audio/wav', data: sound.slice(sound.indexOf(',') + 1) });
     const request = (method: string, params: Line): Line & { id: number } => ({ jsonrpc: '2.0', id: ++count, method, params });
     const prompt = (parts: Line[]) => {
         const line = request('session/prompt', { sessionId: session, prompt: parts });
@@ -173,13 +187,21 @@ function agy(): Dialect {
     };
     const first = (what: 'met' | 'session' | 'model', line: Line & { id: number }) => ((begun[line.id] = what), line);
     return {
+        // Said into a turn it would come after its last words: so the turn ends first, and what it is at goes on in the next.
+        ears: {
+            told: 'You hear this yourself: the sound comes to you as the next message, once you end your turn. End it now, without a word, and go on when you have heard it.',
+            give: (words, sound) => {
+                hearing.push({ type: 'text', text: words }, audio(sound));
+                return [];
+            },
+        },
         begin: (_, __, { model, level }) => {
             // It has a model of its own for each.
             chosen = level ? `${model}-${level}` : model;
             return [first('met', request('initialize', {}))];
         },
         ask: (words, sound) => {
-            const parts: Line[] = [{ type: 'text', text: words }, ...(sound ? [{ type: 'audio', mimeType: 'audio/wav', data: sound.slice(sound.indexOf(',') + 1) }] : [])];
+            const parts: Line[] = [{ type: 'text', text: words }, ...(sound ? [audio(sound)] : [])];
             if (session) return [prompt(parts)];
             waiting = parts;
             return [];
@@ -189,7 +211,13 @@ function agy(): Dialect {
             if (method === undefined) {
                 if (error) return [{ failed: String(error.message ?? '') }];
                 if (id === turn) {
+                    const heard = hearing;
+                    hearing = [];
                     if (result?.stopReason !== 'end_turn') return [{ failed: '' }];
+                    if (heard.length) {
+                        later.push(prompt(heard));
+                        return [{ anew: true }];
+                    }
                     // It ends without a word when it was told no.
                     return [{ done: refused && !spoke ? 'I left it, as you said no.' : undefined }];
                 }
