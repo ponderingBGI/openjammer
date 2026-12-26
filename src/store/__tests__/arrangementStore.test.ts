@@ -609,6 +609,26 @@ describe('arrangementStore — playing and recording on the core transport', () 
         now.mockRestore();
     });
 
+    it('knows where it was while the page stood still, and that it stopped for a moment itself', () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: false });
+        store().play();
+        at(960);
+        // Two words of the engine waited, and a note between them.
+        now.mockReturnValue(10_500);
+        at(960 + 192);
+        expect(store().currentTick(10_120)).toBeCloseTo(960 + 120 * 1.92, -1);
+        at(960 + 960);
+        expect(store().currentTick()).toBeCloseTo(960 + 960, -1);
+        // The sound was gone for half a second: the song is behind, and stays there.
+        for (let ms = 1100; ms <= 1600; ms += 100) {
+            now.mockReturnValue(10_000 + ms);
+            at(960 + (ms - 500) * 1.92);
+        }
+        expect(store().currentTick()).toBeCloseTo(960 + 1100 * 1.92, -1);
+        now.mockRestore();
+    });
+
     it('is where it was put while it played, however near that is', () => {
         const now = vi.spyOn(performance, 'now').mockReturnValue(10_000);
         const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: false });

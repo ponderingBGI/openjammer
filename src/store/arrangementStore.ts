@@ -571,8 +571,11 @@ interface ArrangementStore {
 
 let idCounter = 1;
 
-/** Said later than this, the song did not go on as it was thought to. */
+/** Said later than this, and still so after a while, the song did not go on as it was thought to. */
 const LATE_MS = 150;
+/** A page that stood still reads all that waited at once, and is up to date after this. */
+const CAUGHT_UP_MS = 300;
+let lateSince: number | undefined;
 
 /**
  * When the song was where the engine says it is. This page may have been busy and read it late: the song goes on
@@ -584,8 +587,13 @@ function frameAt({ transportMotion, transportSample, transportFrameAtMs }: Pick<
     const went = frame.sample - transportSample + loop;
     if (transportFrameAtMs === null || transportMotion !== 1 || frame.motion !== 1 || went <= 0) return now;
     const due = transportFrameAtMs + (went * 1000) / rate;
+    if (now - due < LATE_MS) lateSince = undefined;
+    else if (now - (lateSince ??= now) > CAUGHT_UP_MS) {
+        lateSince = undefined;
+        return now;
+    }
     // A little nearer each time, for a card whose clock is slower than this one.
-    return now > due && now - due < LATE_MS ? Math.min(now, due + 0.5) : now;
+    return Math.min(now, due + 0.5);
 }
 
 export const useArrangementStore = create<ArrangementStore>((set, get) => {
@@ -1221,6 +1229,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const tick = Math.max(0, sampleToTick(map, frame.sample));
             const went = !pending && state.transportMotion === 1 && frame.motion === 1;
             if (!went || !frame.loop_on) cameRound = false;
+            if (!went) lateSince = undefined;
             const loop = went && frame.loop_on && frame.sample < state.transportSample ? arr.locations?.find(({ kind }) => kind === 'loop') : undefined;
             if (loop) cameRound = true;
             // This frame post-dates the command, so the send -> first-ack window

@@ -15,8 +15,8 @@ const ASKED_MS = [0, 700, 2500];
 const LONG_MS = 20_000;
 /** How fast they are thought to drift apart: a card's clock is up to this much slower or faster. */
 const DRIFT = 2e-4;
-/** So much later than it was due, it is not late: the engine counts from elsewhere now. A page may well stand still for some seconds. */
-const ELSEWHERE_MS = 10_000;
+/** So much later than it was due, it is not late: the engine counts from elsewhere now, and nobody said so. A page may well stand still for a while. */
+const ELSEWHERE_MS = 60_000;
 
 export function noteClock(session: Pick<CoreSession, 'time' | 'on' | 'status'>): { at: (words: readonly string[]) => number; stop: () => void } {
     let rate = 0;

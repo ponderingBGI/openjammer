@@ -8,15 +8,15 @@ let now = 0;
 const pass = async (ms: number) => { now += ms; await vi.advanceTimersByTimeAsync(ms); };
 const heard = (ms: number) => ['on', '60', '0.8', `heard=${Math.round(ms * 48)}`];
 
-/** An engine whose frames began 5 s before this page, which answers after 2 ms. */
+/** An engine whose frames began 500 s before this page, which answers after 2 ms. */
 function engine() {
     const said = new Map<string, (word?: string) => void>();
     return {
         said,
-        at: (page: number) => page + 5000,
+        at: (page: number) => page + 500_000,
         session: {
             status: 'live',
-            time: async () => { const at = now + 5000; now += 2; return { heard: Math.round(at * 48), done: 0, rate: 48_000 }; },
+            time: async () => { const at = now + 500_000; now += 2; return { heard: Math.round(at * 48), done: 0, rate: 48_000 }; },
             on: (event: string, hear: (word?: string) => void) => { said.set(event, hear); return () => said.delete(event); },
         } as unknown as CoreSession,
     };
@@ -47,7 +47,7 @@ it('keeps how long a note was where the page stood still for seconds', async () 
     const clock = noteClock(session);
     await pass(3000);
     const began = now;
-    now += 4000;
+    now += 14_000;
     const [down, up] = [0, 200].map((ms) => clock.at(heard(at(began + ms))));
     expect(up! - down!).toBeCloseTo(200, 0);
     clock.stop();
