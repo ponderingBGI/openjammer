@@ -5,11 +5,13 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreAnswer, CoreSession, CoreSessionEvents } from '../CoreSession';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { useCoreLive } from '../coreLiveStore';
 import {
     attachCoreTransport,
     barBeat,
     firstTransport,
+    isPlayed,
     isRolling,
     parseTransportLine,
     seekCoreTransport,
@@ -167,6 +169,32 @@ describe('the transport store', () => {
 
         detach();
         expect(useCoreTransport.getState()).toEqual({ node: null, status: null, asked: null, alone: false });
+    });
+
+    it('is not played by anybody while it only runs since the patch was opened and nothing is heard of it', async () => {
+        const hands = ['node clock ctl.transport', 'node keys keys.in', 'node synth audio.poly', 'wire keys.notes -> synth.notes'];
+        const runs = async (lines: string[]) => {
+            const { session, say, asked } = fakeSession(lines);
+            const detach = attachCoreTransport(session);
+            await settle();
+            say('transport', 'clock', 'clock playing position=0 bar=1 beat=1 bpm=120 meter=4/4');
+            const view = useCoreTransport.getState();
+            return { asked, say, detach, played: isPlayed(view, null), withSong: isPlayed(view, {}) };
+        };
+        const still = await runs(hands);
+        expect([still.played, still.withSong]).toEqual([false, true]);
+        useArrangementStore.setState({ arrangement: { tracks: [] } as never });
+        expect(still.asked, 'a song that begins on it stands').toContain('transport clock pause');
+        useArrangementStore.setState({ arrangement: null });
+        // Stopped and started, it is somebody's.
+        still.say('transport', 'clock', 'clock paused position=0 bar=1 beat=1 bpm=120 meter=4/4');
+        still.say('transport', 'clock', 'clock playing position=0 bar=1 beat=1 bpm=120 meter=4/4');
+        expect(isPlayed(useCoreTransport.getState(), null)).toBe(true);
+        still.detach();
+        // A player may be heard with it.
+        const heard = await runs([...hands, 'node song audio.player']);
+        expect(heard.played).toBe(true);
+        heard.detach();
     });
 
     it('reads whether the patch goes on by itself once for an edit of many lines, when it ends', () => {

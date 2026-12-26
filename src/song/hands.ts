@@ -1,7 +1,8 @@
 /**
  * What the hands are playing at this moment, for everything that shows a
- * recording: the light of Record, and, while the song stands still, a playhead
- * and a clock that go along with them.
+ * recording: the play button that is on, and, while the song stands still, a
+ * playhead and a clock that go along with them. All that is played is recorded,
+ * so nothing else has to be pressed.
  *
  * What is played is kept without Record (`ink.ts`). This makes it look like
  * what it is, and settles it once the hands rest:
@@ -45,7 +46,7 @@ export function handsTick(now = performance.now()): number | undefined {
 /** Not what a microphone hears: a room is never silent, and Record is there to begin a take whatever goes on in it. */
 const byHand = (phrase: Phrase) => !phrase.take && !phrase.wiped && !phrase.looped;
 /** Until when a phrase may go on. */
-const until = (phrase: Phrase, now: number) => phraseEnd(phrase, now) + PHRASE_GAP_MS;
+const until = (phrase: Phrase, now: number) => (phrase.over ? -Infinity : phraseEnd(phrase, now) + PHRASE_GAP_MS);
 
 /** The phrases that were played in one go with the last of them, while the song stood. */
 function oneGo(): Phrase[] {
@@ -84,6 +85,18 @@ export function endTake(): boolean {
     if (!useHands.getState().playing || useArrangementStore.getState().isRecording) return false;
     hearTempo();
     keepLatest();
+    return true;
+}
+
+/**
+ * Stop, pressed while they play and the song stands: it looks like a song that plays, and it stops like one. What was
+ * played is there, for the next Play. Whether there was something to stop.
+ */
+export function stopHands(): boolean {
+    const { playing, clock } = useHands.getState();
+    if (!playing || !clock) return false;
+    hearTempo();
+    useInk.getState().end(useInk.getState().phrases.filter((phrase) => byHand(phrase) && !phrase.kept && !phrase.along).map(({ id }) => id), performance.now());
     return true;
 }
 

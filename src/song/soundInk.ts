@@ -142,6 +142,8 @@ export class Ear {
     private free = 0;
     /** Until when it was loud. */
     private until = 0;
+    /** The song goes on: a pause in what is sung to it is part of it, and does not end it. */
+    along = false;
     /** A person records: every sound counts, and quiet too. */
     private all = false;
     private power = 0;
@@ -235,7 +237,7 @@ export class Ear {
         const holds = Math.max(this.room + HOLDS, FAINT - HOLDS);
         if (this.take) {
             if (loud >= holds) this.until = at + this.hop;
-            else if (!this.all && at + this.hop - this.until >= GAP * this.rate) this.end(this.until + TAIL * this.rate);
+            else if (!this.all && !this.along && at + this.hop - this.until >= GAP * this.rate) this.end(this.until + TAIL * this.rate);
             return;
         }
         const opens = Math.max(this.room + OPENS, FAINT);

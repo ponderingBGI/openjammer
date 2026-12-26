@@ -259,6 +259,7 @@ export function songCommands(): Action[] {
         command('song.repeat', 'Repeat the song', onAll(repeatSong), { aka: ['repeat', 'duplicate', 'twice', 'repeat it', 'again', 'repeat everything', 'duplicate song', 'double the song'], enabled: () => !chosenInSong() && (endOfSong() > 0 || justPlayed()) }),
         command('song.drop', 'Drop what you played', () => void dropPlayed(), { aka: ['drop that', 'scrap that', 'not that one', 'delete the last take', 'forget that take'], enabled: canDrop }),
         command('song.quantize', 'Quantize', onAll(quantizeClips), { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && hasNotes() }),
+        command('song.fetch', 'Get back what I just sang', () => { const { playheadTick, playOriginTick, transportPending } = song(); useInk.getState().fetch(transportPending === 'seek' ? playOriginTick : playheadTick); }, { aka: ['keep what I just sang', 'use what I just sang', 'that was good', 'bring back my voice', 'the last recording'], keywords: ['voice', 'microphone', 'sing', 'vocals', 'take'], enabled: () => useInk.getState().aside.length > 0 && !song().isPlaying }),
         command('song.swing', 'Swing notes', onAll(swingTunes), { aka: ['swing', 'shuffle', 'groove'], enabled: hasNotes }),
         command('song.humanize', 'Humanize', onAll(loosenTunes), { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: hasNotes }),
         ...([

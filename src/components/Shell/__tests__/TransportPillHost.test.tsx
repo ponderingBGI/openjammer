@@ -78,10 +78,11 @@ describe('TransportPillHost', () => {
             expect(screen.getByRole('button', { name: 'Playhead at 2.2' }).textContent).toBe('2.2');
         });
 
-        it('has Record at any time, and records into the armed track with one press', () => {
+        it('has Record for a track that is armed, and records into it with one press', () => {
             const record = vi.spyOn(useArrangementStore.getState(), 'record').mockResolvedValue(undefined);
             render(<TransportPillHost />);
-            expect(screen.getByRole('button', { name: 'Record' })).toHaveAttribute('aria-pressed', 'false');
+            // All that is played is recorded: nothing has to be pressed for it.
+            expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
             act(() => useArrangementStore.setState({ armedTrackIds: ['track-1'] }));
             fireEvent.click(screen.getByRole('button', { name: 'Record' }));
             expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-1']);
@@ -509,8 +510,7 @@ describe('TransportPillHost', () => {
             expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
             expect(screen.getByLabelText('Playhead at 1.1').textContent).toBe('1.1');
             expect(screen.getByRole('button', { name: 'Tempo 120 BPM' }).textContent).toBe('120');
-            expect(screen.getByRole('button', { name: 'Record' })).toBeInTheDocument();
-            for (const name of ['Loop', 'Metronome']) expect(screen.queryByRole('button', { name })).toBeNull();
+            for (const name of ['Record', 'Loop', 'Metronome']) expect(screen.queryByRole('button', { name })).toBeNull();
             // A place put on the empty timeline is shown, song or none.
             act(() => useArrangementStore.getState().seek(2 * 3840));
             expect(screen.getByLabelText('Playhead at 3.1').textContent).toBe('3.1');

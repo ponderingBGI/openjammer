@@ -201,7 +201,7 @@ describe('Play', () => {
             const take = new Take(48000, 1, 0, 0);
             take.add(new Float32Array(48000));
             take.over = true;
-            useInk.getState().sound('synth', take, now, { tick: 0, rolling: false, ticksPerMs: PER_MS });
+            useInk.getState().sound('synth', take, now, { tick: 0, rolling: true, ticksPerMs: PER_MS });
             playSong();
             expect(driver.play).not.toHaveBeenCalled();
             await vi.advanceTimersByTimeAsync(1000);
@@ -416,7 +416,7 @@ describe('what an open microphone heard', () => {
         take.add(new Float32Array(48000));
         take.over = true;
         take.onlySong = vi.fn(() => only);
-        useInk.getState().sound('synth', take, now, { tick: 0, rolling: false, ticksPerMs: PER_MS });
+        useInk.getState().sound('synth', take, now, { tick: 0, rolling: true, ticksPerMs: PER_MS });
         return { id: useInk.getState().phrases.at(-1)!.id, asked: take.onlySong };
     };
     const phrase = (id: number) => useInk.getState().phrases.find((one) => one.id === id)!;

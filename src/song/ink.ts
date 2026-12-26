@@ -80,6 +80,8 @@ export interface Phrase {
     lies?: readonly [from: number, to: number];
     /** Wiped away by hand. */
     wiped?: boolean;
+    /** Stop was pressed under it: what comes next is another. */
+    over?: boolean;
 }
 
 /** Where the song is when a note is played. */
@@ -119,6 +121,8 @@ export interface Heard {
 
 export interface InkState {
     phrases: Phrase[];
+    /** What microphones heard while the song stood still: kept, and in nobody's way. It is in no lane and Play leaves it out, until it is fetched. */
+    aside: Phrase[];
     /** For an instrument whose earlier phrase is looked at: which. */
     looked: Record<string, number>;
     pedals: Record<string, boolean>;
@@ -130,8 +134,12 @@ export interface InkState {
     pedal: (node: string, on: boolean, at: number) => void;
     /** A strip of `node` is pushed to `value`, which the instruments `on` hear. */
     push: (node: string, strip: Strip, value: number, at: number, on: readonly string[]) => void;
-    /** A phrase begins to sound at a microphone, at `place` in the song. */
-    sound: (node: string, take: Take, at: number, place: InkPlace) => void;
+    /** A phrase begins to sound at a microphone, at `place` in the song. Which one it is. */
+    sound: (node: string, take: Take, at: number, place: InkPlace) => number;
+    /** The latest that was sung while the song stood goes into its lane, at `tick`. */
+    fetch: (tick: number) => void;
+    /** Stop was pressed at `at`: what the hands play is over, also what they still hold. */
+    end: (ids: readonly number[], at: number) => void;
     /** What a phrase holds has ended, or it goes into the song. */
     turned: (id: number, how?: Pick<Phrase, 'keeping' | 'looped' | 'bpm'>) => void;
     /** The song was at `startTick` at `at`, and the phrase begins there. What was struck before that is the first beat, struck early. */
@@ -156,7 +164,7 @@ const isDown = (phrase: Phrase): boolean => phrase.notes.some((note) => note.dow
 /** Whether a note at `at` goes on with `phrase`, or begins another. */
 function goesOn(phrase: Phrase, at: number, place: InkPlace): boolean {
     // One that was in the song is what redo puts back: what comes after undo is its own.
-    if (phrase.notes.length >= PHRASE_NOTES || phrase.kept || phrase.made || phrase.wiped || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.looped !== place.looped || phrase.ticksPerMs !== place.ticksPerMs) return false;
+    if (phrase.notes.length >= PHRASE_NOTES || phrase.kept || phrase.made || phrase.wiped || phrase.over || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.looped !== place.looped || phrase.ticksPerMs !== place.ticksPerMs) return false;
     if (place.rolling) {
         if (Math.abs(phrase.startTick + ticksAt(phrase, at) - place.tick) > LOST_MS * place.ticksPerMs) return false;
     } else if (Math.round(place.tick) !== phrase.startTick) return false;
@@ -193,6 +201,7 @@ function latest(phrases: Phrase[]): Phrase[] {
 
 export const useInk = create<InkState>((set) => ({
     phrases: [],
+    aside: [],
     looked: {},
     pedals: {},
     stand: {},
@@ -219,11 +228,34 @@ export const useInk = create<InkState>((set) => ({
         }
         return { looked, phrases };
     }),
-    sound: (node, take, at, { tick, rolling, looped, ticksPerMs }) => set((state) => {
-        const { [node]: _looked, ...looked } = state.looked;
-        return { looked, phrases: latest([...state.phrases, { id: ++lastId, node, on: node, startTick: Math.round(tick), along: rolling, looped, startedAt: at, ticksPerMs, notes: [], take }]) };
+    sound: (node, take, at, { tick, rolling, looped, ticksPerMs }) => {
+        const id = ++lastId;
+        const phrase: Phrase = { id, node, on: node, startTick: Math.round(tick), along: rolling, looped, startedAt: at, ticksPerMs, notes: [], take };
+        set((state) => {
+            // A room is never silent: what it says to a song that stands still moves nothing.
+            if (!rolling && !looped) return { aside: latest([...state.aside, phrase]) };
+            const { [node]: _looked, ...looked } = state.looked;
+            return { looked, phrases: latest([...state.phrases, phrase]) };
+        });
+        return id;
+    },
+    fetch: (tick) => set((state) => {
+        const phrase = state.aside.filter(({ wiped }) => !wiped).at(-1);
+        if (!phrase) return {};
+        // Fetched while it still sounds, it is as long as it is now.
+        if (!phrase.take?.over) phrase.take?.stop();
+        const { [phrase.on]: _looked, ...looked } = state.looked;
+        return { looked, aside: state.aside.filter((one) => one !== phrase), phrases: latest([...state.phrases, { ...phrase, startTick: Math.round(tick) }]) };
     }),
-    turned: (id, how) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, ...how } : phrase)) })),
+    end: (ids, at) => set((state) => ({
+        phrases: state.phrases.map((phrase) => (ids.includes(phrase.id)
+            ? { ...phrase, over: true, notes: phrase.notes.map((note) => (note.down ? { ...ended(note), durTick: Math.max(1, ticksAt(phrase, at) - note.tick) } : note)) }
+            : phrase)),
+    })),
+    turned: (id, how) => set((state) => {
+        const turn = (all: Phrase[]) => (all.some((phrase) => phrase.id === id) ? all.map((phrase) => (phrase.id === id ? { ...phrase, ...how } : phrase)) : all);
+        return { phrases: turn(state.phrases), aside: turn(state.aside) };
+    }),
     release: (node, key, at, channel) => set((state) => {
         const phrases = lift(state.phrases, node, at, (note) => {
             if (note.down !== 'key' || (key !== null && (keyOf(note) !== key || note.channel !== channel))) return null;
@@ -262,7 +294,7 @@ export const useInk = create<InkState>((set) => ({
         const next = all[at + by];
         return next ? { looked: { ...state.looked, [on]: next.id } } : {};
     }),
-    wipe: (id) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, wiped: true } : phrase)) })),
+    wipe: (id) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, wiped: true } : phrase)), aside: state.aside.filter((phrase) => phrase.id !== id) })),
     wipeAll: (ids, wiped) => set((state) => ({ phrases: state.phrases.map((phrase) => (ids.includes(phrase.id) ? { ...phrase, wiped } : phrase)) })),
     retime: (ids, ticksPerMs) => set((state) => ({
         phrases: state.phrases.map((phrase) => {
@@ -277,7 +309,7 @@ export const useInk = create<InkState>((set) => ({
         looked: Object.fromEntries(Object.entries(state.looked).filter(([, looked]) => kept || looked !== id)),
     })),
     bring: (phrases) => set((state) => ({ phrases: latest([...phrases.map((phrase) => ({ ...phrase, id: ++lastId })), ...state.phrases]) })),
-    clear: () => set({ phrases: [], looked: {}, pedals: {}, stand: {} }),
+    clear: () => set({ phrases: [], aside: [], looked: {}, pedals: {}, stand: {} }),
 }));
 
 /** The phrases played on an instrument that are not in the song yet, the latest last. */

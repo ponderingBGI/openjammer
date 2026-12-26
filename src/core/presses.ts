@@ -14,13 +14,14 @@ import { tapTempo } from '../song/tapTempo';
 import { useArrangementStore } from '../store/arrangementStore';
 import { PRESSES as NAMES, type Does } from '../midi/does';
 import { idOfName } from './coreSongNotes';
-import { useCoreTransport, transportRolling } from './coreTransport';
+import { isPlayed, useCoreTransport } from './coreTransport';
 import { goToSound, nextSound } from './nextSound';
 import { stepSong } from './setList';
 import { toggleTransport } from './toggleTransport';
 import { stepLine } from './wordsOpen';
+import { stopHands } from '../song/hands';
 
-const rolling = () => useArrangementStore.getState().isPlaying || transportRolling(useCoreTransport.getState());
+const rolling = () => useArrangementStore.getState().isPlaying || isPlayed(useCoreTransport.getState(), useArrangementStore.getState().arrangement);
 
 const trackOf = (about: string) => useArrangementStore.getState().arrangement?.tracks.find(({ id, ref }) => (id ?? ref) === idOfName(about));
 /** By the name of its node, or as somebody wrote it. */
@@ -34,10 +35,15 @@ const read = (word: string): [name: string, about: string] => {
 const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     /** Beside a Stop of its own Play only ever plays: pressed twice on a stage, it must not end the song. */
     play: (does) => {
-        if (!does.has('stop') || !rolling()) toggleTransport();
+        if (does.has('stop')) {
+            if (rolling()) return;
+            // It plays what was just played, whether or not that has come to rest.
+            stopHands();
+        }
+        toggleTransport();
     },
     stop: () => {
-        if (rolling()) toggleTransport();
+        if (!stopHands() && rolling()) toggleTransport();
     },
     record: () => {
         const { isRecording, transportPending } = useArrangementStore.getState();

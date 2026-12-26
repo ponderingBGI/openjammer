@@ -145,6 +145,11 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
     });
 }
 
+/** Whether the transport alone would make something in the patch be heard: a sequencer, a player, decks, a looper, or what goes on anyway. */
+function clockIsHeard(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
+    return soundsByItself(patch, kinds) || [...patch.nodes.values()].some(({ kind }) => kind === PLAYER || kind === DECKS || kind === 'audio.looper' || waitsForSong(kinds.get(kind)));
+}
+
 /** Whether something is heard now with no hand on it: the patch goes on by itself, the song or a sequencer plays, or a player or a looper goes round. */
 export async function playsByItself(session: CoreSession): Promise<boolean> {
     const { patch, kinds } = session;
@@ -185,12 +190,14 @@ interface CoreTransportView {
     asked: boolean | null;
     /** Whether the patch goes on with no hand on it ({@link soundsByItself}). */
     alone: boolean;
+    /** It rolls since the patch was opened, which nobody asked for, and nothing is heard of it. */
+    idles?: boolean | undefined;
 }
 
 /** How many times a transport the engine does not know yet is asked for again. */
 const ASKED_AGAIN = 20;
 
-const EMPTY: CoreTransportView = { node: null, status: null, asked: null, alone: false };
+const EMPTY: CoreTransportView = { node: null, status: null, asked: null, alone: false, idles: undefined };
 
 /** The last play or pause this page asked for, and the last of them the engine answered. */
 let askedFor = 0;
@@ -202,6 +209,12 @@ export const useCoreTransport = create<CoreTransportView>(() => EMPTY);
 export function transportRolling(view: CoreTransportView): boolean {
     return view.asked ?? isRolling(view.status?.state);
 }
+
+/**
+ * Whether the song plays, for a person: a clock that the engine started with the patch, of which nothing is heard and
+ * with no song on it, is not something they play. The button says Play then, and the place is where the playhead stands.
+ */
+export const isPlayed = (view: CoreTransportView, song: unknown): boolean => transportRolling(view) && !(view.idles && !song);
 
 /**
  * Follow the patch's transport on one session. Returns the function that
@@ -232,13 +245,35 @@ export function attachCoreTransport(session: CoreSession): () => void {
         const node = firstTransport(session.patch);
         if (node === useCoreTransport.getState().node) return;
         useCoreTransport.setState({ node, status: null, asked: null });
+        untouched = true;
         if (node) void read(node);
     };
-    const listen = () => useCoreTransport.setState({ alone: soundsByItself(session.patch, session.kinds) });
+    /** Nobody has started or stopped it since the patch was opened. */
+    let untouched = true;
+    const idle = () => {
+        const view = useCoreTransport.getState();
+        if (view.asked !== null || (view.status && !isRolling(view.status.state))) untouched = false;
+        const idles = untouched && view.status !== null && !clockIsHeard(session.patch, session.kinds);
+        if (idles !== Boolean(view.idles)) useCoreTransport.setState({ idles });
+    };
+    const listen = () => {
+        useCoreTransport.setState({ alone: soundsByItself(session.patch, session.kinds) });
+        idle();
+    };
     // Every wire is read for it, so once for the ops of an edit.
     const alone = settledOps(session, listen);
     const offs = [
+        useCoreTransport.subscribe((view, before) => {
+            // Somebody began it.
+            if (before.idles && !view.idles) untouched = false;
+            if (view.asked !== before.asked || view.status !== before.status) idle();
+        }),
+        // A song that begins on a clock nobody started stands, until they play it.
+        useArrangementStore.subscribe(({ arrangement }, before) => {
+            if (arrangement && !before.arrangement && useCoreTransport.getState().idles) void rollCoreTransport(session, false);
+        }),
         session.on('loaded', () => {
+            untouched = true;
             listen();
             const node = firstTransport(session.patch);
             useCoreTransport.setState({ node, asked: null, ...(node === useCoreTransport.getState().node ? {} : { status: null }) });
@@ -291,7 +326,7 @@ export function toggleCoreTransport(session: CoreSession | null): void {
     const song = useArrangementStore.getState();
     const muted = useCoreLive.getState().audio?.muted;
     // What rolls with no song yet, as when a Player began it, is stopped and begins none.
-    const begins = () => !transportRolling(view) && (showsInk() || (view.node ? openLanes().length > 0 : !view.alone && muted === false));
+    const begins = () => !isPlayed(view, song.arrangement) && (showsInk() || (view.node ? openLanes().length > 0 : !view.alone && muted === false));
     if (songTransportDriven() && (song.arrangement || begins())) {
         if (song.isPlaying && !transportAwaitingEngine(song)) {
             song.stop();
@@ -307,7 +342,12 @@ export function toggleCoreTransport(session: CoreSession | null): void {
         toggleCoreSound(session);
         return;
     }
-    const play = !transportRolling(view);
+    const play = !isPlayed(view, song.arrangement);
+    // It rolled unheard: it begins now.
+    if (play && view.idles) {
+        useCoreTransport.setState({ idles: false });
+        void session.transport('seek 1:1', view.node);
+    }
     void rollCoreTransport(session, play);
 }
 
@@ -374,7 +414,8 @@ export interface PillTransport {
     /** Rolling, as asked or as the engine said. */
     rolling: boolean;
     tempo: TransportTempo & { min: number; max: number };
-    position: { display: string; pending: boolean; onSeek: (text: string) => void };
+    /** None while it runs unheard ({@link isPlayed}): the playhead says where they are. */
+    position?: { display: string; pending: boolean; onSeek: (text: string) => void };
 }
 
 /**
@@ -387,14 +428,17 @@ export interface PillTransport {
 export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTransport | null {
     const node = useCoreTransport((state) => state.node);
     const status = useCoreTransport((state) => state.status);
-    const rolling = useCoreTransport(transportRolling);
+    const song = useArrangementStore((state) => state.arrangement !== null);
+    const rolling = useCoreTransport((state) => isPlayed(state, song));
+    /** Where it is means nothing to them: the playhead says where they are. */
+    const unheard = useCoreTransport((state) => Boolean(state.idles)) && !song;
     const asked = useCoreTransport((state) => state.asked);
     const binding = useCoreRuntime((state) => state.binding);
     const hub = useCoreRuntime((state) => state.hub);
     const range = useCoreRuntime((state) => state.binding?.session.kinds.get(TRANSPORT_KIND)?.in.find((port) => port.name === 'bpm'));
 
     useEffect(() => {
-        if (!node || !hub) return undefined;
+        if (!node || !hub || unheard) return undefined;
         const bar = `${node}.bar_number`;
         const beat = `${node}.beat_number`;
         const write = () => {
@@ -407,7 +451,7 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
         };
         const offs = [hub.subscribe(bar, write), hub.subscribe(beat, write)];
         return () => offs.forEach((off) => off());
-    }, [node, hub, readout]);
+    }, [node, hub, readout, unheard]);
 
     const session = binding?.session ?? null;
     // The transport's tempo at the playhead: its watched `bpm` output, which
@@ -454,5 +498,5 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
         pending: asked !== null || waiting,
         onSeek: (text: string) => seekCoreTransport(session, text),
     }), [bar, beat, asked, waiting, session]);
-    return node ? { node, rolling, tempo, position } : null;
+    return node ? { node, rolling, tempo, position: unheard ? undefined : position } : null;
 }

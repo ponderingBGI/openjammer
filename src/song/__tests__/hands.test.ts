@@ -15,7 +15,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { loopFromSelection } from '../editingActions';
-import { canDrop, dropPlayed, endTake, handsTick, useHands } from '../hands';
+import { canDrop, dropPlayed, endTake, handsTick, stopHands, useHands } from '../hands';
 import { keepLatest, useInk, type Phrase } from '../ink';
 import { onTheBeat, setInTime } from '../inTime';
 import { playSong } from '../playInk';
@@ -118,6 +118,24 @@ describe('while the hands play and the song stands', () => {
         useInk.setState({ phrases: [{ ...held, notes: [{ ...held.notes[0]!, durTick: 6000 * PER_MS, down: undefined }] }, phrase(2, 'bass', now - 5000)] });
         pass(3100);
         expect(useHands.getState().playing).toBe(false);
+    });
+
+    it('Stop ends it, with the clock back and the notes there for the next Play', () => {
+        store().setArrangement(songWith());
+        strike(60);
+        said.get('noted')!('note keys on 62 0.8');
+        pass(300);
+        expect(stopHands()).toBe(true);
+        expect(useHands.getState()).toEqual({ playing: false, clock: null });
+        expect(handsTick()).toBeUndefined();
+        pass(200);
+        said.get('noted')!('note keys off 62');
+        expect(wet().map(({ notes }) => notes.map(({ durTick }) => Math.round(durTick / PER_MS)))).toEqual([[100, 300]]);
+        // It is stopped: the button is Play again, and what comes next is another take.
+        expect(stopHands()).toBe(false);
+        strike(64);
+        expect(wet()).toHaveLength(2);
+        expect(useHands.getState().playing).toBe(true);
     });
 
     it('a pad on Record does what the button does', () => {

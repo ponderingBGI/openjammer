@@ -78,6 +78,7 @@ export function TransportPillHost() {
     const arrangement = useArrangementStore((state) => state.arrangement);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const isRecording = useArrangementStore((state) => state.isRecording);
+    const armed = useArrangementStore((state) => state.armedTrackIds.length > 0);
     /** What is played is kept: that is a recording, and looks like one. */
     const handsPlay = useHands((state) => state.playing);
     const byHand = useHands((state) => state.clock !== null);
@@ -294,7 +295,7 @@ export function TransportPillHost() {
     // Put somewhere while nothing plays, it is there: the engine's own number follows when it answers.
     const placed = useArrangementStore((state) => !state.isPlaying && (state.transportPending ?? state.transportAwaitedCommand) === 'seek');
     // A place typed here is put there by hand, so it is the song's: Stop returns to it.
-    const position = (coreClock && songPosition ? { ...coreClock.position, ...(placed && { display: songPosition.display }), onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
+    const position = (coreClock?.position && songPosition ? { ...coreClock.position, ...(placed && { display: songPosition.display }), onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
     const looped = arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined);
     // There is something to go round: in the song, or played just now.
     const played = useInk((state) => state.phrases.some((phrase) => !phrase.kept && !phrase.wiped && !phrase.looped));
@@ -318,20 +319,20 @@ export function TransportPillHost() {
             onClick={releaseChromeFocus}
         >
             <TransportPill
-                playing={holdsSound ? Boolean(coreAudio && !coreAudio.muted) : rolling}
+                playing={takes || (holdsSound ? Boolean(coreAudio && !coreAudio.muted) : rolling)}
                 hints={words}
                 faultReason={faultReason}
                 onPlayToggle={toggleTransport}
                 playLabel={holdsSound ? 'Start sound' : 'Play'}
-                stopLabel={holdsSound ? 'Hold all sound' : arrangement ? 'Stop' : 'Pause'}
-                record={holdsSound && !learning ? undefined : {
-                    recording: takes || (isRecording && !recordStarting),
+                stopLabel={takes ? 'Stop' : holdsSound ? 'Hold all sound' : arrangement ? 'Stop' : 'Pause'}
+                record={isRecording || armed || learning ? {
+                    recording: isRecording && !recordStarting,
                     outsidePunch,
                     onToggle: () => {
                         // A press that comes while its start is on its way would end the take before it began.
                         if (!recordStarting) recordNow();
                     },
-                }}
+                } : undefined}
                 position={position}
                 positionRef={positionRef}
                 tempo={tempo && { ...tempo, ...(setTempo && { onCommit: setTempo }), onConfirm: meanTempo, openRef: openTempo }}

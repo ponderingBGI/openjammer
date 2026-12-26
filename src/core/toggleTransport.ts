@@ -2,9 +2,11 @@ import { toast } from 'sonner';
 import { coreParts } from './coreParts';
 import { toggleCoreSound } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
+import { stopHands } from '../song/hands';
 
-/** Play or stop: what the play button does. */
+/** Play or stop: what the play button does. While somebody plays it is on, and stops that. */
 export function toggleTransport(): void {
+    if (stopHands()) return;
     const session = useCoreRuntime.getState().binding?.session ?? null;
     const transport = coreParts()?.transport;
     // Its code comes with the core's lazy chunk; until then there is only the sound.
