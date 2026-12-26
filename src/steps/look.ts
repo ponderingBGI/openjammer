@@ -31,8 +31,15 @@ const useToday = create<{ graph: Graph | null }>(() => ({ graph: null }));
 export const keepToday = (graph: Graph | null): void => useToday.setState({ graph });
 /** The canvas as it is today, whatever is looked at: what is played goes by its cables. */
 export const graphToday = (): Graph => useToday.getState().graph ?? useGraphStore.getState();
-/** Be told when that may be another. */
+/** Be told when that is another. */
 export function followToday(tell: () => void): () => void {
-    const offs = [useGraphStore.subscribe(tell), useToday.subscribe(tell)];
+    let was = graphToday();
+    const look = () => {
+        const is = graphToday();
+        if (is.nodes === was.nodes && is.connections === was.connections) return;
+        was = is;
+        tell();
+    };
+    const offs = [useGraphStore.subscribe(look), useToday.subscribe(look)];
     return () => offs.forEach((off) => off());
 }
