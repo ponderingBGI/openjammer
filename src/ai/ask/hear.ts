@@ -7,6 +7,7 @@
 
 import { renderCurrentSong, renderSongInPage } from '../../components/Export/coreSongExport';
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import { isComparing } from '../../core/compare';
 import { fetchRender, type RenderAsk, type RenderOutcome } from '../../core/coreRender';
 import { inWebCore } from '../../core/coreSwitch';
 import { Loudness } from '../../core/loudness';
@@ -118,6 +119,8 @@ async function listenNow(binding: CoreGraphBinding, seconds: number): Promise<He
 
 export async function listenToSong(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<Heard> {
     if (args.now === true) return listenNow(binding, NOW_S);
+    // Another one is heard in place of it, and what plays is not to change for a listener.
+    if (isComparing()) return no('they compare the song with a finished one, and that is what is heard. `now` hears it too; the song itself can be listened to once they are back at it.');
     const song = useArrangementStore.getState().arrangement;
     const end = song ? arrangementLengthTicks(song) : 0;
     if (!song || !end) return no('there is no music on the timeline. `now` hears what comes out at the moment.');

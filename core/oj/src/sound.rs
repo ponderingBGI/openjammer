@@ -1788,6 +1788,8 @@ impl Sound {
     /// fraction: the frames it has taken, and the time since it last took
     /// some at the rate it plays. It is never put further than one period
     /// past what the card took, so a card that stopped is not run ahead of.
+    /// A moment from before the card took its last ones is as much earlier:
+    /// two keys struck apart are told apart, however late they are read.
     /// Before the card starts it is the first frame the card will play.
     pub fn heard(&self, at: Instant) -> f64 {
         let s = &self.stats;
@@ -1804,11 +1806,12 @@ impl Sound {
         if called == 0 {
             return base;
         }
-        let since = at
-            .checked_duration_since(s.epoch + Duration::from_nanos(called))
-            .unwrap_or_default();
-        let more = since.as_secs_f64() * self.format.rate as f64;
-        base + more.min(self.format.period as f64)
+        let called = s.epoch + Duration::from_nanos(called);
+        let (rate, period) = (self.format.rate as f64, self.format.period as f64);
+        match at.checked_duration_since(called) {
+            Some(since) => base + (since.as_secs_f64() * rate).min(period),
+            None => (base - ((called - at).as_secs_f64() * rate).min(period)).max(0.0),
+        }
     }
 
     /// When the first frame of the block that is made next is heard, as

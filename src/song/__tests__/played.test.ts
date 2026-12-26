@@ -154,6 +154,39 @@ describe('what was played', () => {
         expect(takes()[0]!.notes[0]!.durTick).toBeGreaterThan(durTick);
     });
 
+    it('is two where two keyboards play one instrument at once, also after a new start', async () => {
+        for (const keys of ['left', 'right']) ink().press(keys, 60, 90, now, place, 'synth');
+        await pass(100);
+        for (const keys of ['left', 'right']) ink().release(keys, 60, now);
+        await pass(6000);
+        leave();
+        ink().clear();
+        leave = followPlayed('song');
+        await pass(0);
+        expect(takes().map(({ node }) => node).sort()).toEqual(['left', 'right']);
+    });
+
+    it('is written as far as it is when the page goes in the middle of it, and whole should it stay after all', async () => {
+        await strike(60);
+        const take = sung(2);
+        ink().sound('mic', take, now, place);
+        window.dispatchEvent(new Event('pagehide'));
+        await pass(0);
+        expect(takes().map(({ on }) => on).sort()).toEqual(['mic', 'synth']);
+        take.add(Float32Array.from({ length: 100 }, () => 0.5));
+        take.over = true;
+        ink().turned(ink().aside[0]!.id, {});
+        await pass(6000);
+        leave();
+        ink().clear();
+        leave = followPlayed('song');
+        await pass(0);
+        const again = takes().find(({ sound }) => sound)!;
+        expect(again.ms).toBe(3000);
+        await usePlayed.getState().bring(again);
+        expect(shownPhrase(ink(), 'mic')!.take!.sound()[0]).toHaveLength(300);
+    });
+
     it('goes nowhere when its project was left while its sound was read', async () => {
         ink().sound('mic', Object.assign(sung(2), { over: true }), now, place);
         await pass(6000);
