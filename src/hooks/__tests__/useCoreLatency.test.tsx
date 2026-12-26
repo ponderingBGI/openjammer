@@ -42,6 +42,7 @@ describe('a card opened again at a shorter latency', () => {
         expect(mayShorten(at(QUIET), 10)).toBe(true);
         expect(mayShorten(at(`${QUIET} sounding=yes`), 10)).toBe(false);
         expect(mayShorten(at(`${QUIET} rolling=1`), 10)).toBe(false);
+        expect(mayShorten(at(`${QUIET} rolling=1`), 10, 30_000)).toBe(true);
         expect(mayShorten(at(`${QUIET} recording=1`), 10)).toBe(false);
         expect(mayShorten(at('latency_ms=10.7 asked_ms=10.0'), 10)).toBe(false);
     });
@@ -140,9 +141,20 @@ describe('the latency that finds itself', () => {
         clock.mockRestore();
         await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 10']));
         expect(beginsAt(device)).toBe(10);
-        // A day later the shortest is tried again.
-        expect(beginsAt(device, false, Date.now() + 25 * 60 * 60 * 1000)).toBe(5);
+        // A while later the shortest is tried again.
+        expect(beginsAt(device, false, Date.now() + 11 * 60_000)).toBe(5);
         session.close();
+    });
+
+    it('tries the shortest less and less often on a card that fails at it', () => {
+        const [now, minutes] = [Date.now(), 60_000];
+        const key = 'M4';
+        localStorage.setItem('oj-latency-found-4', JSON.stringify({ M4: { ms: 10, at: now, times: 2 } }));
+        expect(beginsAt(key, false, now + 39 * minutes)).toBe(10);
+        expect(beginsAt(key, false, now + 41 * minutes)).toBe(5);
+        localStorage.setItem('oj-latency-found-4', JSON.stringify({ M4: { ms: 10, at: now, times: 9 } }));
+        expect(beginsAt(key, false, now + 23 * 60 * minutes)).toBe(10);
+        expect(beginsAt(key, false, now + 25 * 60 * minutes)).toBe(5);
     });
 
     it('brings back a card whose latency was chosen in an earlier version', async () => {
