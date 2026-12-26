@@ -4,9 +4,8 @@
  * down throws away, left makes it still.
  */
 
-import { IconAutomation, IconBin, IconClose, IconDuplicate, IconGroup, IconMute, IconRecord, IconSpeaker, IconSteps, IconUngroup } from '@openjammer/oj-ui';
+import { IconAutomation, IconBin, IconClose, IconDuplicate, IconGroup, IconMute, IconSpeaker, IconSteps, IconUngroup } from '@openjammer/oj-ui';
 import { songId } from '../../core/coreSongNotes';
-import { inWebCore } from '../../core/coreSwitch';
 import { doubleTracks } from '../../core/trackLike';
 import { HINTS } from '../../hints';
 import { hearsOthers, isGroup } from '../../song/groups';
@@ -47,7 +46,7 @@ export function doubleChosen(): void {
 }
 
 export function laneTools(): RingTool[] {
-    const { arrangement, apply, armedTrackIds, armTrack } = useArrangementStore.getState();
+    const { arrangement, apply } = useArrangementStore.getState();
     const tracks = chosenTracks();
     if (!arrangement || !tracks.length) return [];
     const ids = tracks.map((track) => track.id ?? track.ref);
@@ -56,11 +55,7 @@ export function laneTools(): RingTool[] {
     const beside = tracks.some((track) => track.aside);
     const bound = !beside && tracks.every((track) => trackIsBound(arrangement, track));
     const silent = tracks.every((track) => track.mute);
-    const armed = armedTrackIds.includes(ids[0]!);
-    // A page keeps what a microphone hears, and nothing of a recorder that a track starts.
-    const deaf = only !== undefined && inWebCore() && !armed && arrangement.graph.nodes.some(({ ref, type }) => ref === only.ref && type === 'audio.recorder');
     const isOneGroup = only && isGroup(arrangement.tracks, ids[0]!);
-    const canArm = only && !beside && !hearsOthers(arrangement.tracks, ids[0]!) && !deaf;
     const lanes = () => ids.flatMap((id) => document.querySelector<HTMLElement>(`.arrangement-track[data-track-id="${CSS.escape(id)}"]`) ?? []);
 
     const tools: (RingTool | false | undefined)[] = [
@@ -68,7 +63,6 @@ export function laneTools(): RingTool[] {
             ? { id: 'ungroup', way: 45, icon: <IconUngroup />, hint: { ...HINTS.cardUngroup, keys: keysOf('arrangement.ungroup') }, run: ungroupChosen }
             : canGroup() && { id: 'group', way: 45, icon: <IconGroup />, hint: { ...HINTS.laneGroup, keys: keysOf('arrangement.group') }, run: groupChosen },
         toDouble().length === tracks.length && { id: 'duplicate', way: 90, icon: <IconDuplicate />, hint: { ...HINTS.cardDuplicate, keys: keysOf('arrangement.duplicate') }, run: doubleChosen },
-        canArm && { id: 'arm', way: 135, icon: <IconRecord />, hint: armed ? HINTS.laneDisarm : HINTS.laneArm, run: () => void armTrack(ids[0]!, !armed) },
         { id: 'remove', way: 180, icon: <IconBin />, hint: { ...HINTS.cardRemove, keys: keysOf('arrangement.delete') }, run: deleteSelection },
         bound && { id: 'mute', way: 270, icon: silent ? <IconSpeaker /> : <IconMute />, hint: silent ? HINTS.clipUnmute : HINTS.clipMute, run: () => apply(ids.map((trackId) => ({ kind: 'setTrackMute', trackId, mute: !silent }))) },
         bound && only && { id: 'automation', way: 315, icon: <IconAutomation />, hint: HINTS.laneAutomation, run: () => toggleAutomation(ids[0]!) },

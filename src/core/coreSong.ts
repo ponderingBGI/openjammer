@@ -774,6 +774,9 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
         if (!transport) {
             transport = freeId(patch, 'transport', taken);
             lines.push(transportLine(transport, arr));
+        } else if (!tracks.length && patch.nodes.get(transport)?.sets.get('autoplay') === undefined && ![...patch.nodes.values()].some(({ kind }) => kind === TRACK_KIND)) {
+            // A clock that was there for something else plays as soon as the patch is opened. A song waits for Play.
+            lines.push(`set ${transport}.autoplay 0`);
         }
         // A group plays what its tracks do: they are led into it once it is there. So is what goes to an effect they share.
         if (track.shared || isGroup(arr.tracks, track.id ?? track.ref)) {

@@ -33,8 +33,8 @@
 ### The first key
 
 OpenJammer opens on a canvas with a keyboard, a synth and a speaker, already wired, and an
-empty timeline docked below. Press `Z` and it is a note. Press **Record** and what you play
-lands on the timeline. Nothing is asked first. See [docs/shell.md](docs/shell.md).
+empty timeline docked below. Press `Z` and it is a note. What you play lands on the
+timeline. Nothing is asked first. See [docs/shell.md](docs/shell.md).
 
 ---
 

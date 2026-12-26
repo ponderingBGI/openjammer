@@ -34,7 +34,6 @@ import type { Arrangement } from '../../song/types';
 import { loopFromSelection } from '../../song/editingActions';
 import { useInk } from '../../song/ink';
 import { closeLoop } from '../../song/loopInk';
-import { punchRecordState } from '../../song/recording';
 import { writeText } from '../../utils/writeText';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
 import { useBindingSet } from '../../keymap/useKeymap';
@@ -42,7 +41,6 @@ import { parseBarBeat } from './barBeat';
 import { useFollowsDock } from '../Dock/dockMotion';
 import { beginSong } from '../../song/beginSong';
 import { emptySong } from '../../song/emptySong';
-import { recordNow } from '../../song/recordNow';
 import { meanTempo } from '../../song/tempoSet';
 import { handsTick, useHands } from '../../song/hands';
 import { releaseChromeFocus } from './chromeFocus';
@@ -78,7 +76,6 @@ export function TransportPillHost() {
     const arrangement = useArrangementStore((state) => state.arrangement);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const isRecording = useArrangementStore((state) => state.isRecording);
-    const armed = useArrangementStore((state) => state.armedTrackIds.length > 0);
     /** What is played is kept: that is a recording, and looks like one. */
     const handsPlay = useHands((state) => state.playing);
     const byHand = useHands((state) => state.clock !== null);
@@ -86,7 +83,6 @@ export function TransportPillHost() {
     const transportError = useArrangementStore((state) => state.transportError);
     const playheadTick = useArrangementStore((state) => state.playheadTick);
     const loopEnabled = useArrangementStore((state) => state.loopEnabled);
-    const punchEnabled = useArrangementStore((state) => state.punchEnabled);
     const clickEnabled = useArrangementStore((state) => state.clickEnabled);
     const countInBars = useArrangementStore((state) => state.countInBars);
     const currentMode = useAudioStore((state) => state.currentMode);
@@ -222,18 +218,7 @@ export function TransportPillHost() {
     /** On the canvas, modes 2 to 9 give Space to the sustain pedal. */
     const spaceHint = surface !== 'canvas' || currentMode === 1 ? 'space' : undefined;
 
-    /*
-     * Record asks the engine to record, then to play; the engine
-     * takes notes into the take only once its transport rolls. Until it says
-     * so the button is not yet Stop recording, so no one plays into a take
-     * that is not listening, and a press then does nothing: the start is on
-     * its way (Escape still stops it).
-     */
-    const recordStarting = isRecording && transportPending === 'play';
     const takes = handsPlay && !isRecording;
-
-    const punch = arrangement?.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
-    const outsidePunch = punchRecordState(punchEnabled, punch, playheadTick) === 'outside';
 
     const songTempo = useMemo(
         () =>
@@ -325,14 +310,6 @@ export function TransportPillHost() {
                 onPlayToggle={toggleTransport}
                 playLabel={holdsSound ? 'Start sound' : 'Play'}
                 stopLabel={takes ? 'Stop' : holdsSound ? 'Hold all sound' : arrangement ? 'Stop' : 'Pause'}
-                record={isRecording || armed || learning ? {
-                    recording: isRecording && !recordStarting,
-                    outsidePunch,
-                    onToggle: () => {
-                        // A press that comes while its start is on its way would end the take before it began.
-                        if (!recordStarting) recordNow();
-                    },
-                } : undefined}
                 position={position}
                 positionRef={positionRef}
                 tempo={tempo && { ...tempo, ...(setTempo && { onCommit: setTempo }), onConfirm: meanTempo, openRef: openTempo }}

@@ -78,16 +78,13 @@ describe('TransportPillHost', () => {
             expect(screen.getByRole('button', { name: 'Playhead at 2.2' }).textContent).toBe('2.2');
         });
 
-        it('has Record for a track that is armed, and records into it with one press', () => {
-            const record = vi.spyOn(useArrangementStore.getState(), 'record').mockResolvedValue(undefined);
+        it('has no Record, also for a track that is armed or while a take runs: all that is played is kept', () => {
             render(<TransportPillHost />);
-            // All that is played is recorded: nothing has to be pressed for it.
-            expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
             act(() => useArrangementStore.setState({ armedTrackIds: ['track-1'] }));
-            fireEvent.click(screen.getByRole('button', { name: 'Record' }));
-            expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-1']);
-            expect(record).toHaveBeenCalledOnce();
-            record.mockRestore();
+            expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+            act(() => useArrangementStore.setState({ isRecording: true, isPlaying: true }));
+            expect(screen.queryByRole('button', { name: /record/i })).toBeNull();
+            act(() => useArrangementStore.setState({ armedTrackIds: [], isRecording: false, isPlaying: false }));
         });
 
         it('has Loop once there is something to go round, and a first press loops it', () => {
@@ -410,25 +407,6 @@ describe('TransportPillHost', () => {
             });
             expect(transport).toHaveBeenLastCalledWith('play', 'clock');
             expect(mute).not.toHaveBeenCalled();
-        });
-
-        it('shows Stop recording only once the engine\'s transport rolls, and a press before then does nothing', async () => {
-            const record = vi.spyOn(useArrangementStore.getState(), 'record');
-            useArrangementStore.getState().setArrangement(emptySong());
-            // Record was pressed: the engine records once its transport rolls.
-            useArrangementStore.setState({ armedTrackIds: ['x'], isRecording: true, isPlaying: true, transportPending: 'play' });
-            await act(async () => {
-                render(<TransportPillHost />);
-            });
-            const button = screen.getByRole('button', { name: 'Record' });
-            expect(button.getAttribute('aria-pressed')).toBe('false');
-            fireEvent.click(button);
-            expect(record).not.toHaveBeenCalled();
-            // It rolls: now it records.
-            act(() => useArrangementStore.setState({ transportPending: null }));
-            expect(screen.getByRole('button', { name: 'Stop recording' }).getAttribute('aria-pressed')).toBe('true');
-            record.mockRestore();
-            useArrangementStore.setState({ armedTrackIds: [], isRecording: false, isPlaying: false });
         });
 
         it('follows the transport\'s watched bpm through a glide that says no status', async () => {

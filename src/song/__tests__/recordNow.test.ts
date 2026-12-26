@@ -24,12 +24,12 @@ describe('recordNow', () => {
         expect(record).toHaveBeenCalledOnce();
     });
 
-    it('leaves a track that is armed armed, alone', () => {
+    it('takes what the hands play, not a track that was left armed', () => {
         const song = emptySong();
         useArrangementStore.getState().setArrangement({ ...song, tracks: [...song.tracks, { id: 'track-2', ref: 'track-2', clips: [] }] });
         useArrangementStore.setState({ armedTrackIds: ['track-2'] });
         recordNow();
-        expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-2']);
+        expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-1']);
         expect(record).toHaveBeenCalledOnce();
     });
 

@@ -134,8 +134,6 @@ export const HINTS = {
     laneGroup: { hint: 'Group', explain: 'One level and one set of effects for all of them. Or hold one track on the middle of another.' },
     groupFold: { hint: 'Fold', keys: 'E' },
     groupOpen: { hint: 'Open', keys: 'E' },
-    laneArm: { hint: 'Record into it', explain: 'Then press Record beside Play.' },
-    laneDisarm: { hint: 'No longer record into it' },
     keepMove: { hint: 'Keep it in the song', explain: 'The song turns the dial like this from now on.' },
     laneAutomation: { hint: 'Automation', explain: 'A line below the track, for its level or another dial to follow through the song.' },
     lineSteps: { hint: 'In steps', explain: 'The dial jumps from point to point.' },
