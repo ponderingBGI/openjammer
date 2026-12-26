@@ -297,6 +297,7 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 12px 14px 14px;
+    outline: none;
 }
 
 .ask-who__held {
@@ -362,13 +363,111 @@
     white-space: nowrap;
 }
 
-.ask-who__account .oj-select {
+.ask-who__account .oj-btn {
+    width: auto;
+}
+
+/* Every choice is there to be seen, as wide as the others. */
+.ask-who .oj-seg {
+    display: flex;
+    align-self: stretch;
+}
+
+.ask-who .oj-seg__btn {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    white-space: nowrap;
+}
+
+.ask-known {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    /* Its words stand where the others begin; what shows under the pointer is wider. */
+    margin-inline: -8px;
+}
+
+.ask-known__head {
+    display: flex;
+    justify-content: space-between;
+    padding: 7px 8px;
+    font: 500 var(--text-md) var(--font-sans);
+    color: var(--text-primary);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-md);
+    transition: background var(--motion-fast);
+}
+
+.ask-known__head:hover {
+    background: var(--bg-tertiary);
+}
+
+.ask-known__head:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.ask-known__count,
+.ask-known__none {
+    color: var(--text-muted);
+}
+
+.ask-known__count {
+    font-variant-numeric: tabular-nums;
+}
+
+.ask-known__none {
+    padding: 0 8px 4px;
+    margin: 0;
+    font-size: var(--text-sm);
+    line-height: 18px;
+}
+
+.ask-known__notes {
+    max-height: 168px;
+    padding: 0;
+    margin: 0;
+    overflow: auto;
+    list-style: none;
+}
+
+.ask-known__notes li {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 5px 4px 5px 8px;
+    font-size: var(--text-sm);
+    line-height: 20px;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+    border-radius: var(--radius-sm);
+}
+
+.ask-known__notes li > span {
     flex: 1;
     min-width: 0;
 }
 
-.ask-who__account .oj-btn {
-    width: auto;
+.ask-known__notes li .oj-btn {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    opacity: 0.45;
+}
+
+.ask-known__notes li .oj-btn:is(:hover, :focus-visible) {
+    opacity: 1;
+}
+
+.ask-who .ask-who__other {
+    padding-block: 5px;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
 }
 
 /* ---- an ask at work ---- */
@@ -392,6 +491,18 @@
     padding: 9px 16px 9px 12px;
     font-size: var(--text-md);
     line-height: 20px;
+}
+
+.ask-slip__text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.ask-slip__learnt {
+    display: block;
+    font-size: var(--text-sm);
+    line-height: 18px;
+    color: var(--text-muted);
 }
 
 .ask-slip[data-phase='working'] .ask-slip__text {

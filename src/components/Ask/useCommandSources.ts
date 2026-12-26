@@ -267,7 +267,7 @@ export function buildAppCommands(): Array<Command | Action> {
       id: "app.ai.configure",
       title: "Who does the asking",
       group: "AI",
-      keywords: ["ai", "sign in", "sign out", "account", "provider", "key", "login", "openrouter", "claude", "anthropic", "openai", "model"],
+      keywords: ["ai", "sign in", "sign out", "account", "provider", "key", "login", "openrouter", "claude", "anthropic", "openai", "model", "assistant", "codex", "chatgpt", "pi", "antigravity", "gemini", "neon", "folder", "permission"],
       run: () => openAsk({ who: true }),
     },
   ];

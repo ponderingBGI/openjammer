@@ -59,6 +59,8 @@ struct Running {
     input: Option<ChildStdin>,
     who: Who,
     reach: Reach,
+    /// How a session of it begins ([`guard::session`]).
+    session: Value,
     /// Its instructions and what else it reads at its start.
     room: PathBuf,
 }
@@ -68,6 +70,13 @@ struct Running {
 const ENDS_IN: Duration = Duration::from_millis(1500);
 
 impl Running {
+    fn tell(&mut self, line: &Value) -> Result<(), String> {
+        let input = self.input.as_mut().ok_or("It does not listen any more.")?;
+        writeln!(input, "{line}")
+            .and_then(|()| input.flush())
+            .map_err(|e| e.to_string())
+    }
+
     /// Tell it to end, and all it has started: what is on the `PATH` may be
     /// a small program that runs the real one, and that would work on alone.
     fn tell_to_end(&mut self) {
@@ -242,6 +251,39 @@ pub fn assistant_unasked(app: AppHandle, on: bool) -> Result<Told, String> {
     Ok(told(&now))
 }
 
+/// More than the page ever keeps, and still nothing for a model to choke on.
+const MOST_MEMORY: usize = 32 * 1024;
+
+fn memory_in(app: &AppHandle) -> Result<PathBuf, String> {
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(data.join("assistant-memory.md"))
+}
+
+/// What the assistant knows of the person, whichever program it runs on: a
+/// text of theirs, which they can change by hand.
+#[tauri::command(async)]
+pub fn assistant_memory(app: AppHandle) -> Result<String, String> {
+    match std::fs::read(memory_in(&app)?) {
+        Ok(bytes) => {
+            Ok(String::from_utf8_lossy(&bytes[..bytes.len().min(MOST_MEMORY)]).into_owned())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command(async)]
+pub fn assistant_memory_keep(app: AppHandle, text: String) -> Result<(), String> {
+    if text.len() > MOST_MEMORY {
+        return Err("That is too much to remember.".into());
+    }
+    let file = memory_in(&app)?;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    crate::fs::atomic_write_path(&file, text.as_bytes()).map_err(|e| e.to_string())
+}
+
 /// Start one. `tools` is what Openjammer lets it do, as the page describes it;
 /// each use of one comes to the page as an event and waits for
 /// [`assistant_answer`].
@@ -272,6 +314,19 @@ pub async fn assistant_open(
 
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     let room = room_in(&cache, &instructions, &tools).map_err(|e| e.to_string())?;
+    let session = guard::session(
+        reach
+            .folder
+            .as_deref()
+            .unwrap_or(&room.join(programs::EMPTY)),
+        reach.folder.as_deref(),
+        (reach.folder.is_some() && !reach.unasked)
+            .then(|| room.join(programs::GATE))
+            .as_deref(),
+        &door,
+        &instructions,
+    );
+    let folder = reach.folder.clone();
     let started =
         programs::command(who, &program, &model, &room, &reach, &door).and_then(|mut command| {
             #[cfg(unix)]
@@ -299,6 +354,7 @@ pub async fn assistant_open(
             input,
             who,
             reach,
+            session,
             room,
         },
     );
@@ -320,6 +376,15 @@ pub async fn assistant_open(
                 for line in lines(out) {
                     // Some print a word of greeting before they speak JSON.
                     if let Ok(line @ Value::Object(_)) = serde_json::from_str(&line) {
+                        let answer = (who == Who::Agy)
+                            .then(|| guard::answered(folder.as_deref(), &line))
+                            .flatten();
+                        if let Some(answer) = answer {
+                            if let Some(one) = lock(&running).get_mut(&id) {
+                                let _ = one.tell(&answer);
+                            }
+                            continue;
+                        }
                         let _ = app.emit(EVENT, json!({ "id": id, "line": line }));
                     }
                 }
@@ -341,7 +406,12 @@ fn room_in(cache: &Path, instructions: &str, tools: &Value) -> std::io::Result<P
     let room = cache
         .join("assistant")
         .join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(room.join(programs::EMPTY))?;
+    let agent = room.join(programs::EMPTY).join(programs::AGENT);
+    std::fs::create_dir_all(agent.parent().unwrap_or(&room))?;
+    std::fs::write(agent, programs::agent(instructions))?;
+    let hooks = room.join(programs::HOOKS);
+    std::fs::create_dir_all(hooks.parent().unwrap_or(&room))?;
+    std::fs::write(hooks, programs::hooks())?;
     std::fs::write(room.join(programs::INSTRUCTIONS), instructions)?;
     std::fs::write(room.join(programs::TOOLS), serde_json::to_vec(tools)?)?;
     std::fs::write(room.join(programs::PI_EXTENSION), programs::PI)?;
@@ -380,12 +450,10 @@ pub fn assistant_say(
         one.who,
         one.reach.folder.as_deref(),
         one.reach.unasked,
+        &one.session,
         line,
     )?;
-    let input = one.input.as_mut().ok_or("It does not listen any more.")?;
-    writeln!(input, "{line}")
-        .and_then(|()| input.flush())
-        .map_err(|e| e.to_string())
+    one.tell(&line)
 }
 
 /// What a tool answered, for the assistant that used it.
@@ -454,6 +522,7 @@ mod tests {
             child,
             who: Who::Claude,
             reach: Reach::default(),
+            session: Value::Null,
             room: room.clone(),
         });
         // Whoever takes it off the list now may need a moment.

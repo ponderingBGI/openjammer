@@ -12,9 +12,11 @@ import { loadAskWork } from '../ai/ask/loadWork';
 import type { AskBefore, AskWords } from '../ai/ask/loop';
 import type { Conversation, Link, TalkError } from '../ai/ask/talk';
 import type { AskTool } from '../ai/ask/toolbox';
+import { printMemory, recall, REMEMBER, remember } from '../ai/memory';
 import { isTauri } from '../ai/tauri';
 import { programOf } from '../ai/assistant/programs';
 import { asSound, hears, wordsIn } from '../ai/voice/ear';
+import { wasUndone } from './historyStore';
 import { logError } from '../utils/log';
 
 /** `hearing`: it was said, and the words are not known yet. */
@@ -30,6 +32,8 @@ export interface Ask extends AskWords {
     /** The nodes it worked on, the latest last. */
     touched: string[];
     changed: boolean;
+    /** What it learnt of the person on the way. */
+    learnt?: string[];
     /** The tool it uses, or used last. */
     doing?: string;
     /** How much of the speech model is here, 0 to 1, the first time. */
@@ -68,9 +72,13 @@ const TOLD_BEFORE = 4;
 
 export const atWork = ({ phase }: Ask): boolean => phase === 'working' || phase === 'hearing';
 
+const toolsOf = (all: readonly AskTool[]): AskTool[] => [...all.filter((tool) => !tool.desktop || isTauri()), REMEMBER];
+/** What it knows; an ask goes on without when that cannot be read. */
+const known = () => recall().then(printMemory, (error: unknown) => (logError('ask', 'What the assistant knows could not be read.', { error: String(error) }), ''));
+
 const running = new Map<number, AbortController>();
 /** What was asked and done, the latest last: what "louder" is about. */
-let earlier: AskBefore[] = [];
+let earlier: Array<AskBefore & { deed: object }> = [];
 let count = 0;
 /** Accounts that have answered once: only a key that works is worth keeping. */
 const proven = new WeakSet<Account>();
@@ -88,17 +96,19 @@ export const useAskStore = create<AskState>()((set, get) => {
         try {
             work = await loadAskWork();
             stop.signal.throwIfAborted();
+            const { runAskTool } = work;
             const { kinds } = binding.model();
             const done = await work.runAsk({
                 account,
-                tools: work.ASK_TOOLS.filter((tool) => !tool.desktop || isTauri()),
+                tools: toolsOf(work.ASK_TOOLS),
+                known: await known(),
                 kinds: work.printKinds(kinds),
                 patch: work.printAll(binding),
                 inSong: work.printInSong(binding, ask.inSong),
                 played: ask.asked === undefined ? '' : work.printPlayed(binding, ask.asked),
                 ask,
-                before: earlier.slice(-TOLD_BEFORE),
-                run: work.runAskTool,
+                before: earlier.slice(-TOLD_BEFORE).map((one) => ({ ...one, undone: wasUndone(one.deed) })),
+                run: (name, args, place) => (name === REMEMBER.name ? remember(args) : runAskTool(name, args, place)),
                 signal: stop.signal,
                 start,
                 onText: (text) => change(ask.id, { text }),
@@ -106,11 +116,11 @@ export const useAskStore = create<AskState>()((set, get) => {
                     if (!answer) return change(ask.id, { doing: name });
                     const now = get().asks.find((one) => one.id === ask.id);
                     const fresh = answer.touched ?? [];
-                    if (now) change(ask.id, { text: '', touched: [...now.touched.filter((id) => !fresh.includes(id)), ...fresh], changed: now.changed || answer.changed === true });
+                    if (now) change(ask.id, { text: '', touched: [...now.touched.filter((id) => !fresh.includes(id)), ...fresh], changed: now.changed || answer.changed === true, learnt: [...(now.learnt ?? []), ...(answer.learnt ?? [])] });
                 },
             });
-            earlier = [...earlier.slice(-TOLD_BEFORE), { words: ask.words || 'What they said then', answer: done.text, touched: done.touched }];
-            change(ask.id, { phase: 'done', ...done });
+            earlier = [...earlier.slice(-TOLD_BEFORE), { words: ask.words || 'What they said then', answer: done.text, touched: done.touched, deed: done.deed }];
+            change(ask.id, { phase: 'done', text: done.text, touched: done.touched, changed: done.changed });
             if (!proven.has(account)) {
                 proven.add(account);
                 void offerToRemember(account);
@@ -203,7 +213,7 @@ export const useAskStore = create<AskState>()((set, get) => {
             const binding = useCoreRuntime.getState().binding;
             const work = await loadAskWork();
             if (!account || !binding || !programOf(account.service)) return;
-            await work.readyAssistant(account, work.systemText(work.printKinds(binding.model().kinds)), work.ASK_TOOLS.filter((tool) => !tool.desktop || isTauri()));
+            await work.readyAssistant(account, work.systemText(work.printKinds(binding.model().kinds)), toolsOf(work.ASK_TOOLS));
         },
         stop: (id) => {
             running.get(id)?.abort();

@@ -1,10 +1,11 @@
 /**
- * How each of the three speaks: what a line it writes means, and the lines it
+ * How each of them speaks: what a line it writes means, and the lines it
  * is told things by. Nothing here starts or waits for anything.
  *
  * Claude Code: `stream-json`, https://code.claude.com/docs/en/headless
  * Codex: `codex app-server`, https://developers.openai.com/codex/app-server
  * Pi: `--mode rpc`, https://pi.dev/docs/rpc
+ * Antigravity: `agy acp`, https://agentclientprotocol.com
  */
 
 import type { AskTool } from '../ask/toolbox';
@@ -140,4 +141,82 @@ function pi(): Dialect {
     };
 }
 
-export const DIALECTS: Readonly<Record<Program, () => Dialect>> = { claude, codex, pi };
+function agy(): Dialect {
+    let count = 0;
+    let session: string | undefined;
+    let chosen = '';
+    let waiting: Line[] = [];
+    let later: Line[] = [];
+    const begun: Record<number, 'met' | 'session' | 'model'> = {};
+    let turn = -1;
+    /** It says something new after it did something. */
+    let did = false;
+    let refused = false;
+    let spoke = false;
+    const request = (method: string, params: Line): Line & { id: number } => ({ jsonrpc: '2.0', id: ++count, method, params });
+    const prompt = (parts: Line[]) => {
+        const line = request('session/prompt', { sessionId: session, prompt: parts });
+        turn = line.id;
+        return line;
+    };
+    const first = (what: 'met' | 'session' | 'model', line: Line & { id: number }) => ((begun[line.id] = what), line);
+    return {
+        begin: (_, __, model) => {
+            chosen = model;
+            return [first('met', request('initialize', {}))];
+        },
+        ask: (words, sound) => {
+            const parts: Line[] = [{ type: 'text', text: words }, ...(sound ? [{ type: 'audio', mimeType: 'audio/wav', data: sound.slice(sound.indexOf(',') + 1) }] : [])];
+            if (session) return [prompt(parts)];
+            waiting = parts;
+            return [];
+        },
+        hear: (line) => {
+            const { id, method, params, result, error } = line as Any;
+            if (method === undefined) {
+                if (error) return [{ failed: String(error.message ?? '') }];
+                if (id === turn) {
+                    if (result?.stopReason !== 'end_turn') return [{ failed: '' }];
+                    // It ends without a word when it was told no.
+                    return [{ done: refused && !spoke ? 'I left it, as you said no.' : undefined }];
+                }
+                if (begun[id as number] === 'met') later.push(first('session', request('session/new', {})));
+                if (begun[id as number] === 'session') {
+                    session = result?.sessionId as string;
+                    if (chosen) later.push(first('model', request('session/set_model', { sessionId: session, modelId: chosen })));
+                    if (waiting.length) later.push(prompt(waiting));
+                }
+                return [];
+            }
+            if (method === 'session/request_permission') {
+                const { toolCall, options } = params;
+                return [{
+                    may: `${toolCall?.name ?? ''}: ${toolCall?.rawInput?.CommandLine ?? toolCall?.rawInput?.Path ?? toolCall?.title ?? ''}`,
+                    answer: (yes: boolean) => {
+                        refused ||= !yes;
+                        const optionId = (options as Any[]).find(({ kind }) => kind === (yes ? 'allow_once' : 'reject_once'))?.optionId as string | undefined;
+                        return { jsonrpc: '2.0', id, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } };
+                    },
+                }];
+            }
+            const update = params?.update;
+            if (update?.sessionUpdate === 'tool_call') did = true;
+            if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+                const text = { text: String(update.content.text) };
+                spoke = true;
+                if (!did) return [text];
+                did = false;
+                return [{ anew: true }, text];
+            }
+            // Something else it wants: the person is not at its own window.
+            return id === undefined ? [] : [{ may: '', answer: () => ({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Openjammer cannot answer this.' } }) }];
+        },
+        later: () => {
+            const now = later;
+            later = [];
+            return now;
+        },
+    };
+}
+
+export const DIALECTS: Readonly<Record<Program, () => Dialect>> = { claude, codex, pi, agy };

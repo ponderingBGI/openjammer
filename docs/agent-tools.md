@@ -115,10 +115,10 @@ asks the person.
 A Claude Pro or Max plan may be used in Claude Code and nowhere else, and what a
 ChatGPT plan gives is most at home in Codex. So the desktop app runs those.
 
-## Your own Claude Code, Codex or Pi
+## Your own Claude Code, Codex, Pi or Antigravity
 
-In the desktop app the field says **Use my Claude Code**, **Use my Codex** or
-**Use my Pi**, for each that is on the computer. Openjammer starts that program
+In the desktop app the field says **Use my Claude Code**, **Use my Codex**,
+**Use my Pi** or **Use my Antigravity**, for each that is on the computer. Openjammer starts that program
 as it is, signed in as the person is there. It never sees who they are, offers
 no sign-in of its own and takes no token (`src-tauri/src/assistant/`,
 `src/ai/assistant/`).
@@ -137,7 +137,7 @@ whatever the person can. A folder that is gone gives it nothing.
 
 The shell decides all of this. It keeps the choice in `assistant.json` among the
 app's own data, writes every command line itself, and passes on only the lines
-an ask needs (`guard.rs`): two of the three take orders about their own rights by the
+an ask needs (`guard.rs`): most of them take orders about their own rights by the
 same line their work comes on, and a page must not give those.
 
 | | How it is run | How it gets the tools |
@@ -145,9 +145,27 @@ same line their work comes on, and a page must not give those.
 | Claude Code | `claude -p` with `stream-json`; `--restricted` or `--permission-mode` | an MCP server on `127.0.0.1`, with a key of its own for each start |
 | Codex | `codex app-server`; `isolatedDynamicTools`, or a sandbox and an approval policy | `dynamicTools`, by the line it speaks on |
 | Pi | `pi --mode rpc` with an extension of ours, which also makes it ask | the same server |
+| Antigravity | `agy acp`; an agent of ours without tools of its own, or a hook that makes it ask, for by itself it writes files without | the same server |
+
+Of Codex and Antigravity the model hears what is said itself. The shell answers
+what Antigravity asks about where it is not for the person to say: yes to the
+tools of this page and to what only looks, and without a folder no to all else.
 
 Each ask is a conversation of its own, so several can run at once. Starting one
 takes some seconds, so the next is started ahead and waits.
+
+## One assistant, whatever it runs on
+
+What it learns of the person belongs to Openjammer (`src/ai/memory.ts`), not to
+the program or the model, so it stays when they change those. The model keeps a
+note with `remember`, a tool only the assistant in the page has; every ask
+begins with all of them. There is little room, 1,400 letters about the person and
+2,200 about how things are done here, so a full memory is made shorter and not
+longer. An ask also hears which of the last ones the person took back.
+
+In the desktop app it is `assistant-memory.md` among the app's own data, for the
+person to read and change; the panel shows it under **What it knows of you**.
+The instant commands of the field ask no model, and know nothing of it.
 
 ## Talking to it from the stage
 

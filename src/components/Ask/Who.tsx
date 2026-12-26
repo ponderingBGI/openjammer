@@ -2,7 +2,7 @@
 
 import { Button, dismissHint, Hint } from '@openjammer/oj-ui';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { NAMES, programOf } from '../../ai/assistant/programs';
+import { NAMES, programOf, serviceOf } from '../../ai/assistant/programs';
 import { lookForAssistants, type Program } from '../../ai/assistant/shell';
 import { accountFrom, askProgram, CHATGPT_USAGE, SERVICE_NAMES, signIn, signInAtOpenRouter, signInWithChatGpt, signOut, useAccount } from '../../ai/ask/account';
 import { lookForAgents, stop, useDoor } from '../../ai/door';
@@ -24,12 +24,16 @@ export function Who({ onDone }: { onDone: () => void }) {
     useEffect(() => () => away?.abort(), [away]);
     const agents = useDoor((state) => state.agents);
     const [own, setOwn] = useState(false);
+    /** Another account than a program on this computer is looked for. */
+    const [another, setAnother] = useState(false);
     /** The programs of the person's that are on this computer. */
     const [here, setHere] = useState<readonly Program[]>([]);
     useEffect(() => void lookForAssistants().then(({ here }) => setHere(here), () => {}), []);
     const first = useRef<HTMLButtonElement>(null);
+    const root = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        first.current?.focus({ preventScroll: true });
+        // The keys go with it, Escape above all, wherever it was opened from.
+        (first.current ?? root.current)?.focus({ preventScroll: true });
         // Nobody asked what the button is: it was reached by itself.
         dismissHint();
     }, []);
@@ -73,6 +77,9 @@ export function Who({ onDone }: { onDone: () => void }) {
 
     if (own) return <OwnAgent onDone={onDone} />;
     const waiting = away !== null && !typed;
+    const program = account ? programOf(account.service) : undefined;
+    /** The ways that are no program on this computer: shown at once where there is none. */
+    const others = another || !here.length;
     let body: ReactNode;
     if (account && welcome) {
         body = (
@@ -80,9 +87,9 @@ export function Who({ onDone }: { onDone: () => void }) {
                 Got it
             </Button>
         );
-    } else if (account && programOf(account.service)) {
-        body = <Assistant account={account} onWrong={setWrong} />;
-    } else if (account) {
+    } else if (account && program && !another) {
+        body = <Assistant account={account} here={here} onWrong={setWrong} />;
+    } else if (account && !program) {
         body = (
             <div className="ask-who__account">
                 <span>{SERVICE_NAMES[account.service]}</span>
@@ -100,12 +107,12 @@ export function Who({ onDone }: { onDone: () => void }) {
     } else {
         body = (
             <>
-                {here.map((program, place) => (
+                {!another && here.map((program, place) => (
                     <Button
                         key={program}
                         variant={place ? 'ghost' : 'primary'}
                         onClick={() => {
-                            askProgram(program === 'claude' ? 'claudecode' : program);
+                            askProgram(serviceOf(program));
                             if (held) onDone();
                         }}
                         hint={{ hint: 'On what you pay for it already', explain: `Runs the ${NAMES[program]} on this computer, signed in as you are there. It gets the tools of Openjammer, and nothing of your computer unless you say so.` }}
@@ -113,17 +120,17 @@ export function Who({ onDone }: { onDone: () => void }) {
                         {`Use my ${NAMES[program]}`}
                     </Button>
                 ))}
-                {isTauri() && (
+                {others && isTauri() && (
                     <Button variant={here.length ? 'ghost' : 'primary'} onClick={() => go(chatGpt)} disabled={waiting} ref={first} hint={{ hint: 'The plan you have pays', explain: 'Opens ChatGPT in your browser. You say yes there and come back. What you ask for here then counts towards your ChatGPT plan.' }}>
                         {waiting ? 'Say yes in your browser' : 'Continue with ChatGPT'}
                     </Button>
                 )}
-                <Button variant={isTauri() ? 'ghost' : 'primary'} onClick={() => go(openRouter)} disabled={waiting} hint={{ hint: 'Claude, GPT, Gemini and more', explain: 'Opens OpenRouter, where one account pays for Claude, GPT, Gemini and many others. You say yes there and come back.' }}
+                {others && <Button variant={isTauri() ? 'ghost' : 'primary'} onClick={() => go(openRouter)} disabled={waiting} hint={{ hint: 'Claude, GPT, Gemini and more', explain: 'Opens OpenRouter, where one account pays for Claude, GPT, Gemini and many others. You say yes there and come back.' }}
                     ref={isTauri() ? undefined : first}
                 >
                     {waiting && !isTauri() ? 'Say yes in the other window' : 'Sign in with OpenRouter'}
-                </Button>
-                <form
+                </Button>}
+                {others && <form
                     onSubmit={(event) => {
                         event.preventDefault();
                         const found = accountFrom(pasted);
@@ -145,15 +152,15 @@ export function Who({ onDone }: { onDone: () => void }) {
                         onChange={(event) => paste(event.target.value)}
                     />
                     </Hint>
-                </form>
+                </form>}
             </>
         );
     }
     return (
-        <div className="ask-who">
+        <div ref={root} className="ask-who" tabIndex={-1}>
             <div className="ask-who__held">
                 <Strand mood={waiting ? 'working' : 'still'} />
-                <span>{welcome ? 'You’re using your ChatGPT plan' : (held?.words ?? 'Who does the asking')}</span>
+                <span>{welcome ? 'You’re using your ChatGPT plan' : (held?.words ?? 'Your assistant')}</span>
             </div>
             {(wrong || held?.why) && (
                 <p className="ask-who__wrong" role="alert">
@@ -170,9 +177,19 @@ export function Who({ onDone }: { onDone: () => void }) {
                     </Button>
                 </div>
             ))}
-            {!agents.length && !welcome && !(account && programOf(account.service)) && (
+            {others && !agents.length && !welcome && (!program || another) && (
                 <Button variant="ghost" onClick={() => setOwn(true)} hint={{ hint: 'Claude Desktop, Claude Code, Codex', explain: 'An agent you use already works in this patch, on the subscription you have with it. You talk to it there, and see it work here.' }}>
                     Ask from my agent’s own window
+                </Button>
+            )}
+            {another && program && (
+                <Button variant="ghost" onClick={() => void signOut().then(() => setAnother(false))}>
+                    Turn it off
+                </Button>
+            )}
+            {here.length > 0 && !welcome && (!account || program) && (
+                <Button variant="ghost" className="ask-who__other" onClick={() => setAnother(!another)}>
+                    {another ? 'Back' : 'Use an account or a key'}
                 </Button>
             )}
         </div>
@@ -180,7 +197,7 @@ export function Who({ onDone }: { onDone: () => void }) {
 }
 
 /** What a terminal starts: the desktop app hands over the program it carries, and a page serves it. */
-async function program(): Promise<string> {
+async function agentLine(): Promise<string> {
     const invoke = getInvoke();
     return invoke ? `node "${String(await invoke('agent_program'))}"` : `npx -y ${window.location.origin}/agent/openjammer-agent.tgz`;
 }
@@ -199,7 +216,7 @@ function OwnAgent({ onDone }: { onDone: () => void }) {
     const failed = (error: unknown) => setWrong(error instanceof Error ? error.message : String(error));
     // Known before the click: some browsers let a click copy only at once.
     const [start, setStart] = useState('');
-    useEffect(() => void program().then(setStart, failed), []);
+    useEffect(() => void agentLine().then(setStart, failed), []);
     const copy = async (name: keyof typeof IN_A_TERMINAL) => {
         await navigator.clipboard.writeText(`${IN_A_TERMINAL[name]} mcp add openjammer -- ${start}`);
         setCopied(name);

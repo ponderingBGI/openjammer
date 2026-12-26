@@ -74,7 +74,7 @@ it('has Claude Code use a tool of the page and say what is there', async () => {
         },
     });
     const done = await run(work('claudecode', { onText: (text) => heard.push(text) }));
-    expect(done).toEqual({ text: 'Louder now.', touched: ['osc'], changed: true });
+    expect(done).toMatchObject({ text: 'Louder now.', touched: ['osc'], changed: true });
     expect(heard).toEqual(['Louder']);
     // It is let go, and the next one is there already.
     await vi.waitFor(() => expect(here.did.filter(([command]) => command === 'assistant_open')).toHaveLength(2));
@@ -116,6 +116,24 @@ it('asks the person before Pi acts on the computer, and tells it what they said'
     expect((await done).text).toBe('I left it.');
     expect(here.said().at(-1)).toEqual({ type: 'extension_ui_response', id: 'q', confirmed: false });
     expect(useQuestions.getState().questions).toEqual([]);
+});
+
+it('gives Antigravity its words and the sound, and tells it what the person said', async () => {
+    const { useQuestions } = await import('../allow');
+    const here = app((line, write) => {
+        if (line.method === 'initialize') write({ line: { id: line.id, result: {} } });
+        if (line.method === 'session/new') write({ line: { id: line.id, result: { sessionId: 's' } } });
+        if (line.method === 'session/prompt') write({ line: { id: 0, method: 'session/request_permission', params: { toolCall: { name: 'run_command', rawInput: { CommandLine: 'ls' } }, options: [{ optionId: 'y', kind: 'allow_once' }, { optionId: 'n', kind: 'reject_once' }] } } });
+        if (line.id === 0) write({ line: { id: here.said().find(({ method }) => method === 'session/prompt')!.id, result: { stopReason: 'end_turn' } } });
+    });
+    const done = run(work('antigravity', { ask: { words: '', sound: 'data:audio/wav;base64,AA' } }));
+    await vi.waitFor(() => expect(useQuestions.getState().questions[0]).toMatchObject({ name: 'Antigravity', what: 'run_command: ls' }));
+    useQuestions.getState().questions[0]!.answer(false);
+    expect((await done).text).toBe('I left it, as you said no.');
+    expect(here.said().map(({ method }) => method)).toEqual(['initialize', 'session/new', 'session/set_model', 'session/prompt', undefined]);
+    expect(here.said()[2]!.params).toEqual({ sessionId: 's', modelId: 'm' });
+    expect(here.said()[3]!.params.prompt[1]).toEqual({ type: 'audio', mimeType: 'audio/wav', data: 'AA' });
+    expect(here.said().at(-1)!.result.outcome).toEqual({ outcome: 'selected', optionId: 'n' });
 });
 
 it('says in words why it does not work, and that it is about the account when it is', async () => {

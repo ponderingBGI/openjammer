@@ -53,6 +53,8 @@ export interface ToolAnswer {
     touched?: string[];
     /** It changed something the person can take back. */
     changed?: true;
+    /** What it will know of the person from now on. */
+    learnt?: string[];
 }
 
 /** What one of the tools' own files answers with. */

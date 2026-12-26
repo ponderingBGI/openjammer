@@ -36,9 +36,16 @@ it('offers the ones that are on this computer, and has the chosen one again at t
     fireEvent.click(await screen.findByRole('button', { name: 'Use my Claude Code' }));
     expect(screen.queryByRole('button', { name: 'Use my Codex' })).toBeNull();
     expect(useAccount.getState().account).toEqual({ service: 'claudecode', key: '', model: 'opus' });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Model' }), { target: { value: 'sonnet' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Sonnet' }));
     expect(await remembered()).toEqual({ service: 'claudecode', key: '', model: 'sonnet' });
-    fireEvent.click(screen.getByRole('button', { name: 'Use another' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Pi' }));
+    expect(useAccount.getState().account?.service).toBe('pi');
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Code' }));
+    expect(useAccount.getState().account?.model).toBe('sonnet');
+    // Looking at the other ways leaves it on.
+    fireEvent.click(screen.getByRole('button', { name: 'Use an account or a key' }));
+    expect(useAccount.getState().account?.service).toBe('claudecode');
+    fireEvent.click(screen.getByRole('button', { name: 'Turn it off' }));
     await waitFor(() => expect(useAccount.getState().account).toBeNull());
     expect(await remembered()).toBeNull();
 });
@@ -56,6 +63,18 @@ it('has Openjammer alone until a folder is picked, and asks until it is told not
     await waitFor(() => expect(useReach.getState().unasked).toBe(true));
     fireEvent.click(screen.getByRole('tab', { name: 'Openjammer only' }));
     await waitFor(() => expect(useReach.getState()).toMatchObject({ folder: null, unasked: false }));
+});
+
+it('shows what it knows of the person, and forgets what they say', async () => {
+    let file = '## You\n- Likes reverb short\n## How you work here\n- Knob 1 is the filter\n';
+    desktop({ assistant_memory: () => file, assistant_memory_keep: ({ text }) => void (file = String(text)) });
+    useAccount.setState({ account: { service: 'pi', key: '', model: '' } });
+    render(<Who onDone={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'What it knows of you 2' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Forget' })[0]!);
+    await waitFor(() => expect(screen.queryByText('Likes reverb short')).toBeNull());
+    expect(file).toContain('- Knob 1 is the filter');
+    expect(file).not.toContain('reverb');
 });
 
 it('is not offered in a page, which can start no program', () => {

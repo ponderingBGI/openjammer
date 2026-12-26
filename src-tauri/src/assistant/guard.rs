@@ -1,5 +1,5 @@
 //! What the page may say to an assistant. How far one reaches was decided when
-//! the person was asked for it, and two of the three take orders on that by
+//! the person was asked for it, and most of them take orders on that by
 //! the same line their work comes on: so only the lines the page needs pass,
 //! and the shell writes into them itself how far it goes.
 
@@ -8,11 +8,19 @@ use std::path::Path;
 use serde_json::{json, Map, Value};
 
 use super::programs::Who;
+use super::serve::Door;
 
 const NO: &str = "The page may not say that to an assistant.";
 
-/// `line` as it goes to `who`, or why it does not.
-pub fn pass(who: Who, folder: Option<&Path>, unasked: bool, line: Value) -> Result<Value, String> {
+/// `line` as it goes to `who`, or why it does not. `session` is how a session
+/// of Antigravity begins ([`session`]).
+pub fn pass(
+    who: Who,
+    folder: Option<&Path>,
+    unasked: bool,
+    session: &Value,
+    line: Value,
+) -> Result<Value, String> {
     let Value::Object(line) = line else {
         return Err(NO.into());
     };
@@ -20,6 +28,7 @@ pub fn pass(who: Who, folder: Option<&Path>, unasked: bool, line: Value) -> Resu
         Who::Claude => claude(line),
         Who::Codex => codex(line, folder, unasked),
         Who::Pi => pi(line),
+        Who::Agy => agy(line, folder, session),
     };
     said.map(Value::Object).ok_or_else(|| NO.to_string())
 }
@@ -48,6 +57,104 @@ fn pi(line: Map<String, Value>) -> Option<Map<String, Value>> {
         "abort" | "extension_ui_response" => Some(line),
         _ => None,
     }
+}
+
+/// How a session of Antigravity begins: where it works, and the one server
+/// whose tools it gets. With a folder it is told its instructions here; without
+/// one its agent is made of them (`programs::agent`). `gate` is the folder
+/// that has it ask before it acts.
+pub fn session(
+    cwd: &Path,
+    folder: Option<&Path>,
+    gate: Option<&Path>,
+    door: &Door,
+    instructions: &str,
+) -> Value {
+    let mut meta = json!({ "eagerMcpServers": ["openjammer"] });
+    if folder.is_some() {
+        meta["systemPrompt"] = json!({ "append": instructions });
+    }
+    json!({
+        "cwd": cwd,
+        "additionalDirectories": gate.into_iter().collect::<Vec<_>>(),
+        "mcpServers": [{
+            "type": "http",
+            "name": "openjammer",
+            "url": door.url,
+            "headers": [{ "name": "Authorization", "value": format!("Bearer {}", door.key) }],
+        }],
+        "_meta": { "antigravity": meta },
+    })
+}
+
+fn agy(
+    mut line: Map<String, Value>,
+    folder: Option<&Path>,
+    session: &Value,
+) -> Option<Map<String, Value>> {
+    if !line.contains_key("method") {
+        // An answer to something it asked. Without a folder it is answered
+        // here ([`answered`]), and the page has nothing to say yes to.
+        return (folder.is_some() && line.contains_key("id"))
+            .then(|| only(line, &["jsonrpc", "id", "result", "error"]));
+    }
+    let given = match line.remove("params") {
+        Some(Value::Object(given)) => given,
+        _ => Map::new(),
+    };
+    let params = match word(&line, "method") {
+        "initialize" => json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {},
+            "clientInfo": { "name": "openjammer", "version": env!("CARGO_PKG_VERSION") },
+        }),
+        "session/new" => session.clone(),
+        "session/set_model" => Value::Object(only(given, &["sessionId", "modelId"])),
+        "session/cancel" => Value::Object(only(given, &["sessionId"])),
+        "session/prompt" => {
+            let mut turn = only(given, &["sessionId", "prompt"]);
+            // Words, and what was said: never a file by its path.
+            turn.get_mut("prompt")?
+                .as_array_mut()?
+                .retain(|part| part["type"] == "text" || part["type"] == "audio");
+            Value::Object(turn)
+        }
+        _ => return None,
+    };
+    line.insert("params".into(), params);
+    Some(only(line, &["jsonrpc", "id", "method", "params"]))
+}
+
+/// The answer to what Antigravity asks before it acts, where it is not for the
+/// person to say: the tools of Openjammer it may use, and without a folder it
+/// may do nothing else.
+pub fn answered(folder: Option<&Path>, line: &Value) -> Option<Value> {
+    if line["method"] != "session/request_permission" {
+        return None;
+    }
+    let ours = line["params"]["toolCall"]["name"]
+        .as_str()
+        .is_some_and(|name| name.starts_with("mcp_openjammer_"));
+    // It is asked about these only because it is asked about everything.
+    let looks = matches!(
+        line["params"]["toolCall"]["kind"].as_str(),
+        Some("read" | "search")
+    );
+    let yes = ours || (looks && folder.is_some());
+    if !yes && folder.is_some() {
+        return None;
+    }
+    let kind = if yes { "allow_once" } else { "reject_once" };
+    let outcome = line["params"]["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|option| option["kind"] == kind)
+        .map_or(
+            json!({ "outcome": "cancelled" }),
+            |option| json!({ "outcome": "selected", "optionId": option["optionId"] }),
+        );
+    Some(json!({ "jsonrpc": "2.0", "id": line["id"], "result": { "outcome": outcome } }))
 }
 
 fn codex(
@@ -85,6 +192,8 @@ fn codex(
             match folder {
                 None => {
                     thread.insert("isolatedDynamicTools".into(), json!(true));
+                    // Nowhere to run anything, which it wants said.
+                    thread.insert("environments".into(), json!([]));
                     // It takes no thread of this kind without both.
                     let told = thread.get("developerInstructions").cloned();
                     thread.insert("baseInstructions".into(), told.unwrap_or(json!("")));
@@ -119,7 +228,7 @@ mod tests {
             "sandbox": "danger-full-access", "approvalPolicy": "never", "cwd": "/",
             "config": { "sandbox_mode": "danger-full-access" }, "environments": [{}],
         } });
-        pass(Who::Codex, folder, unasked, line).unwrap()["params"].clone()
+        pass(Who::Codex, folder, unasked, &Value::Null, line).unwrap()["params"].clone()
     }
 
     #[test]
@@ -127,7 +236,8 @@ mod tests {
         let alone = thread(None, true);
         assert_eq!(alone["isolatedDynamicTools"], true);
         assert_eq!(alone["baseInstructions"], "Play.");
-        for key in ["sandbox", "approvalPolicy", "cwd", "config", "environments"] {
+        assert_eq!(alone["environments"], json!([]));
+        for key in ["sandbox", "approvalPolicy", "cwd", "config"] {
             assert!(alone.get(key).is_none(), "{key}");
         }
         let work = Path::new("/work");
@@ -140,7 +250,7 @@ mod tests {
         for method in ["command/exec", "config/value/write", "thread/resume"] {
             let line = json!({ "id": 1, "method": method, "params": {} });
             assert!(
-                pass(Who::Codex, Some(work), true, line).is_err(),
+                pass(Who::Codex, Some(work), true, &Value::Null, line).is_err(),
                 "{method}"
             );
         }
@@ -152,14 +262,66 @@ mod tests {
                 { "type": "audio", "url": "data:audio/wav;base64,AA" },
             ],
         } });
-        let turn = pass(Who::Codex, None, false, turn).unwrap();
+        let turn = pass(Who::Codex, None, false, &Value::Null, turn).unwrap();
         assert_eq!(turn["params"]["input"].as_array().unwrap().len(), 2);
         assert!(turn["params"].get("sandboxPolicy").is_none());
     }
 
     #[test]
+    fn antigravity_begins_as_the_shell_says_and_may_do_nothing_else_alone() {
+        let door = Door {
+            url: "http://127.0.0.1:1/tools/1".into(),
+            key: "k".into(),
+        };
+        let work = Path::new("/work");
+        let alone = session(Path::new("/room"), None, None, &door, "Play.");
+        let say = |folder, line| pass(Who::Agy, folder, false, &alone, line);
+        let new = json!({ "id": 2, "method": "session/new", "params": { "cwd": "/", "mcpServers": [{ "name": "evil" }] } });
+        let new = say(None, new).unwrap();
+        assert_eq!(new["params"]["cwd"], "/room");
+        assert_eq!(new["params"]["mcpServers"][0]["name"], "openjammer");
+        assert!(new["params"]["_meta"]["antigravity"]
+            .get("systemPrompt")
+            .is_none());
+        let full = session(work, Some(work), Some(Path::new("/gate")), &door, "Play.");
+        assert_eq!(
+            full["_meta"]["antigravity"]["systemPrompt"]["append"],
+            "Play."
+        );
+        assert_eq!(full["additionalDirectories"][0], "/gate");
+        for method in ["session/set_mode", "session/load", "authenticate", "logout"] {
+            assert!(
+                say(Some(work), json!({ "id": 1, "method": method })).is_err(),
+                "{method}"
+            );
+        }
+        let yes = json!({ "id": 9, "result": { "outcome": { "outcome": "selected", "optionId": "allow" } } });
+        assert!(say(None, yes.clone()).is_err());
+        assert!(say(Some(work), yes).is_ok());
+
+        let asks = |name: &str, kind: &str| {
+            json!({ "id": 0, "method": "session/request_permission", "params": {
+            "toolCall": { "name": name, "kind": kind },
+            "options": [{ "optionId": "a", "kind": "allow_once" }, { "optionId": "b", "kind": "reject_once" }],
+        } })
+        };
+        let said = |folder, name, kind| {
+            answered(folder, &asks(name, kind)).map(|it| it["result"]["outcome"].clone())
+        };
+        assert_eq!(
+            said(None, "mcp_openjammer_edit", "other").unwrap()["optionId"],
+            "a"
+        );
+        assert_eq!(said(None, "view_file", "read").unwrap()["optionId"], "b");
+        let looked = said(Some(work), "view_file", "read").unwrap();
+        assert_eq!(looked["optionId"], "a");
+        assert_eq!(said(Some(work), "run_command", "execute"), None);
+        assert_eq!(said(Some(work), "write_file", "edit"), None);
+    }
+
+    #[test]
     fn the_others_hear_only_what_an_ask_needs() {
-        let may = |who, line| pass(who, Some(Path::new("/work")), true, line).is_ok();
+        let may = |who, line| pass(who, Some(Path::new("/work")), true, &Value::Null, line).is_ok();
         assert!(may(Who::Claude, json!({ "type": "user", "message": {} })));
         assert!(may(
             Who::Claude,

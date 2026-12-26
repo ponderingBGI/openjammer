@@ -12,7 +12,7 @@ How it finds and runs the engine, what it serves and what happens when it crashe
 | `src/core_engine/` | finding `oj`, starting it, watching it, starting it again; projects, the sound choice, allowing workers and written kinds, installing Rust |
 | `src/folders.rs` | the person's own sample and song folders: picked in the system's dialog, listed and read for the library, and nothing beside them |
 | `src/chatgpt.rs` | signing in with ChatGPT: the way through the browser, renewing it, the keychain |
-| `src/assistant/` | the person's own Claude Code, Codex or Pi, run for the page: finding and starting it, how far it may reach, the tools it gets, and the ears it hears with |
+| `src/assistant/` | the person's own Claude Code, Codex, Pi or Antigravity, run for the page: finding and starting it, how far it may reach, the tools it gets, the ears it hears with, and what it knows of the person |
 | `src/agent_program.rs` | what an agent outside the app (Claude Desktop) needs to reach it |
 | `src/updater.rs`, `src/update_gate.rs`, `src/backup.rs` | updates, the rule that nothing is installed while sound plays, and going back |
 | `src/logging.rs`, `src/fs.rs` | the log file, and saving files so that a crash leaves them whole |

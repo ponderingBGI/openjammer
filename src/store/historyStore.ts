@@ -154,6 +154,13 @@ const deeds = new WeakMap<HistoryEntry, object>();
 export function partsOfDeed(entries: readonly HistoryEntry[], deed: object): void {
     for (const entry of entries) deeds.set(entry, deed);
 }
+/** The deeds that were taken back. */
+const undone = new WeakSet<object>();
+export const wasUndone = (deed: object): boolean => undone.has(deed);
+function tookBack(entry: HistoryEntry, back: boolean): void {
+    const deed = deeds.get(entry);
+    if (deed) undone[back ? 'add' : 'delete'](deed);
+}
 export const sameDeed = (a: HistoryEntry | undefined, b: HistoryEntry | undefined): boolean => Boolean(a && b && deeds.has(a) && deeds.get(a) === deeds.get(b));
 const chosen = (scope: HistoryScope): ObjectSelection | undefined => scope === 'graph' ? undefined : useEditingContextStore.getState().viewports.arrangement.selection;
 const choose = (selection: ObjectSelection | undefined): void => { if (selection) useEditingContextStore.getState().putSelection('arrangement', selection); };
@@ -212,6 +219,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         const now = chosen(entry.scope);
         if (now) choseAfter.set(entry, now);
         dispatch(entry.inverse);
+        tookBack(entry, true);
         set({ cursor: state.cursor - 1 });
         choose(entry.chose);
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(entry.scope));
@@ -222,6 +230,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         if (state.open || state.cursor >= state.entries.length) return;
         const entry = state.entries[state.cursor]!;
         dispatch(entry.verbs);
+        tookBack(entry, false);
         set({ cursor: state.cursor + 1 });
         choose(choseAfter.get(entry));
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(entry.scope));

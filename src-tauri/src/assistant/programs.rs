@@ -25,6 +25,7 @@ pub enum Who {
     Claude,
     Codex,
     Pi,
+    Agy,
 }
 
 impl Who {
@@ -33,6 +34,7 @@ impl Who {
             Who::Claude => "Claude Code",
             Who::Codex => "Codex",
             Who::Pi => "Pi",
+            Who::Agy => "Antigravity",
         }
     }
 
@@ -41,6 +43,7 @@ impl Who {
             Who::Claude => "claude",
             Who::Codex => "codex",
             Who::Pi => "pi",
+            Who::Agy => "agy",
         }
     }
 }
@@ -106,7 +109,7 @@ pub fn find(who: Who) -> Option<PathBuf> {
 
 pub fn here() -> Vec<Who> {
     let folders = folders();
-    [Who::Claude, Who::Codex, Who::Pi]
+    [Who::Claude, Who::Codex, Who::Pi, Who::Agy]
         .into_iter()
         .filter(|who| find_in(&folders, who.program()).is_some())
         .collect()
@@ -146,6 +149,7 @@ pub fn command(
             // What it may do comes with its thread (`guard`).
             Who::Codex => vec!["app-server".into()],
             Who::Pi => pi(room, reach),
+            Who::Agy => agy(reach),
         })
         .current_dir(reach.folder.clone().unwrap_or_else(|| room.join(EMPTY)))
         .env("PATH", path())
@@ -154,7 +158,8 @@ pub fn command(
         .env("OPENJAMMER_TOOLS_KEY", &door.key)
         .env("OPENJAMMER_TOOLS", room.join(TOOLS))
         .env("OPENJAMMER_ASKS", if reach.unasked { "0" } else { "1" });
-    if !model.is_empty() && who != Who::Codex {
+    // These two are told their model on the line they are spoken to.
+    if !model.is_empty() && !matches!(who, Who::Codex | Who::Agy) {
         command.args(["--model", model]);
     }
     #[cfg(windows)]
@@ -164,6 +169,47 @@ pub fn command(
         command.creation_flags(CREATE_NO_WINDOW);
     }
     Ok(command)
+}
+
+/// Antigravity writes files without asking, in its folder and outside it. This
+/// has it ask before every tool; what only looks is answered in `guard`.
+pub const GATE: &str = "gate";
+/// Where in it Antigravity finds what to run before a tool.
+pub const HOOKS: &str = "gate/.agents/hooks.json";
+
+pub fn hooks() -> String {
+    let ask = r#"{"decision":"force_ask"}"#;
+    // `cmd` prints quotes as they stand, `sh` takes them off.
+    let command = if cfg!(windows) {
+        format!("echo {ask}")
+    } else {
+        format!("echo '{ask}'")
+    };
+    json!({ "openjammer": { "PreToolUse": [{ "matcher": "*", "hooks": [{ "command": command }] }] } })
+        .to_string()
+}
+
+/// An agent of Antigravity that has none of the tools it comes with. It finds
+/// it in the folder it starts in, which is the empty one of its room.
+pub const AGENT: &str = ".agents/agents/openjammer.md";
+
+pub fn agent(instructions: &str) -> String {
+    format!(
+        "---\nname: openjammer\ndescription: Works in Openjammer for a musician.\nexcludeDefaultComponents: true\ntools: []\ninheritMcp: false\nsubagent: false\ncommandExecutionPolicy: off\n---\n\n{instructions}\n"
+    )
+}
+
+fn agy(reach: &Reach) -> Vec<OsString> {
+    let more: &[&str] = match reach {
+        Reach { folder: None, .. } => &[
+            "--agent",
+            "openjammer",
+            "--include-default-customizations=false",
+        ],
+        Reach { unasked: true, .. } => &["--dangerously-skip-permissions"],
+        Reach { .. } => &[],
+    };
+    ["acp"].iter().chain(more).map(OsString::from).collect()
 }
 
 fn claude(room: &Path, reach: &Reach, door: &Door) -> Vec<OsString> {

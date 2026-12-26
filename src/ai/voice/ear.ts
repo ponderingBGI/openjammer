@@ -1,7 +1,7 @@
 /**
  * Whose ears hear the person. The best are those of the assistant they talk
- * to: Claude Code's own dictation, which listens while they speak, and Codex,
- * whose model hears the sound itself. Where neither is there, their
+ * to: Claude Code's own dictation, which listens while they speak, and Codex and
+ * Antigravity, whose models hear the sound itself. Where neither is there, their
  * Superwhisper, and else the small recogniser the page brings (`recognise`).
  */
 
@@ -55,7 +55,7 @@ const base64 = (bytes: Uint8Array): string => {
 };
 
 /** Whether the model of this account hears for itself. */
-export const hears = ({ service, model }: Account): boolean => service === 'codex' && model.includes('astra');
+export const hears = ({ service, model }: Account): boolean => (service === 'codex' && model.includes('astra')) || (service === 'antigravity' && model.startsWith('gemini'));
 
 /** What was said, as a model with ears takes it. */
 export const asSound = (sound: Float32Array): string => `data:audio/wav;base64,${base64(writeWav([sound], RATE))}`;

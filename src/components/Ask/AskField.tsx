@@ -59,9 +59,15 @@ export function AskField({ from, place, start, words, offer, context, talking, o
         const away = (event: PointerEvent) => {
             if (!box.current?.contains(event.target as Node)) onClose();
         };
+        // A button that went away when it was pressed took the focus with it.
+        const escape = (event: globalThis.KeyboardEvent) => {
+            if (event.key === 'Escape' && event.target === document.body) onClose();
+        };
         window.addEventListener('pointerdown', away, true);
+        window.addEventListener('keydown', escape);
         return () => {
             window.removeEventListener('pointerdown', away, true);
+            window.removeEventListener('keydown', escape);
             // What explained a part of the field goes with it.
             dismissHint();
         };

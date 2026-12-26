@@ -56,9 +56,9 @@ export function AskTrace({ ask, spot, pebble, below, from, strand }: AskTracePro
     const { link } = ask;
     useEffect(() => {
         if (!over || held) return;
-        const timer = setTimeout(() => clear(ask.id), ask.phase === 'failed' ? FAILED_MS : LOOK_UP_MS + ask.text.length * READ_MS_A_LETTER);
+        const timer = setTimeout(() => clear(ask.id), ask.phase === 'failed' ? FAILED_MS : LOOK_UP_MS + (ask.text.length + (ask.learnt ?? []).join().length) * READ_MS_A_LETTER);
         return () => clearTimeout(timer);
-    }, [over, held, clear, ask.id, ask.phase, ask.text]);
+    }, [over, held, clear, ask.id, ask.phase, ask.text, ask.learnt]);
 
     return (
         <div className="ask-trace" style={{ transform: `translate3d(${at}px, ${top}px, 0)` }}>
@@ -72,6 +72,9 @@ export function AskTrace({ ask, spot, pebble, below, from, strand }: AskTracePro
                     </span>
                     <span className="ask-slip__text" role="status">
                         {textOf(ask)}
+                        {over && ask.learnt?.map((note) => (
+                            <small key={note} className="ask-slip__learnt">Remembered: {note}</small>
+                        ))}
                     </span>
                     {link && (
                         <Button variant="ghost" onClick={() => void openExternal(link.url)}>

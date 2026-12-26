@@ -194,6 +194,8 @@ pub fn run() {
             assistant::assistant_folder,
             assistant::assistant_sandbox,
             assistant::assistant_unasked,
+            assistant::assistant_memory,
+            assistant::assistant_memory_keep,
             assistant::assistant_open,
             assistant::assistant_say,
             assistant::assistant_answer,

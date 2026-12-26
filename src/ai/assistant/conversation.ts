@@ -1,5 +1,5 @@
 /**
- * An ask carried out by the person's own Claude Code, Codex or Pi. To the rest
+ * An ask carried out by the person's own Claude Code, Codex, Pi or Antigravity. To the rest
  * of the page it is a conversation like one with a service (`ask/talk.ts`): it
  * says words and uses tools, and the page carries those out.
  *
@@ -27,7 +27,7 @@ function whyNot(who: Program, said: string): TalkError {
 }
 
 /** What each calls a tool of ours: some have one of their own by the same name. */
-const CALLED: Partial<Record<Program, string>> = { claude: 'mcp__openjammer__', pi: 'openjammer_' };
+const CALLED: Partial<Record<Program, string>> = { claude: 'mcp__openjammer__', pi: 'openjammer_', agy: 'mcp_openjammer_' };
 const called = (who: Program) => (CALLED[who] ? `\n\nThe tools of Openjammer are called ${CALLED[who]}edit, ${CALLED[who]}look and so on here.` : '');
 
 /** What it hears besides when it may reach further than the canvas. */

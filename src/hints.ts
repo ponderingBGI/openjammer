@@ -231,6 +231,7 @@ export const HINTS = {
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound. Switching pauses it for a moment.' },
     setLevel: { hint: 'Volume', explain: 'How loud this output plays. The volume of the computer may not reach it.' },
+    setAssistant: { hint: 'Who does the asking', explain: 'Which assistant you ask, its model, and how far it may reach.' },
     setInput: { hint: 'Input', explain: 'What microphone cards hear. Use headphones to avoid feedback.' },
     setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
     setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },

@@ -87,7 +87,7 @@ describe('the settings beside the canvas', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
         expect(screen.queryByRole('tablist')).toBeNull();
         expect([...panel.querySelectorAll('[data-settings-part]')].map((part) => part.getAttribute('aria-label')))
-            .toEqual(['Appearance', 'Audio', 'Shortcuts', 'Updates', 'About']);
+            .toEqual(['Appearance', 'Assistant', 'Audio', 'Shortcuts', 'Updates', 'About']);
     });
 
     it('close on Escape, which goes no further', () => {

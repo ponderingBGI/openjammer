@@ -23,7 +23,7 @@ export interface AskTool {
     desktop?: true;
 }
 
-export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'addons' | 'write_node';
+export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'addons' | 'write_node' | 'remember';
 
 const text = (description: string) => ({ type: 'string', description });
 

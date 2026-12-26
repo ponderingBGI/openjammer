@@ -15,11 +15,13 @@ import { create } from 'zustand';
 import { getInvoke, isTauri, openExternal } from '../tauri';
 
 /**
- * Where an ask goes: `claude` a Claude API key, `claudecode`, `codex` and `pi`
- * the person's own program of that name (`../assistant/`), the others by the
+ * Where an ask goes: `claude` a Claude API key, `claudecode`, `codex`, `pi`
+ * and `antigravity` the person's own program of that name (`../assistant/`), the others by the
  * Responses API at their address.
  */
-export type Service = 'openrouter' | 'claude' | 'openai' | 'chatgpt' | 'own' | 'claudecode' | 'codex' | 'pi';
+/** A program of the person's own. */
+export type OwnProgram = 'claudecode' | 'codex' | 'pi' | 'antigravity';
+export type Service = 'openrouter' | 'claude' | 'openai' | 'chatgpt' | 'own' | OwnProgram;
 
 export interface Account {
     service: Service;
@@ -41,9 +43,10 @@ const MODELS: Record<Exclude<Service, 'own'>, string> = {
     // The one that hears what is said itself.
     codex: 'gpt-6.3-astra',
     pi: '',
+    antigravity: 'gemini-4-neon-low',
 };
 
-export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', chatgpt: 'Using ChatGPT plan', own: 'Your server', claudecode: 'Claude Code', codex: 'Codex', pi: 'Pi' };
+export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', chatgpt: 'Using ChatGPT plan', own: 'Your server', claudecode: 'Claude Code', codex: 'Codex', pi: 'Pi', antigravity: 'Antigravity' };
 
 export const useAccount = create<{ account: Account | null }>(() => ({ account: null }));
 
@@ -68,18 +71,30 @@ export function signIn(account: Account): void {
 
 /** The program of the person's that does the asking, kept for the next launch: there is no secret in it. */
 const ASSISTANT = 'openjammer.assistant';
-const isAssistant = (service: string | null): service is 'claudecode' | 'codex' | 'pi' => service === 'claudecode' || service === 'codex' || service === 'pi';
+const isAssistant = (service: string | null): service is OwnProgram => ['claudecode', 'codex', 'pi', 'antigravity'].includes(service ?? '');
 
 /** The models a person can choose from there. Pi has the one it was set to. */
-export const CHOICE: Partial<Record<Service, readonly string[]>> = { claudecode: ['opus', 'sonnet', 'haiku'], codex: ['gpt-6.3-astra', 'gpt-6.2-sol'] };
+export const CHOICE: Partial<Record<Service, readonly string[]>> = { claudecode: ['opus', 'sonnet', 'haiku'], codex: ['gpt-6.3-astra', 'gpt-6.2-sol'], antigravity: ['gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high'] };
 
-const programAccount = (service: 'claudecode' | 'codex' | 'pi'): Account => {
+/** What a person calls them. One that is not here goes by its own name. */
+export const MODEL_NAMES: Readonly<Record<string, string>> = {
+    opus: 'Opus',
+    sonnet: 'Sonnet',
+    haiku: 'Haiku',
+    'gpt-6.3-astra': 'Astra 6.3',
+    'gpt-6.2-sol': 'Sol 6.2',
+    'gemini-4-neon-low': 'Neon fast',
+    'gemini-4-neon-medium': 'Neon',
+    'gemini-4-neon-high': 'Neon deep',
+};
+
+const programAccount = (service: OwnProgram): Account => {
     const chosen = localStorage.getItem(`${ASSISTANT}.${service}`) ?? '';
     return { service, key: '', model: CHOICE[service]?.includes(chosen) ? chosen : MODELS[service] };
 };
 
 /** Have a program of the person's do the asking. */
-export function askProgram(service: 'claudecode' | 'codex' | 'pi', model?: string): void {
+export function askProgram(service: OwnProgram, model?: string): void {
     localStorage.setItem(ASSISTANT, service);
     if (model) localStorage.setItem(`${ASSISTANT}.${service}`, model);
     signIn(programAccount(service));

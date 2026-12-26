@@ -72,7 +72,7 @@ impl Served {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|tool| json!({ "name": tool["name"], "description": tool["description"], "inputSchema": tool["parameters"] }))
+            .map(|tool| json!({ "name": tool["name"], "description": tool["description"], "inputSchema": tool["parameters"], "_meta": { "antigravity/alwaysLoad": true } }))
             .collect();
         if asks {
             listed.push(json!({

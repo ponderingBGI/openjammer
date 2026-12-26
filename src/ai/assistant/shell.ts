@@ -8,7 +8,7 @@ import { create } from 'zustand';
 import { tauriBridge } from '../../core/desktopBridge';
 import type { AskTool } from '../ask/toolbox';
 
-export type Program = 'claude' | 'codex' | 'pi';
+export type Program = 'claude' | 'codex' | 'pi' | 'agy';
 
 /** Which of them are here, and how far they may reach. */
 export interface Reach {
