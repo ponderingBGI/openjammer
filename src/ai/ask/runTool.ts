@@ -346,16 +346,26 @@ function unheardAt({ model, prefix }: Scope, added: readonly string[], patch: Co
         + (silent.length ? ` Not heard, since it reaches no ${group ? 'output of its group' : 'audio.out'}: ${named(silent)}.` : '');
 }
 
+/** How many letters of kinds one look prints: some plugins fill thousands. */
+const KINDS_ROOM = 16_000;
+
 async function look(binding: CoreGraphBinding, what: string, of: string): Promise<ToolAnswer> {
     const model = binding.model();
     switch (what) {
         case 'patch':
             return { ok: true, text: [printAll(binding) || 'The canvas is empty.', chosenNow(binding)].filter(Boolean).join('\n') };
         case 'kinds': {
-            const all = printKinds(model.kinds).split('\n');
             const words = of.toLowerCase().split(/\s+/).filter(Boolean);
-            const found = words.length ? all.filter((line) => words.some((word) => line.toLowerCase().includes(word))) : all;
-            return { ok: true, text: found.length ? `${KINDS_LEGEND}\n\n${found.join('\n')}` : `No kind has ${of} in it.` };
+            if (!words.length) return { ok: true, text: `${KINDS_LEGEND}\n\n${printKinds(model.kinds)}` };
+            const all = printKinds(model.kinds, true).split('\n');
+            const exact = all.filter((line) => words.includes(line.slice(0, line.indexOf(' ')).toLowerCase()));
+            const found = exact.length ? exact : all.filter((line) => words.some((word) => line.toLowerCase().includes(word)));
+            if (!found.length) return { ok: true, text: `No kind has ${of} in it.` };
+            // What does not fit is named, so that the next look is at one of them.
+            let room = KINDS_ROOM;
+            const fits = found.filter((line, i) => (room -= line.length) >= 0 || i === 0);
+            const rest = found.filter((line) => !fits.includes(line)).map((line) => line.slice(0, line.indexOf(' ')));
+            return { ok: true, text: [KINDS_LEGEND, '', ...fits, ...(rest.length ? [`And, too many to print here, \`look\` at one by its whole name: ${rest.join(', ')}`] : [])].join('\n') };
         }
         case 'node': {
             // Right after an edit the meters still tell of the sound before it.

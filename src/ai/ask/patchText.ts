@@ -98,10 +98,23 @@ function printRecorded(kinds: readonly Kind[]): string[] {
     return [`instrument.<name> ${ports(kinds[0]!)} # recorded, for every instrument a person names. Its name, and the keys it sounds on, silent outside them: ${each.join(', ')}`];
 }
 
-/** Every kind the engine knows, one a line: its id, its inputs, its outputs. */
-export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
+/** The plugins of this computer by name alone, a line for each maker: one can have hundreds of knobs, and a computer hundreds of plugins. */
+function printPlugins(kinds: readonly Kind[]): string[] {
+    const makers = new Map<string, string[]>();
+    for (const { id, plugin } of kinds) {
+        const cut = id.lastIndexOf('.') + 1;
+        const maker = `${id.slice(0, cut)}<name>, ${plugin!.instrument ? 'instruments' : 'effects'} by ${plugin!.vendor}`;
+        makers.set(maker, [...(makers.get(maker) ?? []), `${id.slice(cut)}${plugin!.installed ? '' : ' (not installed here)'}`]);
+    }
+    return [...makers].map(([maker, names]) => `${maker}, plugins of theirs; \`look\` at \`kinds\` of one for its ports before you use it: ${names.join(', ')}`);
+}
+
+/** Every kind the engine knows, one a line: its id, its inputs, its outputs. A plugin's are left out unless `whole`. */
+export function printKinds(kinds: ReadonlyMap<string, Kind>, whole = false): string {
     // What stands on a cable is put there with it.
-    const all = [...kinds.values()].filter((kind) => !kind.converts && !JOINT_KINDS.has(kind.id)).sort((a, b) => a.id.localeCompare(b.id));
+    const known = [...kinds.values()].filter((kind) => !kind.converts && !JOINT_KINDS.has(kind.id)).sort((a, b) => a.id.localeCompare(b.id));
+    const short = whole ? [] : known.filter(({ plugin }) => plugin);
+    const all = whole ? known : known.filter(({ plugin }) => !plugin);
     return [...printRecorded(all.filter(({ id }) => recordedOf(id))), ...all
         .filter(({ id }) => !recordedOf(id))
         .map((kind) => {
@@ -113,7 +126,7 @@ export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
                 REMARKS[kind.id] ?? '',
             ].filter(Boolean);
             return `${kind.id} ${ports(kind)}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
-        })].join('\n');
+        }), ...printPlugins(short)].join('\n');
 }
 
 export interface PlannedEdit {

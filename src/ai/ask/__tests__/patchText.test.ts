@@ -51,6 +51,17 @@ describe('what an agent reads', () => {
         expect(lines.find((line) => line.startsWith('picture.openai '))).toContain('# the person starts each run');
     });
 
+    it('names the plugins of this computer without their hundreds of knobs, unless asked for', () => {
+        const knobs = Array.from({ length: 300 }, (_, i) => ({ ...KINDS.get('audio.lowpass')!.in.find(({ name }) => name === 'cutoff')!, name: `knob_${i}` }));
+        const plugin = (id: string, instrument: boolean) => [id, { ...KINDS.get('audio.lowpass')!, id, in: knobs, plugin: { format: 'clap', id, name: id, vendor: 'Acme', instrument, installed: true } } as Kind] as const;
+        const kinds = new Map([...KINDS, plugin('clap.acme.hall', false), plugin('clap.acme.room', false), plugin('clap.acme.bell', true)]);
+        const lines = printKinds(kinds).split('\n').filter((line) => line.startsWith('clap.'));
+        expect(lines).toHaveLength(2);
+        expect(lines.find((line) => line.includes('effects by Acme'))).toMatch(/: hall, room$/);
+        expect(lines.join()).not.toContain('knob_0');
+        expect(printKinds(kinds, true).split('\n').find((line) => line.startsWith('clap.acme.hall '))).toContain('knob_299');
+    });
+
     it('says what the numbers of an input that chooses stand for', () => {
         const lines = printKinds(KINDS).split('\n');
         const choices = (kind: string, port: string) => lines.find((line) => line.startsWith(`${kind} `))!.match(new RegExp(`${port}=\\d+\\[([^\\]]*)\\]`))![1]!.split(', ');
