@@ -23,6 +23,8 @@ const READ = 2;
 export interface FolderSound extends Listed, SoundDetails {
     /** What the file says of itself was read, as {@link READ} has it. */
     read?: number;
+    /** The folder itself listened to it, from beginning to end: its picture is kept, and nothing more is to be found. */
+    heard?: true;
 }
 export interface Folder {
     id: string;
@@ -234,6 +236,33 @@ const looked = new Map<string, number>();
 /** Folders are looked through again no sooner than this, in milliseconds. */
 const AGAIN = 60_000;
 
+/** So often each folder is looked through while the app runs, in milliseconds, */
+const OFTEN = 5000;
+/** and no more often than this many times what a look takes: a disk full of sounds is not read all day. */
+const SHARE = 50;
+
+/**
+ * Know the folders from the start: list them as they were, and see what came
+ * and went, now and every few seconds. What was read of a file before is kept,
+ * so only what is new is read. Where a folder says itself what changes, that
+ * is known sooner.
+ */
+export function keepLooking(): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let ended = false;
+    const round = async () => {
+        const began = performance.now();
+        for (const { id } of foldersOn(useFolderStore.getState())) await lookThrough(id);
+        const wait = Math.max(OFTEN, (performance.now() - began) * SHARE);
+        if (!ended) timer = setTimeout(() => void round(), wait);
+    };
+    void loadFolders().then(round);
+    return () => {
+        ended = true;
+        clearTimeout(timer);
+    };
+}
+
 /** See what changed in the folders, when that is some time ago. */
 export function lookAgain(): void {
     for (const { id } of foldersOn(useFolderStore.getState())) if (Date.now() - (looked.get(id) ?? 0) > AGAIN) void lookThrough(id);
@@ -422,7 +451,7 @@ export async function fileOfSound(folder: string, path: string, ask = true): Pro
         const file = await source.at(path);
         const known = useFolderStore.getState().folders[folder]?.sounds.find((sound) => sound.path === path);
         if (known && (known.size !== file.size || known.modified !== file.modified)) {
-            learn(folder, new Map([[path, { size: file.size, modified: file.modified, read: undefined, bpm: undefined, key: undefined }]]));
+            learn(folder, new Map([[path, { size: file.size, modified: file.modified, read: undefined, heard: undefined, bpm: undefined, key: undefined }]]));
         }
         return await file.whole();
     } catch {
@@ -447,6 +476,15 @@ export function learnHeard(folder: string, { path, size, modified }: Listed, hea
     learn(folder, new Map([[path, { bpm: sound.bpm ?? heard.bpm, key: sound.key ?? heard.key }]]));
     keepOften(folder);
 }
+
+/** Everything the folder itself hears in one of its sounds is known now. */
+export function learnAll(folder: string, all: ReadonlyMap<string, Partial<FolderSound>>): void {
+    learn(folder, all);
+    keepOften(folder);
+}
+
+/** Whether the folder can listen to its sounds itself, away from the page. */
+export const listensItself = (folder: Folder): boolean => sourceOfFolder(folder).hear !== undefined;
 
 /** What the folder itself hears in one of its songs, undefined where the page listens. */
 export async function heardIn(folder: string, path: string): Promise<HeardSong | null | undefined> {
