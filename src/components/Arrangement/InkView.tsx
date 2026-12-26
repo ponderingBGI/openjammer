@@ -117,7 +117,7 @@ export function InkView({ phrase, on, track, pxPerTick, timebase: tb, laneHeight
             <div className="arrangement-ink__more">
                 {before && <button type="button" aria-label="The phrase before" onClick={() => look(phrase.on, -1)}><IconChevronRight size={12} className="is-back" /></button>}
                 {after && <button type="button" aria-label="The phrase after" onClick={() => look(phrase.on, 1)}><IconChevronRight size={12} /></button>}
-                <button type="button" aria-label="Wipe it away" onClick={() => wipe(phrase.id)}><IconClose size={12} /></button>
+                <Hint {...HINTS.dropInk}><button type="button" aria-label="Wipe it away" onClick={() => wipe(phrase.id)}><IconClose size={12} /></button></Hint>
             </div>
         </div>
     );

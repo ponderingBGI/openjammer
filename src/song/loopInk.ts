@@ -20,9 +20,9 @@
  * All of it is one step of undo.
  */
 
-import { tempoIsShared } from '../core/coreClock';
 import { songClock, tempoNow, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
+import { tempoIsSet } from './tempoSet';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, type OpenLane } from './beginSong';
 import { chosenInSongAt } from './chosen';
@@ -218,7 +218,7 @@ function strokesOf(all: readonly Played[], at: number): { ms: number; pitch: num
 /** The tempo and the bars of what was played while the song stood, where it may set them: in a song with nothing in it, that shares its tempo with nobody. */
 export function roundHeard(all: readonly Played[], at: number): { bpm: number; bars: number } | null {
     const { arrangement } = useArrangementStore.getState();
-    if (tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length)) return null;
+    if (tempoIsSet()) return null;
     const tempo = tempoNow() ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
     const { ticksPerBar, ppq } = timebase(arrangement ?? { ...songClock(), tempoBpm: tempo });
     return beatHeard(strokesOf(all, at), ticksPerBar / ppq, tempo);
@@ -246,7 +246,7 @@ export function roundByHand(at = performance.now()): RoundByHand | null {
     const { ticksPerBar, ppq } = timebase(arrangement ?? { tempoBpm: 120, ...songClock() });
     const beats = ticksPerBar / ppq;
     const last = Math.max(...strokesOf(all, at).map(({ ms }) => ms));
-    const set = tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length) ? tempoNow() : undefined;
+    const set = tempoIsSet() ? tempoNow() : undefined;
     const heard = set ? { bpm: set, bars: barsOf(last, set, beats) } : roundHeard(all, at);
     return heard && { ...heard, played: barsOf(last, heard.bpm, beats), beats, since: Math.min(...all.map(({ phrase }) => phrase.startedAt)), phrases: all.map(({ phrase }) => phrase.id) };
 }
@@ -264,9 +264,9 @@ function closeFree(all: readonly Played[], at: number, said: boolean): boolean {
     const last = Math.max(...strokes.map(({ ms }) => ms));
     const inTime = !said && at - zero - last < RHYTHM_MS;
     const first = !arrangement?.tracks.some((track) => track.clips.length);
-    // Others who play in time with this song have a tempo already: it stays, and the loop is whole bars of it.
+    // A tempo there is already stays, and the loop is whole bars of it.
     const heard = said ? roundHeard(all, at) : null;
-    const free = heard !== null || (first && inTime && !tempoIsShared());
+    const free = heard !== null || (first && inTime && !tempoIsSet());
     const length = heard ? (heard.bars * (ticksPerBar / ppq) * 60_000) / heard.bpm : beatLength(strokes, at - zero);
     if (inTime && length < LEAST_MS) return false;
 

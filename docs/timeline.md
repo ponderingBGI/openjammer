@@ -287,13 +287,26 @@ dials, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
-`src/song/ink.ts`, `src/song/playInk.ts`, `src/song/inkLeft.ts`, `src/song/soundLeft.ts`, `src/core/coreInk.ts`,
+`src/song/ink.ts`, `src/song/playInk.ts`, `src/song/hands.ts`, `src/song/inTime.ts`, `src/song/inkLeft.ts`, `src/song/soundLeft.ts`, `src/core/coreInk.ts`,
 `src/components/Arrangement/InkView.tsx`.
 
 There is no need to press Record. Whatever is played on a keyboard of the patch, or sung into a
 microphone, appears in its instrument's lane while it is played, as ink that is still wet: it is on
 the timeline, not in the song. **What is drawn is heard**: the song never plays past it.
 
+- **It looks like the recording it is** (`hands.ts`). While something is played the light of Record is on,
+  with the song standing still too; the playhead and the place beside Play go along with the hands then,
+  and are back where the song stands once they rest. Record, pressed while they play, ends the take and keeps it.
+- **The first thing played sets the tempo** (`tempoSet.ts`), in a song with nothing in it whose tempo nobody
+  set: once the hands rest, or with Play or `Enter`, if a beat is heard in four strokes or more. The notes stay
+  as fast as they were played. A tempo that was said, tapped, or found is the song's: nothing played changes it.
+- **`Escape` drops what was just played**, up to 20 seconds later: what is drawn, or what a loop or Play took
+  into the song by itself, all that was played in one go. It is asked before everything else `Escape` does,
+  unless something is held or a dialog is open. What a hand kept stays. It is one step of undo, also where
+  nothing was in the song yet, and a notice offers it back. A pad does it with `drop=`, and so do words: "scrap that".
+- **Snap to the beat** (`inTime.ts`), in the settings and the search window, is off at first. On, a note goes
+  onto the nearest sixteenth as it is kept, or onto triplets where the phrase is in those; one clearly between
+  two places stays as it was played.
 - **Play takes it along.** Every phrase the lanes show, and the song comes to, goes into it first,
   each as one step of undo. A phrase that had no room at the playhead lies further on: Play begins
   there, and Stop goes back to where the playhead was put. A key struck right after Play, before the
@@ -309,7 +322,7 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **Over a loop that runs, L is another layer** while the timeline is away: the last round of what was
   played goes into the loop, which goes on, as one step of undo. With nothing new played it turns the
   loop off. With the timeline open each round goes in by itself (below).
-- **The first beat there is sets the tempo.** In a song with nothing in it, played while it stands,
+- **The first beat there is sets the tempo.** In a song with nothing in it and no tempo set, played while it stands,
   the time from the first stroke to L is one, two, four or more bars, whichever is nearest to the
   tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
   took. More than two seconds after the last stroke L is no beat: the loop is laid down in whole bars

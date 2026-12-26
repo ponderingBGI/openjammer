@@ -20,6 +20,7 @@ import { beginSong, laneOf, type OpenLane } from './beginSong';
 import { inWebCore } from '../core/coreSwitch';
 import { songsComing } from '../core/songsAlong';
 import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
+import { hearTempo } from './hands';
 import { ticksPerMsAt } from './tempoMap';
 import { timebase } from './time';
 import type { Location } from './types';
@@ -130,6 +131,7 @@ export function playFrom(tick?: number, beat?: BeatGoingOn): void {
  */
 export function playSong(): void {
     if (useArrangementStore.getState().isPlaying) return;
+    hearTempo();
     beginSong();
     const at = performance.now();
     const { transportPending, playOriginTick, playheadTick } = useArrangementStore.getState();

@@ -16,10 +16,11 @@ import { dropSounds, tempoPlayedTo, useArrangementStore } from '../store/arrange
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
+import { asKept } from './inTime';
 import { drawNotes, ownNotes, type OpResult } from './ops';
 import { lengthOfRound, roundAt, roundsOf, tickInSource } from './rounds';
 import { MOST_SAMPLES, type Take } from './soundInk';
-import { begun, from as linesFrom, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
+import { begun, from as linesFrom, moved, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
 import { barEnd, barStart, meterAt, timebase, type Timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import { applyVerbs, type Verb } from './verbs';
@@ -69,6 +70,8 @@ export interface Phrase {
     keeping?: boolean;
     /** It is in the song now. */
     kept?: boolean;
+    /** A hand kept it, and not the song as it went on: Escape leaves it. */
+    meant?: boolean;
     /** The notes or the clip it was made there, also while undo has taken them out. */
     made?: readonly string[];
     /** From where to where in the song it went. */
@@ -134,7 +137,11 @@ export interface InkState {
     /** Look at the phrase before (-1) or after (1) the one shown. */
     look: (on: string, by: -1 | 1) => void;
     wipe: (id: number) => void;
-    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'lies'>) => void;
+    /** They want these gone, or have them after all. */
+    wipeAll: (ids: readonly number[], wiped: boolean) => void;
+    /** The song got another tempo: these were played as fast as they were, and stand on its beats. */
+    retime: (ids: readonly number[], ticksPerMs: number) => void;
+    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'lies' | 'meant'>) => void;
     /** Phrases of an earlier page, drawn again. */
     bring: (phrases: readonly Omit<Phrase, 'id'>[]) => void;
     clear: () => void;
@@ -254,6 +261,14 @@ export const useInk = create<InkState>((set) => ({
         return next ? { looked: { ...state.looked, [on]: next.id } } : {};
     }),
     wipe: (id) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, wiped: true } : phrase)) })),
+    wipeAll: (ids, wiped) => set((state) => ({ phrases: state.phrases.map((phrase) => (ids.includes(phrase.id) ? { ...phrase, wiped } : phrase)) })),
+    retime: (ids, ticksPerMs) => set((state) => ({
+        phrases: state.phrases.map((phrase) => {
+            if (!ids.includes(phrase.id) || phrase.ticksPerMs === ticksPerMs) return phrase;
+            const to = (tick: number) => Math.round((tick * ticksPerMs) / phrase.ticksPerMs);
+            return { ...phrase, ticksPerMs, notes: phrase.notes.map((note) => ({ ...note, tick: to(note.tick), durTick: Math.max(1, to(note.durTick)) })), ...(phrase.strips && { strips: moved(phrase.strips, to) }) };
+        }),
+    })),
     setKept: (id, kept, how) => set((state) => ({
         phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, keeping: false, kept, ...how } : phrase)),
         // Taken out again, it is no longer the one looked at.
@@ -483,7 +498,7 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
         return { trackIds: [trackId], verbs };
     }, from, [{ file, name, lead: take.lead, layer: lies ? heardLayer(track!, from, to) + (over ? 1 : 0) : 0, bpm: phrase.bpm ?? tempoSungTo(phrase) }]);
     if (clipIds.length) {
-        setKept(phrase.id, true, { made: clipIds, lies: [from, to] });
+        setKept(phrase.id, true, { made: clipIds, lies: [from, to], meant: choose });
         if (choose) chooseKept(phrase, clipIds);
         return;
     }
@@ -507,7 +522,7 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
     const { mintId } = useArrangementStore.getState();
     const { song, trackId, verbs } = laneTrack(on, mintId);
     const tb = timebase(song);
-    const made = phraseEdit(song, trackId, phrase, tb, at, mintId);
+    const made = phraseEdit(song, trackId, asKept(phrase, tb.ppq), tb, at, mintId);
     if (!made.selectedNoteIds) return;
     const lies = phraseLies(phrase, song.tracks.find((track) => (track.id ?? track.ref) === trackId), tb, at);
     // One step under one name, whether or not a track came with it.
@@ -517,7 +532,7 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
     } finally {
         useHistoryStore.getState().commit();
     }
-    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, lies });
+    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, lies, meant: choose !== false });
     if (choose) chooseKept(phrase, made.selectedClipIds, choose === 'too');
 }
 

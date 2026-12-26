@@ -13,6 +13,7 @@ import { playedForSong, useInk } from '../../song/ink';
 import { addMarker, deleteTime, moveTime } from '../../song/ops';
 import { fadedOut } from '../../song/fadeOut';
 import { goBySections, goTo, plainName, sectionMeant, sectionNamed, stayHere, stayIn, staying } from '../../song/goTo';
+import { canDrop, dropPlayed } from '../../song/hands';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
@@ -256,6 +257,7 @@ export function songCommands(): Action[] {
             command(`note.${id}`, `${does} notes`, notes, { aka: aka.flatMap((word) => [word, `${word} notes`]), enabled: notesChosen }),
         ]),
         command('song.repeat', 'Repeat the song', onAll(repeatSong), { aka: ['repeat', 'duplicate', 'twice', 'repeat it', 'again', 'repeat everything', 'duplicate song', 'double the song'], enabled: () => !chosenInSong() && (endOfSong() > 0 || justPlayed()) }),
+        command('song.drop', 'Drop what you played', () => void dropPlayed(), { aka: ['drop that', 'scrap that', 'not that one', 'delete the last take', 'forget that take'], enabled: canDrop }),
         command('song.quantize', 'Quantize', onAll(quantizeClips), { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && hasNotes() }),
         command('song.swing', 'Swing notes', onAll(swingTunes), { aka: ['swing', 'shuffle', 'groove'], enabled: hasNotes }),
         command('song.humanize', 'Humanize', onAll(loosenTunes), { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: hasNotes }),

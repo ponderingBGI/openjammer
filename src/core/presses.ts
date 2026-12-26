@@ -7,6 +7,7 @@
 import { pressTalk } from '../components/Ask/openAsk';
 import { bringInOrOut } from '../song/bringIn';
 import { loopFromSelection } from '../song/editingActions';
+import { dropPlayed } from '../song/hands';
 import { goToSection, sectionOf, stayHere } from '../song/goTo';
 import { recordNow } from '../song/recordNow';
 import { tapTempo } from '../song/tapTempo';
@@ -73,6 +74,7 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     line: () => void stepLine(1),
     /** Begin to talk with the assistant, or stop. */
     talk: () => pressTalk(),
+    drop: () => void dropPlayed(),
     /** The instrument plays the next one, or the one before. On a stage it says nothing by itself: the next key does. */
     sound: (_, about) => void goToSound(nextSound(idOfName(about), 1), true),
     before: (_, about) => void goToSound(nextSound(idOfName(about), -1), true),

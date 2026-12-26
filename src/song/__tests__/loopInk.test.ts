@@ -267,7 +267,7 @@ describe('L while the song plays', () => {
         strike(60, 5);
         loopFromSelection(now);
         expect(driver.comeRound, 'only behind the end of the round').not.toHaveBeenCalled();
-        vi.runAllTimers();
+        vi.runOnlyPendingTimers();
         expect(loop()).toEqual([0, BAR, true]);
         expect(notes()).toHaveLength(1);
         expect(driver.comeRound).toHaveBeenCalledWith(false);

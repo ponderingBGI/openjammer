@@ -16,6 +16,7 @@ import { followSong } from '../song/playInk';
 import { followShow } from '../song/show';
 import { STRIPS, type Strip } from '../song/strips';
 import { followHands } from '../song/turns';
+import { followPlaying } from '../song/hands';
 import { DEFAULT_PPQ as PPQ, meterAt, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
@@ -214,7 +215,7 @@ export function attachCoreInk(session: CoreSession): () => void {
     ];
     const key = openPatchKey();
     // Behind a door it is not known whose patch it is.
-    const unfollow = [followSong(), followHands(), followShow(), ...(key === 'door' ? [] : [followLeft(key)])];
+    const unfollow = [followSong(), followPlaying(), followHands(), followShow(), ...(key === 'door' ? [] : [followLeft(key)])];
     if (session.status === 'live') void list();
     return () => {
         gone = true;

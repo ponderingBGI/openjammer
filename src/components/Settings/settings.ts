@@ -22,6 +22,7 @@ import { useAudioStore } from '../../store/audioStore';
 import type { Action } from '../../store/commandRegistry';
 import { keybindingActions, useKeybindingsStore } from '../../store/keybindingsStore';
 import type { Setting } from '../../store/setting';
+import { setInTime, useInTime } from '../../song/inTime';
 import { useUpdatePreferences, type UpdateChannel } from '../../store/updatePreferencesStore';
 import { inputsToChoose, NULL, outputsToChoose, ratesToChoose } from './audioChoices';
 import { changeTheme } from './changeTheme';
@@ -180,6 +181,10 @@ const SETTINGS: readonly Listed[] = [
         },
     },
     {
+        id: 'in-time', title: 'Snap to the beat', part: 'audio', keywords: ['quantize', 'in time', 'timing', 'grid', 'tighten', 'record', 'magnet'],
+        read: () => ({ is: 'switch', on: useInTime.getState().on, turn: setInTime }),
+    },
+    {
         id: 'auto-update', title: 'Automatic updates', part: 'updates', keywords: ['update', 'updates', 'version'], freshen: lookAtUpdates,
         read: () => {
             const { autoUpdateEnabled, pinnedVersion, setAutoUpdateEnabled } = useUpdatePreferences.getState();
@@ -249,7 +254,7 @@ export function followSettings(tell: () => void): () => void {
             was = now;
             tell();
         }),
-        ...[useCoreAudioSettings, useAudioStore, useAccount, useReach, useModels, useUpdatePreferences, useKeybindingsStore].map((store) => (store.subscribe as (listener: () => void) => () => void)(tell)),
+        ...[useCoreAudioSettings, useAudioStore, useAccount, useReach, useModels, useUpdatePreferences, useKeybindingsStore, useInTime].map((store) => (store.subscribe as (listener: () => void) => () => void)(tell)),
     ];
     window.addEventListener('openjammer:theme-change', tell);
     heard.add(tell);

@@ -1,4 +1,5 @@
 import { useCanvasStore } from '../store/canvasStore';
+import { useEditingContextStore } from '../store/editingContextStore';
 import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore, type Pressed } from '../store/keybindingsStore';
 import { useUiViewStore } from '../store/uiViewStore';
 import { hasNativeTextSelection, isEditableTarget, isFocusableInOpenDialog } from '../utils/editableTarget';
@@ -113,6 +114,9 @@ function runs(event: KeyboardEvent, pressed: Pressed, allSets: readonly BindingS
     }
     const activeSurface = useUiViewStore.getState().surface;
     if (!surfacePath.some((entry) => entry.surface === activeSurface)) surfacePath.push({ surface: activeSurface });
+    const { isDragging, isPanning, isConnecting } = useCanvasStore.getState();
+    const free = !event.defaultPrevented && !isDragging && !isPanning && !isConnecting && !useEditingContextStore.getState().dragActive && !isFocusableInOpenDialog(event.target);
+    if (free && runSets(event, pressed, allSets, (binding) => binding.first)) return true;
     for (const [depth, entry] of surfacePath.entries()) {
         const surfaceSets = allSets.filter((set) => set.scope === 'surface' && set.surface === entry.surface && (!entry.setId || set.id === entry.setId));
         if (runSets(event, pressed, surfaceSets, depth > 0 ? (binding) => binding.inherit : undefined)) return true;

@@ -30,6 +30,18 @@ describe('keymap arbiter', () => {
         expect(run).not.toHaveBeenCalled();
     });
 
+    it('asks what was just done before the surface, unless something is held', () => {
+        const surface = vi.fn(() => true);
+        const first = vi.fn(() => true);
+        registerBindingSet({ id: 'canvas', scope: 'surface', surface: 'canvas', entries: [{ actionId: 'canvas.escape', run: surface }] });
+        registerBindingSet({ id: 'ink', scope: 'global', entries: [{ actionId: 'timeline.dropInk', first: true, run: first }] });
+        resolveKeydown(key('Escape'));
+        expect([first.mock.calls.length, surface.mock.calls.length]).toEqual([1, 0]);
+        useCanvasStore.setState({ isDragging: true });
+        resolveKeydown(key('Escape'));
+        expect([first.mock.calls.length, surface.mock.calls.length]).toEqual([1, 1]);
+    });
+
     it('falls through unhandled sets and stops at the first handled set', () => {
         const first = vi.fn(() => false);
         const second = vi.fn(() => true);

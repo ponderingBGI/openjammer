@@ -31,9 +31,10 @@ import {
     Slider,
     Spinner,
     StatusPill,
-    Surface,
+    Surface, Toggle,
 } from '@openjammer/oj-ui';
 import type { StatusPillStatus } from '@openjammer/oj-ui';
+import { setInTime, useInTime } from '../../song/inTime';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore, type LatencyClassification } from '../../store/audioStore';
 import { inWebCore } from '../../core/coreSwitch';
@@ -66,6 +67,12 @@ function latencyStatus(c: LatencyClassification): StatusPillStatus {
     if (c === 'excellent' || c === 'good') return 'ok';
     if (c === 'acceptable') return 'warn';
     return 'bad';
+}
+
+/** Off at first: it changes what a hand did. */
+function InTimeRow() {
+    const on = useInTime((state) => state.on);
+    return <Toggle checked={on} onChange={setInTime} label="Snap to the beat" description="A note you play a little off lands on the beat. Rolls and slides stay as you played them." />;
 }
 
 export function CoreAudioSettings() {
@@ -161,6 +168,7 @@ export function CoreAudioSettings() {
                             <output className="oj-set-value">{Math.round(velocity * 100)}%</output>
                         </div>
                     </div>
+                    <InTimeRow />
                 </section>
             </div>
         );
@@ -289,6 +297,10 @@ export function CoreAudioSettings() {
                         </Button>
                     </Callout>
                 )}
+            </section>
+
+            <section className="oj-set-section" aria-label="Playing">
+                <InTimeRow />
             </section>
 
             <details className="oj-aud-advanced">
