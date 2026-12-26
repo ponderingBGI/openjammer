@@ -666,6 +666,38 @@ p.ask-field__none { padding: 0 16px 14px; margin: 0; font-size: var(--text-md); 
     place-items: center;
 }
 
+/* At the pebble it is the pebble, grown to the side. */
+.ask-slip[data-joined='true'] {
+    border-radius: 17px;
+}
+
+.ask-slip[data-joined='true'] .ask-slip__inside {
+    gap: 0;
+    align-items: flex-end;
+    max-width: 360px;
+    min-height: 46px;
+    padding: 0 6px 0 0;
+}
+
+.ask-slip[data-joined='true'] .ask-slip__strand {
+    width: 46px;
+    height: 46px;
+}
+
+.ask-slip[data-joined='true'] .ask-slip__text {
+    align-self: center;
+    padding: 12px 8px 12px 0;
+}
+
+.ask-slip[data-joined='true'] .ask-slip__stop {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    min-height: 0;
+    padding: 0;
+    margin: 9px 0;
+}
+
 .ask-slip__strand > * {
     grid-area: 1 / 1;
 }
@@ -683,7 +715,7 @@ p.ask-field__none { padding: 0 16px 14px; margin: 0; font-size: var(--text-md); 
     opacity: 1;
 }
 
-.ask-slip:hover .ask-strand,
+.ask-slip:not([data-joined='true']):hover .ask-strand,
 .ask-slip__strand:focus-within .ask-strand {
     opacity: 0;
 }
@@ -992,6 +1024,22 @@ p.ask-field__none { padding: 0 16px 14px; margin: 0; font-size: var(--text-md); 
 .ask-pebble:focus-visible {
     outline: 0;
     box-shadow: var(--shadow-overlay), var(--focus-ring);
+}
+
+/* What was asked is drawn around it: it is only pressed there. */
+.ask-pebble[data-joined='true'],
+.ask-pebble[data-joined='true']:is(:hover, :focus-visible) {
+    grid-template-columns: auto 0fr;
+    background: transparent;
+    box-shadow: none;
+}
+
+.ask-pebble[data-joined='true'] > * {
+    visibility: hidden;
+}
+
+.ask-pebble[data-joined='true']:focus-visible {
+    box-shadow: var(--focus-ring);
 }
 
 /* While the field that grew out of it is open, the pebble is the field. */

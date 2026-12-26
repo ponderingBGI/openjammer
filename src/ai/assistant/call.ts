@@ -67,6 +67,13 @@ const VOICE = `You are the assistant inside Openjammer, a program for live music
 /** What the thread behind it is told: it is the one that is asked by words too. */
 const IN_CALL = `You are in a voice call with them. What they want is handed on to you by the voice that talks with them, and your last words are said to them aloud in their headphones: one short sentence, as it is spoken, with no ids and no marks. Act at once; say nothing before you do. You hear how things are when the call begins. You and they change it as you go, so \`look\` where it matters and you did not make it yourself.`;
 
+const BEGINS = `${IN_CALL}\n\nThis is how things are now.\n\n`;
+
+/** Codex takes up no call that begins with more than 8192 tokens, which it counts as four bytes each. */
+const TAKES = 8192 * 4;
+/** So many bytes of how things are fit in, with room for how Codex may count another day. */
+export const CALL_ROOM = Math.floor(TAKES * 0.9) - new TextEncoder().encode(BEGINS).length;
+
 /** Whether this assistant holds calls: only Codex does, and only where it may use the computer, since it refuses one in a thread that is closed off. */
 export async function holdsCalls({ service }: Account): Promise<boolean> {
     if (service !== 'codex') return false;
@@ -99,6 +106,9 @@ export async function holdCall(work: CallWork): Promise<Call> {
     let said = '';
     /** What each of the two is saying now. */
     const saying = { they: '', it: '' };
+    /** Whether the call was taken up, and whether it was turned down before it was. */
+    let answered = false;
+    let refused = false;
 
     const stop = () => {
         if (over.signal.aborted) return;
@@ -106,7 +116,7 @@ export async function holdCall(work: CallWork): Promise<Call> {
         turn?.left();
         closeLine();
         // It starts again where this one ends, and stands by for what comes next.
-        standing.back(false);
+        standing.back(refused);
     };
     const end = (why: string) => {
         if (over.signal.aborted) return;
@@ -124,8 +134,11 @@ export async function holdCall(work: CallWork): Promise<Call> {
         if (method === undefined) return error && end(String(error.message ?? ''));
         switch (method) {
             case 'thread/realtime/sdp':
+                answered = true;
                 return void answerLine(String(params.sdp)).catch((failed: unknown) => end(String(failed)));
             case 'thread/realtime/error':
+                // Nothing of it began: the program is as it was, and need not start again.
+                refused = !answered;
                 return end(String(params.message));
             case 'thread/realtime/closed':
                 return end(String(params.reason ?? 'The call ended.'));
@@ -183,7 +196,7 @@ export async function holdCall(work: CallWork): Promise<Call> {
         stop();
         throw new TalkError(String(error));
     });
-    pipe.say({ id: 'call', method: 'thread/realtime/start', params: { threadId: standing.dialect.thread!(), prompt: VOICE, realtimeStartInstructions: `${IN_CALL}\n\nThis is how things are now.\n\n${begins}`, transport: { type: 'webrtc', sdp } } });
+    pipe.say({ id: 'call', method: 'thread/realtime/start', params: { threadId: standing.dialect.thread!(), prompt: VOICE, realtimeStartInstructions: `${BEGINS}${begins}`, transport: { type: 'webrtc', sdp } } });
     return {
         hear: (sound, rate) => {
             if (!over.signal.aborted) void lineHears(small(atRate(sound, rate, EAR_RATE))).catch(() => {});

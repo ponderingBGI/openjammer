@@ -32,4 +32,16 @@ describe('a held key', () => {
         wait();
         expect(held).toHaveBeenCalledOnce();
     });
+
+    it('is a tap where the page stood still and hears late that the key came up', () => {
+        const held = pressed();
+        // The timer and the key that came up both wait until the page moves again.
+        vi.setSystemTime(Date.now() + 900);
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 900);
+        wait();
+        up('KeyK', 'k');
+        clock.mockRestore();
+        wait();
+        expect(held).not.toHaveBeenCalled();
+    });
 });
