@@ -10,7 +10,7 @@
 
 import { create } from 'zustand';
 import { useArrangementStore } from '../store/arrangementStore';
-import { useGraphStore } from '../store/graphStore';
+import { graphToday } from '../steps/look';
 import { logger } from '../utils/log';
 import { laneOf } from './beginSong';
 import { notesUntil, PHRASE_GAP_MS, phraseEnd, useInk, type InkNote, type Phrase } from './ink';
@@ -70,7 +70,7 @@ const same = (a: Pick<Played, 'at' | 'on'>) => (b: Pick<Played, 'at' | 'on'>): b
 const nameOf = (on: string): string => {
     const lane = laneOf(on);
     const { tracks = [] } = useArrangementStore.getState().arrangement ?? {};
-    return (typeof lane === 'object' ? lane.name : tracks.find((track) => (track.id ?? track.ref) === lane)?.name) || String(useGraphStore.getState().nodes.get(on)?.data.name ?? on);
+    return (typeof lane === 'object' ? lane.name : tracks.find((track) => (track.id ?? track.ref) === lane)?.name) || String(graphToday().nodes.get(on)?.data.name ?? on);
 };
 
 /** When a phrase was begun, by the clock on the wall. */

@@ -94,10 +94,13 @@ test('a dial and a button wait for a control of the device, one after the other,
     // Record has no button on the screen to give a pad to. The one of the device records, and ends the take.
     expect(await does(page)).toMatch(/record=108\b/);
     const rolls = page.locator('.oj-transport__play');
-    await midi.turn(108, 0, 127);
+    // A button is all the way down and up again, with nothing between.
+    const press = () => midi.turn(108, 127, 0, 20);
+    await press();
     await expect(rolls).toHaveAttribute('aria-label', 'Stop');
-    await midi.turn(108, 127, 0);
-    await midi.turn(108, 0, 127);
+    // Until the song is on its way, another press would end the take before it began, and does nothing.
+    await page.waitForTimeout(400);
+    await press();
     await expect(rolls).toHaveAttribute('aria-label', 'Play');
 });
 

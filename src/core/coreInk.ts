@@ -6,7 +6,7 @@
 
 import { DRUM_CHANNEL } from '../midi/devices';
 import { tempoNow, useArrangementStore } from '../store/arrangementStore';
-import { useGraphStore } from '../store/graphStore';
+import { graphToday } from '../steps/look';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { playedFrom, playerOf, type Played } from '../song/beginSong';
@@ -103,7 +103,7 @@ export function noteOf(words: readonly string[]): CoreNote | null {
 
 /** The strips of the keyboard `node` that the card `instrument` hears, straight or added to those of another keyboard. */
 function stripsHeard(node: string, instrument: string): Strip[] {
-    const { connections, nodes } = useGraphStore.getState();
+    const { connections, nodes } = graphToday();
     const wires = [...connections.values()];
     return STRIPS.filter((strip) => wires.some((wire) => wire.targetNodeId === instrument && wire.targetPortId === strip
         && (wire.sourceNodeId === node ? wire.sourcePortId === strip : nodes.get(wire.sourceNodeId)?.data[CORE_KIND_KEY] === 'ctl.add'
@@ -125,7 +125,7 @@ export function attachCoreInk(session: CoreSession): () => void {
         const input = /^midi:(\d+)$/.exec(from);
         if (input) return nodesHearingInput(session.patch, inputs, Number(input[1]), channel);
         // By its id on the canvas, inside a group too.
-        const node = useGraphStore.getState().nodes.get(from);
+        const node = graphToday().nodes.get(from);
         return KEYBOARDS.has(String(node?.data[CORE_KIND_KEY])) ? [from] : [];
     };
     /** Whether nothing is wired to a keyboard. Asked of the patch: the key that brought a device is here before its card is. */
@@ -139,15 +139,15 @@ export function attachCoreInk(session: CoreSession): () => void {
         if (!note) return;
         const at = clock.at(words);
         // A drum that is hit on its card is played as from the keys that play the kit, but the engine records only those keys.
-        const hit = useGraphStore.getState().nodes.get(from)?.ports.some((port) => port.direction === 'input' && port.id === 'notes');
+        const hit = graphToday().nodes.get(from)?.ports.some((port) => port.direction === 'input' && port.id === 'notes');
         for (const node of hit ? [playerOf(from)] : keyboards(from, note.channel)) {
             const { press, release, pedal, push } = useInk.getState();
             // The engine leaves the first channel unsaid.
             const channel = note.channel ?? 1;
             const drum = !hit && note.channel === DRUM_CHANNEL;
-            if (!hit && note.what === 'on' && note.key !== undefined && (padHasJob(useGraphStore.getState(), node, note.key, channel) || padIsJoining(session))) continue;
+            if (!hit && note.what === 'on' && note.key !== undefined && (padHasJob(graphToday(), node, note.key, channel) || padIsJoining(session))) continue;
             // Drums of their own are a performance of their own.
-            const pads = drum && [...useGraphStore.getState().connections.values()].some((wire) => wire.sourceNodeId === node && wire.sourcePortId === PADS);
+            const pads = drum && [...graphToday().connections.values()].some((wire) => wire.sourceNodeId === node && wire.sourcePortId === PADS);
             if (note.what === 'on' && note.key !== undefined) {
                 // With no cable to anything nobody heard it, so there is nothing to keep.
                 if (!hit && nowhere(node)) continue;
