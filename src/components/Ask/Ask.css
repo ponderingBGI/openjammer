@@ -52,10 +52,15 @@
 }
 
 .ask-field__inside {
-    /* One width for all it shows: nothing jumps while words are typed. */
+    /* One width for all it shows, and the last row at its foot: nothing jumps while words are typed. */
+    display: flex;
+    flex-direction: column;
     width: 526px;
     max-width: calc(100vw - 24px);
 }
+
+.ask-field__inside > * { flex: none; }
+.ask-field__inside > .ask-does { margin-top: auto; }
 
 .ask-field__words {
     display: flex;

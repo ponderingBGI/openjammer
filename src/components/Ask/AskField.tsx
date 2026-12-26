@@ -94,6 +94,17 @@ export function AskField({ from, place, start, words, offer, context, onAsk, onC
         };
     }, [box, onClose]);
 
+    // While somebody types the box does not breathe with each letter: it grows at once, and is smaller when the keys rest.
+    const rests = useRef<ReturnType<typeof setTimeout>>(undefined);
+    useEffect(() => () => clearTimeout(rests.current), []);
+    const onTyped = () => {
+        const content = inside.current;
+        if (!content) return;
+        content.style.minHeight = `${content.offsetHeight}px`;
+        clearTimeout(rests.current);
+        rests.current = setTimeout(() => { content.style.minHeight = ''; }, STILL_MS);
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
         // What is typed here is typed here: no note, no shortcut of the canvas.
         event.stopPropagation();
@@ -112,6 +123,7 @@ export function AskField({ from, place, start, words, offer, context, onAsk, onC
                         text={text}
                         offer={offered}
                         onText={setText}
+                        onTyped={onTyped}
                         context={context}
                         onAsk={async (said) => {
                             if ((await onAsk(said, now())) === 'held') setShowing('who');
@@ -134,13 +146,16 @@ function withRelated(found: readonly Section[], more: readonly Section[]): reado
 /** Where the arrows go: along a row, or from one to the next. */
 const STEPS: Readonly<Record<string, { by: 1 | -1; row?: true }>> = { ArrowDown: { by: 1, row: true }, ArrowUp: { by: -1, row: true }, ArrowRight: { by: 1 }, ArrowLeft: { by: -1 } };
 
+/** So long the keys rest before the box is as small as what is in it. In milliseconds. */
+const STILL_MS = 600;
+
 /** So long the keys rest on a sound before it is heard: walking past is not asking. In milliseconds. */
 const RESTS_MS = 130;
 
 /** How much of the room the words to press take, at two lines, and what the keys do. */
 const TAKES = { groups: 72, does: 36 };
 
-function Words({ text, offer, onText, context, onAsk, onClose }: { text: string; offer: boolean; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
+function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text: string; offer: boolean; onText: (text: string) => void; /** A key of theirs did it. */ onTyped: () => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
     const list = useId();
     const input = useRef<HTMLTextAreaElement>(null);
     // Kinds an engine learns of while the field is open are commands too.
@@ -567,6 +582,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                     autoComplete="off"
                     spellCheck={false}
                     onChange={(event) => {
+                        onTyped();
                         onText(event.target.value.replace(/\n/g, ' '));
                         setPlucked((n) => n + 1);
                     }}
