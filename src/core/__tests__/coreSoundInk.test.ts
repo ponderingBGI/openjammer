@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptySong } from '../../song/emptySong';
 import { keepPhrase, phraseWindow, useInk } from '../../song/ink';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
+import { useAskStore } from '../../store/askStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useCoreLive } from '../coreLiveStore';
@@ -64,6 +65,30 @@ afterEach(() => {
     useCoreLive.setState({ input: null });
 });
 const seconds = (take: { seconds: number } | undefined) => Math.round((take?.seconds ?? 0) * 10) / 10;
+
+describe('what is not sung to the song', () => {
+    const phrases = async (cables: string[], talk: object | null) => {
+        useInk.getState().clear();
+        useAskStore.setState({ talk: talk as never });
+        const { session, done } = engine(sing(3, [0.5, 1.5]), [], cables);
+        detach = attachSoundInk(session, 1);
+        // One that is off is not even listened to.
+        await (cables.length ? new Promise((resolve) => { setTimeout(resolve, 60); }) : done());
+        useAskStore.setState({ talk: null });
+        const { phrases, aside } = useInk.getState();
+        return phrases.length + aside.length;
+    };
+    it('is what is said to the assistant, and what a microphone hears that is off', async () => {
+        expect(await phrases([], { muted: false })).toBe(0);
+        detach();
+        expect(await phrases(['set mic.mute 1'], null)).toBe(0);
+        detach();
+        // Less than half is on, for the engine too.
+        expect(await phrases(['set mic.mute 0.25'], null)).toBe(1);
+        detach();
+        expect(await phrases([], { muted: true })).toBe(1);
+    });
+});
 
 describe('where the song is at a frame', () => {
     it('goes on from what the transport said last, through its loop', () => {

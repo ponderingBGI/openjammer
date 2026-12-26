@@ -7,6 +7,8 @@ export interface PitchRange {
 
 const EMPTY_RANGE: PitchRange = { lo: 48, hi: 72 };
 export const LANE_HEIGHT = 72;
+/** The least and the most a hand makes of a lane. */
+const [LEAST, MOST] = [28, 1200];
 
 /** The name a lane goes by while the instrument it plays has no track. */
 export const laneId = (instrument: string): string => `lane:${instrument}`;
@@ -56,6 +58,8 @@ interface TrackLaneViewStore {
     headerWidth: number;
     rememberPitchRange: (trackId: string, range: PitchRange) => void;
     setLaneHeight: (trackId: string, height: number) => void;
+    /** As high again as what is in it needs. */
+    fitLane: (trackId: string) => void;
     setAllLaneHeights: (trackIds: readonly string[], height: number) => void;
     setHeaderWidth: (width: number) => void;
     enterClip: (trackId: string, clipId: string, atTick?: number) => void;
@@ -83,10 +87,14 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
         });
     },
     setLaneHeight: (trackId, height) => set((state) => ({
-        laneHeights: { ...state.laneHeights, [trackId]: Math.max(28, Math.min(480, height)) },
+        laneHeights: { ...state.laneHeights, [trackId]: Math.max(LEAST, Math.min(MOST, height)) },
     })),
+    fitLane: (trackId) => set((state) => {
+        const { [trackId]: _, ...laneHeights } = state.laneHeights;
+        return { laneHeights };
+    }),
     setAllLaneHeights: (trackIds, height) => set((state) => {
-        const clamped = Math.max(28, Math.min(480, height));
+        const clamped = Math.max(LEAST, Math.min(MOST, height));
         const laneHeights = { ...state.laneHeights };
         for (const trackId of trackIds) laneHeights[trackId] = clamped;
         return { laneHeights };

@@ -22,6 +22,7 @@ import { sectionOf, spanAt } from '../song/goTo';
 import type { Arrangement } from '../song/types';
 import { parseNote } from './coreLive';
 import { idOfName } from './coreSongNotes';
+import { micIsOn, talksAside } from './microphones';
 import { useCoreClock } from './coreClock';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { quoteText } from './protocol';
@@ -56,6 +57,8 @@ export interface Now {
     beat: number | null;
     /** The assistant: null while nobody talks with it. */
     talk: { up: boolean; muted: boolean; works: boolean; level: number } | null;
+    /** Whether what a microphone hears is kept. */
+    mic: (about?: string) => boolean;
 }
 
 const pulse = (t: number, every: number) => 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / every);
@@ -81,6 +84,7 @@ export function buttonLight(word: string, now: Now, track?: { colour: Rgb; mute:
         case 'click': return at(WHITE, now.clicks ? Math.max(REST, beats(now)) : REST / 2);
         case 'tap': return at(WHITE, Math.max(REST, beats(now)));
         case 'talk': return talkLight(now);
+        case 'mic': return on(RED, now.mic(word.includes('.') ? idOfName(word.slice(4)) : undefined));
         case 'mute': case 'bring': return track ? on(track.colour, !track.mute) : at(WHITE, REST);
         case 'solo': return track ? on(track.colour, track.solo) : at(WHITE, REST);
         case 'section': return on(WHITE, part === true);
@@ -207,6 +211,7 @@ export function attachDeviceLights(session: CoreSession): () => void {
         return {
             t, rolls, beat, records: song.isRecording, loops: song.loopEnabled, clicks: song.clickEnabled,
             talk: talk && { up: talk.up, muted: talk.muted, works, level: Math.max(talk.hears(), talk.says()) },
+            mic: (about) => micIsOn(about) && !talksAside(),
             moves: rolls || talk !== null,
         };
     };

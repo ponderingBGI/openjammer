@@ -388,7 +388,7 @@ describe('ArrangementSurface', () => {
         expect(laneHandle).not.toBeNull();
         expect(headerHandle).not.toBeNull();
         const structuralCss = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/gestureHandles.css'), 'utf8');
-        expect(structuralCss).toMatch(/\.arrangement-lane__resize\s*{[^}]*height:\s*5px;[^}]*cursor:\s*ns-resize;/s);
+        expect(structuralCss).toMatch(/\.arrangement-lane__resize\s*{[^}]*height:\s*9px;[^}]*cursor:\s*ns-resize;/s);
         expect(structuralCss).toMatch(/\.arrangement-header-resize\s*{[^}]*width:\s*6px;[^}]*cursor:\s*col-resize;/s);
 
     });

@@ -17,13 +17,16 @@ export interface MuteButtonProps {
     /** The output that drives it, where one does. */
     from: string | undefined;
     onMute: (muted: boolean) => void;
+    /** The word a pad has for it (`midi/does.ts`): each press then turns it over. */
+    press?: string;
 }
 
-export function MuteButton({ node, what, muted, from, onMute }: MuteButtonProps) {
+export function MuteButton({ node, what, muted, from, onMute, press }: MuteButtonProps) {
     return <PortDial node={node} port="mute" from={from} value={muted ? 1 : 0}>{({ value, driven }, turn) => {
         const on = value >= 0.5;
         return <IconButton
             className="mute-button"
+            data-press={press}
             variant="node"
             label={on ? `Unmute ${what}` : `Mute ${what}`}
             aria-pressed={on}

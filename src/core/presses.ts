@@ -15,6 +15,7 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { PRESSES as NAMES, type Does } from '../midi/does';
 import { idOfName } from './coreSongNotes';
 import { isPlayed, useCoreTransport } from './coreTransport';
+import { pressMic } from './microphones';
 import { goToSound, nextSound } from './nextSound';
 import { stepSong } from './setList';
 import { toggleTransport } from './toggleTransport';
@@ -80,6 +81,7 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     line: () => void stepLine(1),
     /** Begin to talk with the assistant, or stop. */
     talk: () => pressTalk(),
+    mic: (_, about) => pressMic(about && idOfName(about)),
     drop: () => void dropPlayed(),
     /** The instrument plays the next one, or the one before. On a stage it says nothing by itself: the next key does. */
     sound: (_, about) => void goToSound(nextSound(idOfName(about), 1), true),

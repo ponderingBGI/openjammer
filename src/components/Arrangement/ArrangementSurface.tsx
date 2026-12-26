@@ -4,7 +4,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { gridAt, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
 import { LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useBindingSet } from '../../keymap/useKeymap';
-import { arrangementLengthTicks, barStart, formatBarBeat, meterAt, timebase } from '../../song/time';
+import { arrangementLengthTicks, barStart, DEFAULT_PPQ, formatBarBeat, meterAt, timebase } from '../../song/time';
 import { useFollowsDock } from '../Dock/dockMotion';
 import { TimelineNotices } from './TimelineNotices';
 import { RulerStack } from './RulerStack';
@@ -57,7 +57,7 @@ import { takeRows } from '../../song/takes';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
 import { chooseAll, copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, moveChosenDown, muteSelection, nameChosenTime, nudgeChosen, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
-import { FIRST_BARS, virtualizationWindow } from './geometry';
+import { FIRST_BARS, laneFor, virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
 import { hearsOthers, isGroup } from '../../song/groups';
@@ -280,7 +280,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const loop = (arrangement.locations ?? []).find((location) => location.kind === 'loop');
     const punch = (arrangement.locations ?? []).find((location) => location.kind === 'punch');
     const fieldHeight = Math.max(0, view.height - ruler);
-    const closedHeight = (trackId: string) => laneHeights[trackId] ?? LANE_HEIGHT;
+    const ownHeights = useMemo(() => new Map(arrangement.tracks.map((track) => [track.id ?? track.ref, laneFor(track, arrangement.sources, arrangement.ppq ?? DEFAULT_PPQ, LANE_HEIGHT)])), [arrangement]);
+    const closedHeight = (trackId: string) => laneHeights[trackId] ?? ownHeights.get(trackId) ?? LANE_HEIGHT;
     /** The lane of the clip one is inside of takes the room there is, with a little of the track above it left. */
     const openHeight = Math.min(560, Math.max(180, fieldHeight - (fieldHeight > 300 ? ABOVE_OPEN : 0)));
     const laneHeight = (trackId: string) => {

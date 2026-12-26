@@ -370,7 +370,7 @@ function InputPanel({ node }: { node: GraphNode }) {
     ], [inputs, heard]);
     return <div className="core-input" data-core-live-panel="audio.in">
         <div className="core-input__heard">
-            <MuteButton node={node.id} what={nodeName(node)} muted={numberOf(node, 'mute', 0) >= 0.5} from={((node.data as Record<string, unknown>).coreDriven as Record<string, string> | undefined)?.mute} onMute={(muted) => updateNodeData<NodeData>(node.id, { mute: muted ? 1 : 0 })} />
+            <MuteButton node={node.id} press={`mic.${songId(node.id)}`} what={nodeName(node)} muted={numberOf(node, 'mute', 0) >= 0.5} from={((node.data as Record<string, unknown>).coreDriven as Record<string, string> | undefined)?.mute} onMute={(muted) => updateNodeData<NodeData>(node.id, { mute: muted ? 1 : 0 })} />
             <InputString from={`${node.id}.audio`} name={nodeName(node)} open={Boolean(input)} busy={!session || changing} onOpen={() => { setAsked(true); void openInput(session); }} />
         </div>
         {(asked || !input) && refused && !changing && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
