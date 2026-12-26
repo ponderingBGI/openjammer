@@ -1,10 +1,12 @@
 /**
- * The person's own agent, at the pebble: whether it may come in, and that it
+ * The person's own agent, at the pebble: whether it may come in, what it asks
+ * before it does it on the computer, and that it
  * works here while it does. Nothing waits for an answer; the canvas is theirs.
  */
 
 import { Button, IconButton, IconClose } from '@openjammer/oj-ui';
 import { useCallback, useState, type ReactNode } from 'react';
+import { useQuestions } from '../../ai/assistant/allow';
 import { letIn, stop, turnAway, useDoor } from '../../ai/door';
 import { Strand } from './Strand';
 import type { AgentWork } from './useAgentWork';
@@ -22,6 +24,19 @@ interface AskAgentProps {
 
 export function AskAgent(props: AskAgentProps) {
     const { asking, elsewhere, agents } = useDoor();
+    const question = useQuestions(({ questions }) => questions[0]);
+    if (question) {
+        return (
+            <Slip {...props} key={question.what} name={`${question.name} asks: ${question.what}`} working={false}>
+                <Button variant="primary" onClick={() => question.answer(true)}>
+                    Let it
+                </Button>
+                <IconButton label="No" onClick={() => question.answer(false)}>
+                    <IconClose />
+                </IconButton>
+            </Slip>
+        );
+    }
     if (asking) {
         return (
             <Slip {...props} key={asking.port} name={`Let ${asking.name} in?`} working={false}>

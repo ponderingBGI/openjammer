@@ -4,9 +4,9 @@
  *
  * With the engine in the page it goes into the engine's own audio context, and
  * its bytes come straight from the project's files: the audio thread carries
- * neither. On the desktop the engine hands out the bytes (`fetch <hash> kept`)
- * and the page plays them through a context of its own, beside the engine on
- * the computer's usual output; it is there only while a sound is heard.
+ * neither. On the desktop the engine hands out the bytes (`fetch <hash> kept`),
+ * the page reads them, and the engine plays them over its own output
+ * (`engineVoice.ts`), so it is heard where the music is.
  *
  * A file of the person's own folders is heard the same way, without a copy of
  * it in the project: a short one read whole, a song as it plays.
@@ -20,7 +20,10 @@ import { useGraphStore } from '../store/graphStore';
 import { parseBlobRef } from './coreLive';
 import type { CoreTake } from './coreLiveStore';
 import type { CoreSession } from './CoreSession';
+import { useCoreRuntime } from './coreRuntime';
+import { engineVoice } from './engineVoice';
 import { readSound } from './readSound';
+import type { FileRead } from './web/soundFiles';
 import { fetchBlob, sampleInfoOf, setOwnBlobs, type SampleInfo } from './coreSamples';
 
 /** What the engine in the page lends: where it plays, and the project's files. */
@@ -46,20 +49,22 @@ export const keptInfo = (session: CoreSession, hash: string): Promise<SampleInfo
 
 /** How many sounds stay ready to be heard again at once. */
 const READY = 6;
-const decoded = new Map<string, Promise<AudioBuffer | null>>();
+const decoded = new Map<string, Promise<FileRead | null>>();
 
 /** A sound file as the page plays it. */
-async function bufferOf(bytes: Uint8Array): Promise<AudioBuffer> {
-    const { rate, channels } = await readSound(bytes, page?.context.sampleRate);
+const readWhole = (bytes: Uint8Array): Promise<FileRead> => readSound(bytes, page?.context.sampleRate);
+
+/** The same for a context of the browser's. */
+function bufferOf({ rate, channels }: FileRead): AudioBuffer {
     const buffer = new AudioBuffer({ length: channels[0]!.length, numberOfChannels: channels.length, sampleRate: rate });
     channels.forEach((channel, n) => buffer.copyToChannel(channel, n));
     return buffer;
 }
 
 /** Have a sound ready, by the bytes of its file, so that the press on it is heard at once. */
-function readyBytes(id: string, read: () => Promise<Uint8Array | null>): Promise<AudioBuffer | null> {
+function readyBytes(id: string, read: () => Promise<Uint8Array | null>): Promise<FileRead | null> {
     const found = decoded.get(id) ?? read()
-        .then((bytes) => bytes && bufferOf(bytes))
+        .then((bytes) => bytes && readWhole(bytes))
         .catch(() => null)
         .then((buffer) => {
             if (!buffer) decoded.delete(id);
@@ -86,14 +91,12 @@ interface Voice {
     from: (part: number) => Promise<void> | void;
     end: () => void;
 }
-/** Where a sound is played, and who hears that it ended. */
+/** Where a sound is played, and who hears that it ended: in the page's context, or by the engine beside it. */
 interface Hearing {
-    context: AudioContext;
-    into: AudioNode;
+    into: { context: AudioContext; node: AudioNode } | CoreSession;
     ended: () => void;
 }
-let playing: { context: AudioContext; voice: Voice; level: GainNode; letGo: () => void } | null = null;
-let own: AudioContext | null = null;
+let playing: { voice: Voice; letGo: () => void } | null = null;
 let turn = 0;
 
 /** How loud the speaker of the canvas is set. */
@@ -109,7 +112,10 @@ export function heardOf(): number {
 }
 
 /** A sound that is read whole: it is heard without a wait. */
-function wholeVoice({ context, into, ended }: Hearing, buffer: AudioBuffer): Voice {
+async function wholeVoice({ into, ended }: Hearing, sound: FileRead): Promise<Voice | null> {
+    if (!('context' in into)) return engineVoice(into, sound, speakerLevel, ended);
+    const { context, node } = into;
+    const buffer = bufferOf(sound);
     let source: AudioBufferSourceNode | null = null;
     let since = 0;
     const end = () => {
@@ -122,7 +128,7 @@ function wholeVoice({ context, into, ended }: Hearing, buffer: AudioBuffer): Voi
         from(part) {
             end();
             source = new AudioBufferSourceNode(context, { buffer });
-            source.connect(into);
+            source.connect(node);
             source.onended = ended;
             source.start(0, part * buffer.duration);
             since = context.currentTime - part * buffer.duration;
@@ -132,7 +138,14 @@ function wholeVoice({ context, into, ended }: Hearing, buffer: AudioBuffer): Voi
 }
 
 /** A song, read as it plays: a file, or one on the web by its address. One that the system plays none of is read whole first. Null when it cannot be had. */
-async function streamVoice({ context, into, ended }: Hearing, song: Blob | string): Promise<Voice | null> {
+async function streamVoice(hearing: Hearing, song: Blob | string): Promise<Voice | null> {
+    const { into, ended } = hearing;
+    const whole = async (from: Blob | Response) => wholeVoice(hearing, await readWhole(new Uint8Array(await from.arrayBuffer())));
+    if (!('context' in into)) {
+        const from = typeof song === 'string' ? await fetch(song).catch(() => null) : song;
+        return from && (!('ok' in from) || from.ok) ? whole(from).catch(() => null) : null;
+    }
+    const { context, node } = into;
     const url = typeof song === 'string' ? song : URL.createObjectURL(song);
     const element = new Audio();
     // Without it what comes from another site is silent here.
@@ -144,11 +157,11 @@ async function streamVoice({ context, into, ended }: Hearing, song: Blob | strin
         element.onerror = () => said(false);
     });
     if (!known) {
-        const buffer = await fetch(url).then(async (file) => (file.ok ? bufferOf(new Uint8Array(await file.arrayBuffer())) : null)).catch(() => null);
+        const voice = await fetch(url).then((file) => (file.ok ? whole(file) : null)).catch(() => null);
         if (typeof song !== 'string') URL.revokeObjectURL(url);
-        return buffer && wholeVoice({ context, into, ended }, buffer);
+        return voice;
     }
-    new MediaElementAudioSourceNode(context, { mediaElement: element }).connect(into);
+    new MediaElementAudioSourceNode(context, { mediaElement: element }).connect(node);
     return {
         heard: () => element.currentTime / (element.duration || 1),
         async from(part) {
@@ -164,18 +177,38 @@ async function streamVoice({ context, into, ended }: Hearing, song: Blob | strin
     };
 }
 
+/** Have it heard in the page, as loud as the speaker is set. What this gives lets go of it without a click. */
+function intoPage(context: AudioContext, level: GainNode, voice: Voice): () => void {
+    level.connect(context.destination);
+    const off = useGraphStore.subscribe(() => level.gain.setTargetAtTime(speakerLevel(), context.currentTime, 0.01));
+    return () => {
+        off();
+        level.gain.cancelScheduledValues(context.currentTime);
+        level.gain.setTargetAtTime(0, context.currentTime, 0.005);
+        setTimeout(() => {
+            voice.end();
+            level.disconnect();
+        }, 40);
+    };
+}
+
 /** Play what `make` answers from a place in it, in place of what is heard. False when it cannot be played; rejects when `make` does. */
 async function begin(id: string, part: number, make: (hearing: Hearing) => Promise<Voice | null>): Promise<boolean> {
     stopHearing();
     const mine = turn;
     useHearing.setState({ id });
-    const context = page?.context ?? (own ??= new AudioContext());
-    const level = new GainNode(context, { gain: speakerLevel() });
+    const session = useCoreRuntime.getState().binding?.session;
+    const context = page?.context;
+    const level = context && new GainNode(context, { gain: speakerLevel() });
+    if (!level && !session) {
+        stopHearing();
+        return false;
+    }
     const ended = () => {
         if (mine === turn) stopHearing();
     };
     try {
-        const voice = await make({ context, into: level, ended });
+        const voice = await make({ into: level ? { context: page!.context, node: level } : session!, ended });
         if (mine !== turn) {
             voice?.end();
             return true;
@@ -184,16 +217,14 @@ async function begin(id: string, part: number, make: (hearing: Hearing) => Promi
             stopHearing();
             return false;
         }
-        level.connect(context.destination);
-        const letGo = useGraphStore.subscribe(() => level.gain.setTargetAtTime(speakerLevel(), context.currentTime, 0.01));
-        playing = { context, voice, level, letGo };
+        playing = { voice, letGo: level ? intoPage(context!, level, voice) : () => voice.end() };
     } catch (error) {
         if (mine !== turn) return true;
         stopHearing();
         throw error;
     }
     try {
-        if (context.state !== 'running') await context.resume();
+        if (context && context.state !== 'running') await context.resume();
         if (mine === turn) await playing.voice.from(part);
         return true;
     } catch {
@@ -256,15 +287,5 @@ export function stopHearing(): void {
     const was = playing;
     playing = null;
     if (useHearing.getState().id !== null) useHearing.setState({ id: null });
-    if (!was) return;
-    was.letGo();
-    const { context, level, voice } = was;
-    level.gain.cancelScheduledValues(context.currentTime);
-    level.gain.setTargetAtTime(0, context.currentTime, 0.005);
-    setTimeout(() => {
-        voice.end();
-        level.disconnect();
-        // The output is let go of too, unless another sound took it.
-        if (context === own && !playing && useHearing.getState().id === null) void own.suspend();
-    }, 40);
+    was?.letGo();
 }

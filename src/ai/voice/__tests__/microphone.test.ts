@@ -1,71 +1,57 @@
-/** The microphone: open only while somebody talks, and silence is nothing said. */
+/** The microphone: open only while somebody talks. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listen, loudest, whyNoMicrophone } from '../microphone';
+import { loudest, openMicrophone, whyNoMicrophone } from '../microphone';
 
-const track = { stop: vi.fn() };
-let said: Float32Array;
-let left: Float32Array | undefined;
+const track = { stop: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() };
 const getUserMedia = vi.fn(async (_: MediaStreamConstraints) => ({ getTracks: () => [track] }));
-class Recorder {
-    state = 'inactive';
-    mimeType = 'audio/webm';
-    ondataavailable: (event: { data: Blob }) => void = () => {};
-    onstop: () => void = () => {};
-    start() {
-        this.state = 'recording';
-    }
-    stop() {
-        this.state = 'inactive';
-        this.ondataavailable({ data: new Blob(['sound']) });
-        this.onstop();
-    }
-}
+type Hears = { onaudioprocess: ((event: object) => void) | null; connect: () => void };
+let pieces: Hears;
 const voice = (seconds: number, level: number) => Float32Array.from({ length: seconds * 16_000 }, (_, i) => level * Math.sin(i / 8));
+const hears = (...sides: Float32Array[]) => pieces.onaudioprocess?.({ inputBuffer: { numberOfChannels: sides.length, getChannelData: (channel: number) => sides[channel] } });
 
 beforeEach(() => {
     vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
-    vi.stubGlobal('MediaRecorder', Recorder);
     vi.stubGlobal('AudioContext', class {
-        createAnalyser = () => ({ fftSize: 0, getFloatTimeDomainData: (into: Float32Array) => into.set(said.subarray(0, into.length)) });
+        sampleRate = 48_000;
+        resume = async () => {};
+        createScriptProcessor = () => (pieces = { onaudioprocess: null, connect: () => {} });
         createMediaStreamSource = () => ({ connect: () => {} });
         close = async () => {};
     });
-    vi.stubGlobal('OfflineAudioContext', class {
-        decodeAudioData = async () => ({ numberOfChannels: left ? 2 : 1, getChannelData: (channel: number) => (channel ? said : (left ?? said)) });
-    });
-    track.stop.mockClear();
-    getUserMedia.mockClear();
-    left = undefined;
+    vi.clearAllMocks();
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the microphone', () => {
-    it('hands over what was said, and is closed again', async () => {
-        said = voice(1, 0.2);
-        const listening = await listen();
-        expect(listening.level()).toBeGreaterThan(0.5);
+    it('hands over what it hears until it is closed', async () => {
+        const heard: number[] = [];
+        const close = await openMicrophone((sound, rate) => heard.push(sound.length, rate), () => {});
+        hears(voice(0.1, 0.2));
+        expect(heard).toEqual([1600, 48_000]);
         expect(track.stop).not.toHaveBeenCalled();
-        expect(await listening.stop()).toHaveLength(16_000);
+        close();
+        hears(voice(0.1, 0.2));
+        expect(heard).toHaveLength(2);
         expect(track.stop).toHaveBeenCalledOnce();
     });
 
-    it('hands over nothing for a quiet room, or for a click', async () => {
-        said = voice(1, 0.002);
-        expect(await (await listen()).stop()).toBeNull();
-        said = voice(0.1, 0.5);
-        expect(await (await listen()).stop()).toBeNull();
+    it('hears a microphone in the second input of an interface', async () => {
+        let most = 0;
+        await openMicrophone((sound) => (most = Math.max(...sound)), () => {});
+        hears(voice(0.1, 0.001), voice(0.1, 0.3));
+        expect(most).toBeGreaterThan(0.2);
     });
 
-    it('hears a microphone in the second input of an interface', async () => {
-        left = new Float32Array(16_000);
-        said = voice(1, 0.2);
-        expect(loudest((await (await listen()).stop())!)).toBeGreaterThan(0.1);
+    it('tells when it was pulled out', async () => {
+        const gone = vi.fn();
+        await openMicrophone(() => {}, gone);
+        expect(track.addEventListener).toHaveBeenCalledWith('ended', gone);
     });
 
     it('leaves the music as loud as it is: only Chromium takes it out of the voice without turning it down', async () => {
         const asked = async () => {
-            (await listen()).cancel();
+            (await openMicrophone(() => {}, () => {}))();
             return getUserMedia.mock.lastCall![0].audio;
         };
         expect(await asked()).toMatchObject({ echoCancellation: false });
@@ -74,11 +60,6 @@ describe('the microphone', () => {
         // The desktop app plays in a program of its own.
         vi.stubGlobal('__TAURI__', {});
         expect(await asked()).toMatchObject({ echoCancellation: false });
-    });
-
-    it('is closed when what was said is not wanted', async () => {
-        (await listen()).cancel();
-        expect(track.stop).toHaveBeenCalledOnce();
     });
 
     it('finds the loudest moment, however short', () => {

@@ -32,6 +32,9 @@
  * - A tuner listens beside too, to the card that is chosen or to the microphone,
  *   and brings one where there is none.
  * - A light show brings the lamps it lights, and lamps a light show.
+ * - What talks to the assistant takes the microphone, before all that hears it, and answers in
+ *   the headphones, over what is heard there already. It brings what there is none of. A
+ *   microphone nobody hears stays unheard.
  *
  * The instrument is the chosen one, or the one that is heard in the chosen effect.
  *
@@ -67,6 +70,7 @@ const STEPS = 'note.steps';
 const CUE = 'audio.cue';
 const TUNER = 'audio.tuner';
 const DECKS = 'audio.decks';
+const TALKBACK = 'audio.talkback';
 const MICROPHONE = 'audio.in';
 
 /** What a new sequencer plays, in sixteenths, a rest where there is none: a melody on white keys, or a beat where it plays drums. */
@@ -176,6 +180,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     if (!spec) return [];
     if (spec.id === MASTER) return masterJoins(model, id);
     if (spec.id === TUNER) return tunerJoins(model, id, spec, beside);
+    if (spec.id === TALKBACK) return talkbackJoins(model, id, spec, beside);
     if (spec.id === DECKS) return decksJoins(model, id, spec, beside);
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
@@ -294,6 +299,20 @@ function decksJoins(model: CoreModel, id: string, spec: Kind, beside: string | u
     if (!rows.length) return heard;
     if (rows.length === sources.length) return [`wire ${from} -> ${id}.in1`, ...to.map((input) => `wire ${id}.audio -> ${input}`)];
     return [...rows.map((source) => `wire ${source} -> ${id}.in1`), ...rows.map((source) => `unwire ${source} -> ${input}`), `wire ${id}.audio -> ${input}`];
+}
+
+/** It speaks where the music plays, or in the headphones where there are some. A microphone the audience hears goes through it, so that they do not hear what is said to it. */
+function talkbackJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
+    const { patch } = model;
+    const all = (kind: string) => [...patch.nodes].flatMap(([node, own]) => (own.kind === kind ? [node] : []));
+    const meant = (kind: string) => all(kind).find((node) => node === beside) ?? all(kind)[0];
+    const [mic, phones] = [meant(MICROPHONE), meant(CUE)];
+    const heard = phones && patch.wires.get(`${phones}.audio`);
+    return [
+        ...(mic ? [`wire ${mic}.audio -> ${id}.audio`, ...[...patch.wires].flatMap(([to, source]) => (source === `${mic}.audio` ? [`wire ${id}.audio -> ${to}`] : []))] : []),
+        ...(heard ? [`wire ${heard} -> ${id}.mix`] : []),
+        ...(phones ? [`wire ${id}.ears -> ${phones}.audio`] : toSpeaker(model, id, { ...spec, out: spec.out.filter(({ name }) => name === 'ears') })),
+    ];
 }
 
 /** A string goes in by the microphone; an instrument of the app is in tune. */

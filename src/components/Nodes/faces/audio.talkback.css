@@ -1,0 +1,22 @@
+.assistant-face {
+    position: relative;
+    padding: 0 var(--space-sm);
+}
+.assistant-face__talk {
+    display: flex;
+    gap: var(--space-sm);
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: var(--space-sm) var(--space-md);
+    font: 500 var(--text-sm)/1.4 var(--font-sans);
+    color: var(--text-secondary);
+    cursor: pointer;
+    background: var(--bg-tertiary);
+    border: 0;
+    border-radius: var(--radius-md);
+    transition: color var(--motion-fast);
+}
+.assistant-face__talk:hover,
+.assistant-face__talk[aria-pressed='true'] { color: var(--text-primary); }
+.assistant-face__talk:focus-visible { outline: none; box-shadow: var(--focus-ring); }

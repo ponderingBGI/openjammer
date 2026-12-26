@@ -22,6 +22,13 @@ describe('the headphones', () => {
         expect(cueLines(model(SET), 'song')).toBeNull();
     });
 
+    it('keep the voice of the assistant over whatever they hear', () => {
+        const talk = [...SET, ...PHONES, 'node talk audio.talkback', 'wire talk.ears -> cue.audio'];
+        expect(cueLines(model(talk), 'song')).toEqual(['wire song.ears -> talk.mix']);
+        expect(cueLines(model([...talk, 'wire song.ears -> talk.mix']), 'low')).toEqual(['unwire talk.mix', 'wire low.audio -> talk.mix']);
+        expect(cueLines(model(talk), 'talk')).toBeNull();
+    });
+
     it('hear a song from the output it has for them, which stays wired', () => {
         const wired = model([...SET, ...PHONES, 'wire song.ears -> cue.audio']);
         expect(cueLines(model([...SET, ...PHONES]), 'song')).toEqual(['wire song.ears -> cue.audio']);

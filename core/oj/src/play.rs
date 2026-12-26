@@ -98,6 +98,17 @@ impl Player {
         at.is_some_and(|at| self.engine.give_event(at as u32, input, event))
     }
 
+    /// Give sound to a stream input nothing is wired into, or with `None` let
+    /// go of what waits there. Returns how many samples wait. See
+    /// [`Engine::pour`].
+    pub fn pour(&mut self, node: &str, input: usize, samples: Option<&[f32]>) -> Option<usize> {
+        let at = self.engine.program().nodes.iter().position(|n| n == node)? as u32;
+        if samples.is_none() {
+            self.engine.hush(at, input);
+        }
+        self.engine.pour(at, input, samples.unwrap_or_default())
+    }
+
     /// Give the engine the bytes of every `blob:` constant it has not been
     /// given yet, from `store`. Returns the hashes whose bytes the store
     /// could not give, with why: the inputs that name them stay empty.

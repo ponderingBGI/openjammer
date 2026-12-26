@@ -91,7 +91,7 @@ interface GraphStore {
     clearSelection: () => void;
     selectConnection: (connectionId: string) => void;
     /** Choose every card a box touches, by the size `sizeOf` says it has. */
-    selectNodesInRect: (rect: { x: number; y: number; width: number; height: number }, sizeOf?: (node: GraphNode) => { width: number; height: number }) => void;
+    selectNodesInRect: (rect: { x: number; y: number; width: number; height: number }, sizeOf?: (node: GraphNode) => { width: number; height: number }, also?: Iterable<string>) => void;
 
     // Bulk Actions
     deleteSelected: () => void;
@@ -240,7 +240,7 @@ export const useGraphStore = create<GraphStore>()((set, get) => ({
 
     // Select nodes within a rectangle (for box selection)
     // Only selects nodes that are FULLY contained within the selection box
-    selectNodesInRect: (rect, sizeOf = getNodeDimensions) => {
+    selectNodesInRect: (rect, sizeOf = getNodeDimensions, also = []) => {
         const left = Math.min(rect.x, rect.x + rect.width);
         const right = Math.max(rect.x, rect.x + rect.width);
         const top = Math.min(rect.y, rect.y + rect.height);
@@ -252,10 +252,11 @@ export const useGraphStore = create<GraphStore>()((set, get) => ({
             })
             .map((node) => node.id);
 
-        set({
-            selectedNodeIds: new Set(selectedIds),
-            selectedConnectionIds: new Set()
-        });
+        // Asked at every move of a hand: nothing changes until another card is in it.
+        const selected = new Set([...also, ...selectedIds]);
+        const { selectedNodeIds: before, selectedConnectionIds: wires } = get();
+        if (!wires.size && selected.size === before.size && [...selected].every((id) => before.has(id))) return;
+        set({ selectedNodeIds: selected, selectedConnectionIds: new Set() });
     },
 
     // Getters

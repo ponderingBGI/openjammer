@@ -94,9 +94,9 @@ impl Serving {
             .spawn()
             .expect("oj serve starts");
         let serving = Serving(child);
-        let sock = format!("{patch}.sock");
+        // One that was killed leaves its socket behind: only a new one answers there.
         let started = Instant::now();
-        while !Path::new(&sock).exists() {
+        while oj::serve::connect(Path::new(patch)).is_err() {
             assert!(
                 started.elapsed().as_secs() < 60,
                 "the engine never listened"
@@ -2035,6 +2035,88 @@ fn a_running_engine_takes_another_input_or_none() {
     serving.stop(&patch);
 }
 
+/// One who talks with the assistant needs no node for it: the input is heard
+/// and a voice is played with nothing added to the patch.
+#[test]
+fn the_input_is_heard_and_a_voice_played_with_no_node_for_either() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("tap-input");
+    let text = "node osc audio.sine freq=440 level=0.1\nnode out audio.out\n\
+                wire osc.audio -> out.audio\n";
+    let patch = scratch.write("p.oj", text);
+    // Two channels, and somebody speaks into the second.
+    let file = scratch.path("mic.wav");
+    let said = |n: usize| 0.25 + 0.25 * (n % 100) as f32 / 100.0;
+    let both: Vec<f32> = (0..480_000).flat_map(|n| [0.0, said(n)]).collect();
+    oj::wav::write(Path::new(&file), &both, 2, 48_000).unwrap();
+    let floats = |line: &str| -> Vec<f32> {
+        let bytes = oj_core::base64::decode(line.rsplit(' ').next().unwrap()).unwrap();
+        let (each, _) = bytes.as_chunks::<4>();
+        each.iter().map(|b| f32::from_le_bytes(*b)).collect()
+    };
+    let tap = |since: u64| {
+        let (ok, said) = oj(&["tell", &patch, &format!("tap input {since}")]);
+        assert!(ok, "{said}");
+        let line = said.lines().find(|l| l.starts_with("tap input ")).unwrap();
+        line.to_string()
+    };
+
+    // With no input open it says so.
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    let (ok, said) = oj(&["tell", &patch, "tap input"]);
+    assert!(!ok && said.contains("no sound input is open"), "{said}");
+    serving.stop(&patch);
+
+    let serving = Serving::start(&patch, &["--device", "null", "--input-file", &file]);
+    // It is kept from the first request on.
+    let first = tap(0);
+    assert!(first.ends_with(" 48000 1 -"), "{first}");
+    std::thread::sleep(Duration::from_millis(300));
+    let line = tap(0);
+    let from: u64 = line.split(' ').nth(2).unwrap().parse().unwrap();
+    let heard = floats(&line);
+    // The louder channel, and no sample of it is missing.
+    // (It is silent while the input fills up at its start.)
+    let start = heard.iter().position(|s| *s != 0.0).unwrap();
+    let spoken = &heard[start..];
+    assert!(spoken.len() > 4_800, "{} samples", spoken.len());
+    let steps = spoken.windows(2).filter(|w| {
+        let step = w[1] - w[0];
+        (step - 0.0025).abs() < 1e-4 || (step + 0.2475).abs() < 1e-4
+    });
+    assert_eq!(steps.count(), spoken.len() - 1);
+    // The next piece begins where the last one ended.
+    let end = from + heard.len() as u64;
+    assert_eq!(tap(end).split(' ').nth(2), Some(end.to_string().as_str()));
+
+    // A voice waits at the output, is played, and can be cut short.
+    let quarter = vec![0.1f32; 12_000];
+    let bytes: Vec<u8> = quarter.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let piece = format!("pour output {}", oj_core::base64::encode(&bytes));
+    let waits = |line: &str| -> usize {
+        let (ok, said) = oj(&["tell", &patch, line]);
+        assert!(ok, "{said}");
+        let line = said.lines().find(|l| l.starts_with("pour output 48000 "));
+        line.unwrap().rsplit(' ').next().unwrap().parse().unwrap()
+    };
+    let held: usize = (0..4).fold(0, |_, _| waits(&piece));
+    assert!(held > 24_000, "{held} wait");
+    std::thread::sleep(Duration::from_millis(200));
+    let left = waits("pour output");
+    assert!(left > 0 && left < held - 4_800, "{left} of {held} wait");
+    assert_eq!(waits("pour output stop"), 0);
+    // A sound that is heard by itself waits beside it: half as many frames as samples.
+    let beside = piece.replace("pour output", "pour heard");
+    let (ok, said) = oj(&["tell", &patch, &beside]);
+    assert!(ok && said.contains("pour heard 48000 6000"), "{said}");
+    assert_eq!(waits("pour output"), 0);
+    let (ok, said) = oj(&["tell", &patch, "pour output abc"]);
+    assert!(!ok && said.contains("base64"), "{said}");
+    serving.stop(&patch);
+    // Talking is no edit.
+    assert_eq!(std::fs::read_to_string(&patch).unwrap(), text);
+}
+
 #[test]
 fn an_input_that_cannot_be_opened_at_the_start_gives_way_with_or_default() {
     let scratch = Scratch::new("or-default");
@@ -2070,6 +2152,17 @@ fn an_input_that_cannot_be_opened_at_the_start_gives_way_with_or_default() {
         "{said}"
     );
     assert!(!said.contains("input device="), "{said}");
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_card_that_is_started_early_has_sound_when_it_is_handed_over() {
+    let scratch = Scratch::new("early");
+    let patch = scratch.write("p.oj", "node out audio.out\n");
+    let args = ["--device", "null", "--input", "null", "--or-default"];
+    let serving = Serving::start(&patch, &args);
+    let (ok, said) = oj(&["tell", &patch, "audio"]);
+    assert!(ok && said.contains(" underruns=0 "), "{said}");
     serving.stop(&patch);
 }
 

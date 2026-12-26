@@ -234,10 +234,11 @@ async fn away<T: Send + 'static>(
 pub async fn folder_pick(app: tauri::AppHandle) -> Result<Option<Picked>, String> {
     let kept = Kept::of(&app)?;
     away(move || {
-        let picked = app
-            .dialog()
-            .file()
-            .set_title("Add a folder of sounds")
+        let mut dialog = app.dialog().file().set_title("Add a folder of sounds");
+        if let Ok(music) = app.path().audio_dir() {
+            dialog = dialog.set_directory(music);
+        }
+        let picked = dialog
             .blocking_pick_folder()
             .and_then(|picked| picked.into_path().ok());
         picked.map(|folder| kept.keep(&folder)).transpose()

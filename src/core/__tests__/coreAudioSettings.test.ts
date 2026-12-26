@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import type { DesktopBridge } from '../desktopBridge';
-import { _resetCoreAudioSettings, bufferFor, changeAudio, loadRemembered, nextChoice, useCoreAudioSettings, type AudioChoice } from '../coreAudioSettings';
+import { _resetCoreAudioSettings, changeAudio, loadRemembered, nextChoice, useCoreAudioSettings, type AudioChoice } from '../coreAudioSettings';
 import { setCoreLevel, useCoreLive } from '../coreLiveStore';
 import { changeSettings } from '../../ai/ask/settings';
 import type { CoreGraphBinding } from '../coreGraph';
@@ -50,9 +50,6 @@ describe('the Audio tab on the core', () => {
         // A latency chosen by hand is kept even at the engine's 40 ms, so the
         // next start can tell it from no choice at all (the USB default).
         expect(choice).toEqual({ rate: 96000, latencyMs: 40 });
-        expect(bufferFor(40)).toBe('balanced');
-        expect(bufferFor(18)).toBe('interactive');
-        expect(bufferFor(200)).toBe('playback');
     });
 
     it('turns the output that plays now before it moves to another, and not the other one', async () => {

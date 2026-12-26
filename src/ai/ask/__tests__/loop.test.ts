@@ -46,7 +46,7 @@ describe('an ask', () => {
                 return { ok: true, text: 'ok', touched: ['osc'], changed: true };
             },
         }));
-        expect(done).toEqual({ text: 'Louder now.', touched: ['osc'], changed: true });
+        expect(done).toMatchObject({ text: 'Louder now.', touched: ['osc'], changed: true });
         // The one that was not whole never ran, and the model is told.
         expect(ran).toEqual([['edit', { lines: 'a' }, 'louder']]);
         expect(answered[0]).toEqual([{ id: '1', ok: true, text: 'ok' }, { id: '2', ok: false, text: expect.stringContaining('not whole') as string }]);

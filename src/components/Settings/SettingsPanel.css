@@ -17,6 +17,8 @@
 .oj-settings .oj-panel-header__title { font-size: var(--text-md); }
 
 .oj-settings__parts {
+    /* The hidden words of its labels scroll with it, too. */
+    position: relative;
     display: flex;
     flex: 0 1 auto;
     flex-direction: column;
@@ -204,3 +206,8 @@
             color-mix(in oklab, var(--audio-ink) 12%, transparent) var(--rust-done, 0%),
             color-mix(in oklab, var(--audio-ink) 4%, transparent) var(--rust-done, 0%));
 }
+
+/* What is set there comes out right under it. */
+.oj-set-opens svg { transition: transform var(--motion-spring); }
+.oj-set-opens.is-open svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .oj-set-opens svg { transition: none; } }

@@ -1,0 +1,4 @@
+addon assistant
+title Talk to the assistant
+says  How loud it speaks and where to, on a knob of yours, and never to the audience
+kind  audio.talkback

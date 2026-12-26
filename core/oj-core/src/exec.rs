@@ -3,6 +3,7 @@
 use crate::compile::{Input, Program, Slot, Step, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE};
 use crate::held::{each, off, Held, Kept, Keys, Source};
 use crate::order::{gathered, sort_by_key};
+use crate::pour::Pour;
 use crate::tap::{Piece, Tap};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
@@ -390,6 +391,8 @@ pub struct Engine {
     /// The steps of the current block that [`Engine::step`] has filled the
     /// delayed inputs of.
     filled: usize,
+    /// The stream inputs a host gives sound to.
+    pours: Vec<Pour>,
     /// The outputs somebody looks at, in the order their steps run, and the
     /// next one of the current block to take a copy of.
     taps: Vec<Tap>,
@@ -427,6 +430,7 @@ impl Engine {
             now: 0,
             last: 0,
             filled: 0,
+            pours: Vec::new(),
             taps: Vec::new(),
             tapped: 0,
             beside: Vec::with_capacity(program_steps),
@@ -503,6 +507,9 @@ impl Engine {
         // Put every input back where it read before.
         for delay in &self.delays {
             self.program.steps[delay.step].ins[delay.input].slot = delay.source;
+        }
+        for pour in &self.pours {
+            self.program.steps[pour.step].ins[pour.input].slot = Slot::Stream(SILENCE);
         }
         let mut old = core::mem::take(&mut self.delays);
         self.streams
@@ -646,6 +653,77 @@ impl Engine {
             });
         }
         by_step(&mut self.delays);
+        for at in 0..self.pours.len() {
+            self.seat(at);
+        }
+    }
+
+    /// Give the pour at `at` a buffer that nothing else writes.
+    fn seat(&mut self, at: usize) {
+        let pour = &mut self.pours[at];
+        pour.buffer = (self.streams.len() / self.block) as u32;
+        self.streams.resize(self.streams.len() + self.block, 0.0);
+        let input = &mut self.program.steps[pour.step].ins[pour.input];
+        // One buffer is one channel, whatever the input takes from a wire.
+        (input.slot, input.channels) = (Slot::Stream(pour.buffer), 1);
+    }
+
+    /// Give `samples`, at the engine's rate, to a stream input nothing is
+    /// wired into, behind what it was given before: it hears them as they
+    /// are played, and silence after them. Call it between blocks: the first
+    /// time it makes memory. Returns how many samples wait, or `None` when
+    /// the node is not on the audio clock, the input is no stream or is
+    /// wired, or [`crate::pour::MOST`] seconds wait already.
+    pub fn pour(&mut self, node: u32, input: usize, samples: &[f32]) -> Option<usize> {
+        let step = self.program.steps.iter().position(|s| s.node == node)?;
+        let place = |pour: &Pour| (pour.step, pour.input) == (step, input);
+        let at = match self.pours.iter().position(place) {
+            Some(at) => at,
+            None => {
+                let slot = self.program.steps[step].ins.get(input)?.slot;
+                if slot != Slot::Stream(SILENCE) {
+                    return None;
+                }
+                self.pours.push(Pour::new(step, input));
+                self.seat(self.pours.len() - 1);
+                self.pours.len() - 1
+            }
+        };
+        let pour = &mut self.pours[at];
+        pour.voice
+            .add(samples, self.sample_rate)
+            .then(|| pour.voice.waits())
+    }
+
+    /// Let go of all that waits for an input since [`Engine::pour`].
+    pub fn hush(&mut self, node: u32, input: usize) {
+        let steps = &self.program.steps;
+        for pour in &mut self.pours {
+            if steps[pour.step].node == node && pour.input == input {
+                pour.voice.hush();
+            }
+        }
+    }
+
+    /// Take over what waits for the inputs of nodes that are in both
+    /// programs, where still nothing is wired into them.
+    fn carry_pours(&mut self, old: &Engine) {
+        for pour in &old.pours {
+            let was = &old.program.steps[pour.step];
+            let same = |step: &Step| {
+                self.program.nodes[step.node as usize] == old.program.nodes[was.node as usize]
+                    && self.program.kinds[step.kind as usize]
+                        == old.program.kinds[was.kind as usize]
+            };
+            let Some(step) = self.program.steps.iter().position(same) else {
+                continue;
+            };
+            let input = self.program.steps[step].ins.get(pour.input);
+            if input.is_some_and(|input| input.slot == Slot::Stream(SILENCE)) {
+                self.pours.push(pour.moved(step));
+                self.seat(self.pours.len() - 1);
+            }
+        }
     }
 
     /// Give a trigger to an event input of a node on the audio clock, as if
@@ -806,6 +884,7 @@ impl Engine {
         }
         self.carry_delays(old);
         self.carry_taps(old);
+        self.carry_pours(old);
         self.now = old.now + old.last as u64;
         let before: BTreeMap<&str, &Step> = gathered(
             (old.program.all_steps())
@@ -1297,6 +1376,15 @@ impl Engine {
         }
     }
 
+    /// Fill the inputs a host gives sound to.
+    fn poured(&mut self, frames: usize) {
+        for pour in &mut self.pours {
+            let from = pour.buffer as usize * self.block;
+            pour.voice
+                .fill(&mut self.streams[from..][..frames], self.sample_rate);
+        }
+    }
+
     /// Go on to a block of `frames` frames.
     fn next_block(&mut self, frames: usize) {
         self.tap(self.program.steps.len());
@@ -1306,6 +1394,7 @@ impl Engine {
         self.counts.fill(0);
         self.now += self.last as u64;
         self.last = frames;
+        self.poured(frames);
     }
 
     /// Copy what the steps before `done` gave, for those that are looked at,

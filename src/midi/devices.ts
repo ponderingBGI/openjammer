@@ -37,6 +37,8 @@ export interface Device {
     width?: number;
     /** What else it sends that is no control of its own: a click, a pad's second job. It is not learned. */
     besides?: string[];
+    /** What is printed beside those of them that have a name, by what each sends. */
+    printed?: Readonly<Record<string, string>>;
     controls: Control[];
 }
 

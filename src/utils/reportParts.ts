@@ -128,7 +128,6 @@ export interface ReportFacts {
     patch: { nodes: number; wires: number; used: Array<[kind: string, count: number]>; ownNodes: number; ownKinds: number } | null;
     settings: {
         lowLatency: boolean;
-        lowLatencyChosen: boolean;
         latencyHint: string | null;
         chosenLatencyMs: number | null;
         chosenRate: number | null;
@@ -444,7 +443,7 @@ function patchLines(f: ReportFacts): string[] {
 function settingsLines(f: ReportFacts): string[] {
     const s = f.settings;
     return [
-        `- Low latency: ${s.lowLatency ? 'on' : 'off'}${s.lowLatencyChosen ? ' (chosen)' : ''}`,
+        `- Low latency: ${s.lowLatency ? 'on' : 'off'}`,
         ...(s.latencyHint ? [`- Browser latency hint: ${s.latencyHint}`] : []),
         ...(f.app.desktop && f.app.core
             ? [

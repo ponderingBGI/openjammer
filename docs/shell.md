@@ -458,9 +458,16 @@ The library, the settings and Share stand beside the canvas (`src/components/Bes
 above the dock. Nothing behind them is dimmed or blocked: the music goes on, and what is changed is seen and heard at
 once. New cards and messages keep clear of them. `Escape` closes them, and the keys go back to where they were.
 
-**The settings** (`src/components/Settings/`) are one column without tabs: two lit rooms, the latency, a keyboard, the
-version. `settingsOpen.ts` opens them, at a part when one is asked for by its name ("audio settings").
+**The settings** (`src/components/Settings/`) are one column without tabs: two lit rooms, the assistant, the sound, a keyboard,
+the version. `settingsOpen.ts` opens them, at a part when one is asked for by its name ("audio settings").
 
+- **Every setting is in the search window too** (`settings.ts`, `Ask/SettingControl.tsx`), with its control in its row:
+  Enter flips a switch or opens the options, which typing narrows down, and the arrows turn a level. "dark mode" flips it
+  at once. A setting is written down once, there, and new ones come with it. Only what takes a page of its own opens the
+  panel: installing Rust, going back a version, signing in.
+- **There is no choice of latency.** It finds itself (`useCoreLatency.ts`): the shortest first, longer only for a card
+  that keeps dropping out, and a day later the shortest again.
+- **The assistant opens under its own row**, with every model its program lists (`src/ai/assistant/models.ts`).
 - **Going dark or light spreads from the place it was pressed** (`changeTheme.ts`), at once with reduced motion.
 - **The shortcuts are the computer's keyboard, drawn** (`KeyboardPicture.tsx`). Keys that do something stand up from it.
   Hold `Ctrl`, `Alt` or `Shift`, on it or for real, and others do. Point at one and the field under it says what it does;

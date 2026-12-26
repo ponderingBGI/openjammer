@@ -6,6 +6,7 @@
  * core plays it as it is (`core/oj-sound`).
  */
 
+import { pagePlays } from './pageMedia';
 import { readKey } from './songKeys';
 
 export interface SoundDetails {
@@ -319,6 +320,7 @@ export async function soundLength(bytes: Uint8Array): Promise<number | null> {
     const { seconds } = playerReads(bytes) ? await readDetails(async (from, to) => new Uint8Array(bytes.slice(from, to)), bytes.length) : {};
     if (seconds) return seconds;
     if (typeof Audio === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    if (!(await pagePlays())) return null;
     const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>]));
     return new Promise<number | null>((resolve) => {
         const audio = new Audio();

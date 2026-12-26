@@ -380,7 +380,7 @@
 }
 
 .oj-node.is-device.is-selected {
-    box-shadow: var(--shadow-overlay), 0 0 0 2px var(--accent-primary);
+    box-shadow: 0 0 0 calc(3px * var(--oj-ring-far, 1)) var(--accent-primary), var(--shadow-overlay);
 }
 
 /* Taken hold of anywhere no control is. */
@@ -477,7 +477,9 @@
     order: -1;
 }
 
-.oj-node.is-device .oj-node__fold {
+/* Between its rows there is no gap for what is folded to take back: the card ends where the device does. */
+.oj-node.is-device .oj-node__fold,
+.oj-node.is-device:not(.is-open) .oj-node__fold:not(.is-shown) {
     margin-top: 0;
 }
 

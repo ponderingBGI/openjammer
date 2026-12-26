@@ -12,6 +12,7 @@ import { PanelHeader, Swatch } from '@openjammer/oj-ui';
 import { getSavedThemeId, themes } from '@openjammer/oj-tokens';
 import { Beside } from '../Beside/Beside';
 import { AboutPanel } from './AboutPanel';
+import { AssistantRow } from './AssistantRow';
 import { changeTheme } from './changeTheme';
 import { CoreAudioSettings } from './CoreAudioSettings';
 import { KeybindingsPanelSafe } from './KeybindingsPanel';
@@ -71,6 +72,7 @@ function ThemePicker() {
 
 const PARTS: readonly { part: SettingsPart; label: string; Panel: () => React.ReactNode }[] = [
     { part: 'appearance', label: 'Appearance', Panel: ThemePicker },
+    { part: 'assistant', label: 'Assistant', Panel: AssistantRow },
     { part: 'audio', label: 'Audio', Panel: CoreAudioSettings },
     { part: 'keybindings', label: 'Shortcuts', Panel: KeybindingsPanelSafe },
     { part: 'updates', label: 'Updates', Panel: UpdatesPanel },

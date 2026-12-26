@@ -1,7 +1,7 @@
 /**
  * The assistant as a thing on the canvas: a pebble with a string in it, at
- * rest in the corner. A press opens it, and it listens for as long as it is
- * held. Pulled out and let go over a node, it
+ * rest in the corner. A press opens it to type, and held it begins to talk with
+ * them. Pulled out and let go over a node, it
  * asks about that node; let go anywhere, it springs back. Under the pointer it
  * opens a little and says one thing somebody could ask, another each time.
  */
@@ -9,6 +9,7 @@
 import { Hint } from '@openjammer/oj-ui';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useCanvasStore } from '../../store/canvasStore';
+import { heldWasJoined } from '../../midi/deviceStore';
 import { Spring } from '../../motion/spring';
 import { pebbleBox, wholeCanvas } from './onScreen';
 import { Strand } from './Strand';
@@ -25,20 +26,25 @@ const THROWN = { response: 0.39, damping: 0.53 };
 const SAYS = ['make a slow beat', 'a warm bass', 'a sad chord loop', 'record what I play', 'let me hear myself sing'];
 
 interface AskPebbleProps {
-    /** Hidden while the field that grew out of it is open. */
+    /** Hidden while the field or the conversation that grew out of it is open. */
     open: boolean;
-    /** The key that does the same. */
+    /** The key that does the same, and the pad that begins to talk. */
     keys?: string;
+    pad?: string;
+    /** The pointer came to it: somebody may be about to talk. */
+    onNear: () => void;
     onPress: (box: Box) => void;
-    /** Held where it is, and let go of again. */
-    onHold: (box: Box | null) => void;
+    /** Held where it is. */
+    onHold: () => void;
+    /** It was held only for a pad to be put on it. */
+    onTaught: () => void;
     /** Let go of at a place on the screen. */
     onDrop: (at: { x: number; y: number }) => void;
     /** Pulled over a place, or null when it is home again. */
     onPull: (at: { x: number; y: number } | null) => void;
 }
 
-export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPebbleProps) {
+export function AskPebble({ open, keys, pad, onNear, onPress, onHold, onTaught, onDrop, onPull }: AskPebbleProps) {
     const button = useRef<HTMLButtonElement>(null);
     const rest = pebbleBox(wholeCanvas(useCanvasStore((state) => state.canvasRect)));
     const [pull] = useState(() => ({ x: new Spring(0), y: new Spring(0) }));
@@ -78,7 +84,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
         event.currentTarget.setPointerCapture(event.pointerId);
         const now = { x: event.clientX, y: event.clientY, as: 'press' as 'press' | 'pull' | 'hold', timer: setTimeout(() => {
             now.as = 'hold';
-            onHold(here());
+            onHold();
         }, HELD_AFTER_MS) };
         held.current = now;
         setPlucked((n) => n + 1);
@@ -103,7 +109,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
         // The browser calls the end of a pull, and of a hold, a click too.
         notAPress.current = true;
         setTimeout(() => (notAPress.current = false), 0);
-        if (from.as === 'hold') return onHold(null);
+        if (from.as === 'hold') return heldWasJoined() ? onTaught() : undefined;
         onPull(null);
         setPulled(false);
         if (dropped) onDrop({ x: event.clientX, y: event.clientY });
@@ -112,13 +118,14 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
     };
 
     return (
-        <Hint hint="Ask" explain="Press to type, hold to talk. Pull it onto a node to ask about that one." keys={keys}>
+        <Hint hint="Ask" explain={`Press to type, hold to talk${pad ? `, or press ${pad}` : ''}. Pull it onto a node to ask about that one. Held while you hit a pad, that pad starts the talk from then on, and mutes you when you hit it again.`} keys={keys}>
         <button
             ref={button}
             type="button"
             className="ask-pebble"
             data-open={open}
             data-pulled={pulled}
+            data-press="talk"
             aria-label="Ask"
             style={{ left: rest.x, top: rest.y }}
             onPointerDown={onPointerDown}
@@ -126,6 +133,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
             onPointerUp={(event) => letGo(event, true)}
             onPointerCancel={(event) => letGo(event, false)}
             onPointerEnter={() => {
+                onNear();
                 setPlucked((n) => n + 1);
                 setSays((n) => (n + 1) % SAYS.length);
             }}

@@ -2037,8 +2037,13 @@ fn serve_one(
     }
     if let Some(sound) = &mut service.stage.sound {
         if !sound.waiting() {
-            // Started before the ring was filled.
-            sound.restore_counts([0; 4]);
+            // It was started before the ring was filled, and took what was
+            // on it while the input was opened: it is full again before
+            // anything of it is counted, or handed to the thread.
+            service.stage.fill();
+            if let Some(sound) = &mut service.stage.sound {
+                sound.restore_counts([0; 4]);
+            }
         } else if let Err(e) = sound.start() {
             // Nothing is served: no endpoint is left behind.
             let _ = std::fs::remove_file(&at);
@@ -8477,6 +8482,8 @@ impl Service {
             ["past", rest @ ..] => self.past(rest),
             ["tap", port] => self.tap(port, "").map(|line| vec![line]),
             ["tap", port, since] => self.tap(port, since).map(|line| vec![line]),
+            ["pour", port] => self.pour(port, "").map(|line| vec![line]),
+            ["pour", port, sound] => self.pour(port, sound).map(|line| vec![line]),
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
             // Made on the fetching thread when it is not known, answered in
@@ -10623,19 +10630,94 @@ impl Service {
     }
 
     /// What was in a stream output from a frame on: every sample of it, for
-    /// one who keeps it.
+    /// one who keeps it. `input` is what the sound input hears, with no node
+    /// for it.
     fn tap(&mut self, port: &str, since: &str) -> Result<String, Vec<String>> {
-        let Output { node, at, .. } = self.output(port)?;
         let since = match since {
             "" => u64::MAX,
             said => said
                 .parse()
                 .map_err(|_| vec![format!("'{said}' is not a frame, a whole number")])?,
         };
+        if port == "input" {
+            if self.stage.input.is_none() {
+                return Err(vec!["no sound input is open".to_string()]);
+            }
+            let rate = self.stage.rate;
+            let piece = self.stage.ear.listen(since, rate);
+            return Ok(format!("tap input {}", piece.say(rate)));
+        }
+        let Output { node, at, .. } = self.output(port)?;
         let heard = self.stage.player.overhear(node, at, since);
         heard
             .map(|piece| format!("tap {port} {}", piece.say(self.stage.rate)))
             .ok_or_else(|| vec![format!("{port} is no stream on the audio clock")])
+    }
+
+    /// A `pour` request: sound for a stream input nothing is wired into, as
+    /// 32-bit floats in base64, mono at the rate the patch runs at, or `stop`
+    /// to let go of what waits. `output` is the main output, over all it plays;
+    /// `heard` is the same for a sound that is heard by itself, left and right
+    /// in turn.
+    /// Playing is not editing, as for a note.
+    fn pour(&mut self, port: &str, sound: &str) -> Result<String, Vec<String>> {
+        let refuse = |why: String| vec![why];
+        let samples: Option<Vec<f32>> = match sound {
+            "stop" => None,
+            sound => {
+                let bytes = oj_core::base64::decode(sound);
+                let whole = bytes.filter(|bytes| bytes.len() % 4 == 0);
+                let bytes = whole.ok_or_else(|| {
+                    refuse("expected 32-bit floats in base64, or stop".to_string())
+                })?;
+                let (each, _) = bytes.as_chunks::<4>();
+                Some(each.iter().map(|b| f32::from_le_bytes(*b)).collect())
+            }
+        };
+        if port == "heard" {
+            let rate = self.stage.rate;
+            let sides = &mut self.stage.heard;
+            if samples.is_none() {
+                sides.iter_mut().for_each(oj_core::pour::Voice::hush);
+            }
+            let samples = samples.unwrap_or_default();
+            for (at, side) in sides.iter_mut().enumerate() {
+                let own: Vec<f32> = samples.iter().skip(at).step_by(2).copied().collect();
+                if !side.add(&own, rate as f32) {
+                    let most = oj_core::pour::MOST;
+                    return Err(refuse(format!("{most} seconds wait there already")));
+                }
+            }
+            return Ok(format!("pour heard {rate} {}", sides[0].waits()));
+        }
+        if port == "output" {
+            let rate = self.stage.rate;
+            let voice = &mut self.stage.voice;
+            if samples.is_none() {
+                voice.hush();
+            }
+            if !voice.add(&samples.unwrap_or_default(), rate as f32) {
+                let most = oj_core::pour::MOST;
+                return Err(refuse(format!("{most} seconds wait there already")));
+            }
+            return Ok(format!("pour output {rate} {}", voice.waits()));
+        }
+        let (node, name) = port
+            .rsplit_once('.')
+            .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
+        let kind = self.played_kind(node).map_err(refuse)?;
+        let reached = crate::group::reached(&self.running, node, &kind, name, "audio");
+        let mut waits = 0;
+        for at in reached.map_err(refuse)? {
+            let player = &mut self.stage.player;
+            waits = (player.pour(&at.node, at.input, samples.as_deref())).ok_or_else(|| {
+                refuse(format!(
+                    "{port} takes no sound now: something is wired into it, or {} seconds wait there already",
+                    oj_core::pour::MOST
+                ))
+            })?;
+        }
+        Ok(format!("pour {port} {} {waits}", self.stage.rate))
     }
 
     /// Say what changed on the watched ports.

@@ -33,6 +33,12 @@ function restingRise(): number {
     return dockOpen ? Math.min(tallest(), Math.max(LEAST, Math.round(dockSize * viewportHeight()))) : 0;
 }
 
+/** How high the dock is once it has come to rest. */
+export function useDockRest(): number {
+    useAddonOn('timeline');
+    return useUiViewStore(restingRise);
+}
+
 const followers = new Set<HTMLElement>();
 /** The room's own height: never less than what shows, so opening lays it out once. */
 let panel = 0;

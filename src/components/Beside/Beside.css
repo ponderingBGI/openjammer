@@ -12,7 +12,8 @@
     flex-direction: column;
     width: min(var(--beside-width), calc(100vw - 2 * var(--space-sm)));
     max-height: max(0px, calc(100vh - var(--oj-topbar-height) - var(--oj-steps-height, 0px) - var(--space-xs) - var(--beside-foot)));
-    overflow: hidden;
+    /* Nothing may scroll it as a whole: its title would be gone, and its lower part empty. */
+    overflow: clip;
     transform-origin: calc(100% - 18px) 0;
     animation: oj-beside-in var(--motion-unfold);
 }
@@ -21,6 +22,8 @@
 
 /* What does not fit scrolls between the title and the foot, and is not pressed together. */
 .oj-beside__body {
+    /* Hidden words for a screen reader scroll with it, too. */
+    position: relative;
     min-height: 0;
     overflow-y: auto;
 }

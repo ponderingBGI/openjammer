@@ -4,6 +4,7 @@
  * screen does, and one more button is one more line here.
  */
 
+import { pressTalk } from '../components/Ask/openAsk';
 import { bringInOrOut } from '../song/bringIn';
 import { loopFromSelection } from '../song/editingActions';
 import { goToSection, sectionOf, stayHere } from '../song/goTo';
@@ -70,6 +71,8 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     stay: () => stayHere(),
     /** The next line of the words that are open: it starts now while tapping along, and the song goes there while it stands. */
     line: () => void stepLine(1),
+    /** Begin to talk with the assistant, or stop. */
+    talk: () => pressTalk(),
     /** The instrument plays the next one, or the one before. On a stage it says nothing by itself: the next key does. */
     sound: (_, about) => void goToSound(nextSound(idOfName(about), 1), true),
     before: (_, about) => void goToSound(nextSound(idOfName(about), -1), true),

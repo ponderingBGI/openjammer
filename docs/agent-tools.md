@@ -11,8 +11,7 @@ There are two ways in, and one toolbox behind both.
   what you want about the thing you point at, and go on playing. Several asks
   can be at work at once (`src/store/askStore.ts`); the canvas shows each one
   where it works (`src/components/Ask`). Hold the key, or the pebble in the
-  corner, and it listens instead (`src/ai/voice`): Whisper runs in a worker on
-  the person's computer, so what they say never leaves it as sound. The name of
+  corner, and the two [talk](#talking-to-it) instead. The name of
   a command ("undo", "add reverb") is done at once, without a model.
 - **An agent of your own** (Claude Desktop, Claude Code, Codex) that comes in
   from outside. It gets the same tools.
@@ -112,6 +111,154 @@ server of your own. The key is held in memory and never written by Openjammer.
 A key that has worked is offered to the browser's own password manager, which
 asks the person.
 
-A Claude Pro or Max plan cannot be used inside another app; Anthropic does not
-allow it. It works the other way round, with Claude Desktop or Claude Code
-controlling Openjammer.
+A Claude Pro or Max plan may be used in Claude Code and nowhere else, and what a
+ChatGPT plan gives is most at home in Codex. So the desktop app runs those.
+
+## Your own Claude Code, Codex, Pi or Antigravity
+
+In the desktop app the field says **Use my Claude Code**, **Use my Codex**,
+**Use my Pi** or **Use my Antigravity**, for each that is on the computer. Openjammer starts that program
+as it is, signed in as the person is there. It never sees who they are, offers
+no sign-in of its own and takes no token (`src-tauri/src/assistant/`,
+`src/ai/assistant/`).
+
+| Reach | What it can do |
+|---|---|
+| **Openjammer only** (at first) | All the tools of this page: the patch, the song, MIDI devices, settings, add-ons, new nodes. Claude Code can look things up on the web too. It has no shell and sees no file. |
+| **My computer** | The same, and all that program can do by itself, in a folder the person picks in the system's own dialog. It reads the instructions, skills and servers it finds there. It asks at the pebble before it acts. |
+| ... with **Act without asking** | It asks nothing. The system asks once, when it is turned on. |
+
+With **My computer** and no **Act without asking**, a question waits at the pebble until somebody answers it on the
+screen. Without a screen, **Openjammer only** is the one that never has to ask.
+
+The folder is where it starts, not a wall: with **Act without asking** it can do
+whatever the person can. A folder that is gone gives it nothing.
+
+The shell decides all of this. It keeps the choice in `assistant.json` among the
+app's own data, writes every command line itself, and passes on only the lines
+an ask needs (`guard.rs`): most of them take orders about their own rights by the
+same line their work comes on, and a page must not give those.
+
+| | How it is run | How it gets the tools |
+|---|---|---|
+| Claude Code | `claude -p` with `stream-json`; `--restricted` or `--permission-mode` | an MCP server on `127.0.0.1`, with a key of its own for each start |
+| Codex | `codex app-server`; `isolatedDynamicTools`, or a sandbox and an approval policy | `dynamicTools`, by the line it speaks on |
+| Pi | `pi --mode rpc` with an extension of ours, which also makes it ask | the same server |
+| Antigravity | `agy acp`; an agent of ours without tools of its own, or a hook that makes it ask, for by itself it writes files without | the same server |
+
+Of Codex and Antigravity the model hears what is said itself. The shell answers
+what Antigravity asks about where it is not for the person to say: yes to the
+tools of this page and to what only looks, and without a folder no to all else.
+
+Each ask is a conversation of its own, so several can run at once. Starting one
+takes some seconds, so the next is started ahead and waits.
+
+## One assistant, whatever it runs on
+
+What it learns of the person belongs to Openjammer (`src/ai/memory.ts`), not to
+the program or the model, so it stays when they change those. The model keeps a
+note with `remember`, a tool only the assistant in the page has; every ask
+begins with all of them. There is little room, 1,400 letters about the person and
+2,200 about how things are done here, so a full memory is made shorter and not
+longer. An ask also hears which of the last ones the person took back.
+
+In the desktop app it is `assistant-memory.md` among the app's own data, for the
+person to read and change; the panel shows it under **What it knows of you**.
+The instant commands of the field ask no model, and know nothing of it.
+
+## Talking to it
+
+Hold the pebble, hold Ctrl+K, or hit a pad: all three begin the same
+conversation, and it is always seen at the pebble. The assistant hears the
+person until they press it again, answers aloud, and changes the song as they
+talk.
+
+- **What is seen** (`src/components/Ask/AskTalk.tsx`): that it listens, what it
+  heard, what it is doing and what it answers. Once there was time to read that,
+  only the string is left, moving with whoever speaks. `askStore.talk` is the one
+  conversation there is, whoever began it.
+- **A pad**: hold the pebble and hit the pad, as with any button
+  ([devices.md](devices.md)). It is the word `talk` in the `does` of its
+  `midi.in`.
+- **How loud it is** is the `level` of the card "Assistant" (`audio.talkback`), for a knob like any other: added
+  by name it is wired to the speaker, and to the headphones where there are some. Without the card it speaks softly.
+- **Its microphone and its voice** (`src/ai/voice/here.ts`) need no card. On a
+  desktop the engine has both: it opens the input chosen in the settings for as
+  long as they talk, and the page reads it with `tap input` and speaks with
+  `pour output`. In a browser the page opens the microphone itself.
+- What its own voice sounds like in the room is not taken for the person: the
+  microphone counts as silent while it speaks, and 0.4 seconds longer. So it can
+  be interrupted only by somebody who has it in their headphones. Music from the
+  same speakers is still heard, so a loud room needs headphones or the
+  talkback below.
+
+### With an audience
+
+The voice comes out where the music does. Where an audience hears that, an
+`audio.talkback` in the patch takes its place: the same press then begins the
+call there, and nobody but the person hears it.
+
+`audio.talkback` stands between a microphone and all that it goes to. Added on
+the canvas it takes the microphone and the headphones there are, or brings them:
+
+```
+node mic    audio.in
+node pads   midi.in name="Minilab3 MIDI"
+node talk   audio.talkback
+node out    audio.out
+node phones audio.cue
+wire mic.audio  -> talk.audio
+wire talk.audio -> out.audio
+wire talk.ears  -> phones.audio
+```
+
+Put a pad on `held` (or a foot switch on `press`), as on any control. While it is held, what is said goes
+to the assistant and the audience hears nothing; let go, and it works while the
+person plays on. With `through` on, the audience hears it too. Everything else
+is wires: a second microphone, a gate in front, `said` to a headphone. The page
+listens to `said` of every such node by itself (`src/ai/voice/talkback.ts`). The
+engine holds the microphone, so nothing has to be on the screen.
+
+`ears` is for their headphones alone: one short note once the words are
+understood, two that rise when it is done, two that fall when it was not, the
+assistant's voice in a call, and whatever they wire into `mix`, which goes down
+while it speaks.
+
+A pad on `call` begins a conversation. The next press mutes them and nothing
+else: the assistant goes on with what it is at and still answers, in `ears`, and
+one more press has it hear them again. The cross at the pebble ends it, once what
+it is at is done, and it ends by itself after five minutes muted with nothing to do.
+
+### Who talks
+
+With Codex it is Codex's own voice call, on the person's own sign-in
+(`src/ai/assistant/call.ts`). One model talks with them and hands what they want
+on to the thread, which has our tools. The page starts that thread before
+anybody calls, so that a call is answered in about a second. The shell carries
+the sound over WebRTC (`src-tauri/src/assistant/call.rs`); the engine fills
+`voice` with it (`pour`).
+
+That is only so with **My computer**. Codex refuses a call in a thread that is
+shut off from everything else, and one that is not reached files and the
+person's other tools when we tried. Do not loosen **Openjammer only** to get it.
+
+With every other assistant, and with Codex in **Openjammer only**, they
+talk in turns (`src/ai/voice/turns.ts`). A pause of 0.8 seconds
+says that they are done; what they said is an ask like any other, heard by the
+ears below; and the answer is said aloud by a voice on this computer, Supertonic
+2 (`src/ai/voice/voice.worker.ts`). It is fetched the first time, 260 MB; until
+it is there the short notes tell how it went. Who speaks is told by how loud it
+is beside the room, so a microphone that also hears the monitors needs a gate in
+front.
+
+Who listens, the first that can (`src/ai/voice/ear.ts`):
+
+1. The ears of the assistant that is asked. **Claude Code** by its own
+   dictation, while the person speaks: it runs in a terminal nobody sees, with
+   `said` as its microphone, and hands back the words by a hook. That needs
+   PipeWire, so it is there on Linux; Claude Code asks once whether it may trust
+   the folder it starts in, and the app passes that question on. **Codex** gets the sound itself, for
+   its model has ears.
+2. **Superwhisper**, where it is installed, by its command. It types nothing
+   anywhere.
+3. The small recogniser the page brings.

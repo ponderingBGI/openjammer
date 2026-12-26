@@ -6,6 +6,8 @@
  */
 
 import type AnthropicClient from '@anthropic-ai/sdk';
+import { talkWithAssistant } from '../assistant/conversation';
+import { programOf } from '../assistant/programs';
 import { CHATGPT_USAGE, chatGptToken, type Account } from './account';
 import type { AskTool } from './toolbox';
 
@@ -28,10 +30,13 @@ export interface Reply {
 }
 
 export interface Conversation {
-    say(text: string): void;
+    /** `sound` is what they said, as a `data:` address, for a model that has ears. */
+    say(text: string, sound?: string): void;
     answer(results: readonly CallResult[]): void;
     /** The model's next words and calls. `onText` hears the words as they come. */
     next(signal: AbortSignal, onText: (delta: string) => void): Promise<Reply>;
+    /** Nothing more is asked in it. */
+    end?(): void;
 }
 
 /** Why a service did not answer, for the person to read. `account` when it is about who pays, `link` when there is a page to change it. */
@@ -40,6 +45,7 @@ export class TalkError extends Error {
     readonly link?: Link;
     constructor(message: string, account = false, link?: Link) {
         super(message);
+        this.name = 'TalkError';
         this.account = account;
         this.link = link;
     }
@@ -54,6 +60,7 @@ export interface Link {
 const MOST_TOKENS = 16_000;
 
 export async function startConversation(account: Account, system: string, tools: readonly AskTool[]): Promise<Conversation> {
+    if (programOf(account.service)) return talkWithAssistant(account, system, tools);
     return account.service === 'claude' ? claude(account, system, tools) : responses(account, system, tools);
 }
 

@@ -5,6 +5,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadAskWork } from '../../ai/ask/loadWork';
+import { useQuestions } from '../../ai/assistant/allow';
+import { readyEar } from '../../ai/voice/ear';
 import { drawUnknownDevices } from '../../ai/unknownDevices';
 import type { Position } from '../../engine/types';
 import { useBindingSet } from '../../keymap/useKeymap';
@@ -21,16 +23,18 @@ import { AskField, type FieldPlace } from './AskField';
 import { AskLines, type AskLine } from './AskLines';
 import { AskAgent } from './AskAgent';
 import { AskPebble } from './AskPebble';
+import { AskTalk } from './AskTalk';
 import { AskTrace } from './AskTrace';
-import { commandNamed, pickCommand } from './commands';
 import { useCommandSources } from './useCommandSources';
 import { canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, onDock, pebbleBox, wholeCanvas } from './onScreen';
 import type { OpenAsk } from './openAsk';
-import { useFollowsDock } from '../Dock/dockMotion';
+import { useDockRest, useFollowsDock } from '../Dock/dockMotion';
+import { usePressedBy } from '../Shell/usePressedBy';
 import { pointerNow } from '../../utils/pointer';
 import { useAgentWork } from './useAgentWork';
 import { useHold } from './useHold';
 import type { Box } from './useMorph';
+import { readyToTalk, useTalking } from './useTalking';
 import './Ask.css';
 
 interface Open extends FieldPlace {
@@ -55,11 +59,19 @@ const BESIDE = 12;
 const GROWS = 250;
 /** The room it needs under or over a node: as tall as it is with the sign-in in it. */
 const ROOM = 200;
-const ABOVE_PEBBLE = 52;
 /** The string of an agent from outside, among those of the asks. */
 const AGENT = -1;
+/** And that of the conversation: what is asked in it is seen there. */
+const TALK = -2;
 /** One slip under another. */
 const SLIP = 46;
+
+/** Where an ask was made: on the canvas, or at the pebble, and the box it was made in. */
+interface Made {
+    spot: Position;
+    from: Box;
+    atPebble?: boolean;
+}
 
 /** Whether there is no room over the pebble: with the song all the way up it is in the top bar. */
 const hangsUnder = (pebble: Box): boolean => pebble.y + pebble.height < GROWS;
@@ -97,20 +109,28 @@ export function AskHost() {
     useCommandSources();
     const asks = useAskStore((state) => state.asks);
     const agent = useAgentWork();
+    /** A program of the person's asks whether it may: that hangs at the pebble too. */
+    const asked = useQuestions(({ questions }) => questions.length > 0);
     const canvas = wholeCanvas(useCanvasStore((state) => state.canvasRect));
     const corner = useFollowsDock<HTMLDivElement>();
     const held = useAskStore((state) => state.held);
     const [open, setOpen] = useState<Open | null>(null);
     const openings = useRef(0);
     /** Where each ask was made: on the canvas, and the box it was made in. */
-    const [made, setMade] = useState<ReadonlyMap<number, { spot: Position; from: Box }>>(new Map());
+    const [made, setMade] = useState<ReadonlyMap<number, Made>>(new Map());
     /** The same of the ask that waits for an account: it goes off from there. */
-    const [waiting, setWaiting] = useState<{ spot: Position; from: Box } | null>(null);
+    const [waiting, setWaiting] = useState<Made | null>(null);
     const strands = useRef(new Map<number, HTMLElement>());
     const [pulledOver, setPulledOver] = useState<{ node: string; x: number; y: number } | null>(null);
     const combo = useKeybindingsStore((state) => state.getBinding('commandBar.toggle'));
-    const { held: keyHeld, press } = useHold();
-    const [pebbleHeld, setPebbleHeld] = useState(false);
+    const press = useHold();
+    const talk = useAskStore((state) => state.talk);
+    const [talkShown, setTalkShown] = useState(false);
+    /** How far what hangs at the pebble makes room for the conversation. */
+    const [talkTall, setTalkTall] = useState(0);
+    const pad = usePressedBy().talk;
+    const rest = pebbleBox(canvas);
+    const under = hangsUnder({ ...rest, y: rest.y - useDockRest() });
     // ComfyUI's page has its own things in the corners, and the words of the song have the screen to themselves.
     const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words' || state.surface === 'songs');
 
@@ -120,6 +140,7 @@ export function AskHost() {
     const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer' | 'ownTrack'>> & { from?: Box } = {}) => {
         // Here by the time they have said it.
         void loadAskWork().catch(() => {});
+        void useAskStore.getState().ready().then(() => readyEar()).catch(() => {});
         const canvas = canvasBox();
         const inside = point && onCanvas(point) ? point : null;
         const node = inside ? nodeUnder(inside.x, inside.y) : undefined;
@@ -145,7 +166,7 @@ export function AskHost() {
             byPebble: more.from !== undefined,
             ownTrack: more.ownTrack,
         });
-    }, []);
+    }, [setOpen]);
 
     /** Open it about what is chosen on the dock: just above the dock, over the place pointed at. Where the dock leaves no room there, right under what was pointed at. */
     const openOver = useCallback(
@@ -160,21 +181,38 @@ export function AskHost() {
             };
             setOpen((now) => now && { ...now, from, place, offer: ownTrack && 'now' });
         },
-        [openAt],
+        [openAt, setOpen],
     );
 
     const openFromPebble = useCallback(
-        (from: Box) => {
-            openAt(null, { from });
+        (from: Box, start: Open['start'] = 'words') => {
+            openAt(null, { from, start });
             setOpen((now) => now && { ...now, place: ({ height }) => ({ x: from.x, y: hangsUnder(from) ? from.y + from.height + BESIDE : from.y + from.height - height }) });
         },
-        [openAt],
+        [openAt, setOpen],
     );
+
+    /** First somebody to talk with. */
+    const askWho = useCallback(() => {
+        const pebble = document.querySelector('.ask-pebble')?.getBoundingClientRect();
+        if (pebble) openFromPebble({ x: pebble.x, y: pebble.y, width: pebble.width, height: pebble.height }, 'who');
+    }, [openFromPebble]);
+    const { startTalk, endTalk, letWait } = useTalking(askWho);
 
     const close = useCallback(() => {
         setOpen(null);
         useAskStore.getState().drop();
-    }, []);
+        letWait();
+    }, [setOpen, letWait]);
+    /** The key that opens the field was held on: they talk instead, about what they point at. */
+    const talkAt = useCallback(
+        (point: { x: number; y: number } | null) => {
+            close();
+            const inside = point && onCanvas(point) ? point : null;
+            void startTalk(inside ? { pointing: nodeUnder(inside.x, inside.y), at: useCanvasStore.getState().screenToCanvas(inside) } : {});
+        },
+        [close, startTalk],
+    );
 
     useBindingSet(
         useMemo(
@@ -188,17 +226,17 @@ export function AskHost() {
                             const pointer = pointerNow();
                             if (pointer && onDock(pointer)) openOver(pointer);
                             else openAt(pointer);
-                            if (event.code) press(event.code);
+                            if (event.code) press(event.code, () => talkAt(pointer));
                             return true;
                         },
                     },
                 ],
             }),
-            [openAt, openOver, press],
+            [openAt, openOver, press, talkAt],
         ),
     );
 
-    // With the field open, its key is still its key: held again, it listens again. Where it asks who pays, it starts anew.
+    // With the field open, its key is still its key: held again, it begins to talk. Where it asks who pays, it starts anew.
     const isOpen = open !== null;
     useEffect(() => {
         if (!isOpen || !combo) return;
@@ -213,11 +251,11 @@ export function AskHost() {
                 useAskStore.getState().drop();
                 openAt(pointerNow());
             }
-            press(event.code);
+            press(event.code, () => talkAt(pointerNow()));
         };
         window.addEventListener('keydown', again, true);
         return () => window.removeEventListener('keydown', again, true);
-    }, [isOpen, combo, press, openAt]);
+    }, [isOpen, combo, press, openAt, talkAt]);
 
     // Other places in the app that open it (`openAsk`).
     useEffect(() => {
@@ -240,7 +278,7 @@ export function AskHost() {
     /** What an ask is about, besides its words. */
     const about = () => ({ at: open?.at, inside: useCanvasNavigationStore.getState().currentViewNodeId, pointing: open?.pointing, chosen: [...useGraphStore.getState().selectedNodeIds], inSong: open?.pointing ? undefined : chosenInSong(), asked: performance.now() });
     /** Its slip stays where it was asked; one asked at the pebble hangs above it. */
-    const placeOf = (from: Box) => ({ spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y - (open?.byPebble && !hangsUnder(open.from) ? ABOVE_PEBBLE : 0) }), from });
+    const placeOf = (from: Box): Made => ({ spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y }), from, atPebble: open?.byPebble && !hangsUnder(open.from) });
 
     const onAsk = async (words: string, from: Box) => {
         if (!open) return 'going' as const;
@@ -254,29 +292,12 @@ export function AskHost() {
         return 'going' as const;
     };
 
-    const onSaid = (sound: Float32Array<ArrayBuffer>, from: Box) => {
-        const ctx = context();
-        const id = useAskStore.getState().hear({
-            sound,
-            about: about(),
-            command: (words) => {
-                const action = commandNamed(words, ctx);
-                if (action) pickCommand(action, ctx, words);
-                return action?.title;
-            },
-        });
-        const place = placeOf(from);
-        setMade((all) => new Map([...all].slice(-20)).set(id, place));
-        // Should it have to wait for an account.
-        setWaiting(place);
-        close();
-    };
-
     const strandOf = useCallback((id: number, element: HTMLElement | null) => {
         if (element) strands.current.set(id, element);
         else strands.current.delete(id);
     }, []);
 
+    const talkStrand = useCallback((element: HTMLElement | null) => strandOf(TALK, element), [strandOf]);
     const agentStrand = useCallback((element: HTMLElement | null) => strandOf(AGENT, element), [strandOf]);
 
     /** What a command is run on: where the person points, or the canvas as a whole. */
@@ -287,41 +308,49 @@ export function AskHost() {
         return buildMenuCtx({ point: open.at });
     };
 
-    const lines: AskLine[] = asks.flatMap((ask) => (ask.phase === 'failed' ? [] : ask.touched.map((node) => ({ node, from: () => middleOf(strands, ask.id), mood: 'working' as const }))));
+    const lines: AskLine[] = asks.flatMap((ask) => (ask.phase === 'failed' ? [] : ask.touched.map((node) => ({ node, from: () => middleOf(strands, talk && ask.id > talk.since ? TALK : ask.id), mood: 'working' as const }))));
     if (agent) lines.push(...agent.touched.map((node) => ({ node, from: () => middleOf(strands, AGENT), mood: 'working' as const })));
     if (open?.pointing) lines.push({ node: open.pointing, from: () => null, mood: 'about' });
     if (pulledOver) lines.push({ node: pulledOver.node, from: () => pulledOver, mood: 'about' });
 
     const placed = new Map<string, number>();
+    /** The slips of the asks: those made on the canvas, or those made at the pebble, which go where it goes. */
+    const traces = (here: boolean) => asks.map((ask) => {
+        if (talk && ask.id > talk.since) return null;
+        // What was said and not typed was said to the pebble.
+        const { spot, from, atPebble = false } = made.get(ask.id) ?? (ask.spoken ? undefined : waiting) ?? { spot: { x: 0, y: 0 }, from: rest, atPebble: true };
+        if (atPebble !== here) return null;
+        // Asked at one place, one after another: they hang one under the other.
+        const near = atPebble ? 'pebble' : `${Math.round(spot.x / 80)}:${Math.round(spot.y / 80)}`;
+        const before = placed.get(near) ?? (atPebble && (agent || asked) ? 1 : 0);
+        placed.set(near, before + 1);
+        const pebble = atPebble ? rest : undefined;
+        return <AskTrace key={ask.id} ask={ask} spot={spot} pebble={pebble} below={before * SLIP} from={pebble ?? from} strand={strandOf} />;
+    });
+
     return (
         <>
             <div className="ask">
                 <AskLines lines={lines} />
-                {asks.map((ask) => {
-                    const { spot, from } = made.get(ask.id) ?? waiting ?? {
-                        spot: ask.at ?? useCanvasStore.getState().screenToCanvas({ x: canvas.x + EDGE, y: canvas.y + EDGE }),
-                        from: { x: canvas.x + EDGE, y: canvas.y + EDGE, width: 40, height: 40 },
-                    };
-                    // Asked at one place, one after another: they hang one under the other.
-                    const near = `${Math.round(spot.x / 80)}:${Math.round(spot.y / 80)}`;
-                    const before = placed.get(near) ?? 0;
-                    placed.set(near, before + 1);
-                    return <AskTrace key={ask.id} ask={ask} spot={spot} below={before * SLIP} from={from} strand={strandOf} />;
-                })}
-                {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
+                {traces(false)}
+                {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} onAsk={onAsk} onClose={close} />}
             </div>
-            <div ref={corner} className="ask-corner" hidden={aside}>
+            <div ref={corner} className="ask-corner" hidden={aside && !talkShown}>
                 <div className="ask-corner__hangs">
-                    <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
+                    <div className="ask-corner__over" style={{ transform: `translateY(${under ? talkTall : -talkTall}px)` }}>
+                        {traces(true)}
+                        <AskAgent pebble={rest} work={agent} strand={agentStrand} />
+                    </div>
                 </div>
+                <AskTalk pebble={rest} under={under} pad={pad} strand={talkStrand} onTall={setTalkTall} onShown={setTalkShown} />
                 <AskPebble
-                    open={open?.byPebble ?? false}
+                    open={(open?.byPebble ?? false) || talkShown}
                     keys={combo && keyComboToString(combo)}
+                    pad={pad}
+                    onNear={readyToTalk}
                     onPress={openFromPebble}
-                    onHold={(box) => {
-                        if (box) openFromPebble(box);
-                        setPebbleHeld(box !== null);
-                    }}
+                    onHold={() => void startTalk()}
+                    onTaught={endTalk}
                     onDrop={(at) => openAt(at)}
                     onPull={(at) => {
                         const node = at && nodeUnder(at.x, at.y);

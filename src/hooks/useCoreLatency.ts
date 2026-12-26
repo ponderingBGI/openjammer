@@ -1,14 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { useAudioStore } from '../store/audioStore';
 import { inDesktopCore, inWebCore } from '../core/coreSwitch';
 import { useCoreLive } from '../core/coreLiveStore';
 import { useCoreRuntime } from '../core/coreRuntime';
-import { BUFFER_MS, DIRECT_LATENCY_MS, ENGINE_LATENCY_MS, LOW_LATENCY_MS, changeAudio, loadRemembered, rememberFound, useCoreAudioSettings, type AudioChoice } from '../core/coreAudioSettings';
+import { DIRECT_LATENCY_MS, ENGINE_LATENCY_MS, LOW_LATENCY_MS, changeAudio, loadRemembered, rememberFound, useCoreAudioSettings } from '../core/coreAudioSettings';
 import type { CoreAudio } from '../core/coreLive';
 import type { CoreSession } from '../core/CoreSession';
 
 /** The latencies a sound card is tried at, from the shortest: the next one when it drops out. */
-const STEPS = [DIRECT_LATENCY_MS, 2, 3, LOW_LATENCY_MS, 10, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
+const STEPS = [DIRECT_LATENCY_MS, 2, 3, LOW_LATENCY_MS, 10, 20, ENGINE_LATENCY_MS];
 
 /** This many moments of silence within this long are a card that cannot keep up; one alone is a hiccup. */
 const DROPS = 3;
@@ -24,8 +23,8 @@ const DIRECT_WITHIN_MS = 10 * 60_000;
 /** What drops out this soon after a card opened, or an engine started, is a set being loaded. */
 const SETTLES_MS = 5_000;
 
-/** How long a longer latency found for a card is kept before the shortest is tried again. */
-const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long a longer latency found for a card is kept before the shortest is tried again: a busy day of the computer's says nothing of the next. */
+const KEPT_MS = 24 * 60 * 60 * 1000;
 // What was found with the engine of before canari.90 says nothing of this one.
 const KEPT = 'oj-latency-found-2';
 
@@ -91,19 +90,17 @@ export class Drops {
 }
 
 /**
- * The latency finds itself: every sound card begins at Low latency, and goes
- * one step longer when it keeps dropping out. A latency the player chose
- * (this session, or one the desktop app remembers) is never touched, and
- * what is found here is kept apart from it. A page's sound is the browser's.
+ * The latency finds itself, and there is no choice of it anywhere: every sound
+ * card begins at the shortest, and goes one step longer when it keeps dropping
+ * out. A page's sound is the browser's.
  */
 export function useCoreLatency(): void {
     const audio = useCoreLive((s) => s.audio);
     const session = useCoreRuntime((s) => s.binding?.session ?? null);
     const live = useCoreRuntime((s) => s.status === 'live');
-    const userSet = useAudioStore((s) => s.lowLatencyUserSet);
     const remembered = useCoreAudioSettings((s) => s.remembered);
     // A change of the player's in flight (a device just chosen) is still
-    // writing what the app remembers, which may be a latency.
+    // writing what the app remembers.
     const changing = useCoreAudioSettings((s) => s.changing);
     const tried = useRef(new Set<string>());
     const drops = useRef(new Drops());
@@ -122,9 +119,9 @@ export function useCoreLatency(): void {
 
     useEffect(() => {
         if (!live || !session || !audio || inWebCore() || audio.device === 'null') return;
-        // In the desktop app wait for the remembered choice, which may be the player's own.
+        // In the desktop app wait for what it remembers: a latency chosen before this was no choice is taken out of it.
         if (desktop && remembered === null) return;
-        if (changing !== null || userSet || chosen(remembered)) return;
+        if (changing !== null) return;
         const longer = drops.current.next(audio);
         if (longer !== null) {
             keep(audio.device, longer);
@@ -132,16 +129,15 @@ export function useCoreLatency(): void {
             return;
         }
         const begins = beginsAt(audio.device, audio.direct);
-        if (askedOf(audio) === begins) void rememberFound(begins);
+        // One chosen when that could be is from now on one that was found.
+        if (askedOf(audio) === begins || remembered?.latencyMs !== undefined) void rememberFound(askedOf(audio));
         if (tried.current.has(audio.device) || !mayShorten(audio, begins)) return;
         tried.current.add(audio.device);
         void move(session, begins);
-    }, [desktop, live, session, audio, userSet, remembered, changing]);
+    }, [desktop, live, session, audio, remembered, changing]);
 }
 
 /** Move the card to a latency found by itself, and begin there the next time. */
 async function move(session: CoreSession, ms: number): Promise<void> {
     if (await changeAudio(session, 'latency', ms, null)) await rememberFound(ms);
 }
-
-const chosen = (remembered: AudioChoice | null) => remembered?.latencyMs !== undefined;

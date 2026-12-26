@@ -124,13 +124,13 @@ test('a person brings in their own agent from the canvas, and stops it there', a
     await page.keyboard.press('Control+k');
     await page.keyboard.type('Who does the asking');
     await page.keyboard.press('Enter');
-    await page.getByRole('button', { name: 'Use my own agent' }).click();
+    await page.getByRole('button', { name: 'Ask from my agent’s own window' }).click();
     // It runs already: the panel gives way to the question.
     await expect(says(page, 'Let Claude in?')).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Ask' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Yes', exact: true }).click();
     await expect.poll(async () => (await call('look', { what: 'patch' })).ok).toBe(true);
-    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('button', { name: 'Stop', exact: true }).first().click();
     await expect.poll(() => doorState(page)).toMatchObject({ state: 'off', agents: [] });
     expect((await call('look', { what: 'patch' })).ok).toBe(false);
 });

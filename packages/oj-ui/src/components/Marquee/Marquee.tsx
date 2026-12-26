@@ -13,7 +13,7 @@ export interface MarqueeProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * The drag-to-select rectangle overlay. A neutral dashed border with a faint
+ * The drag-to-select rectangle overlay. A thin neutral line with a faint
  * ink wash, absolutely positioned and non-interactive (`pointer-events:
  * none`) so it never steals a drag from the canvas underneath. Theme-agnostic:
  * styled entirely via semantic CSS variables. Replaces `.selection-box`.

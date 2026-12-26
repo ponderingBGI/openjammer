@@ -67,22 +67,6 @@
     stroke: var(--accent-primary);
 }
 
-.ask-field__words[data-listening='true'] {
-    gap: 0;
-}
-
-.ask-field__words[data-listening='true'] .ask-strand {
-    margin-block: -9px;
-}
-
-.ask-field__words[data-listening='true'] textarea {
-    opacity: 0;
-}
-
-.ask-field__deaf.ask-who__wrong {
-    margin: 0 12px 12px;
-}
-
 .ask-field__words textarea {
     flex: 1;
     min-width: 0;
@@ -136,6 +120,51 @@
 .ask-field__fitting li[aria-selected='true'] {
     background: var(--bg-tertiary);
 }
+
+.ask-field__words textarea::placeholder { color: var(--text-muted); }
+.ask-field__fitting .ask-field__none { color: var(--text-muted); cursor: default; }
+
+/* A setting is changed in its row: its name, and the control at the end of it. */
+.ask-field__fitting li[data-setting] { align-items: center; }
+.ask-field__fitting li[data-setting] > span:first-child { flex: none; }
+.ask-field__fitting li .oj-toggle { margin: -1px 0; }
+
+.ask-setting__level {
+    display: flex;
+    flex: 1;
+    gap: var(--space-sm);
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+}
+
+.ask-setting__level .oj-slider {
+    flex: 0 1 120px;
+    min-width: 60px;
+}
+
+.ask-setting__level output {
+    min-width: 4ch;
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+    text-align: right;
+}
+
+.ask-setting__value {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+}
+
+.ask-setting__value small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ask-field__fitting .ask-setting__asking { color: var(--accent-ink); }
 
 /* In front of its name, under the string. */
 .ask-field__picture {
@@ -294,8 +323,10 @@
 
 .ask-who {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 12px 14px 14px;
+    outline: none;
 }
 
 .ask-who__held {
@@ -352,8 +383,173 @@
     color: var(--text-muted);
 }
 
+/* A long one is cut at its start: its own name is at the end. */
+.ask-who__folder {
+    overflow: hidden;
+    direction: rtl;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .ask-who__account .oj-btn {
     width: auto;
+}
+
+/* Every choice is there to be seen, as wide as the others. */
+.ask-who .oj-seg {
+    display: flex;
+    align-self: stretch;
+}
+
+.ask-who .oj-seg__btn {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    white-space: nowrap;
+}
+
+/* In the settings it stands under its row, as wide as the others. */
+.ask-who.is-inside { padding: 0; }
+
+.model-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+
+.level-pick { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(5ch, auto); gap: 14px; align-items: center; padding: 4px 12px; font: 500 var(--text-md) var(--font-sans); }
+.level-pick output { color: var(--text-secondary); text-align: right; }
+
+.model-pick__head {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    font: 500 var(--text-md) var(--font-sans);
+    color: inherit;
+    cursor: pointer;
+    background: var(--bg-tertiary);
+    border: 0;
+    border-radius: var(--radius-md);
+}
+.model-pick__head:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.model-pick__head > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-pick__head > svg { flex: none; color: var(--text-muted); transition: transform var(--motion-spring); }
+.model-pick__head[aria-expanded='true'] > svg { transform: rotate(180deg); }
+
+.model-pick__list {
+    max-height: 260px;
+    padding: 0;
+    margin: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+}
+.model-pick__list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 10px;
+    align-items: center;
+    padding: 6px 12px;
+    font-size: var(--text-md);
+    cursor: pointer;
+    border-radius: var(--radius-md);
+}
+.model-pick__list li[aria-selected='true'] { background: var(--bg-tertiary); }
+.model-pick__list small { grid-column: 1; overflow: hidden; font-size: var(--text-sm); color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.model-pick__list svg { color: var(--accent-ink); }
+.model-pick__list .model-pick__none { color: var(--text-muted); cursor: default; }
+
+@media (prefers-reduced-motion: reduce) {
+    .model-pick__head > svg { transition: none; }
+}
+
+.ask-known {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    /* Its words stand where the others begin; what shows under the pointer is wider. */
+    margin-inline: -8px;
+}
+
+.ask-known__head {
+    display: flex;
+    justify-content: space-between;
+    padding: 7px 8px;
+    font: 500 var(--text-md) var(--font-sans);
+    color: var(--text-primary);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-md);
+    transition: background var(--motion-fast);
+}
+
+.ask-known__head:hover {
+    background: var(--bg-tertiary);
+}
+
+.ask-known__head:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.ask-known__count,
+.ask-known__none {
+    color: var(--text-muted);
+}
+
+.ask-known__count {
+    font-variant-numeric: tabular-nums;
+}
+
+.ask-known__none {
+    padding: 0 8px 4px;
+    margin: 0;
+    font-size: var(--text-sm);
+    line-height: 18px;
+}
+
+.ask-known__notes {
+    max-height: 168px;
+    padding: 0;
+    margin: 0;
+    overflow: auto;
+    list-style: none;
+}
+
+.ask-known__notes li {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 5px 4px 5px 8px;
+    font-size: var(--text-sm);
+    line-height: 20px;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+    border-radius: var(--radius-sm);
+}
+
+.ask-known__notes li > span {
+    flex: 1;
+    min-width: 0;
+}
+
+.ask-known__notes li .oj-btn {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    opacity: 0.45;
+}
+
+.ask-known__notes li .oj-btn:is(:hover, :focus-visible) {
+    opacity: 1;
+}
+
+.ask-who .ask-who__other {
+    padding-block: 5px;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
 }
 
 /* ---- an ask at work ---- */
@@ -377,6 +573,18 @@
     padding: 9px 16px 9px 12px;
     font-size: var(--text-md);
     line-height: 20px;
+}
+
+.ask-slip__text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.ask-slip__learnt {
+    display: block;
+    font-size: var(--text-sm);
+    line-height: 18px;
+    color: var(--text-muted);
 }
 
 .ask-slip[data-phase='working'] .ask-slip__text {
@@ -437,6 +645,15 @@
     max-width: none;
     min-height: 32px;
     padding-right: 8px;
+}
+
+/* What it asks to do is read whole before anybody says yes. */
+.ask-agent > .ask-slip__text {
+    max-width: min(420px, 60vw);
+    max-height: 200px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
 }
 
 .ask-agent > .ask-slip__text:last-child {
@@ -501,6 +718,113 @@
     }
 }
 
+/* ---- a conversation: what the pebble opens into while they talk ---- */
+
+.ask-corner__over {
+    transition: transform var(--motion-spring);
+}
+
+.ask-talk {
+    z-index: 2;
+    display: flex;
+    /* It grows up from the string, or in the bar down from it: that stays where it is. */
+    align-items: flex-end;
+    border-radius: 17px;
+}
+
+.ask-talk[data-under='true'] {
+    align-items: flex-start;
+    justify-content: flex-end;
+}
+
+.ask-talk__inside {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: max-content;
+}
+
+.ask-talk[data-under='true'] .ask-talk__inside {
+    flex-direction: column-reverse;
+}
+
+.ask-talk__inside[data-open='true'] {
+    width: 312px;
+}
+
+.ask-talk__words {
+    display: grid;
+    gap: 4px;
+    max-height: 220px;
+    padding: 13px 16px 1px 11px;
+    overflow-y: auto;
+    font-size: var(--text-md);
+    line-height: 20px;
+    overflow-wrap: anywhere;
+    scrollbar-width: none;
+    animation: ask-appear 180ms ease-out;
+}
+
+.ask-talk[data-under='true'] .ask-talk__words {
+    padding: 1px 16px 13px 11px;
+}
+
+.ask-talk__words p {
+    margin: 0;
+}
+
+.ask-talk__theirs {
+    color: var(--text-secondary);
+}
+
+.ask-talk__its {
+    font-size: var(--text-lg);
+    line-height: 22px;
+}
+
+.ask-talk__quiet {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
+.ask-talk__row {
+    display: flex;
+    align-items: center;
+    height: var(--pebble);
+}
+
+.ask-talk__string {
+    display: grid;
+    flex: 1;
+    height: 100%;
+    /* The string starts where that of the pebble does. */
+    padding: 0 10px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    background: none;
+    border: 0;
+    place-items: center start;
+}
+
+.ask-talk__string:focus-visible {
+    outline: 0;
+    border-radius: 17px;
+    box-shadow: inset var(--focus-ring);
+}
+
+.ask-talk .ask-talk__end,
+.ask-talk .ask-talk__mic {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    min-height: 0;
+    padding: 0;
+}
+
+.ask-talk .ask-talk__end { margin-right: 8px; }
+.ask-talk .ask-talk__mic[data-muted='true'] { color: var(--accent-ink); }
+
 /* ---- the pebble ---- */
 
 /*
@@ -512,6 +836,8 @@
     --ask-room: calc(100vh - var(--oj-topbar-height) - 140px - var(--oj-dock-rise));
     --ask-beside: calc(50vw - 188px);
     --ask-top: 3px;
+    /* In the bar it is as tall as the transport. */
+    --pebble: clamp(42px, 42px + var(--ask-room), 46px);
 
     position: fixed;
     inset: 0;
@@ -537,9 +863,6 @@
 }
 
 .ask-pebble {
-    /* In the bar it is as tall as the transport. */
-    --pebble: clamp(42px, 42px + var(--ask-room), 46px);
-
     position: absolute;
     z-index: 1;
     display: grid;

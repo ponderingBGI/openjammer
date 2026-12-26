@@ -6,7 +6,7 @@
 
 import { create } from 'zustand';
 
-export type SettingsPart = 'appearance' | 'audio' | 'keybindings' | 'updates' | 'about';
+export type SettingsPart = 'appearance' | 'assistant' | 'audio' | 'keybindings' | 'updates' | 'about';
 
 interface SettingsPanelState {
     open: boolean;

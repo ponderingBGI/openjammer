@@ -8,6 +8,7 @@ type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promi
 
 const edit = (page: Page, lines: string) => page.evaluate((text) => (window as unknown as Bridge).__openjammerE2E.agentTool('edit', { lines: text }), lines);
 const place = async (page: Page) => Number(/position=([\d.]+)/.exec((await askEngine(page, 'transport')).join('\n'))![1]);
+/** What waits in the engine: a frame later than it is seen. */
 const waits = async (page: Page) => (await askEngine(page, 'cue')).join('\n');
 
 test('a track waits for the bar line and shows it, and pressed again it stays as it is', async ({ page }) => {
@@ -25,7 +26,7 @@ test('a track waits for the bar line and shows it, and pressed again it stays as
     await expect.poll(async () => (await place(page)) % 4, { intervals: [30] }).toBeLessThan(0.5);
     await mute.click({ delay: 400 });
     await expect(waiting).toHaveCount(1);
-    expect(await waits(page)).toMatch(/^cue \d+ (un)?set \S+\.mute/m);
+    await expect.poll(() => waits(page)).toMatch(/^cue \d+ (un)?set \S+\.mute/m);
     await expect(mute).toHaveAttribute('aria-pressed', 'true');
     if (process.env.OJ_PICTURE) await page.waitForTimeout(900);
     if (process.env.OJ_PICTURE) await page.screenshot({ path: process.env.OJ_PICTURE });
@@ -33,7 +34,7 @@ test('a track waits for the bar line and shows it, and pressed again it stays as
     await expect(mute).toHaveAttribute('aria-pressed', 'false', { timeout: 4000 });
     expect((await place(page)) % 4).toBeLessThan(1);
     await expect(waiting).toHaveCount(0);
-    expect(await waits(page)).not.toMatch(/^cue \d/m);
+    await expect.poll(() => waits(page)).not.toMatch(/^cue \d/m);
 
     // By its name it goes again; and a press before the line calls that off.
     await page.keyboard.press('ControlOrMeta+k');
@@ -42,7 +43,7 @@ test('a track waits for the bar line and shows it, and pressed again it stays as
     await expect(waiting).toHaveCount(1);
     await mute.click();
     await expect(waiting).toHaveCount(0);
-    expect(await waits(page)).not.toMatch(/^cue \d/m);
+    await expect.poll(() => waits(page)).not.toMatch(/^cue \d/m);
     await expect(mute).toHaveAttribute('aria-pressed', 'false');
 
     // A short press is as quick as ever.
@@ -70,7 +71,7 @@ test('a part that goes round is written anew while it sounds, and comes on the b
 
     expect(JSON.stringify(await edit(page, 'at 3\nclear riff 1 4\nnotes riff 1 x4 A3 C4 E4 C4\nat 4\ndrop riff'))).toMatch(/comes at bar 3\..*comes at bar 4\./);
     await expect(page.locator('.arrangement-comes-in')).toHaveCount(1);
-    expect(await waits(page)).toMatch(/^cue 8 .*\ncue 12 /m);
+    await expect.poll(() => waits(page)).toMatch(/^cue 8 .*\ncue 12 /m);
     expect(await keys()).toEqual(new Set([48, 52, 55]));
 
     await expect.poll(keys, { timeout: 8000, intervals: [30] }).toEqual(new Set([57, 60, 64]));

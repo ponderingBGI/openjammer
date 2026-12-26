@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CoreSession } from '../../core/CoreSession';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { jobsOf } from '../../core/coreJobs';
+import { pagePlays } from '../../core/pageMedia';
 import { readWav, shapeOf, type Shape } from '../../core/coreSamples';
 import { heldFile, mediaType, resultBytes } from '../../core/madeFiles';
 import { useCoreValue } from '../../core/useCoreValue';
@@ -71,10 +72,14 @@ function Video({ hash, label, onRatio }: { hash: string; label: string; onRatio:
     const video = useRef<HTMLVideoElement>(null);
     const made = useRead(session, hash, asUrl);
     const [refused, setRefused] = useState<string | null>(null);
+    const [plays, setPlays] = useState<boolean | null>(null);
+    useEffect(() => void pagePlays().then(setPlays), []);
     // This web view does not play the format: the file is there all the same.
     if (refused === hash) return <OtherFile label={label} />;
     if (!made) return null;
     if (made.still) return <img className="core-made__video" src={made.url} alt={label} draggable={false} onLoad={(event) => onRatio(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight)} />;
+    if (plays === null) return null;
+    if (!plays) return <OtherFile label={label} />;
     const play = () => void video.current?.play().catch(() => undefined);
     const rest = () => video.current?.pause();
     return <video

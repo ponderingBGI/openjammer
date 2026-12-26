@@ -12,15 +12,24 @@
  */
 
 import { create } from 'zustand';
-import { getInvoke, openExternal } from '../tauri';
+import { useModels, type Level, type Model } from '../assistant/models';
+import { programOf } from '../assistant/programs';
+import { getInvoke, isTauri, openExternal } from '../tauri';
 
-/** Where an ask goes: `claude` a Claude API key, the others by the Responses API at their address. */
-export type Service = 'openrouter' | 'claude' | 'openai' | 'chatgpt' | 'own';
+/**
+ * Where an ask goes: `claude` a Claude API key, `claudecode`, `codex`, `pi`
+ * and `antigravity` the person's own program of that name (`../assistant/`), the others by the
+ * Responses API at their address.
+ */
+/** A program of the person's own. */
+export type OwnProgram = 'claudecode' | 'codex' | 'pi' | 'antigravity';
+export type Service = 'openrouter' | 'claude' | 'openai' | 'chatgpt' | 'own' | OwnProgram;
 
 export interface Account {
     service: Service;
-    /** Empty for a ChatGPT plan. */
+    /** Empty for a ChatGPT plan, and for a program of the person's, which is signed in by itself. */
     key: string;
+    /** Empty for the one a program of the person's uses by itself. */
     model: string;
     /** The address of a server of the person's own (`own`). */
     url?: string;
@@ -32,9 +41,14 @@ const MODELS: Record<Exclude<Service, 'own'>, string> = {
     claude: 'claude-opus-5-6',
     openai: 'gpt-6.2-sol',
     chatgpt: 'gpt-6.2-sol',
+    claudecode: 'opus',
+    // The one that hears what is said itself.
+    codex: 'gpt-6.3-astra',
+    pi: '',
+    antigravity: 'gemini-4-neon',
 };
 
-export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', chatgpt: 'Using ChatGPT plan', own: 'Your server' };
+export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', chatgpt: 'Using ChatGPT plan', own: 'Your server', claudecode: 'Claude Code', codex: 'Codex', pi: 'Pi', antigravity: 'Antigravity' };
 
 export const useAccount = create<{ account: Account | null }>(() => ({ account: null }));
 
@@ -57,10 +71,64 @@ export function signIn(account: Account): void {
     useAccount.setState({ account });
 }
 
+/** The program of the person's that does the asking, kept for the next launch: there is no secret in it. */
+const ASSISTANT = 'openjammer.assistant';
+const isAssistant = (service: string | null): service is OwnProgram => ['claudecode', 'codex', 'pi', 'antigravity'].includes(service ?? '');
+
+/** What is known of the models before a program has listed its own (`assistant/models.ts`). */
+const FIRST: Partial<Record<Service, readonly Model[]>> = {
+    claudecode: [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'haiku', name: 'Haiku' }],
+    codex: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }, { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' }],
+    antigravity: [{ id: 'gemini-4-neon', name: 'Gemini Neon', levels: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }, { id: 'xhigh', name: 'XHigh' }] }],
+};
+
+/** The models a program of theirs can run on. */
+export const modelsOf = (service: Service): readonly Model[] => useModels.getState().of[programOf(service)!] ?? FIRST[service] ?? NONE;
+const NONE: readonly Model[] = [];
+
+/** What a person calls the model of an account. */
+export const modelName = ({ service, model }: Account): string => modelsOf(service).find(({ id }) => id === model)?.name ?? (model || `The one ${SERVICE_NAMES[service]} is set to`);
+
+/** The levels of reasoning the model of an account has. */
+export const levelsOf = ({ service, model }: Account): readonly Level[] => modelsOf(service).find(({ id }) => id === model)?.levels ?? NO_LEVELS;
+const NO_LEVELS: readonly Level[] = [];
+/** Where nobody chose: they are playing, and wait for it. */
+const QUICK = 'low';
+const levelKey = ({ service, model }: Account) => `${ASSISTANT}.${service}.level.${model}`;
+
+/** The one it thinks at: chosen for this model, or a quick one. Empty where the program is left to what it is set to. */
+export function levelOf(account: Account): string {
+    const chosen = localStorage.getItem(levelKey(account));
+    const levels = levelsOf(account);
+    if (!levels.length) return '';
+    return [chosen, QUICK].find((level) => levels.some(({ id }) => id === level)) ?? levels[0]!.id;
+}
+
+/** Have this model think so long from now on. */
+export function thinkAt(account: Account, level: string): void {
+    localStorage.setItem(levelKey(account), level);
+    signIn({ ...account });
+}
+
+const programAccount = (service: OwnProgram): Account => {
+    const chosen = localStorage.getItem(`${ASSISTANT}.${service}`);
+    // One that is offered no more gives way to the first.
+    const gone = chosen && useModels.getState().of[programOf(service)!]?.every(({ id }) => id !== chosen);
+    return { service, key: '', model: chosen === null || gone ? MODELS[service] : chosen };
+};
+
+/** Have a program of the person's do the asking. */
+export function askProgram(service: OwnProgram, model?: string): void {
+    localStorage.setItem(ASSISTANT, service);
+    if (model !== undefined) localStorage.setItem(`${ASSISTANT}.${service}`, model);
+    signIn(programAccount(service));
+}
+
 /** Signed out at once. What comes later is only whether the service could be told too. */
 export async function signOut(): Promise<void> {
     const { account } = useAccount.getState();
     useAccount.setState({ account: null });
+    if (isAssistant(account?.service ?? null)) localStorage.removeItem(ASSISTANT);
     if (account?.service === 'chatgpt') await desktop('chatgpt_sign_out');
     // Not handed over again by itself at the next ask.
     void navigator.credentials?.preventSilentAccess?.().catch(() => {});
@@ -82,8 +150,10 @@ export async function offerToRemember(account: Account): Promise<void> {
     await navigator.credentials.store(new Credential({ id: SERVICE_NAMES[account.service], name: 'Openjammer', password: account.key })).catch(() => {});
 }
 
-/** The account from last time: the ChatGPT plan the desktop app knows, or what the browser keeps for this page, if the person let it hand it over without asking. */
+/** The account from last time: the program they chose, the ChatGPT plan the desktop app knows, or what the browser keeps for this page, if the person let it hand it over without asking. */
 export async function remembered(): Promise<Account | null> {
+    const program = localStorage.getItem(ASSISTANT);
+    if (isTauri() && isAssistant(program)) return programAccount(program);
     if (await chatGptToken().catch(() => null)) return { service: 'chatgpt', key: '', model: localStorage.getItem(CHATGPT_MODEL) ?? MODELS.chatgpt };
     if (!passwordCredential()) return null;
     const found = (await navigator.credentials.get({ password: true, mediation: 'silent' } as CredentialRequestOptions).catch(() => null)) as PasswordCredentialLike | null;

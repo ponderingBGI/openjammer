@@ -23,7 +23,7 @@ export interface AskTool {
     desktop?: true;
 }
 
-export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'addons' | 'write_node';
+export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'addons' | 'write_node' | 'remember';
 
 const text = (description: string) => ({ type: 'string', description });
 
@@ -157,7 +157,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
     },
     {
         name: 'settings',
-        description: 'Read the settings, or change some with `patch`: outputDevice (a name from the answer), outputLevel (0 to 1, how loud it plays; a new output starts no louder than the one before, or low where that is not known), latencyMs, sampleRate, themeId. Without a patch it changes nothing.',
+        description: 'Read the settings, or change some with `patch`: outputDevice (a name from the answer), outputLevel (0 to 1, how loud it plays; a new output starts no louder than the one before, or low where that is not known), sampleRate, themeId. The latency is no setting: it is the shortest the card holds, found by itself, and the answer says it. How loud you yourself speak is none of these: it is `level` of the `audio.talkback` card, called Assistant, which you add where there is none. Without a patch it changes nothing.',
         parameters: { type: 'object', properties: { patch: { type: 'object' } }, additionalProperties: false },
     },
     {

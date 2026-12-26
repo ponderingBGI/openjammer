@@ -726,7 +726,7 @@ pub struct InputAt {
 /// Every input that an event given to the input `name` of `node` reaches,
 /// which is of the kind `kind`: itself, or, of a kind made of a patch, each
 /// input inside that it leads to, however deep. Refused unless each takes
-/// events of the type `ty`.
+/// events of the type `ty`, or for `audio` a stream.
 pub fn reached(
     kinds: &Kinds,
     node: &str,
@@ -734,6 +734,10 @@ pub fn reached(
     name: &str,
     ty: &str,
 ) -> Result<Vec<InputAt>, String> {
+    let (flow, takes) = match ty {
+        "audio" => (Flow::Stream, "a stream"),
+        _ => (Flow::Event, "an event"),
+    };
     let mut open = vec![(node.to_string(), kind.to_string(), name.to_string())];
     let mut reached = Vec::new();
     while let Some((node, kind, name)) = open.pop() {
@@ -749,9 +753,9 @@ pub fn reached(
             )
         })?;
         let found = &spec.ins[input];
-        if found.flow != Flow::Event || found.ty != ty {
+        if found.flow != flow || found.ty != ty {
             return Err(format!(
-                "{node}.{name} is not a {ty} input: only an event {ty} input takes this"
+                "{node}.{name} is not a {ty} input: only {takes} {ty} input takes this"
             ));
         }
         let Some(body) = &spec.patch else {

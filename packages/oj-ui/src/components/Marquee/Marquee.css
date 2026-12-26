@@ -1,5 +1,5 @@
 /*
- * Marquee — the drag-to-select rectangle. A neutral dashed border over a
+ * Marquee — the drag-to-select rectangle. A thin neutral line over a
  * faint ink wash (color-mixed low, so it follows the active theme rather
  * than a hardcoded color). Absolutely positioned and pointer-events: none, so
  * it draws on top of the canvas without ever intercepting the drag that spawned
@@ -7,7 +7,8 @@
  */
 .oj-marquee {
     position: absolute;
-    border: 1px dashed var(--border-strong);
-    background: color-mix(in oklab, var(--text-primary) 6%, transparent);
+    border: 1px solid color-mix(in oklab, var(--text-primary) 32%, transparent);
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--text-primary) 5%, transparent);
     pointer-events: none;
 }

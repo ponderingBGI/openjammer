@@ -202,6 +202,29 @@ export function IconMute(props: IconProps) {
     );
 }
 
+/** A microphone that is open. */
+export function IconMic(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <rect x="9" y="2" width="6" height="12" rx="3" />
+            <path d="M5 11a7 7 0 0 0 14 0" />
+            <line x1="12" y1="18" x2="12" y2="22" />
+        </Icon>
+    );
+}
+
+/** A microphone that is muted. */
+export function IconMicOff(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M15 9.3V5a3 3 0 0 0-5.9-.8M9 9v2a3 3 0 0 0 4.6 2.5" />
+            <path d="M5 11a7 7 0 0 0 10.7 6M19 11a7 7 0 0 1-.6 2.8" />
+            <line x1="12" y1="18" x2="12" y2="22" />
+            <line x1="3" y1="3" x2="21" y2="21" />
+        </Icon>
+    );
+}
+
 /** Switched on or off, as on a pedal or an amplifier. */
 export function IconPower(props: IconProps) {
     return (

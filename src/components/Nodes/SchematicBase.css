@@ -36,11 +36,11 @@
         opacity var(--motion-fast);
 }
 
-/* Selected — a 1.5px accent edge (1px border + a half-pixel inset) so the card
-   never changes size. Keyboard focus stays a separate, additive read. */
+/* Selected — the frame of every card (`NodeShell.css`). */
 .schematic-node.selected {
+    --node-ring: calc(2px * var(--oj-ring-far, 1));
     border-color: var(--accent-primary);
-    box-shadow: var(--shadow-overlay), inset 0 0 0 0.5px var(--accent-primary);
+    box-shadow: 0 0 0 var(--node-ring) var(--accent-primary), var(--shadow-overlay);
 }
 
 .schematic-node:focus-visible {
@@ -49,8 +49,8 @@
 }
 
 .schematic-node.selected:focus-visible {
-    box-shadow: var(--shadow-overlay), inset 0 0 0 0.5px var(--accent-primary),
-        var(--focus-ring);
+    box-shadow: 0 0 0 var(--node-ring) var(--accent-primary),
+        0 0 0 calc(var(--node-ring) + 3px) var(--accent-ink), var(--shadow-overlay);
 }
 
 /* Dragging — one extra shadow layer and a hair of transparency, so the wiring

@@ -1,7 +1,8 @@
 /** Who pays: what is read from a paste, and the way through OpenRouter's window. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { accountFrom, remembered, SIGNED_IN_CHANNEL, signIn, signInAtOpenRouter, signInWithChatGpt, signOut, useAccount } from '../account';
+import { accountFrom, levelOf, remembered, SIGNED_IN_CHANNEL, signIn, signInAtOpenRouter, signInWithChatGpt, signOut, thinkAt, useAccount, type Account } from '../account';
+import { useModels } from '../../assistant/models';
 
 const KEY = '0123456789abcdef0123456789';
 
@@ -107,5 +108,27 @@ describe('a ChatGPT plan in the desktop app', () => {
         expect(useAccount.getState().account).toBeNull();
         await out;
         expect(invoke).toHaveBeenCalledWith('chatgpt_sign_out');
+    });
+});
+
+describe('how long a model thinks', () => {
+    const sol: Account = { service: 'codex', key: '', model: 'sol' };
+    const level = (id: string) => ({ id, name: id });
+    afterEach(() => {
+        localStorage.clear();
+        useModels.setState({ of: {} });
+    });
+
+    it('is quick until somebody chooses, and is kept for each model', () => {
+        useModels.setState({ of: { codex: [{ id: 'sol', name: 'Sol', levels: ['low', 'high'].map(level) }, { id: 'luna', name: 'Luna', levels: ['minimal', 'max'].map(level) }] } });
+        expect(levelOf(sol)).toBe('low');
+        thinkAt(sol, 'high');
+        expect(levelOf(sol)).toBe('high');
+        // It has no such level: the shortest it has.
+        expect(levelOf({ ...sol, model: 'luna' })).toBe('minimal');
+    });
+
+    it('is left to the program where it names no levels', () => {
+        expect(levelOf(sol)).toBe('');
     });
 });

@@ -26,7 +26,9 @@ const SWINGS = [
     { bellies: 2, speed: 34, fade: 4.4 },
     { bellies: 3, speed: 47, fade: 6 },
 ];
-const POINTS = 40;
+const POINTS = 72;
+/** A longer string swings in more bellies, or it would only sag: so long is one. */
+const BELLY = 34;
 /** How soon the string has its new length, and its shape at rest. */
 const GROWS = 14;
 
@@ -35,10 +37,11 @@ const spoken = (along: number) => 0.8 * Math.sin(Math.PI * along) ** 1.5 * Math.
 
 function pathOf(width: number, height: number, swings: readonly number[], time: number, rests: number): string {
     const middle = height / 2;
+    const more = Math.max(0, Math.round(width / BELLY) - 1);
     let path = '';
     for (let i = 0; i <= POINTS; i++) {
         const along = i / POINTS;
-        const sway = SWINGS.reduce((sum, swing, n) => sum + swings[n]! * Math.sin(Math.PI * swing.bellies * along) * Math.cos(swing.speed * time), rests * spoken(along));
+        const sway = SWINGS.reduce((sum, swing, n) => sum + swings[n]! * Math.sin(Math.PI * (swing.bellies + more) * along) * Math.cos(swing.speed * time), rests * spoken(along));
         const y = middle + Math.max(-1, Math.min(1, sway)) * (middle - 1.5);
         path += `${i ? 'L' : 'M'}${(along * width).toFixed(1)} ${y.toFixed(2)}`;
     }
@@ -72,7 +75,8 @@ export function Strand({ mood, level, width = 28, height = 20, pluck = 0 }: Stra
             rests.current += (shape - rests.current) * (1 - Math.exp(-GROWS * seconds));
             const grown = Math.abs(width - long.current) < 0.5 && Math.abs(shape - rests.current) < 0.01;
             const now = swings.current;
-            const drive = mood === 'listening' ? Math.min(1, 0.08 + (heard.current?.() ?? 0) * 1.4) : mood === 'working' ? 0.34 + 0.1 * Math.sin(time.current * 2.3) : 0;
+            const voice = mood === 'still' ? 0 : (heard.current?.() ?? 0) * 1.4;
+            const drive = mood === 'listening' ? Math.min(1, 0.08 + voice) : mood === 'working' ? Math.min(1, Math.max(0.34 + 0.1 * Math.sin(time.current * 2.3), voice)) : 0;
             for (let n = 0; n < now.length; n++) {
                 const share = mood === 'listening' ? [0.6, 0.55, 0.4][n]! : [0.8, 0.45, 0][n]!;
                 now[n] = Math.max(now[n]! * Math.exp(-SWINGS[n]!.fade * seconds), drive * share);

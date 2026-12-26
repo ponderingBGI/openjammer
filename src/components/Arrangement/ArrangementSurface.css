@@ -1059,7 +1059,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 }
 
 /* A frame around clips is neutral: what it chooses is seen on the clips themselves, while it is drawn. */
-.arrangement-marquee { position: absolute; z-index: 8; border: 1px dashed var(--border-control); background: color-mix(in oklab, var(--text-primary) 5%, transparent); pointer-events: none; }
+.arrangement-marquee { position: absolute; z-index: 8; border: 1px solid color-mix(in oklab, var(--text-primary) 32%, transparent); border-radius: 3px; background: color-mix(in oklab, var(--text-primary) 5%, transparent); pointer-events: none; }
 
 .arrangement-track:has(.arrangement-clip:focus-visible) .arrangement-lane { outline: 1.5px solid var(--accent-primary); outline-offset: -2px; }
 

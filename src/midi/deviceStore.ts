@@ -123,6 +123,9 @@ export function heldIsJoined(): void {
     if (useDevices.getState().learning) wait(null);
 }
 
+/** Whether a pad was joined to what is held, or was held last: whoever held it wanted that, and nothing else. */
+export const heldWasJoined = () => joinedHeld;
+
 const noClick = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -175,10 +178,12 @@ export function pressedBy(state: DevicesState, cards: Iterable<{ name?: unknown;
     for (const { name, does } of cards) {
         if (typeof name !== 'string' || typeof does !== 'string' || !state.here.some((port) => nameMatches(name, port))) continue;
         const controls = faceFor(state, name)?.controls ?? [];
+        const printed = deviceOf(state.library, name)?.printed ?? {};
         for (const [word, source] of readDoes(does)) {
             const control = controls.find(([, , other]) => sameSource(other, source));
             if (control) by[word] = controlName(control);
             else if (source === PEDAL) by[word] = 'Pedal';
+            else if (source in printed) by[word] = printed[source]!;
         }
     }
     return by;

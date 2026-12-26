@@ -342,15 +342,15 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(read(sound)).toMatchObject({ filesInUse: true, missingBlobs: [], audio: expect.stringContaining('device="null"') });
     }, 30_000);
 
-    it('reads the device the engine plays on, moves its latency, and leaves the microphone to the person', async () => {
+    it('reads the device the engine plays on, moves its rate, and leaves the microphone and the latency to the person', async () => {
         expect(read(await tool('settings'))).toMatchObject({ outputDevice: 'null', latencyMs: 40 });
-        const moved = await tool('settings', { patch: { latencyMs: 80, inputDevice: 'default' } });
+        const moved = await tool('settings', { patch: { sampleRate: 44_100, inputDevice: 'default' } });
         expect(moved.ok).toBe(false);
-        expect(read(moved)).toMatchObject({ applied: ['latencyMs'], settings: { latencyMs: 80 } });
+        expect(read(moved)).toMatchObject({ applied: ['sampleRate'], settings: { sampleRate: 44_100, latencyMs: 40 } });
         expect(moved.text).toContain('opening a sound input is the person\'s own choice');
         expect(moved.text).toContain('not in the undo history');
         expect(history().entries).toHaveLength(0);
-        expect((await tool('settings', { patch: { latencyMs: 40 } })).ok).toBe(true);
+        expect((await tool('settings', { patch: { sampleRate: 48_000 } })).ok).toBe(true);
     });
 
     it('adds a second sound to an output, and the person pulls one cable out and puts it back in one step each', async () => {

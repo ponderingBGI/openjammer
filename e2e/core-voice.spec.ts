@@ -5,7 +5,7 @@ import { expect, test } from './helpers/coreTest';
 
 /**
  * Talking on the canvas, on the engine in the page: hold Ctrl+K or the pebble,
- * speak, let go. The microphone is a tone and the recogniser is played by the
+ * and speak. The microphone is a tone and the recogniser is played by the
  * test (the real one fetches its model from Hugging Face); everything between
  * them is the app's own.
  */
@@ -14,7 +14,11 @@ test.skip(!existsSync(join(import.meta.dirname, '..', 'public', 'core-web', 'ind
 
 const node = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
 const field = (page: Page) => page.getByRole('dialog', { name: 'Ask' });
-const string = (page: Page) => field(page).locator('.ask-strand');
+
+const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+const key = (page: Page) => page.getByLabel('A key from Claude, OpenAI or OpenRouter');
+const talking = (page: Page) => page.getByRole('group', { name: 'Talking with the assistant' });
+const pebble = (page: Page) => page.getByRole('button', { name: 'Ask', exact: true });
 
 test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => {
@@ -23,7 +27,10 @@ test.beforeEach(async ({ page }) => {
             await context.resume();
             const tone = new OscillatorNode(context, { frequency: 220 });
             const out = context.createMediaStreamDestination();
-            tone.connect(out);
+            // A quiet room, and after a second somebody who speaks for one.
+            const voice = new GainNode(context, { gain: 0 });
+            voice.gain.setValueAtTime(0.5, context.currentTime + 1).setValueAtTime(0, context.currentTime + 2);
+            tone.connect(voice).connect(out);
             tone.start();
             return out.stream;
         };
@@ -39,47 +46,66 @@ test.beforeEach(async ({ page }) => {
     });
     await page.goto('/?core=web');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    // Somebody to talk with.
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('Who does the asking');
+    await page.keyboard.press('Enter');
+    await key(page).fill(KEY);
+    await expect(field(page)).toHaveCount(0);
 });
 
-test('a held key listens, and what is said by its name is done with nobody signed in', async ({ page }) => {
-    const synth = (await node(page, 'synth').boundingBox())!;
-    await page.mouse.move(synth.x + synth.width / 2, synth.y + 12);
+test('held, the key talks with the assistant: what is said by its name is done, a press only mutes them, and the cross ends it', async ({ page }) => {
     await page.keyboard.down('Control');
     await page.keyboard.down('k');
-    await expect(string(page)).toHaveAttribute('data-mood', 'listening');
-    await page.waitForTimeout(500);
+    await expect(talking(page)).toBeVisible();
     await page.keyboard.up('k');
     await page.keyboard.up('Control');
     await expect(field(page)).toHaveCount(0);
+    // It hears them with nothing held, and knows by a pause that they are done.
     await expect(node(page, 'reverb')).toBeVisible();
-    await expect(page.getByRole('status').filter({ hasText: 'Add Reverb' })).toBeVisible();
-    // It is seen landing, though this small window has no room left for all of it.
-    const reverb = (await node(page, 'reverb').boundingBox())!;
-    expect(reverb.y + reverb.height / 2).toBeLessThan(page.viewportSize()!.height);
+    await expect(talking(page)).toContainText('Add Reverb');
+    await talking(page).getByRole('button', { name: 'Mute yourself' }).first().click();
+    // What it said is still there to read.
+    await expect(talking(page)).toContainText('Add Reverb');
+    await expect(talking(page).getByRole('button', { name: 'Mute yourself' })).toHaveCount(0);
+    await talking(page).getByRole('button', { name: 'Talk' }).first().click();
+    await expect(talking(page).getByRole('button', { name: 'Mute yourself' }).first()).toBeVisible();
+    await talking(page).getByRole('button', { name: 'End the talk' }).click();
+    await expect(talking(page)).toHaveCount(0);
+    await expect(pebble(page)).toBeVisible();
 });
 
-test('a tap is for typing, and Escape while talking forgets what was said', async ({ page }) => {
+test('a tap is for typing, and held in the open field the same key talks', async ({ page }) => {
     await page.keyboard.press('Control+k');
     await expect(page.getByRole('combobox', { name: 'Say what you want' })).toBeFocused();
-    await expect(string(page)).toHaveAttribute('data-mood', 'still');
-    // Held again in the open field, the same key listens.
+    await expect(talking(page)).toHaveCount(0);
     await page.keyboard.down('Control');
     await page.keyboard.down('k');
-    await expect(string(page)).toHaveAttribute('data-mood', 'listening');
-    await page.keyboard.press('Escape');
+    await expect(talking(page)).toBeVisible();
     await page.keyboard.up('k');
     await page.keyboard.up('Control');
     await expect(field(page)).toHaveCount(0);
-    await page.waitForTimeout(700);
-    await expect(node(page, 'reverb')).toHaveCount(0);
 });
 
-test('the pebble listens for as long as it is held', async ({ page }) => {
-    const pebble = (await page.getByRole('button', { name: 'Ask', exact: true }).boundingBox())!;
-    await page.mouse.move(pebble.x + pebble.width / 2, pebble.y + pebble.height / 2);
+test('the pebble talks once it is held, and stays open when it is let go', async ({ page }) => {
+    const { x, y, width, height } = (await pebble(page).boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height / 2);
     await page.mouse.down();
-    await expect(string(page)).toHaveAttribute('data-mood', 'listening');
-    await page.waitForTimeout(500);
+    await expect(talking(page)).toBeVisible();
     await page.mouse.up();
+    await expect(node(page, 'reverb')).toBeVisible();
+    await expect(talking(page)).toBeVisible();
+});
+
+test('held with nobody to talk with yet, it asks who that is to be, and then they talk', async ({ page }) => {
+    await page.reload();
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.down('Control');
+    await page.keyboard.down('k');
+    await expect(key(page)).toBeVisible();
+    await page.keyboard.up('k');
+    await page.keyboard.up('Control');
+    await key(page).fill(KEY);
+    await expect(talking(page)).toBeVisible();
     await expect(node(page, 'reverb')).toBeVisible();
 });

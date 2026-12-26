@@ -53,21 +53,10 @@ export const useCoreAudioSettings = create<CoreAudioSettingsState>(() => EMPTY);
 /** The latency the engine runs at when nothing else is asked, in ms (`oj serve`'s default). */
 export const ENGINE_LATENCY_MS = 40;
 
-/** What the Low latency toggle asks of the engine, in ms. */
+/** The latency a card begins at, in ms. */
 export const LOW_LATENCY_MS = 5;
 /** The latency a card that is played directly begins at: two turns of 32 frames at 48 kHz. */
 export const DIRECT_LATENCY_MS = 1.3;
-
-/** The buffer the engine keeps ahead of the card for each choice, in ms, when Low latency is off. */
-export const BUFFER_MS = { interactive: 20, balanced: ENGINE_LATENCY_MS, playback: 80 } as const;
-
-export type BufferChoice = keyof typeof BUFFER_MS;
-
-/** The buffer choice nearest a latency the engine reports. */
-export function bufferFor(latencyMs: number): BufferChoice {
-    const choices = Object.entries(BUFFER_MS) as [BufferChoice, number][];
-    return choices.reduce((best, next) => (Math.abs(next[1] - latencyMs) < Math.abs(best[1] - latencyMs) ? next : best))[0];
-}
 
 /** Ask the engine for its devices again. Keeps the last list when it does not answer. */
 export async function listDevices(session: CoreSession | null): Promise<void> {
@@ -227,11 +216,13 @@ async function rememberedNow(bridge: DesktopBridge): Promise<AudioChoice | null>
     }
 }
 
-/** Have the next start of the engine begin at a latency found by itself. It is no choice of the player's. */
+/** Have the next start of the engine begin at a latency found by itself. */
 export async function rememberFound(ms: number, bridge: DesktopBridge | null = inDesktopCore() ? tauriBridge() : null): Promise<void> {
     const was = bridge && await rememberedNow(bridge);
-    if (!bridge || !was || was.foundMs === ms) return;
-    const choice = { ...was, foundMs: ms };
+    if (!bridge || !was || (was.foundMs === ms && was.latencyMs === undefined)) return;
+    // One that was chosen, when that could be, gives way to it.
+    const { latencyMs: _, ...rest } = was;
+    const choice = { ...rest, foundMs: ms };
     try {
         await bridge.invoke('core_audio_remember', { choice });
         useCoreAudioSettings.setState({ remembered: choice });

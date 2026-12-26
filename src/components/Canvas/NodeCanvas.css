@@ -7,6 +7,7 @@
     /* What lies over it: a list that opens on a card keeps clear of that. */
     scroll-padding: 56px 0 var(--oj-dock-covers);
     background: var(--bg-primary);
+    cursor: default;
     /* A drag here moves things and never marks text: WebKit paints the gaps
        between marked text too, which laid the accent over half the canvas. */
     user-select: none;
@@ -161,11 +162,19 @@
 
 .selection-box {
     position: absolute;
-    border: 2px dashed var(--accent-primary);
-    background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
-    pointer-events: none;
     z-index: 50;
+    top: 0;
+    left: 0;
+    border: 1px solid color-mix(in oklab, var(--text-primary) 32%, transparent);
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--text-primary) 5%, transparent);
+    opacity: 0;
+    /* Let go, it fades where it was; it comes at once, as the hand does. */
+    transition: opacity var(--motion-fast);
+    pointer-events: none;
 }
+.selection-box[data-on] { opacity: 1; transition: none; }
+.node-canvas:has(> .selection-box[data-on]) { cursor: crosshair; }
 
 /* ============================================================================
    Ghost Mode - W key toggle
@@ -320,8 +329,11 @@
 [data-afar='1'] .oj-node__header { --far: 1.3; }
 [data-afar='2'] .oj-node__header { --far: 1.8; }
 .node-canvas-content[data-far='1'] .connections-layer { --oj-cable-far: 1.2; }
+.node-canvas-content[data-far='1'] .is-selected { --oj-ring-far: 1.7; }
 .node-canvas-content[data-far='2'] .connections-layer { --oj-cable-far: 1.5; }
+.node-canvas-content[data-far='2'] .is-selected { --oj-ring-far: 2.5; }
 .node-canvas-content[data-far='3'] .connections-layer { --oj-cable-far: 2; }
+.node-canvas-content[data-far='3'] .is-selected { --oj-ring-far: 3.8; }
 .node-canvas-content[data-far='4'] .connections-layer { --oj-cable-far: 3; }
 .node-canvas-content[data-far='5'] .connections-layer { --oj-cable-far: 6; }
 .node-canvas-content[data-far='6'] .connections-layer { --oj-cable-far: 10; }

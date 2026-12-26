@@ -1,0 +1,156 @@
+{
+  "id": "audio.talkback",
+  "dir": "core/kinds/audio.talkback",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "mix",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "voice",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "held",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "press",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "call",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "through",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0.35,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "heard",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "done",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "failed",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "ended",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    },
+    {
+      "name": "said",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "zero"
+    },
+    {
+      "name": "ears",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "mix",
+      "fail": "zero"
+    },
+    {
+      "name": "talking",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "calling",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "switched": true,
+  "shipped": true,
+  "addon": "assistant"
+}
