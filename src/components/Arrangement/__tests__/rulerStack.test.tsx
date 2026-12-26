@@ -62,6 +62,13 @@ function ruleBody(css: string, selector: string): string {
     return css.slice(start, css.indexOf('}', start));
 }
 
+describe('lanes scrolled to', () => {
+    it('are filled before they are seen, and the grid is held by the browser', () => {
+        expect(ruleBody(SURFACE_CSS, '.arrangement-track')).not.toContain('content-visibility:');
+        expect(ruleBody(SURFACE_CSS, '.arrangement-grid-anchor')).toContain('position: sticky');
+    });
+});
+
 describe('ruler height is one variable', () => {
     it('drives the ruler chrome from --arrangement-ruler-height', () => {
         expect(GESTURE_CSS).toMatch(/\.arrangement-ruler-shell\s*{[^}]*height:\s*var\(--arrangement-ruler-height\);/s);

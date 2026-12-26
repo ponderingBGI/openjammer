@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Hint, IconDownload } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { gridAt, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
@@ -19,7 +19,8 @@ import { useExportPress } from '../Export/useExportPress';
 import { ShareButton } from './ShareButton';
 import { compare, useMaster } from '../../core/compare';
 import { PlayheadLayer } from './PlayheadLayer';
-import { useTimelineView } from './useTimelineView';
+import { LANES_STEP, useTimelineView } from './useTimelineView';
+import { registerScrollWriter } from './usePlayheadTransform';
 import { useTimelineRing } from './useTimelineRing';
 import { SongStrip } from './SongStrip';
 import { holdMarked, pullMarkedLevel } from './holdMarked';
@@ -57,7 +58,7 @@ import { takeRows } from '../../song/takes';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
 import { chooseAll, copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, moveChosenDown, muteSelection, nameChosenTime, nudgeChosen, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
-import { FIRST_BARS, laneFor, virtualizationWindow } from './geometry';
+import { FIRST_BARS, laneFor, stretchInSight, virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
 import { hearsOthers, isGroup } from '../../song/groups';
@@ -66,6 +67,8 @@ import { chosenGroup, fold, groupChosen, inSight, tracksOfLanes, ungroupChosen }
 
 /** How high the lane of an instrument is that has nothing to play yet. */
 const WAITING_LANE_HEIGHT = 34;
+/** So far above and below what can be seen there are lanes, at least: a row is there before it is scrolled to. */
+const LANES_AROUND = 600;
 
 /** A clip in the bar at `tick`, or in as much of it as the clips beside it leave free. */
 function clipInBar(song: Arrangement, trackId: string, tick: number): void {
@@ -135,7 +138,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     /** They stand low, so that those of a big patch do not push the song out of sight, until something is played on them. */
     const waitingHeight = (lane: OpenLane) => (played.includes(lane.instrument) ? LANE_HEIGHT : WAITING_LANE_HEIGHT);
     const follow = useFollowsDock<HTMLDivElement>();
-    const viewport = useEditingContextStore((state) => state.viewports.arrangement);
+    // Not how far down it is: that is the scroller's, which moves what is here already.
+    const viewport = useEditingContextStore(useShallow(({ viewports: { arrangement: { leftTick, pxPerTick, tool, selection } } }) => ({ leftTick, pxPerTick, tool, selection })));
     const gridUnit = useEditingContextStore((state) => state.gridUnit);
     const snapMode = useEditingContextStore((state) => state.snapMode);
     const laneHeights = useTrackLaneViewStore((state) => state.laneHeights);
@@ -154,7 +158,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const lengthTicks = arrangementLengthTicks(arrangement);
     const sections = useMemo(() => (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch'), [arrangement.locations]);
     const ruler = rulerHeight(sections);
-    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
+    const { scrollRef, place, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
     /** All of what came out of a loop is in sight, wherever the hand that pulled it had the view, and stays with what plays. */
@@ -298,11 +302,13 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         topOf: (trackId) => trackIds.slice(0, trackIds.indexOf(trackId)).reduce((top, id, at) => top + (closedHeight(id) + heightUnder(id)) * shown[at]!, 0),
     });
     const entered = inside && song?.tracks.flatMap((track) => track.clips).find((clip) => clip.id === inside.clipId);
+    const around = Math.max(LANES_AROUND, view.height);
     const virtual = virtualizationWindow(
-        heights, view, viewport.pxPerTick, headerWidth, ruler,
+        heights, { ...view, top: view.top - around, height: view.height + LANES_STEP + 2 * around }, viewport.pxPerTick, headerWidth, ruler,
     );
     const pinnedTrackIndices = dragActive ? arrangement.tracks.map((track, index) => track.clips.some((clip) => clip.id && activeClipDragIds.includes(clip.id)) ? index : -1).filter((index) => index >= 0) : [];
     const { offsets, visibleStartTick, visibleEndTick } = virtual;
+    const stretch = stretchInSight(view.left, field);
     // A card chosen on the canvas has its lane in sight.
     const chosenCard = useGraphStore((state) => (state.selectedNodeIds.size === 1 ? [...state.selectedNodeIds][0] : undefined));
     const showLane = useRef((_card: string) => {});
@@ -339,7 +345,14 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const sounds = useSoundDrop({ arrangement, offsets, pxPerTick: viewport.pxPerTick, headerWidth, ruler });
     const lanesEnd = sounds.topOf(trackIds.length) + more.reduce((height, { lane }) => height + waitingHeight(lane), 0);
     // Lines through time run to the bottom of the dock, past the last track.
-    const lineHeight = Math.max(lanesEnd, view.top + fieldHeight);
+    const lineHeight = Math.max(lanesEnd, view.top + LANES_STEP + fieldHeight);
+    // Where the lanes end in the grid, which stays while they go up and down over it.
+    const gridRef = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const end = () => gridRef.current?.style.setProperty('--lanes-end', `${Math.max(0, lanesEnd - place.current.top)}px`);
+        end();
+        return registerScrollWriter(end);
+    }, [place, lanesEnd]);
     const hasClips = arrangement.tracks.some((track) => track.clips.length > 0);
     const topLane = pinnedTrackIndices.length ? Math.min(virtual.firstLane, ...pinnedTrackIndices) : virtual.firstLane;
     const lastLane = pinnedTrackIndices.length ? Math.max(virtual.lastLane, ...pinnedTrackIndices.map((index) => index + 1)) : virtual.lastLane;
@@ -499,11 +512,11 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" {...exporting}><IconDownload size={15} /></button></Hint>}
                         </>}
                     />
-                    <div className="arrangement-grid-anchor" style={{ transform: `translate3d(${view.left}px,${view.top}px,0)`, '--lanes-end': `${Math.max(0, lanesEnd - view.top)}px` } as CSSProperties}>
+                    <div ref={gridRef} className="arrangement-grid-anchor" style={{ width: field, height: fieldHeight, marginBottom: -fieldHeight, transform: `translate3d(${view.left}px,0,0)` }}>
                         <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} timebase={tb} gridUnit={gridUnit} sections={sections} />
                     </div>
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(topLane), height: lanesEnd }}>
-                        {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
+                        {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} pxPerTick={viewport.pxPerTick} {...(openClips[track.id ?? track.ref] ? { visibleStartTick, visibleEndTick } : { visibleStartTick: stretch.from / viewport.pxPerTick, visibleEndTick: stretch.to / viewport.pxPerTick })} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
                         {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} />)}
                         <LanesToBe top={lanesEnd} />
                         {!inside && <NextLane top={lanesEnd} />}
