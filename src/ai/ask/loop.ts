@@ -111,7 +111,7 @@ export function askText({ patch, ask, before, known, inSong, played }: Pick<Loop
 }
 
 /** What a model writes for a page of its own, as plain words: `[hello.txt](file:///...)` is hello.txt. */
-const plain = (text: string): string => text.trim().replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1').replace(/\*\*|`/g, '');
+export const plain = (text: string): string => text.trim().replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1').replace(/\*\*|`/g, '');
 
 interface Outcome {
     text: string;

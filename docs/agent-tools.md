@@ -176,8 +176,10 @@ node mic    audio.in
 node pads   midi.in name="Minilab3 MIDI"
 node talk   audio.talkback
 node out    audio.out
+node phones audio.cue
 wire mic.audio  -> talk.audio
 wire talk.audio -> out.audio
+wire talk.ears  -> phones.audio
 ```
 
 Put a pad on `held` (or a foot switch on `press`), as on any control. While it is held, what is said goes
@@ -187,9 +189,29 @@ is wires: a second microphone, a gate in front, `said` to a headphone. The page
 listens to `said` of every such node by itself (`src/ai/voice/talkback.ts`). The
 engine holds the microphone, so nothing has to be on the screen.
 
-Whoever has no screen wires `signal` to their headphones: one short note once
-the words are understood, two that rise when it is done, two that fall when it
-was not.
+`ears` is for their headphones alone: one short note once the words are
+understood, two that rise when it is done, two that fall when it was not, the
+assistant's voice in a call, and whatever they wire into `mix`, which goes down
+while it speaks.
+
+### A call
+
+A pad on `call` begins a call and the next press ends it. In between the
+assistant hears them all the while, answers aloud in `ears`, can be interrupted,
+and changes the song as they talk. The audience hears none of it.
+
+It is Codex's own voice call, on the person's own sign-in
+(`src/ai/assistant/call.ts`). One model talks with them and hands what they want
+on to the thread, which has our tools. The page starts that thread before
+anybody calls, so that a call is answered in about a second. The shell carries
+the sound over WebRTC (`src-tauri/src/assistant/call.rs`); the engine fills
+`voice` with it (`pour`).
+
+- Only Codex holds one. On another assistant the press says so.
+- Only with **My computer**. Codex refuses a call in a thread that is shut off
+  from everything else, and one that is not reached files and the person's other
+  tools when we tried. So **Openjammer only** has no calls: do not loosen it to
+  get them.
 
 Who listens, the first that can (`src/ai/voice/ear.ts`):
 

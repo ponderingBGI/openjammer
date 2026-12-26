@@ -8,6 +8,7 @@
 //! A person who wants more picks the folder it works in, in the system's own
 //! dialog, and says there too when it need not ask before it acts.
 
+pub mod call;
 pub mod ear;
 mod guard;
 mod programs;
@@ -125,6 +126,7 @@ pub struct Assistants {
     count: AtomicU64,
     serve: serve::Served,
     ear: ear::Ears,
+    call: call::Call,
 }
 
 impl Assistants {
@@ -135,6 +137,7 @@ impl Assistants {
         all.values_mut().for_each(Running::tell_to_end);
         drop(all);
         self.ear.close();
+        self.call.close();
     }
 }
 

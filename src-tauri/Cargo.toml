@@ -63,6 +63,10 @@ uuid = { version = "1.23.3", features = ["v4"] }
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
+# A voice call with the assistant (`assistant::call`): WebRTC, and Opus in Rust
+# alone, so no system needs a C library for it. BSD-3-Clause.
+ropus = "0.14.0"
+str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
 # The person's own folders: hears of a new song (`folder_watch`; CC0-1.0), and
 # finds its tempo and key as the engine does (`folders::folder_hear`).
 notify = "9.0.1"

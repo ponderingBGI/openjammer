@@ -423,6 +423,7 @@ const ANSWER_HEADS = new Set([
     'video',
     // `tap <node.port>` answers the samples it carried.
     'tap',
+    'pour',
     // `past <speaker>` answers what it played last, and `keep` that a stretch of it is being kept (`keeping`).
     'past',
 ]);
@@ -1551,6 +1552,13 @@ export class CoreSession {
         const answer = await this.request(since === undefined ? `tap ${ref}` : `tap ${ref} ${since}`);
         const line = answer.lines.find((l) => l.head === 'tap');
         return answer.ok && line ? parsePiece(line.rest) : null;
+    }
+
+    /** Give sound to a stream input nothing is wired into: 32-bit floats in base64, at the rate it answers, or `stop` to let go of what waits. Null when it takes none. */
+    async pour(ref: string, sound = ''): Promise<{ rate: number; waits: number } | null> {
+        const answer = await this.request(`pour ${ref} ${sound}`.trimEnd());
+        const [, rate, waits] = answer.lines.find((l) => l.head === 'pour')?.rest.split(' ') ?? [];
+        return answer.ok && rate ? { rate: Number(rate), waits: Number(waits) } : null;
     }
 
     /** What a speaker played last, a minute of it: all, or what came since the frame the last answer ended at. */

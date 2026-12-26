@@ -459,7 +459,35 @@ fn a_talkback_takes_the_voice_from_the_audience_while_it_is_held() {
     assert!(ear("", "said").iter().all(|s| *s == 0.0));
     assert_eq!(heard(&ear("held=1 through=1", "audio"), 20_000), 20_000);
     // At rest it says nothing to the headphones either.
-    assert!(ear("", "signal").iter().all(|s| *s == 0.0));
+    assert!(ear("", "ears").iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn a_call_on_a_talkback_lasts_until_it_is_ended_and_the_mix_stays_in_the_ears() {
+    let scratch = Scratch::new("talkback-call");
+    let patch = |more: &str, port: &str| {
+        format!(
+            "node beat ctl.pulse rate=1\nnode src test.count\nnode fx audio.talkback\nnode out audio.out\n\
+             wire src.audio -> fx.audio\nwire src.audio -> fx.mix\n{more}wire fx.{port} -> out.audio\n"
+        )
+    };
+    let quiet = |out: &[f32], from: usize| out[from..from + 1000].iter().all(|s| *s == 0.0);
+    // Far longer than one press lasts, and the audience hears none of it.
+    let open = "node once ctl.pulse rate=0.01\nwire once.tick -> fx.call\n";
+    let out = scratch.render(&patch(open, "said"), "70");
+    assert!(
+        !quiet(&out, 24_000) && !quiet(&out, 69 * 48_000),
+        "it hears all the while"
+    );
+    let out = scratch.render(&patch(open, "audio"), "2");
+    assert!(quiet(&out, 24_000), "nothing for the audience");
+    // Each second it is called, and ended in the same block.
+    let both = "wire beat.tick -> fx.call\nwire beat.tick -> fx.ended\n";
+    let out = scratch.render(&patch(both, "said"), "1.5");
+    assert!(quiet(&out, 24_000), "the other side ended it");
+    // The mix goes to the ears as it is while nobody speaks.
+    let out = scratch.render(&patch("", "ears"), "0.5");
+    assert_eq!((out[20_000] * 1_048_576.0).round() as usize, 20_000);
 }
 
 #[test]

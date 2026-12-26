@@ -45,6 +45,7 @@ export class TalkError extends Error {
     readonly link?: Link;
     constructor(message: string, account = false, link?: Link) {
         super(message);
+        this.name = 'TalkError';
         this.account = account;
         this.link = link;
     }

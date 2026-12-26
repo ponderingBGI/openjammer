@@ -15,7 +15,7 @@ import { recognise } from './recognise';
 const log = logger('voice');
 
 /** What the ears of Claude Code take. */
-const EAR_RATE = 48_000;
+export const EAR_RATE = 48_000;
 /** What a recogniser takes. */
 export const RATE = 16_000;
 
@@ -42,7 +42,7 @@ export function atRate(sound: Float32Array, from: number, to: number): Float32Ar
 }
 
 /** As 16-bit samples. */
-function small(sound: Float32Array): Uint8Array {
+export function small(sound: Float32Array): Uint8Array {
     const samples = new Int16Array(sound.length);
     for (let i = 0; i < sound.length; i++) samples[i] = Math.round(Math.max(-1, Math.min(1, sound[i]!)) * 32_767);
     return new Uint8Array(samples.buffer);

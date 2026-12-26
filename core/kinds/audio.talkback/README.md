@@ -6,15 +6,21 @@ The talkback button of a mixing desk: while it is held, a microphone goes to som
 - `audio` is what the audience hears: the sound itself, and silence while you talk. With `through` on they hear you all the while.
 - `said` is what you say while you talk, mono, and silence otherwise. Openjammer listens to it by itself: nothing has to be wired. Wire it to a speaker of its own and it is a talkback to the band.
 - `talking` is 1 while you talk. It lasts a fifth of a second longer than the button is held, since people let go on the last sound of a word.
-- `signal` says how it went, for whoever has no screen: one short note once the words are understood, two that rise when it is done, two that fall when it was not. Wire it to your headphones. `level` is how loud. Openjammer presses `heard`, `done` and `failed`.
-- Not held, `audio` is the sound itself, with no delay.
+- `call` begins a call, and ends it when pressed again: the assistant hears you all the while and answers aloud. `calling` is 1 until it ends, and the audience hears nothing of what you say in between. Openjammer presses `ended` when the other side is gone.
+- `ears` is what only you hear. Wire it to an `audio.cue` on your headphones, never to what the audience hears. In it are:
+  - `mix`, what you want in your headphones besides. It goes down while somebody speaks to you.
+  - `voice`, which Openjammer fills with what the assistant says. Nothing has to be wired to it.
+  - short notes, for whoever has no screen: one once the words are understood, or the call is answered; two that rise when it is done; two that fall when it was not. `level` is how loud. Openjammer presses `heard`, `done` and `failed`.
+- Not held and not in a call, `audio` is the sound itself, with no delay.
 
 ```
 node mic    audio.in
 node pedal  midi.in cc=64
 node talk   audio.talkback
 node out    audio.out
+node phones audio.cue
 wire mic.audio     -> talk.audio
 wire pedal.control -> talk.held
 wire talk.audio    -> out.audio
+wire talk.ears     -> phones.audio
 ```

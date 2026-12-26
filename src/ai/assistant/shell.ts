@@ -90,3 +90,28 @@ export const earStops = () => invoke<string>('assistant_ear_stop');
 export const closeEar = () => invoke<void>('assistant_ear_close');
 /** The words in a WAV file, by the person's Superwhisper. */
 export const transcribe = (wav: Uint8Array) => invoke<string>('assistant_transcribe', wav);
+
+// ---- a voice call ----------------------------------------------------------------------
+
+/** What comes from the other end of the line. `sound` is what a patch takes (`CoreSession.pour`). */
+export type FromLine = { up: true } | { sound: string } | { ended: string };
+
+let line: { number: number; hear: (from: FromLine) => void } | undefined;
+let onLine: Promise<unknown> | undefined;
+
+/** Take up the line for a call. Resolves to what is offered to the other side; `rate` is what the patch runs at. */
+export async function openLine(rate: number, hear: (from: FromLine) => void): Promise<string> {
+    onLine ??= tauriBridge()?.listen<FromLine & { line: number }>('assistant-call', (from) => {
+        if (from.line === line?.number) line.hear(from);
+    });
+    await onLine;
+    const { line: number, sdp } = await invoke<{ line: number; sdp: string }>('assistant_call_open', { rate });
+    line = { number, hear };
+    return sdp;
+}
+export const answerLine = (sdp: string) => invoke<void>('assistant_call_answer', { sdp });
+export const lineHears = (sound: Uint8Array) => invoke<void>('assistant_call_hear', sound);
+export function closeLine(): void {
+    line = undefined;
+    void invoke('assistant_call_close').catch(() => {});
+}

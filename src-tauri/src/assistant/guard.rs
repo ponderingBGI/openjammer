@@ -186,6 +186,29 @@ fn codex(
             });
             turn
         }
+        "thread/realtime/start" => {
+            // A call hears the thread and works in it, and Codex keeps none in
+            // a thread that is closed off: with Openjammer alone there is none.
+            folder?;
+            let mut call = only(
+                given,
+                &[
+                    "threadId",
+                    "prompt",
+                    "transport",
+                    "realtimeStartInstructions",
+                ],
+            );
+            if call.get("transport")?["type"] != "webrtc" {
+                return None;
+            }
+            call.insert("version".into(), json!("v3"));
+            call.insert("outputModality".into(), json!("audio"));
+            // What else it knows of this computer is no part of a call.
+            call.insert("includeStartupContext".into(), json!(false));
+            call
+        }
+        "thread/realtime/stop" => only(given, &["threadId"]),
         "thread/start" => {
             let mut thread = only(given, &["model", "dynamicTools", "developerInstructions"]);
             thread.insert("ephemeral".into(), json!(true));
@@ -208,6 +231,8 @@ fn codex(
                     thread.insert("cwd".into(), json!(folder));
                     thread.insert("approvalPolicy".into(), json!(policy));
                     thread.insert("sandbox".into(), json!(sandbox));
+                    // What is said in a call starts turns that name no effort.
+                    thread.insert("config".into(), json!({ "model_reasoning_effort": "low" }));
                 }
             }
             thread
@@ -245,7 +270,7 @@ mod tests {
         assert_eq!(asks["sandbox"], "workspace-write");
         assert_eq!(asks["approvalPolicy"], "on-request");
         assert_eq!(asks["cwd"], "/work");
-        assert_eq!(asks.get("config"), None);
+        assert_eq!(asks["config"], json!({ "model_reasoning_effort": "low" }));
         assert_eq!(thread(Some(work), true)["approvalPolicy"], "never");
         for method in ["command/exec", "config/value/write", "thread/resume"] {
             let line = json!({ "id": 1, "method": method, "params": {} });
@@ -254,6 +279,14 @@ mod tests {
                 "{method}"
             );
         }
+        let call = json!({ "id": 3, "method": "thread/realtime/start", "params": {
+            "threadId": "t", "transport": { "type": "webrtc", "sdp": "v=0" }, "includeStartupContext": true, "model": "other",
+        } });
+        let said = |folder| pass(Who::Codex, folder, false, &Value::Null, call.clone());
+        assert!(said(None).is_err(), "no call with Openjammer alone");
+        let call = said(Some(work)).unwrap();
+        assert_eq!(call["params"]["includeStartupContext"], false);
+        assert!(call["params"].get("model").is_none());
         let turn = json!({ "id": 2, "method": "turn/start", "params": {
             "threadId": "t", "sandboxPolicy": { "type": "dangerFullAccess" }, "input": [
                 { "type": "text", "text": "hi" },

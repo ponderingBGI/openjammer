@@ -2,7 +2,7 @@
 
 use oj_core::{
     compile, parse_kind, Blob, Const, Engine, Event, Fail, Failed, Io, KindSpec, Kinds, Patch,
-    Runner, Slot, Step, AUDIO, EVENTS_PER_BLOCK, MAIN, SILENCE,
+    Program, Runner, Slot, Step, AUDIO, EVENTS_PER_BLOCK, MAIN, SILENCE,
 };
 
 fn kinds() -> Kinds {
@@ -1634,4 +1634,51 @@ fn nodes_that_work_beside_the_engine_do_so_at_the_same_time() {
             "{name}: {piece:?}"
         );
     }
+}
+
+#[test]
+fn sound_given_to_an_open_input_is_heard_in_order_and_falls_silent_after_it() {
+    let text = "node g gain\nnode o out\nwire g.audio -> o.audio";
+    let program = |text: &str| compile(&Patch::parse(text).unwrap(), &kinds()).unwrap();
+    let native = |program: &Program| Native {
+        kinds: program.kinds.clone(),
+        heard: Vec::new(),
+    };
+    // A rate at which the wait is 80 samples.
+    let first = program(text);
+    let mut runner = native(&first);
+    let node = |p: &Program, name: &str| p.nodes.iter().position(|n| n == name).unwrap() as u32;
+    let mut engine = Engine::new(first.clone(), 1000.0, 8);
+    let g = node(&first, "g");
+    let audio = 0;
+    let sound: Vec<f32> = (1..=20).map(|n| n as f32 / 100.0).collect();
+    assert_eq!(engine.pour(g, audio, &sound), Some(20));
+    for _ in 0..11 {
+        engine.block(&mut runner, 8);
+    }
+    assert!(runner.heard[..80].iter().all(|s| *s == 0.0), "it waits");
+    assert_eq!(runner.heard[80..], sound[..8]);
+
+    // An edit elsewhere takes nothing of it away.
+    let next = program(&format!("node b const\n{text}"));
+    let mut again = Engine::new(next.clone(), 1000.0, 8);
+    again.carry(&engine);
+    let mut runner = native(&next);
+    again.block(&mut runner, 8);
+    assert_eq!(runner.heard, sound[8..16]);
+    let g = node(&next, "g");
+    again.hush(g, audio);
+    again.block(&mut runner, 8);
+    again.block(&mut runner, 8);
+    assert_eq!(runner.heard[23], 0.0);
+
+    // What hurts is not let through, and there is an end to what waits.
+    assert_eq!(again.pour(g, audio, &[f32::NAN, 90.0]), Some(2));
+    assert_eq!(again.pour(g, audio, &vec![0.0; 20_000]), None);
+    // An input that hears something else is left alone.
+    let wired = program(
+        "node c const\nnode g gain\nnode o out\nwire c.audio -> g.audio\nwire g.audio -> o.audio",
+    );
+    let mut engine = Engine::new(wired.clone(), 1000.0, 8);
+    assert_eq!(engine.pour(node(&wired, "g"), audio, &sound), None);
 }

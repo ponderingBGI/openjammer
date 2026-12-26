@@ -19,7 +19,7 @@ import { lookForAssistants, openAssistant, useReach, type FromAssistant, type Pi
 /** The tool Claude Code asks with before it acts (`serve.rs`). */
 const ALLOW = 'allow';
 
-function whyNot(who: Program, said: string): TalkError {
+export function whyNot(who: Program, said: string): TalkError {
     const name = NAMES[who];
     if (/log ?in|sign(ed)? ?in|unauthor|authenticat|api key|no models? (available|selected)/i.test(said)) return new TalkError(`${name} is not signed in. ${SIGN_IN[who]}`, true);
     if (/limit|quota/i.test(said)) return new TalkError(said.length < 160 ? said : `The limit of ${name} is reached.`);
@@ -31,7 +31,7 @@ const CALLED: Partial<Record<Program, string>> = { claude: 'mcp__openjammer__', 
 const called = (who: Program) => (CALLED[who] ? `\n\nThe tools of Openjammer are called ${CALLED[who]}edit, ${CALLED[who]}look and so on here.` : '');
 
 /** What it hears besides when it may reach further than the canvas. */
-const outside = (folder: string) => `
+export const outside = (folder: string) => `
 
 You also have your own tools, and you work in ${folder} on this computer. Use them when what they ask for is there: a file, a recording, a script, another program. What is on the canvas is changed with the tools of Openjammer alone, which are the ones described above, never by editing its files.`;
 

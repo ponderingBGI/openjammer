@@ -3,7 +3,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { _resetAsksForTests, useAskStore, type Ask } from '../../../store/askStore';
 import { atRate, language } from '../ear';
-import { followOne, type Take } from '../talkback';
+import { followOne, type CallLine, type Take } from '../talkback';
 
 afterEach(() => _resetAsksForTests());
 
@@ -13,10 +13,16 @@ function engine() {
     let stream: number[] = [];
     let tell: (ref: string, value: string) => void = () => {};
     const fired: string[] = [];
+    const poured: Array<[string, string | undefined]> = [];
     return {
         fired,
+        poured,
         says: (samples: number[]) => (stream = [...stream, ...samples]),
         talking: (on: boolean) => tell('talk.talking', on ? '1' : '0'),
+        calling: (on: boolean) => {
+            tell('talk.calling', on ? '1' : '0');
+            tell('talk.talking', on ? '1' : '0');
+        },
         engine: {
             tap: async (_: string, since = 0) => {
                 const samples = new Float32Array(stream.slice(since));
@@ -24,6 +30,7 @@ function engine() {
                 return { frame, rate: 48_000, channels: 1, samples };
             },
             on: ((_: string, listener: typeof tell) => ((tell = listener), () => {})) as never,
+            pour: async (ref: string, sound?: string) => (poured.push([ref, sound]), { rate: 48_000, waits: 0 }),
             fire: async (ref: string) => (fired.push(ref), { ok: true, lines: [], reasons: [] }),
             values: new Map<string, string>(),
         },
@@ -86,4 +93,40 @@ it('brings a sound to another rate as it is', () => {
 
 it('names the language of the person as Claude Code is told it', () => {
     expect([language('de-DE'), language('en-US'), language('fr')]).toEqual(['german', 'english', 'french']);
+});
+
+it('has the assistant hear all that is said in a call, and what it says is heard in the node', async () => {
+    const from = engine();
+    const takes: Take[] = [];
+    const heard: number[] = [];
+    let line: CallLine | undefined;
+    let stopped = 0;
+    const stop = followOne('talk', from.engine, (take) => takes.push(take), () => null, (on) => {
+        line = on;
+        return { hear: (sound) => void heard.push(sound.length), stop: () => stopped++ };
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    from.calling(true);
+    await vi.waitFor(() => expect(line?.rate).toBe(48_000));
+    line!.onUp();
+    expect(from.fired).toEqual(['talk.heard']);
+    from.says(voice(0.5));
+    await vi.waitFor(() => expect(heard.reduce((a, b) => a + b, 0)).toBe(24_000));
+    line!.onVoice('AAAA');
+    expect(from.poured.at(-1)).toEqual(['talk.voice', 'AAAA']);
+
+    from.calling(false);
+    expect(stopped).toBe(1);
+    await vi.waitFor(() => expect(from.poured.at(-1)).toEqual(['talk.voice', 'stop']));
+    // What was said in it is no ask of its own.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(takes).toEqual([]);
+
+    // The other side ends the next one: the node hears of it.
+    from.calling(true);
+    await vi.waitFor(() => expect(from.poured.at(-1)).toEqual(['talk.voice', undefined]));
+    await Promise.resolve();
+    line!.onEnd();
+    expect(from.fired.slice(1)).toEqual(['talk.ended', 'talk.failed']);
+    stop();
 });

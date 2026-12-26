@@ -8477,6 +8477,8 @@ impl Service {
             ["past", rest @ ..] => self.past(rest),
             ["tap", port] => self.tap(port, "").map(|line| vec![line]),
             ["tap", port, since] => self.tap(port, since).map(|line| vec![line]),
+            ["pour", port] => self.pour(port, "").map(|line| vec![line]),
+            ["pour", port, sound] => self.pour(port, sound).map(|line| vec![line]),
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
             // Made on the fetching thread when it is not known, answered in
@@ -10636,6 +10638,41 @@ impl Service {
         heard
             .map(|piece| format!("tap {port} {}", piece.say(self.stage.rate)))
             .ok_or_else(|| vec![format!("{port} is no stream on the audio clock")])
+    }
+
+    /// A `pour` request: sound for a stream input nothing is wired into, as
+    /// 32-bit floats in base64, mono at the rate the patch runs at, or `stop`
+    /// to let go of what waits. Playing is not editing, as for a note.
+    fn pour(&mut self, port: &str, sound: &str) -> Result<String, Vec<String>> {
+        let refuse = |why: String| vec![why];
+        let samples: Option<Vec<f32>> = match sound {
+            "stop" => None,
+            sound => {
+                let bytes = oj_core::base64::decode(sound);
+                let whole = bytes.filter(|bytes| bytes.len() % 4 == 0);
+                let bytes = whole.ok_or_else(|| {
+                    refuse("expected 32-bit floats in base64, or stop".to_string())
+                })?;
+                let (each, _) = bytes.as_chunks::<4>();
+                Some(each.iter().map(|b| f32::from_le_bytes(*b)).collect())
+            }
+        };
+        let (node, name) = port
+            .rsplit_once('.')
+            .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
+        let kind = self.played_kind(node).map_err(refuse)?;
+        let reached = crate::group::reached(&self.running, node, &kind, name, "audio");
+        let mut waits = 0;
+        for at in reached.map_err(refuse)? {
+            let player = &mut self.stage.player;
+            waits = (player.pour(&at.node, at.input, samples.as_deref())).ok_or_else(|| {
+                refuse(format!(
+                    "{port} takes no sound now: something is wired into it, or {} seconds wait there already",
+                    oj_core::pour::MOST
+                ))
+            })?;
+        }
+        Ok(format!("pour {port} {} {waits}", self.stage.rate))
     }
 
     /// Say what changed on the watched ports.

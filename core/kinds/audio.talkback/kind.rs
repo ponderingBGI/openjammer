@@ -12,8 +12,19 @@ const LONGEST: f32 = 60.0;
 /// The loudest sample it takes; a louder one is held at this.
 const LOUDEST: f32 = 1.0e6;
 
-/// How long one note of a signal is, in seconds.
+/// How long one note of a signal is, in seconds, and how loud next to a voice.
 const NOTE: f32 = 0.09;
+const SOFT: f32 = 0.25;
+
+/// How much is left of the mix while the assistant speaks, how fast it makes
+/// room and comes back, and how long it waits for the next word, in seconds.
+const UNDER: f32 = 0.4;
+const DOWN: f32 = 0.05;
+const UP: f32 = 0.4;
+const NEXT: f32 = 0.5;
+
+/// Quieter than this it does not speak.
+const SPEAKS: f32 = 0.004;
 
 pub struct State {
     /// How much of the sound goes to the one who is talked to.
@@ -29,22 +40,35 @@ pub struct State {
     at: f32,
     phase: f32,
     started: bool,
+    /// In a call, between two presses or until the other side ends it.
+    calling: bool,
+    /// The share of the mix that is heard, and the seconds since a word.
+    room: f32,
+    quiet: f32,
 }
 
 pub fn process(state: &mut State, p: &Ports) {
     if !state.started {
         (state.at, state.started) = (NOTE * 2.0, true);
+        (state.room, state.quiet) = (1.0, NEXT);
     }
     for _ in p.events(IN_PRESS) {
         state.pressed = !state.pressed;
         state.since = 0.0;
     }
+    for _ in p.events(IN_CALL) {
+        state.calling = !state.calling;
+    }
+    if !p.events(IN_ENDED).is_empty() {
+        state.calling = false;
+    }
+    p.set(OUT_CALLING, if state.calling { 1.0 } else { 0.0 });
     state.since += p.seconds();
     if state.since > LONGEST {
         state.pressed = false;
     }
     // A pad says how hard it is held, and a soft hand holds it too.
-    let on = p.value(IN_HELD) > 0.0 || state.pressed;
+    let on = p.value(IN_HELD) > 0.0 || state.pressed || state.calling;
     state.tail = if on { TAIL } else { (state.tail - p.seconds()).max(0.0) };
     let talking = state.tail > 0.0;
     p.set(OUT_TALKING, if talking { 1.0 } else { 0.0 });
@@ -72,18 +96,43 @@ pub fn process(state: &mut State, p: &Ports) {
             (state.notes, state.at, state.phase) = (notes, if port == IN_HEARD { NOTE } else { 0.0 }, 0.0);
         }
     }
+    ears(state, p);
+}
+
+/// What the one who talks hears: their mix, and over it the assistant and how
+/// it went.
+fn ears(state: &mut State, p: &Ports) {
+    let second = 1.0 / p.sample_rate;
     let level = p.value(IN_LEVEL);
-    for out in p.output(OUT_SIGNAL) {
-        let second = state.at >= NOTE;
-        let along = (state.at - if second { NOTE } else { 0.0 }) / NOTE;
-        if along >= 1.0 {
-            *out = 0.0;
-            continue;
+    let voice = p.input(IN_VOICE);
+    let (room, quiet) = (state.room, state.quiet);
+    let (at, phase) = (state.at, state.phase);
+    for channel in 0..p.channels(OUT_EARS) {
+        // Both sides hear the same.
+        (state.room, state.quiet, state.at, state.phase) = (room, quiet, at, phase);
+        let out = p.output_channel(OUT_EARS, channel);
+        for ((out, mix), voice) in out.iter_mut().zip(p.input_channel(IN_MIX, channel)).zip(voice) {
+            state.quiet = if voice.abs() > SPEAKS { 0.0 } else { state.quiet + second };
+            let (to, takes) = if state.quiet < NEXT { (UNDER, DOWN) } else { (1.0, UP) };
+            let step = (1.0 - UNDER) * second / takes;
+            state.room += (to - state.room).clamp(-step, step);
+            let mix = if mix.is_nan() { 0.0 } else { mix.clamp(-LOUDEST, LOUDEST) };
+            *out = mix * state.room + (voice + note(state, second) * SOFT) * level;
         }
-        // Each note swells and falls: nothing in it clicks.
-        *out = sine(state.phase) * sine(along * 0.5) * level;
-        state.phase += state.notes[second as usize] / p.sample_rate;
-        state.phase -= state.phase as i32 as f32;
-        state.at += 1.0 / p.sample_rate;
     }
+}
+
+/// The next sample of the signal that sounds.
+fn note(state: &mut State, second: f32) -> f32 {
+    let last = state.at >= NOTE;
+    let along = (state.at - if last { NOTE } else { 0.0 }) / NOTE;
+    if along >= 1.0 {
+        return 0.0;
+    }
+    // Each note swells and falls: nothing in it clicks.
+    let now = sine(state.phase) * sine(along * 0.5);
+    state.phase += state.notes[last as usize] * second;
+    state.phase -= state.phase as i32 as f32;
+    state.at += second;
+    now
 }

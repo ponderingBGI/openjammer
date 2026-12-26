@@ -3,7 +3,8 @@
  * `audio.talkback` is held, what it lets through on `said` is what the person
  * asks. The engine has the microphone, so it works on a stage, where a page
  * could not open it, and it goes where the wires say. How it went comes back
- * into the node as a sound for whoever has no screen.
+ * into the node as a sound for whoever has no screen, and in a call so does the
+ * voice of the assistant.
  */
 
 import type { CoreGraphBinding } from '../../core/coreGraph';
@@ -11,6 +12,7 @@ import type { CoreSession } from '../../core/CoreSession';
 import type { CoreValueHub } from '../../core/coreValues';
 import { useGraphStore } from '../../store/graphStore';
 import { useAskStore } from '../../store/askStore';
+import type { Call } from '../assistant/call';
 import { atRate, liveEar, RATE, type LiveEar } from './ear';
 import { loudest } from './microphone';
 
@@ -33,30 +35,49 @@ export interface Take {
     words?: Promise<string | null>;
 }
 
-type Engine = Pick<CoreSession, 'tap' | 'on' | 'fire' | 'values'>;
+type Engine = Pick<CoreSession, 'tap' | 'pour' | 'on' | 'fire' | 'values'>;
+
+/** A call with the assistant, as the node takes part in it. */
+export interface CallLine {
+    /** What the patch runs at. */
+    rate: number;
+    onUp: () => void;
+    /** A piece of what it says, for {@link CoreSession.pour}. */
+    onVoice: (sound: string) => void;
+    /** It is over without anybody here having ended it. */
+    onEnd: () => void;
+}
+export type OnCall = (line: CallLine) => Call;
 
 /** One such node: hears it until it is stopped. */
-export function followOne(node: string, engine: Engine, onTake: (take: Take) => number | null, ears: () => LiveEar | null = liveEar): () => void {
+export function followOne(node: string, engine: Engine, onTake: (take: Take) => number | null, ears: () => LiveEar | null = liveEar, onCall?: OnCall): () => void {
     const said = `${node}.said`;
+    const voice = `${node}.voice`;
     let timer: ReturnType<typeof setTimeout> | undefined;
     /** The frame after the last one that was fetched. */
     let next: number | undefined;
     let over = false;
     let talking = false;
+    let calling = false;
     let busy = false;
     let pieces: Float32Array[] | null = null;
     let rate = 0;
     let ear: LiveEar | null = null;
+    /** The call that is on, and how many there were. */
+    let call: Call | null = null;
+    let calls = 0;
 
-    const signal = (what: 'heard' | 'done' | 'failed') => void engine.fire(`${node}.${what}`);
+    const signal = (what: 'heard' | 'done' | 'failed' | 'ended') => void engine.fire(`${node}.${what}`);
 
     /** Fetch what came since. Whoever is not talking gives silence, and that is let go. */
     async function fetch(): Promise<void> {
         const piece = await engine.tap(said, next).catch(() => null);
         if (!piece) return;
         next = piece.frame + piece.samples.length / Math.max(1, piece.channels);
-        if (!pieces) return;
+        if (!pieces && !call) return;
         let sound = piece.channels > 1 ? piece.samples.filter((_, i) => i % piece.channels === 0) : piece.samples;
+        if (call) return call.hear(sound, piece.rate);
+        if (!pieces) return;
         if (!pieces.length) {
             const first = sound.findIndex((x) => x !== 0);
             if (first < 0) return;
@@ -86,17 +107,51 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
         busy = true;
         clearTimeout(timer);
         // Read before it is fetched: what was said until then is all there after.
-        const on = talking;
+        const on = talking && !calling;
         if (on && !pieces) {
             pieces = [];
             ear = ears();
         }
         await fetch();
-        if (!on && pieces) finish();
+        if (!on && pieces && !call) finish();
         busy = false;
-        if (!over) timer = setTimeout(() => void step(), talking || pieces ? EVERY_MS : REST_MS);
+        if (!over) timer = setTimeout(() => void step(), talking || pieces || call ? EVERY_MS : REST_MS);
     }
 
+    /** The button of the call was pressed, or the other side let go of it. */
+    async function ring(on: boolean): Promise<void> {
+        const mine = ++calls;
+        call?.stop();
+        call = null;
+        if (!on) return void engine.pour(voice, 'stop').catch(() => null);
+        // What was being said before is no ask of its own any more.
+        pieces = null;
+        ear = null;
+        const open = onCall && (await engine.pour(voice).catch(() => null));
+        if (mine !== calls || over) return;
+        const end = () => {
+            if (mine !== calls) return;
+            calls++;
+            call = null;
+            signal('ended');
+            signal('failed');
+        };
+        if (!open) return end();
+        call = onCall!({
+            rate: open.rate,
+            onUp: () => signal('heard'),
+            onVoice: (sound) => void engine.pour(voice, sound).catch(() => null),
+            onEnd: end,
+        });
+        void step();
+    }
+
+    const hearCall = (text: string | undefined) => {
+        const now = Number(text ?? 0) > 0;
+        if (now === calling) return;
+        calling = now;
+        void ring(now);
+    };
     const hear = (text: string | undefined) => {
         const now = Number(text ?? 0) > 0;
         if (now === talking) return;
@@ -105,11 +160,15 @@ export function followOne(node: string, engine: Engine, onTake: (take: Take) => 
     };
     const off = engine.on('value', (ref, value) => {
         if (ref === `${node}.talking`) hear(String(value));
+        else if (ref === `${node}.calling`) hearCall(String(value));
     });
+    hearCall(engine.values.get(`${node}.calling`));
     hear(engine.values.get(`${node}.talking`));
     void step();
     return () => {
         over = true;
+        calls++;
+        call?.stop();
         clearTimeout(timer);
         off();
     };
@@ -135,7 +194,7 @@ function follow(id: number, signal: (what: 'heard' | 'done' | 'failed') => void)
 }
 
 /** Follow every talkback of the patch as they come and go. `onSome` is told when there is one: somebody is going to talk. */
-export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine: Engine, hub: Pick<CoreValueHub, 'subscribe'>, onTake: (take: Take) => number | null, onSome: () => void): () => void {
+export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine: Engine, hub: Pick<CoreValueHub, 'subscribe'>, onTake: (take: Take) => number | null, onCall: OnCall, onSome: () => void): () => void {
     const followed = new Map<string, () => void>();
     let some = false;
     const look = () => {
@@ -149,11 +208,11 @@ export function followTalkbacks(binding: Pick<CoreGraphBinding, 'model'>, engine
         for (const id of here) {
             if (followed.has(id)) continue;
             // The hub keeps it watched; what it says is read as it comes, not frame by frame, for there may be no screen.
-            const unwatch = hub.subscribe(`${id}.talking`, () => {});
-            const stop = followOne(id, engine, onTake);
+            const unwatch = [hub.subscribe(`${id}.talking`, () => {}), hub.subscribe(`${id}.calling`, () => {})];
+            const stop = followOne(id, engine, onTake, liveEar, onCall);
             followed.set(id, () => {
                 stop();
-                unwatch();
+                unwatch.forEach((off) => off());
             });
         }
         if (here.length && !some) onSome();

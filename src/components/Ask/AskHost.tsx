@@ -134,11 +134,16 @@ export function AskHost() {
     const account = useAccount((state) => state.account);
     useEffect(() => {
         if (!binding || !hub) return undefined;
-        const { ready, hear } = useAskStore.getState();
+        const { ready, hear, call } = useAskStore.getState();
+        const about = () => ({ inside: useCanvasNavigationStore.getState().currentViewNodeId, chosen: [...useGraphStore.getState().selectedNodeIds], inSong: chosenInSong(), asked: performance.now() });
+        const atPebble = (id: number) => {
+            const from = pebbleBox(canvasBox());
+            setMade((all) => new Map([...all].slice(-20)).set(id, { spot: { x: 0, y: 0 }, from, atPebble: true }));
+        };
         return followTalkbacks(binding, binding.session, hub, (take) => {
             const id = hear({
                 ...take,
-                about: { inside: useCanvasNavigationStore.getState().currentViewNodeId, chosen: [...useGraphStore.getState().selectedNodeIds], inSong: chosenInSong(), asked: performance.now() },
+                about: about(),
                 command: (words) => {
                     const ctx = buildPaletteCtx();
                     const action = commandNamed(words, ctx);
@@ -146,10 +151,9 @@ export function AskHost() {
                     return action?.title;
                 },
             });
-            const from = pebbleBox(canvasBox());
-            setMade((all) => new Map([...all].slice(-20)).set(id, { spot: { x: 0, y: 0 }, from, atPebble: true }));
+            atPebble(id);
             return id;
-        }, () => void ready().then(readyEar).catch(() => {}));
+        }, (line) => call(line, about, atPebble), () => void ready(true).then(readyEar).catch(() => {}));
         // Whoever does the asking now is made ready too.
     }, [binding, hub, account]);
 
