@@ -491,9 +491,8 @@ mod linux {
                             place.raised.store(false, SeqCst);
                         }
                     }
-                    // It ended meanwhile, or this process may not look at its
-                    // own threads, as a confined plugin host: counted, or it
-                    // would be asked for again and again without a pause.
+                    // It ended meanwhile. Counted, for its place is given back
+                    // a moment later.
                     Err(_) if pauses(thread).is_none() => {
                         place.asked.fetch_add(1, SeqCst);
                     }
@@ -514,10 +513,12 @@ mod linux {
                 match again {
                     _ if rests => std::thread::park_timeout(PAUSED),
                     _ if raised => std::thread::park_timeout(LOOK),
-                    Some(again) => {
+                    // Once that time is over there may be nothing to ask for any
+                    // more: a wait of no length would come round without end.
+                    Some(again) if Instant::now() < again => {
                         std::thread::park_timeout(again.saturating_duration_since(Instant::now()))
                     }
-                    None => std::thread::park(),
+                    _ => std::thread::park(),
                 }
             }
         }
