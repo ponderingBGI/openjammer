@@ -73,7 +73,11 @@ export function StepsLine() {
     const versions = useMemo(() => recipe.versions, [recipe, turn]);
     const here = versions.find(({ id }) => id === recipe.version)!;
     /** The version whose steps the line has: a story is told in the one that is looked at. */
-    const toldOn = chosen === null ? here.id : chosen < 0 ? -chosen : (tree.branches.find(({ spots }) => spots.some(({ id }) => id === chosen))?.version.id ?? here.id);
+    const [heldOn, setHeldOn] = useState<number | null>(null);
+    // A step they have in common is seen in the one whose story is told.
+    const shared = subject !== null && heldOn !== null && chosen !== null && versions.some(({ id }) => id === heldOn) && recipe.path(heldOn).some(({ id }) => id === chosen);
+    const toldOn = chosen === null ? here.id : chosen < 0 ? -chosen : (tree.branches.find(({ spots }) => spots.some(({ id }) => id === chosen))?.version.id ?? (shared ? heldOn : here.id));
+    if (toldOn !== heldOn) setHeldOn(toldOn);
     const story = useMemo(() => {
         if (!subject) return null;
         const line = spotsOf(recipe.path(toldOn), recipe.startName, undefined, (step) => toldOf(step, subject.id, subject.kind, kinds));
@@ -150,6 +154,8 @@ export function StepsLine() {
 
     const look = (id: number | null) => {
         if (rest.current) clearTimeout(rest.current);
+        // A name that is being written stays with its moment.
+        if (id !== null && document.activeElement?.closest('.oj-look input')) return;
         if (id !== null) setLooked(id);
         else rest.current = setTimeout(() => setLooked(null), REST);
     };
@@ -204,6 +210,9 @@ export function StepsLine() {
         const to = way ? lines[on]![Math.max(0, Math.min(lines[on]!.length - 1, from + way))]! : other?.reduce((best, one) => (Math.abs(one.x - was.x) < Math.abs(best.x - was.x) ? one : best));
         if (!to) return;
         choose(to.id);
+        // The pointer may still lie on another one.
+        look(null);
+        setLooked(null);
         const box = scroller.current!;
         const x = edge + to.x;
         if (x < box.scrollLeft + 40 || x > box.scrollLeft + box.clientWidth - 80) box.scrollLeft = x - box.clientWidth / 2;
@@ -352,6 +361,7 @@ export function StepsLine() {
             )}
             {(spot || branch) && says && (
                 <LookCard
+                    key={shown}
                     keeper={keeper}
                     step={seenStep}
                     says={says}

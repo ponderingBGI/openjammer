@@ -11,7 +11,7 @@ export function thenOf(recipe: Recipe, at: number, version?: number): Looked {
     const state = recipe.after(at, version);
     const sets = state.patch.nodes.get(firstTransport(state.patch) ?? '')?.sets;
     const map = sets?.get('map');
-    const { tempos, meters } = (map && readMap(unquoteText(map))) || {};
+    const { tempos, meters } = (map && readMap(unquoteText(map), Number([...state.song.nodes.values()].find(({ kind }) => kind === 'song')?.sets.get('ppq')) || undefined)) || {};
     const number = (port: string, otherwise: number) => Number(sets?.get(port)) || otherwise;
     return {
         at, state,
