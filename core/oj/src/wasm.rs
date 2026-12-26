@@ -523,9 +523,9 @@ impl Wasm {
             let mut at = start;
             while at < end {
                 // Read-modify-write of the existing byte faults the page into
-                // writable RAM without altering live state.
-                let b = data[at];
-                data[at] = b;
+                // writable RAM without altering live state. A compiler that saw
+                // the same byte go back would leave the write out.
+                data[at] = std::hint::black_box(data[at]);
                 at = at.saturating_add(OS_PAGE);
             }
             let done = end - start;
