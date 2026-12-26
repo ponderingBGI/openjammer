@@ -46,7 +46,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'tidy   (lays the cards out anew, sound from left to right; only when they ask for it)',
             'Music, on the timeline, in bars and beats from 1:',
             'track <id> -> <node>   (a new track that plays the notes input of this instrument; it needs no wire. One instrument has one track: both hands of a piano go on it. Its notes can move other things too: wire <id>.notes -> glow.colour. To record a voice or a guitar, name the audio.in itself: track voice -> mic. The track goes in right behind it, ahead of its effects, so the recording is dry and they stay to be changed)',
-            'notes <track> <bar.beat> [x<times>] <note> <note> ...   (one after another. A note is C4, F#3 or a drum; A2+C4+E4 is a chord; - is a rest; :2 is its length in beats, else that of the note before; !110 how hard, 1 to 127, else 96)',
+            'notes <track> <bar.beat> [x<times>] <note> <note> ...   (one after another. A note is C4, F#3 or a drum; A2+C4+E4 is a chord; - is a rest; :2 is its length in beats, else that of the note before; !110 how hard, 1 to 127, else 96. Put | between bars, and each is checked against the meter)',
             'clear <track> [<first bar> <last bar>]   (or from one place to another: clear voice from 1 to 1.2.5. A recording is cut there and the rest of it stays where it is; the patch says where in it something sounds. While the song plays, what sounds now is written anew below `at next`, or it breaks off in the middle of a bar)',
             'del <track>',
             'tempo <bpm>',

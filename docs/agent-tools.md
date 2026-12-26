@@ -87,6 +87,15 @@ loop 1 4
 one that slows down over its last two bars. So does a meter: `meter 1=4/4 9=7/8 10=4/4` has one bar of
 seven.
 
+An agent does not hear what it wrote, so the answer to an `edit` says what looks wrong, and nothing of what is
+right (`src/ai/ask/wrong.ts`): bars that do not add up where the line has `|` between them
+(`lead: bar 3 has 4.5 beats, and the meter 4.`), two tracks a semitone apart for a beat or more, keys the
+instrument does not have, and a line that runs on into the next section. None of it is refused, for it may be
+meant. A line that is refused shows the shapes that begin with its word.
+
+A hand is early as often as late, so a note that begins a little before a bar line (up to a thirty-second) and
+sounds on past it belongs to the bar behind the line: `clear` and `bars` take it with that bar.
+
 An effect that several tracks share is one line too: `share room audio.reverb size=0.7 <- lead=0.25 beat=0.1`
 makes it on a lane of its own, `share room <- lead=0.4` changes how much goes there, and
 `automate room.lead 7=0 8=0.5` lets the song do so. It is the shared lane a person makes with the button in the
