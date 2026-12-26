@@ -83,6 +83,9 @@ describe('what is not sung to the song', () => {
         detach();
         expect(await phrases(['set mic.mute 1'], null)).toBe(0);
         detach();
+        // Less than half is on, for the engine too.
+        expect(await phrases(['set mic.mute 0.25'], null)).toBe(1);
+        detach();
         expect(await phrases([], { muted: true })).toBe(1);
     });
 });
