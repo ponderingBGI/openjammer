@@ -533,10 +533,11 @@ impl Region {
     }
 }
 
-/// How often this thread had to wait for its memory, and how often something
-/// else was run in its place, since it began.
+/// How often this thread had to wait for its memory, how often something else
+/// was run in its place, and how often the memory had to come from the disk,
+/// since it began.
 #[cfg(target_os = "linux")]
-pub fn held_up() -> [i64; 2] {
+pub fn held_up() -> [i64; 3] {
     // SAFETY: a struct of plain numbers, for which zeros are fine, that the
     // kernel fills in.
     let used = unsafe {
@@ -544,12 +545,16 @@ pub fn held_up() -> [i64; 2] {
         libc::getrusage(libc::RUSAGE_THREAD, &mut used);
         used
     };
-    [used.ru_minflt + used.ru_majflt, used.ru_nivcsw]
+    [
+        used.ru_minflt + used.ru_majflt,
+        used.ru_nivcsw,
+        used.ru_majflt,
+    ]
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn held_up() -> [i64; 2] {
-    [0, 0]
+pub fn held_up() -> [i64; 3] {
+    [0; 3]
 }
 
 /// Sleep until `word` may no longer hold `expected`, or `timeout` passes. It
