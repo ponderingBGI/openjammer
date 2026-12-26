@@ -118,11 +118,16 @@ pub struct Voice {
 
 pub struct State {
     voices: [Voice; VOICES],
+    /// Which voices are not idle, a bit for each: they lie far apart, and
+    /// most of the time only a few of them sound.
+    sounding: u64,
     started: u32,
     /// Whose turn it is among recordings of the same hit, by key.
     turns: [u8; 128],
-    /// What tells the instrument from any other.
+    /// What tells the instrument from any other, and its [`Sound::keys`],
+    /// which all its zones are read for.
     sound: u64,
+    keys: Option<(u32, u32)>,
     pedal: u32,
     tone: f32,
     low: [f32; 2],
@@ -193,21 +198,34 @@ fn sound(bytes: &[u8]) -> Option<Sound> {
         let end = count.checked_mul(size)?.checked_add(start)?;
         (start >= HEAD && end <= bytes.len()).then_some((start, count))
     };
-    let zones = table(8, ZONE)?;
+    Some(Sound {
+        zones: table(8, ZONE)?,
+        keys: None,
+        samples: table(16, SAMPLE)?,
+        id: word(bytes, 24) as u64 | (word(bytes, 28) as u64) << 32 | 1,
+        gain: gain_of(signed(bytes, 32) * 0.1),
+    })
+}
+
+/// The keys the zones from `start` on were recorded for ([`Sound::keys`]).
+fn keys_of(bytes: &[u8], (start, count): (usize, usize)) -> Option<(u32, u32)> {
     let (mut low, mut high, mut spread) = (127, 0, false);
-    for z in bytes[zones.0..][..zones.1 * ZONE].as_chunks::<ZONE>().0 {
+    for z in bytes[start..][..count * ZONE].as_chunks::<ZONE>().0 {
         if z[20] != 1 {
             low = low.min(z[0]);
             high = high.max(z[1]);
             spread |= z[1] > z[0];
         }
     }
-    Some(Sound {
-        zones,
-        keys: (spread && low <= high && high < 128).then_some((low as u32, high as u32)),
-        samples: table(16, SAMPLE)?,
-        id: word(bytes, 24) as u64 | (word(bytes, 28) as u64) << 32 | 1,
-        gain: gain_of(signed(bytes, 32) * 0.1),
+    (spread && low <= high && high < 128).then_some((low as u32, high as u32))
+}
+
+/// The voices whose bit is set in `which`, first to last.
+fn each(mut which: u64) -> impl Iterator<Item = usize> {
+    core::iter::from_fn(move || {
+        let voice = (which != 0).then_some(which.trailing_zeros() as usize)?;
+        which &= which - 1;
+        Some(voice)
     })
 }
 
@@ -242,7 +260,7 @@ pub fn process(state: &mut State, p: &Ports) {
     let pedal = (p.value(IN_PEDAL) >= 0.5) as u32;
     let wide = p.channels(OUT_AUDIO);
     // Nothing sounds and nothing starts: silence, for next to no work.
-    if events.is_empty() && state.voices.iter().all(|v| v.stage == IDLE) {
+    if events.is_empty() && state.sounding == 0 {
         state.pedal = pedal;
         state.low = [0.0; 2];
         for channel in 0..wide {
@@ -251,14 +269,19 @@ pub fn process(state: &mut State, p: &Ports) {
         return;
     }
     let bytes = p.bytes(IN_SOUND);
-    let found = sound(bytes);
+    let mut found = sound(bytes);
     // Voices of another instrument read what is no longer there: they stop.
     let id = found.map_or(0, |s| s.id);
     if id != state.sound {
         state.sound = id;
-        for voice in state.voices.iter_mut() {
-            voice.stage = IDLE;
+        state.keys = found.and_then(|s| keys_of(bytes, s.zones));
+        for i in each(state.sounding) {
+            state.voices[i].stage = IDLE;
         }
+        state.sounding = 0;
+    }
+    if let Some(sound) = &mut found {
+        sound.keys = state.keys;
     }
     let knobs = Knobs {
         rate: p.sample_rate,
@@ -268,7 +291,7 @@ pub fn process(state: &mut State, p: &Ports) {
         release: p.value(IN_RELEASE),
     };
     if state.pedal == 1 && pedal == 0 {
-        for i in 0..VOICES {
+        for i in each(state.sounding) {
             let v = &state.voices[i];
             if (v.stage == PLAYING || v.stage == ENDED) && v.held == 1 {
                 let (key, channel) = (v.key, v.channel);
@@ -297,8 +320,12 @@ pub fn process(state: &mut State, p: &Ports) {
         }
         let frames = to - from;
         state.mix = [[0.0; CHUNK]; 2];
-        for voice in state.voices.iter_mut().filter(|v| v.stage != IDLE) {
+        for i in each(state.sounding) {
+            let voice = &mut state.voices[i];
             play(voice, bytes, &mut state.room, &mut state.mix, frames, bend, level, knobs.rate);
+            if voice.stage == IDLE {
+                state.sounding &= !(1 << i);
+            }
         }
         state.tone += (tone - state.tone) * 0.1;
         if abs(state.tone) > 1.0e-3 {
@@ -329,7 +356,8 @@ fn hear(state: &mut State, bytes: &[u8], found: Option<Sound>, knobs: &Knobs, no
     let (key, channel) = (note.key as u32 & 127, note.channel as u32);
     if !note.on || note.velocity <= 0.0 {
         let mut down = false;
-        for voice in state.voices.iter_mut() {
+        for i in each(state.sounding) {
+            let voice = &mut state.voices[i];
             let sounds = voice.stage == PLAYING || voice.stage == ENDED;
             if sounds && voice.down == 1 && voice.key == key && voice.channel == channel {
                 voice.down = 0;
@@ -344,10 +372,12 @@ fn hear(state: &mut State, bytes: &[u8], found: Option<Sound>, knobs: &Knobs, no
     }
     // A string struck again stops sounding as it did. What plays to its end
     // rings on.
-    for voice in state.voices.iter_mut() {
+    for i in each(state.sounding) {
+        let voice = &mut state.voices[i];
         let same = voice.key == key && voice.channel == channel;
         if voice.stage == ENDED && same {
             voice.stage = IDLE;
+            state.sounding &= !(1 << i);
         }
         if voice.stage == PLAYING && same && voice.once == 0 && voice.after == 0 {
             voice.stage = RELEASING;
@@ -371,13 +401,19 @@ fn hear(state: &mut State, bytes: &[u8], found: Option<Sound>, knobs: &Knobs, no
 /// instrument makes then.
 fn let_go(state: &mut State, bytes: &[u8], found: Option<Sound>, knobs: &Knobs, key: u32, channel: u32) {
     let mut went = None;
-    for voice in state.voices.iter_mut() {
+    for i in each(state.sounding) {
+        let voice = &mut state.voices[i];
         let its = voice.key == key && voice.channel == channel && voice.after == 0;
         let sounds = voice.stage == PLAYING || voice.stage == ENDED;
         if sounds && its && voice.down == 0 {
             voice.held = 0;
             if voice.once == 0 {
-                voice.stage = if voice.stage == ENDED { IDLE } else { RELEASING };
+                if voice.stage == ENDED {
+                    voice.stage = IDLE;
+                    state.sounding &= !(1 << i);
+                } else {
+                    voice.stage = RELEASING;
+                }
                 went = Some((voice.velocity, voice.time));
             }
         }
@@ -434,8 +470,9 @@ fn start(
         }
         // An open hi-hat goes when it is closed.
         if z[7] != 0 {
-            for voice in state.voices.iter_mut() {
-                if voice.stage != IDLE && voice.stage != ENDED && voice.group == z[7] as u32 && voice.started < state.started {
+            for i in each(state.sounding) {
+                let voice = &mut state.voices[i];
+                if voice.stage != ENDED && voice.group == z[7] as u32 && voice.started < state.started {
                     voice.stage = RELEASING;
                     voice.release = CUT;
                 }
@@ -458,7 +495,8 @@ fn start(
         let track = z[21] as f32 / 100.0;
         let semitones = (sounds as f32 - signed(z, 10) / 100.0) * track + knobs.transpose;
         let step = exp2(semitones / 12.0) as f64 * word(s, 16) as f64 / knobs.rate as f64;
-        let slot = free(&mut state.voices);
+        let slot = free(&mut state.voices, state.sounding);
+        state.sounding |= 1 << slot;
         state.started += 1;
         let voice = &mut state.voices[slot];
         voice.stage = PLAYING;
@@ -497,7 +535,8 @@ fn start(
         voice.time = 0.0;
         // More than a few of one recording at once only muddies it.
         let (mut same, mut oldest) = (0, slot);
-        for (i, other) in state.voices.iter().enumerate() {
+        for i in each(state.sounding) {
+            let other = &state.voices[i];
             if other.stage == PLAYING && other.key == key && other.once == 1 {
                 same += 1;
                 if other.started < state.voices[oldest].started {
@@ -513,7 +552,10 @@ fn start(
 }
 
 /// A place for a new voice. When it gets crowded the quietest voice goes.
-fn free(voices: &mut [Voice; VOICES]) -> usize {
+fn free(voices: &mut [Voice; VOICES], sounding: u64) -> usize {
+    if (sounding.count_ones() as usize) < CROWDED {
+        return sounding.trailing_ones() as usize;
+    }
     let loud = |v: &Voice| v.level * v.gain[0].max(v.gain[1]) * if v.stage == RELEASING { 0.25 } else { 1.0 };
     let empty = |v: &Voice| v.stage == IDLE || v.stage == ENDED;
     let sounding = voices.iter().filter(|v| !empty(v)).count();
