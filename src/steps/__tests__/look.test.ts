@@ -1,0 +1,42 @@
+/** Another moment is only looked at: what is played meanwhile goes by the cables of today. */
+
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { closePatch, openPatch, settled, type OpenPatch } from '../../core/__tests__/corePatch';
+import { arrangementFromSong } from '../../core/coreSong';
+import { docFromLines } from '../../core/protocol';
+import { playedFrom } from '../../song/beginSong';
+import { useGraphStore } from '../../store/graphStore';
+import { graphToday, lookAt, type Looked } from '../look';
+import { emptyState } from '../state';
+
+const plays = () => playedFrom('keys').map(({ instrument }) => instrument);
+let open: OpenPatch;
+beforeEach(async () => {
+    open = await openPatch(['node keys keys.in', 'node old audio.poly', 'node lead audio.poly', 'wire keys.notes -> lead.notes']);
+});
+afterEach(closePatch);
+
+/** The project as it was: the keys played another card, and the one of today was not there. */
+const then = (): Looked => {
+    const patch = docFromLines(['node keys keys.in', 'node old audio.poly', 'wire keys.notes -> old.notes']);
+    const state = { ...emptyState(), patch };
+    return { at: 1, state, song: arrangementFromSong(state.song, { patch, tempoBpm: 120, timeSignature: [4, 4] }) };
+};
+
+it('is drawn as it was, and played as it is', () => {
+    expect(plays()).toEqual(['lead']);
+    lookAt(then());
+    expect(useGraphStore.getState().nodes.has('lead')).toBe(false);
+    expect(plays()).toEqual(['lead']);
+    lookAt(null);
+    expect(useGraphStore.getState().nodes.has('lead')).toBe(true);
+    expect(graphToday()).toBe(useGraphStore.getState());
+});
+
+it('is played by a cable that is drawn while they look', async () => {
+    lookAt(then());
+    await open.binding.applyEdit(() => ['wire keys.notes -> old.notes', 'del lead'], 'Edit patch');
+    await settled();
+    expect(useGraphStore.getState().nodes.has('lead')).toBe(false);
+    expect(plays()).toEqual(['old']);
+});
