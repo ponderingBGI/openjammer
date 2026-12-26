@@ -29,7 +29,7 @@ export function showMarked(ids: readonly string[]): (() => void) | undefined {
     return () => { if (useCanvasStore.getState().pan === there) panBy({ x: -by.x, y: -by.y }); };
 }
 
-const PRESSES = ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu'] as const;
+const PRESSES = ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu', 'dragenter', 'dragover', 'drop'] as const;
 /** Keys that look or listen, and change nothing. */
 const FREE = new Set(['Escape', 'Enter', 'Tab', ' ']);
 /** What is drawn as it was. */
@@ -43,6 +43,7 @@ export function shield(pick: (id: string | null) => void): () => void {
         if (!target.closest?.(DRAWN) || (event as MouseEvent).button === 1) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.type === 'dragover' && (event as DragEvent).dataTransfer) (event as DragEvent).dataTransfer!.dropEffect = 'none';
         if (event.type !== 'click') return;
         pick(target.closest<HTMLElement>('[data-clip-id]')?.dataset.clipId ?? target.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot ?? null);
     };
@@ -55,6 +56,14 @@ export function shield(pick: (id: string | null) => void): () => void {
         event.stopPropagation();
         if (event.key === 'Delete' || event.key === 'Backspace') event.preventDefault();
     };
+    // Over a card some values turn with the wheel, held or not: there it is the canvas's, as beside it.
+    const wheel = (event: WheelEvent) => {
+        const canvas = (event.target as Element).closest?.('[data-canvas-node-root]')?.closest('.node-canvas');
+        if (!canvas) return;
+        event.preventDefault();
+        event.stopPropagation();
+        canvas.dispatchEvent(new WheelEvent('wheel', event));
+    };
     // No dial or field in there is held: keys and the wheel would turn today's by what it was then.
     const hold = () => {
         const held = document.activeElement;
@@ -64,9 +73,11 @@ export function shield(pick: (id: string | null) => void): () => void {
     for (const kind of PRESSES) window.addEventListener(kind, press, true);
     window.addEventListener('keydown', key, true);
     window.addEventListener('focusin', hold, true);
+    window.addEventListener('wheel', wheel, { capture: true, passive: false });
     return () => {
         for (const kind of PRESSES) window.removeEventListener(kind, press, true);
         window.removeEventListener('keydown', key, true);
         window.removeEventListener('focusin', hold, true);
+        window.removeEventListener('wheel', wheel, true);
     };
 }
