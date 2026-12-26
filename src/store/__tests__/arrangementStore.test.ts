@@ -583,6 +583,73 @@ describe('arrangementStore — playing and recording on the core transport', () 
         expect(store().currentTick()).toBeGreaterThanOrEqual(5760);
     });
 
+    it('was at the end of the loop a moment before it came round, and in front of it only where it came from there', () => {
+        store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 3840, endTick: 7680 }] });
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });
+        store().play();
+        at(3800);
+        at(3840 + 38.4);
+        expect(store().currentTick(store().transportFrameAtMs! - 40)).toBeCloseTo(3801.6, 0);
+        at(7600);
+        at(3840 + 38.4);
+        expect(store().currentTick(store().transportFrameAtMs! - 40)).toBeCloseTo(7641.6, 0);
+        expect(store().currentTick(store().transportFrameAtMs! - 10)).toBeCloseTo(3859.2, 0);
+    });
+
+    it('goes on evenly where the loop comes round and that is read late', () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+        store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 3840 }] });
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });
+        store().play();
+        at(3840 - 192);
+        // 200 ms on in the song, and read 90 ms after that.
+        now.mockReturnValue(10_290);
+        at(192);
+        expect(store().currentTick()).toBeCloseTo(192 + 90 * 1.92, -1);
+        now.mockRestore();
+    });
+
+    it('knows where it was while the page stood still, and that it stopped for a moment itself', () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: false });
+        store().play();
+        at(960);
+        // Two words of the engine waited, and a note between them.
+        now.mockReturnValue(10_500);
+        at(960 + 192);
+        expect(store().currentTick(10_120)).toBeCloseTo(960 + 120 * 1.92, -1);
+        at(960 + 960);
+        expect(store().currentTick()).toBeCloseTo(960 + 960, -1);
+        // The sound was gone for half a second: the song is behind, and stays there.
+        for (let ms = 1100; ms <= 1600; ms += 100) {
+            now.mockReturnValue(10_000 + ms);
+            at(960 + (ms - 500) * 1.92);
+        }
+        expect(store().currentTick()).toBeCloseTo(960 + 1100 * 1.92, -1);
+        now.mockRestore();
+    });
+
+    it('is where it was put while it played, however near that is', () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: false });
+        store().play();
+        at(960);
+        now.mockReturnValue(10_100);
+        store().seek(1056);
+        at(1056);
+        expect(store().currentTick()).toBe(1056);
+        now.mockRestore();
+    });
+
+    it('was at the end of a loop from the start of the song too', () => {
+        store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 3840 }] });
+        const at = (tick: number) => engine({ sample: tick * 25, tick, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });
+        store().play();
+        at(3800);
+        at(38.4);
+        expect(store().currentTick(store().transportFrameAtMs! - 40)).toBeCloseTo(3801.6, 0);
+    });
+
     it('plays on without its loop once the punch takes it away', () => {
         store().setArrangement({ ...seed, timeSignature: [4, 4], locations: [{ id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 1920 }, { id: 'punch', name: 'Punch', kind: 'punch', startTick: 0, endTick: 960 }] });
         store().setLoopEnabled(true);

@@ -890,7 +890,9 @@ impl Stage {
             if play.is_told() {
                 let n = listed.iter().position(|d| *d == message.device);
                 let n = n.map_or(0, |n| n + 1);
-                self.said.push(format!("played midi:{n} {}", play.words()));
+                let heard = self.heard(at) as u64;
+                self.said
+                    .push(format!("played midi:{n} {} heard={heard}", play.words()));
             }
         }
         self.taken = taken;

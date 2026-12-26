@@ -30,6 +30,7 @@ import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
 import { takenDown, takenUp } from '../song/takenNotes';
 import { goesIntoLoop } from './looperTakes';
 import { CORE_KIND_KEY } from './nodeKeys';
+import { noteClock } from './noteClock';
 import { openPatchKey } from './patchKey';
 import { isTriedOut } from './tryOut';
 
@@ -45,7 +46,7 @@ export function inkPlace(now: number, countedFrom: number): InkPlace {
     const { arrangement, isPlaying, isRecording, transportPending, transportMotion, playheadTick, playOriginTick, currentTick, countInBars } = useArrangementStore.getState();
     const ticksPerMs = ((tempoNow() ?? 120) * (arrangement?.ppq ?? PPQ)) / 60000;
     if (arrangement && isPlaying && transportPending !== 'play') {
-        if (transportMotion !== COUNTING_IN) return { rolling: true, tick: currentTick(), ticksPerMs };
+        if (transportMotion !== COUNTING_IN) return { rolling: true, tick: currentTick(now), ticksPerMs };
         // The song stands where it will begin: a pick-up is as long before that as there is left to count.
         const tick = playheadTick - countInBars * meterAt(timebase(arrangement), playheadTick).ticksPerBar + (now - countedFrom) * ticksPerMs;
         if (tick >= -EARLY) return { rolling: true, tick, ticksPerMs };
@@ -110,6 +111,7 @@ function stripsHeard(node: string, instrument: string): Strip[] {
 }
 
 export function attachCoreInk(session: CoreSession): () => void {
+    const clock = noteClock(session);
     let countedFrom = 0;
     /** The inputs of the computer, as the engine numbers them. */
     let inputs: readonly MidiInput[] = [];
@@ -135,7 +137,7 @@ export function attachCoreInk(session: CoreSession): () => void {
     const hear = (from: string, words: readonly string[]) => {
         const note = noteOf(words);
         if (!note) return;
-        const at = performance.now();
+        const at = clock.at(words);
         // A drum that is hit on its card is played as from the keys that play the kit, but the engine records only those keys.
         const hit = useGraphStore.getState().nodes.get(from)?.ports.some((port) => port.direction === 'input' && port.id === 'notes');
         for (const node of hit ? [playerOf(from)] : keyboards(from, note.channel)) {
@@ -191,6 +193,7 @@ export function attachCoreInk(session: CoreSession): () => void {
         for (const { id, made } of phrases) if (made?.some((note) => written.has(note))) setKept(id, kept);
     };
     const offs = [
+        clock.stop,
         session.on('noted', (line) => {
             const [, node, ...words] = line.split(/\s+/);
             if (node && !isTriedOut(node)) hear(node, words);
