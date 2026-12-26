@@ -8,6 +8,7 @@ import { faceFor, heldButton, heldDial, useDevices } from '../midi/deviceStore';
 import { readDoes } from '../midi/does';
 import { readMap } from '../midi/controls';
 import { DRUM_CHANNEL, hasDrumPads, isDrums, readSource, type Control } from '../midi/devices';
+import { graphToday } from '../steps/look';
 import { useGraphStore } from '../store/graphStore';
 import { throughTrack } from './backstage';
 import type { CoreSession } from './CoreSession';
@@ -53,7 +54,7 @@ export function padHasJob({ nodes, connections }: Pick<ReturnType<typeof useGrap
 /** Whether a pad that is hit now is being put on what the pointer holds, a button or a switch: that is no playing. */
 export function padIsJoining(session: Pick<CoreSession, 'kinds'>): boolean {
     const dial = heldDial();
-    const kind = dial && session.kinds.get(String(useGraphStore.getState().nodes.get(dial.node)?.data[CORE_KIND_KEY]));
+    const kind = dial && session.kinds.get(String(graphToday().nodes.get(dial.node)?.data[CORE_KIND_KEY]));
     const input = kind?.in.find(({ name }) => name === dial?.port);
     return heldButton() !== null || (input !== undefined && isOnOff(input));
 }

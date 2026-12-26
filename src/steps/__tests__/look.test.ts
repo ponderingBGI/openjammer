@@ -5,6 +5,7 @@ import { closePatch, openPatch, settled, type OpenPatch } from '../../core/__tes
 import { arrangementFromSong } from '../../core/coreSong';
 import { docFromLines } from '../../core/protocol';
 import { playedFrom } from '../../song/beginSong';
+import { speakerLevel } from '../../core/audition';
 import { useGraphStore } from '../../store/graphStore';
 import { graphToday, lookAt, type Looked } from '../look';
 import { emptyState } from '../state';
@@ -12,7 +13,7 @@ import { emptyState } from '../state';
 const plays = () => playedFrom('keys').map(({ instrument }) => instrument);
 let open: OpenPatch;
 beforeEach(async () => {
-    open = await openPatch(['node keys keys.in', 'node old audio.poly', 'node lead audio.poly', 'wire keys.notes -> lead.notes']);
+    open = await openPatch(['node keys keys.in', 'node old audio.poly', 'node lead audio.poly', 'wire keys.notes -> lead.notes', 'node out audio.out mute=1']);
 });
 afterEach(closePatch);
 
@@ -28,6 +29,8 @@ it('is drawn as it was, and played as it is', () => {
     lookAt(then());
     expect(useGraphStore.getState().nodes.has('lead')).toBe(false);
     expect(plays()).toEqual(['lead']);
+    // A sound of the shelf is as loud as the speaker is now, and that is off.
+    expect(speakerLevel()).toBe(0);
     lookAt(null);
     expect(useGraphStore.getState().nodes.has('lead')).toBe(true);
     expect(graphToday()).toBe(useGraphStore.getState());

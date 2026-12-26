@@ -123,9 +123,10 @@ export async function listenToSong(binding: CoreGraphBinding, args: Record<strin
     if (!song || !end) return no('there is no music on the timeline. `now` hears what comes out at the moment.');
     const word = (key: string) => (args[key] === undefined || args[key] === '' ? undefined : String(args[key]));
     const [first, last] = [word('from'), word('to')];
-    const start = first === undefined ? { from: 0, to: end } : place(song, first);
+    // One of them alone, whichever, is that place.
+    const start = first === undefined && last === undefined ? { from: 0, to: end } : place(song, (first ?? last)!);
     const stop = last === undefined ? start : place(song, last);
-    if (!start || !stop) return no(`there is no ${String(!start ? first : last)}: a place is a bar (5), a beat of it (5.3) or a section by its name.`);
+    if (!start || !stop) return no(`there is no ${String(!start ? (first ?? last) : last)}: a place is a bar (5), a beat of it (5.3) or a section by its name.`);
     const from = start.from;
     // One place is that bar or section; a beat alone is from there on.
     const to = Math.min(end, stop.to > from ? stop.to : end);

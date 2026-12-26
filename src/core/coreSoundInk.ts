@@ -127,6 +127,9 @@ function sameInput(patch: CoreDoc, mic: string): string[] {
     return [...patch.nodes].flatMap(([id, { kind, sets }]) => (id === mic || (kind === INPUT_KIND && channel(sets) === hears && !Number(sets.get('mute') ?? 0) && !onlyMeasured(patch, id)) ? [id] : []));
 }
 
+/** Whether the microphone `input` is wired to an Assistant card. */
+const saidToCard = (patch: CoreDoc, input: string): boolean => [...patch.wires].some(([to, from]) => splitRef(from)[0] === input && patch.nodes.get(splitRef(to)[0])?.kind === 'audio.talkback');
+
 /** Whether a microphone is chosen, by its card or by its lane. */
 const isChosen = (mic: string): boolean =>
     useGraphStore.getState().selectedNodeIds.has(mic) || useEditingContextStore.getState().viewports.arrangement.selection.trackIds.some((track) => playsTrack(mic, track));
@@ -264,8 +267,9 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             hearing.next = piece.frame + piece.samples.length / piece.channels;
             if (!piece.samples.length) return;
             hearing.ear ??= new Ear(piece.rate, piece.channels, (take) => told(node, hearing, take));
-            // What is said to the assistant is no take, and one that goes on has a rest there.
-            if (talksAside()) piece.samples.fill(0);
+            // What is said to the assistant is no take, and one that goes on has a rest there. The engine keeps the voice
+            // back itself (`aside`), and leaves what else is plugged in; not in a page, and not where a cable leads to a card for it.
+            if (talksAside() && (inWebCore() || saidToCard(session.patch, node))) piece.samples.fill(0);
             (hearing.heard ??= new Slowly(piece.rate)).hear(piece.frame, piece.samples, piece.channels);
             // From its first sound to Stop it is one take, whatever pauses are in it.
             hearing.ear.along = clock.at(hearing.next - lateness(piece.rate), piece.rate) !== null;
