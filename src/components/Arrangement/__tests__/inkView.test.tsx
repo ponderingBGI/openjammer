@@ -178,7 +178,7 @@ describe('what is sung', () => {
     const sung = (tick: number, seconds: number) => {
         const take = new Take(48_000, 1, 0, 0);
         take.add(new Float32Array(seconds * 48_000).fill(0.2));
-        act(() => useInk.getState().sound('mic', take, performance.now(), { tick, rolling: true, ticksPerMs: 1.92 }));
+        act(() => { useInk.getState().sound('mic', take, performance.now(), { tick, rolling: true, ticksPerMs: 1.92 }); });
         return take;
     };
     const top = (element: Element) => (element as HTMLElement).style.top;
