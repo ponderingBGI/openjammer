@@ -43,26 +43,72 @@ export interface Fitting {
 }
 
 /** "hi-hat" and "hi hat" are one word for it. */
-const plain = (words: string) => words.trim().toLowerCase().replace(/[-\s]+/g, ' ');
-const bare = (title: string) => plain(title).replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
+const spelt = (words: string) => words.trim().toLowerCase().replace(/[-\s]+/g, ' ');
+
+/** What is typed is held against every command there is: it is spelt once. */
+const plainly = new Map<string, string>();
+function plain(words: string): string {
+    let said = plainly.get(words);
+    if (said === undefined) {
+        if (plainly.size > 200) plainly.clear();
+        plainly.set(words, (said = spelt(words)));
+    }
+    return said;
+}
+
 
 /** Taking an add-on out is named by "take out" and its name: not by that name alone, nor by "take". */
 const takesOut = (title: string) => /^take out\s/i.test(title);
 
+/** A command's words, as they are held against what is said. */
+interface Names {
+    title: string;
+    /** The title without what every one of its sort begins with. */
+    bare: string;
+    parts: readonly string[];
+    takesOut: boolean;
+    aka: readonly string[];
+    keywords: readonly string[];
+    /** Its name and its keywords, each as one word and as the words in them. */
+    joined: readonly string[];
+    own: readonly string[];
+    goodFor: readonly (readonly [word: string, place: number])[];
+}
+
+/** There are hundreds of commands and they stay the same from letter to letter: the words of each are made once. */
+const known = new WeakMap<Action, Names>();
+function namesOf(action: Action): Names {
+    let names = known.get(action);
+    if (!names) {
+        const title = spelt(action.title);
+        const bare = title.replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
+        const out = takesOut(action.title);
+        const keywords = (action.keywords ?? []).map(spelt);
+        const all = [...(out ? [] : [bare]), ...keywords];
+        names = {
+            title, bare, keywords, parts: bare.split(' '), takesOut: out, aka: (action.aka ?? []).map(spelt),
+            joined: all.map((word) => word.replaceAll(' ', '')), own: all.flatMap((word) => word.split(' ')),
+            goodFor: Object.entries(action.goodFor ?? {}).map(([word, place]) => [spelt(word).replaceAll(' ', ''), place] as const),
+        };
+        known.set(action, names);
+    }
+    return names;
+}
+
 /** 2 when the words are the command's name, 1 when a word of the name begins with them, else 0. */
-function names(query: string, title: string): 0 | 1 | 2 {
+function names(query: string, action: Action): 0 | 1 | 2 {
     const said = plain(query);
     if (!said) return 0;
-    const name = bare(title);
-    if (takesOut(title) && !(said.startsWith('take out ') && plain(title).startsWith(said))) return 0;
-    if (name === said || plain(title) === said) return 2;
-    return plain(title).startsWith(said) || name.split(' ').some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
+    const { title, bare, parts, takesOut } = namesOf(action);
+    if (takesOut && !(said.startsWith('take out ') && title.startsWith(said))) return 0;
+    if (bare === said || title === said) return 2;
+    return title.startsWith(said) || parts.some((word) => word.startsWith(said)) || bare.startsWith(said) ? 1 : 0;
 }
 
 /** 2 when the words are another name for it, 1 when one begins with them, else 0: two letters at least, for one is no name yet. */
-function calledSo(said: string, { aka = [] }: Action): 0 | 1 | 2 {
+function calledSo(said: string, action: Action): 0 | 1 | 2 {
     const name = plain(said);
-    const others = aka.map(plain);
+    const others = namesOf(action).aka;
     if (name.length < 2 || !others.some((other) => other.startsWith(name))) return 0;
     return others.includes(name) ? 2 : 1;
 }
@@ -73,22 +119,23 @@ const together = (words: string) => plain(words).replaceAll(' ', '');
  * What it is, in the words people have for it: one of them begins so, however
  * it is spelt ("lofi"), or each word that is said begins one of its own ("fm synth").
  */
-function isSuch(said: string, { title, keywords = [] }: Action): boolean {
+function isSuch(said: string, action: Action): boolean {
     const words = plain(said);
-    if (keywords.some((word) => plain(word).startsWith(words))) return true;
+    const { keywords, joined, own } = namesOf(action);
+    if (keywords.some((word) => word.startsWith(words))) return true;
     // Fewer letters begin too many words to mean one.
     if (words.length < 3) return false;
-    const all = [...(takesOut(title) ? [] : [bare(title)]), ...keywords.map(plain)];
-    if (all.some((word) => together(word).startsWith(together(said)))) return true;
-    const own = all.flatMap((word) => word.split(' '));
+    const one = together(said);
+    if (joined.some((word) => word.startsWith(one))) return true;
     return words.split(' ').every((word) => own.some((one) => one.startsWith(word)));
 }
 
 /** Its place among the best for what is said, the lowest first, a whole word before the beginning of one; none when it is not one of them. */
-function placeFor(said: string, { goodFor = {} }: Action): number | undefined {
-    const words = Object.keys(goodFor).filter((word) => together(word).startsWith(together(said)));
-    const whole = words.filter((word) => together(word) === together(said));
-    return words.length ? Math.min(...(whole.length ? whole.map((word) => goodFor[word]!) : words.map((word) => 1e4 + goodFor[word]!))) : undefined;
+function placeFor(said: string, action: Action): number | undefined {
+    const one = together(said);
+    const words = namesOf(action).goodFor.filter(([word]) => word.startsWith(one));
+    const whole = words.filter(([word]) => word === one);
+    return words.length ? Math.min(...(whole.length ? whole.map(([, place]) => place) : words.map(([, place]) => 1e4 + place))) : undefined;
 }
 
 /** "mute the drums", "delete this", "quantize selected notes": the words that only point. */
@@ -128,7 +175,7 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const sounds = soundCommands(query, ctx, !found.length);
     if (!sounds.length) return found.length ? found : mistyped(waysToSay(query).at(-1)!, ctx);
     // The whole name of a sound is meant before what its words could do to a card: "warm pad" is no filter on a card called "Pad".
-    const saysAll = ({ action }: Fitting) => waysToSay(query).some((words) => names(words, action.title) === 2);
+    const saysAll = ({ action }: Fitting) => waysToSay(query).some((words) => names(words, action) === 2);
     const here = found.filter(({ action }) => !action.away);
     const first = here.some(saysAll) ? [] : sounds.filter(saysAll);
     // What is here comes before what would be fetched first.
@@ -165,7 +212,7 @@ function mistyped(query: string, ctx: ActionCtx): Fitting[] {
     const said = plain(query);
     if (said.length < SLIP_FROM) return [];
     return queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && !action.away && [bare(action.title), ...(action.aka ?? []).map(plain)].some((name) => slipped(said, name)))
+        .filter((action) => !action.disabledReason && !action.away && [namesOf(action).bare, ...namesOf(action).aka].some((name) => slipped(said, name)))
         .sort((a, b) => Number(SHELF.includes(b.id)) - Number(SHELF.includes(a.id)) || a.title.length - b.title.length)
         .slice(0, MOST)
         .map((action) => ({ action, named: true }));
@@ -180,7 +227,7 @@ export function optionSaid(query: string, options: readonly Option[]): Option | 
 }
 
 /** The words are the command's name, or what it is called too. */
-const whole = (words: string, action: Action): boolean => names(words, action.title) === 2 || calledSo(words, action) === 2;
+const whole = (words: string, action: Action): boolean => names(words, action) === 2 || calledSo(words, action) === 2;
 
 /** From how many letters on the first word of a plugin's name can mean it: "six" and "bus" say too little. */
 const FIRST_WORD_FROM = 4;
@@ -192,9 +239,9 @@ const FIRST_WORD_FROM = 4;
  */
 function theOne<One extends { action: Action }>(said: string, found: readonly One[]): One | undefined {
     const word = plain(said);
-    if (word.length < FIRST_WORD_FROM || !bare(found[0]?.action.title ?? '').startsWith(`${word} `)) return undefined;
+    if (word.length < FIRST_WORD_FROM || !found[0] || !namesOf(found[0].action).bare.startsWith(`${word} `)) return undefined;
     const others = found.slice(1).filter(({ action }) => !action.away || !plain(action.group).startsWith(word));
-    return found[0]!.action.away && !others.length ? found[0] : undefined;
+    return found[0].action.away && !others.length ? found[0] : undefined;
 }
 
 function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
@@ -205,11 +252,11 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     const time = timeSaid(said) ?? panSaid(said) ?? keySaid(said);
     if (time) return [{ action: time, named: true }];
     const all = queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM || (action.keywords ?? []).includes(plain(said))) && (names(said, action.title) || calledSo(said, action) || isSuch(said, action)))
+        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM || action.keywords?.includes(plain(said))) && (names(said, action) || calledSo(said, action) || isSuch(said, action)))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
-            const named = names(said, action.title);
+            const named = names(said, action);
             const called = calledSo(said, action);
             const adds = action.kind !== undefined;
             // What is not here comes after what is, the best for it first, and only its whole name means it, or what `theOne` finds.
@@ -218,7 +265,7 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
             // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf or plays first, and that what the app does.
             // What is known to be good for it comes before what only says it is such.
             // Of a family of plugins the one that plays is meant, then the one with the plainest name.
-            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) || action.plays ? 2e4 : 0) + (place !== undefined ? 3e4 - place : 0) + fits + learned.scoreFor(key, ctx) - bare(action.title).length / 100 };
+            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) || action.plays ? 2e4 : 0) + (place !== undefined ? 3e4 - place : 0) + fits + learned.scoreFor(key, ctx) - namesOf(action).bare.length / 100 };
         })
         .sort((a, b) => b.worth - a.worth);
     const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);
