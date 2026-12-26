@@ -30,12 +30,12 @@ export const SCOPES: readonly Scope[] = [
     scope('effects', 'Effects', ['effect', 'fx'], within('effects', EFFECTS)),
     scope('sounds', 'Sounds', ['samples', 'my sounds', 'my samples', 'recordings', 'my recordings']),
     scope('songs', 'Songs', ['projects', 'my songs', 'my projects']),
+    scope('settings', 'Settings', ['setting', 'preferences', 'options'], CATEGORIES.map(({ id, name }) => scope(id, name, [], [], `settings/${id}`))),
+    scope('actions', 'Actions', ['action', 'commands']),
     scope('io', 'In and out', ['inputs', 'outputs', 'inputs and outputs']),
     scope('notes', 'Notes', ['note tools', 'midi effects']),
     scope('control', 'Control', ['controls', 'modulators']),
     scope('pictures', 'Pictures', ['visuals', 'pictures and light', 'lights']),
-    scope('settings', 'Settings', ['setting', 'preferences', 'options'], CATEGORIES.map(({ id, name }) => scope(id, name, [], [], `settings/${id}`))),
-    scope('actions', 'Actions', ['action', 'commands']),
 ];
 
 /** Where an action is looked for. */

@@ -13,7 +13,7 @@ import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import { announce } from '../../a11y/announce';
 import type { Control, Setting } from '../../store/setting';
 import { followSettings, keysFor } from '../Settings/settings';
-import { firstCommands, fittingCommands, moreOf, nameOf, optionSaid, pickCommand, scopeOf, sectionsIn, soundsFor, whyOf, type Fitting, type Section } from './commands';
+import { firstCommands, fittingCommands, learn, moreOf, nameOf, optionSaid, pickCommand, placesHere, scopeOf, sectionsIn, soundsFor, whyOf, type Fitting, type Section } from './commands';
 import { Does, type Doing } from './Does';
 import { fits } from './fits';
 import { SettingControl } from './SettingControl';
@@ -25,8 +25,10 @@ import { kindActionId } from '../../core/kindActions';
 import { placeFor, takePlace } from '../../core/replaceKind';
 import { canTry, leaveTrial, tryKind, useTrial } from '../../core/trial';
 import { onHeard, useDevices } from '../../midi/deviceStore';
-import { useArrangementStore } from '../../store/arrangementStore';
-import { keyOf, tagChoices } from '../Library/shelf';
+import { readKey } from '../../core/songKeys';
+import { keyName } from '../../music/key';
+import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
+import { songKey } from '../PianoRoll/songKey';
 import { SoundRow } from '../Library/SoundRow';
 import { fileOfRow, hearRow, holdRows, placeRow } from '../Library/useSound';
 import { useShelf } from '../Library/useShelf';
@@ -34,6 +36,7 @@ import { nextScope } from './narrower';
 import { useRelated } from './related';
 import { Scopes } from './ScopeWords';
 import { SettingTiles } from './SettingTiles';
+import { soundWords } from './soundWords';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
 import { Strand } from './Strand';
 import { HELD_AFTER_MS } from './useHold';
@@ -162,6 +165,12 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         if (words ? !alone && !(words.path[0]!.id === 'instruments' && words.rest) : !wanted.trim()) return undefined;
         return soundsFor(words ? words.rest : wanted, mine, (sound, { point }) => { if (binding) void placeRow(binding, sound, point); }, alone);
     }, [wanted, mine, binding, ctx]);
+    /** A group with nothing in it is not offered. */
+    const has = useMemo(() => {
+        void learnt;
+        const here = placesHere(scoped, ctx);
+        return (place: string) => (place === 'sounds' ? mine.length > 0 : here(place));
+    }, [scoped, ctx, learnt, mine]);
     const related = useRelated(text, ctx, !shelf && !opened);
     /** What was found, the best first, and each sort under a name of its own. */
     const parts = useMemo((): readonly Section[] => {
@@ -229,9 +238,9 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     /** What the sounds that fit have in common, as words that make them fewer. */
     const tags = useMemo(() => {
         if (scoped?.path[0]!.id !== 'sounds') return undefined;
-        const said = scoped.rest.split(' ').filter(Boolean);
-        const shown = sounds?.some ?? [];
-        return tagChoices(shown, said.map(keyOf).filter((word) => shown.some(({ keys }) => keys.has(word))), new Set());
+        const { arrangement } = useArrangementStore.getState();
+        const key = arrangement && songKey(arrangement);
+        return soundWords(sounds?.some ?? [], scoped.rest, { tempo: arrangement ? tempoNow() : undefined, key: key ? readKey(keyName(key)) : undefined });
     }, [scoped, sounds]);
     const beyond = (at: number, by: 1 | -1): number => {
         const here = rowAt(at)?.getBoundingClientRect();
@@ -431,6 +440,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
             const fit = fitting[chosen];
             if (fit && instead && (event.ctrlKey || event.metaKey)) {
                 onClose();
+                learn(fit.action, ctx, text);
                 void takePlace(binding!, ctx.node!, fit.action.kind!);
             } else if (fit) run(fit);
             else if (text.trim()) void onAsk(text);
@@ -439,7 +449,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
 
     /** The word it was found by, beside a name that does not say. */
     const why = (fit: Fitting) => {
-        const word = fit.say === undefined && !fit.action.setting ? whyOf(scoped?.rest ?? text, fit.action) : undefined;
+        const word = fit.before ? 'picked before' : fit.say === undefined && !fit.action.setting ? whyOf(scoped?.rest ?? text, fit.action) : undefined;
         return word && <em className="ask-field__why">{word}</em>;
     };
     /** One under the other: its picture, its name, and what there is to say or set at its end. */
@@ -561,7 +571,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                     onKeyDown={onKeyDown}
                 />
             </div>
-            {(shelf || scoped) && <Scopes scoped={scoped} tags={tags} onSay={say} />}
+            {(shelf || scoped) && <Scopes scoped={scoped} tags={tags} has={has} onSay={say} />}
             {meant === -1 && ask}
             {scoped && !fitting.length && <p className="ask-field__none">Nothing is called that</p>}
             {shelf && fitting.length > 0 && <Shelf id={list} room={room - TAKES.groups - TAKES.does} things={fitting} chosen={chosen} onPoint={(to) => setMoved({ text, to })} onPick={run} onPulled={run} />}

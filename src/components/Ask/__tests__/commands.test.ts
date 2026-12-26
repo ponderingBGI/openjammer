@@ -667,6 +667,19 @@ describe('the commands that fit', () => {
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
     });
 
+    it('are what was taken for the same words before, also where it is not called so', () => {
+        const ctx = buildPaletteCtx();
+        const [undo] = fittingCommands('undo', ctx);
+        pickCommand(fittingCommands('reverb', ctx)[0]!.action, ctx, 'Like in a  cave');
+        expect(fittingCommands('like in a cave', ctx)).toMatchObject([{ action: { id: 'reverb' }, named: true, before: true }]);
+        expect(fitting('like in a')).toEqual([]);
+        // Once is not enough to stand before what has the name.
+        pickCommand(undo!.action, ctx, 'reverb');
+        expect(fitting('reverb').map(([title]) => title)).toEqual(['Add Reverb', 'Undo']);
+        pickCommand(undo!.action, ctx, 'reverb');
+        expect(fitting('reverb').map(([title]) => title)).toEqual(['Undo', 'Add Reverb']);
+    });
+
     it('are the shelf while nothing is typed, always at the same places, and behind it what else the person adds', () => {
         const offer = (id: string, title: string, more: { surfaces?: Array<'palette' | 'menu'> } = {}) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run, ...more });
         const ctx = buildMenuCtx({ point: { x: 0, y: 0 } });
