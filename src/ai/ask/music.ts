@@ -12,7 +12,7 @@
 
 import { applyVerb, applyVerbs, type Verb } from '../../song/verbs';
 import { plainName } from '../../song/goTo';
-import { addSection, drawNotes, splitAt, writtenOut } from '../../song/ops';
+import { addSection, drawNotes, ownNotes, splitAt, writtenOut } from '../../song/ops';
 import { sectionSpans } from '../../song/sections';
 import { soundsIn } from '../../song/soundsIn';
 import { heardOfTakes, picksOf, pickTake, takeRows } from '../../song/takes';
@@ -661,7 +661,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 sayEach(partly(track.clips, from, to));
                 // What is left of a recording stays where it is.
                 if (!keys) put(...cutSounds(now, [nameOf(track)], [from, to], mint));
-                put(...clearing(now, now.tracks.find((other) => nameOf(other) === nameOf(track))!, from, to, keys));
+                put(...clearing(now, now.tracks.find((other) => nameOf(other) === nameOf(track))!, from, to, mint, keys));
                 put(...unplayed(now, track));
                 break;
             }
@@ -683,7 +683,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 };
                 for (const { from, to, keys } of instead) {
                     sayEach(partly(find(op.track)!.clips, from, to));
-                    put(...clearing(now, find(op.track)!, from, to, keys, true));
+                    put(...clearing(now, find(op.track)!, from, to, mint, keys, true));
                 }
                 const refused = write(track, notes, span);
                 if (refused) return { refused };
@@ -966,6 +966,9 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             inside.set(clip.id!, [...(inside.get(clip.id!) ?? []), { ...note, tick: tickInSource(clip, note.tick) }]);
         }
         for (const [clipId, theirs] of inside) {
+            const clip = now.tracks.flatMap(({ clips }) => clips).find(({ id }) => id === clipId)!;
+            const source = now.sources?.[clip.sourceId];
+            if (source?.kind === 'midi' && isLent(now, clip)) put(...ownNotes(source, clip, mint));
             const drawn = drawNotes(now, clipId, theirs, mint);
             if (drawn.rejected) return drawn.rejected;
             put(...drawn.verbs);
@@ -1043,25 +1046,34 @@ function cutSounds(song: Arrangement, trackIds: readonly string[], edges: readon
     return verbs;
 }
 
+/** Whether another clip plays the same notes: those stay with it. */
+const isLent = (song: Arrangement, clip: ArrangementClip): boolean => song.tracks.some(({ clips }) => clips.some((other) => other.id !== clip.id && other.sourceId === clip.sourceId));
+
 /** The verbs that empty a part of a track, or of some of its keys: a clip that lies in it goes, unless it is to `stay` for others, and one that reaches out of it loses its notes there. */
-function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: number, keys?: ReadonlySet<number>, stay = false): Verb[] {
+function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: number, mint: (prefix: string) => string, keys?: ReadonlySet<number>, stay = false): Verb[] {
     const verbs: Verb[] = [];
     for (const clip of track.clips) {
         const end = clip.startTick + clip.lengthTick;
         if (clip.locked || end <= from || clip.startTick >= to) continue;
-        // Another clip may play the same notes: those stay with it.
-        const lent = song.tracks.some(({ clips }) => clips.some((other) => other !== clip && other.sourceId === clip.sourceId));
+        const lent = isLent(song, clip);
         if (!keys && (!stay || lent) && clip.startTick >= from && end <= to) {
             verbs.push({ kind: 'removeClip', clipId: clip.id! });
             continue;
         }
         const source = song.sources?.[clip.sourceId];
         if (source?.kind !== 'midi') continue;
-        for (const note of source.notes) {
-            if (keys && !keys.has(note.pitch)) continue;
+        const goes = (note: (typeof source.notes)[number]) => {
+            if (keys && !keys.has(note.pitch)) return false;
             const at = note.tick - (clip.sourceStart ?? 0) + clip.startTick;
-            if (at >= clip.startTick && at < end && isWithin({ at, end: Math.min(end, at + note.durTick) }, from, to, song.ppq ?? DEFAULT_PPQ)) verbs.push({ kind: 'removeNote', noteId: note.id! });
-        }
+            return at >= clip.startTick && at < end && isWithin({ at, end: Math.min(end, at + note.durTick) }, from, to, song.ppq ?? DEFAULT_PPQ);
+        };
+        const gone = source.notes.filter(goes);
+        if (gone.length && lent) {
+            const own = ownNotes(source, clip, mint);
+            verbs.push(...own);
+            const { source: its } = own[0] as Extract<Verb, { kind: 'addSource' }>;
+            if (its.kind === 'midi') verbs.push(...its.notes.filter(goes).map((note): Verb => ({ kind: 'removeNote', noteId: note.id! })));
+        } else verbs.push(...gone.map((note): Verb => ({ kind: 'removeNote', noteId: note.id! })));
     }
     return verbs;
 }
