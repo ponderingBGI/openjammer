@@ -23,7 +23,7 @@ export interface AskTool {
     desktop?: true;
 }
 
-export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'addons' | 'write_node' | 'remember';
+export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'listen' | 'export_song' | 'settings' | 'addons' | 'write_node' | 'remember';
 
 const text = (description: string) => ({ type: 'string', description });
 
@@ -139,6 +139,17 @@ export const ASK_TOOLS: readonly AskTool[] = [
                 verbs: { type: 'array', items: { type: 'object', properties: { kind: { type: 'string' } }, required: ['kind'] } },
                 ops: { type: 'array', items: { type: 'object', properties: { op: { type: 'string' } }, required: ['op'] } },
             },
+            additionalProperties: false,
+        },
+    },
+    {
+        name: 'listen',
+        reads: true,
+        description:
+            'Hear the song. You get its sound where you have ears, and else what somebody who has them says of it, with how loud it is. `from` and `to` are a bar (5), a beat of it (5.3) or a section by its name, and one of them alone is that bar or section; without both it is the song from its start, a minute at most. `only` is one track by its name, by itself. `now` hears what comes out at the moment for eight seconds, for one who plays without a song. Nobody else hears it and what plays goes on. When you write music, listen to it once it is there, with what goes before and after it, mend what does not sound good, and listen again: two or three rounds are enough. Notes and counts are read from the patch, not heard. `question` is what you want to know, where it is something of its own.',
+        parameters: {
+            type: 'object',
+            properties: { from: text('A bar, bar.beat or a section.'), to: text('Up to and with this bar or section, or up to this beat.'), only: text('A track by its name.'), now: { type: 'boolean' }, question: text('Like: does the bass cover the kick?') },
             additionalProperties: false,
         },
     },

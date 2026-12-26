@@ -34,6 +34,9 @@ pub struct Model {
     /// From the shortest to the longest.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     levels: Vec<Level>,
+    /// Whether it takes sound as it takes words, where its program says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hears: Option<bool>,
 }
 
 fn model(id: &str, name: &str, about: &str, levels: Vec<Level>) -> Model {
@@ -43,6 +46,7 @@ fn model(id: &str, name: &str, about: &str, levels: Vec<Level>) -> Model {
         name,
         about,
         levels,
+        hears: None,
     }
 }
 
@@ -75,7 +79,11 @@ fn codex(said: &str) -> Vec<Model> {
                 let about = one["description"].as_str().unwrap_or_default();
                 Some(level(one["effort"].as_str()?, about))
             });
-            Some(model(id, name, about, levels.collect()))
+            let takes = one["input_modalities"].as_array();
+            Some(Model {
+                hears: takes.map(|all| all.iter().any(|one| one == "audio")),
+                ..model(id, name, about, levels.collect())
+            })
         })
         .collect()
 }

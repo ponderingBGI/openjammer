@@ -7,6 +7,7 @@
  */
 
 import type { CoreSession } from '../../core/CoreSession';
+import { useAskStore } from '../../store/askStore';
 import { borrowInput } from '../../core/coreInput';
 import { inWebCore } from '../../core/coreSwitch';
 import { base64, samplesOf } from './ear';
@@ -33,6 +34,8 @@ interface Room {
 /** What comes a little late is still heard without a gap. */
 const AHEAD_S = 0.06;
 const CLOSES_MS = 500;
+/** How often the engine is told that somebody still talks aside. */
+const SAYS_MS = 400;
 
 /** The short notes, as `audio.talkback` has them, and one for each end: how high each is. Soft, for they come over the music. */
 const NOTES = { open: [660, 880], heard: [880], done: [660, 990], failed: [440, 330], closed: [880, 660] } as const;
@@ -87,13 +90,27 @@ function pageRoom(): Room {
     };
 }
 
-/** The engine's sound input, with no card for it. */
+/** Whether what is said to the assistant is for the audience too. */
+const letsThrough = ({ patch }: CoreSession) => [...patch.nodes.values()].some(({ kind, sets }) => kind === 'audio.talkback' && Number(sets.get('through') ?? 0) >= 0.5);
+
+/** The engine's sound input, with no card for it. What is said meanwhile is for the assistant, and not for the song. */
 async function engineEar(session: CoreSession, onPiece: Hears, onGone: () => void): Promise<() => void> {
     const shut = await borrowInput(session);
     let over = false;
     let next: number | undefined;
     let missed = 0;
+    /** What the engine was told last, and when: it forgets it by itself, should this page be gone. */
+    let aside = false;
+    let told = 0;
+    const keepAside = (on: boolean) => {
+        if (on ? aside && performance.now() - told < SAYS_MS : !aside) return;
+        [aside, told] = [on, performance.now()];
+        void session.request(`aside ${on ? 'on' : 'off'}`);
+    };
     const step = async () => {
+        if (over) return;
+        // Muted, they sing again. An Assistant card may let the audience hear what is asked.
+        keepAside(!useAskStore.getState().talk?.muted && !letsThrough(session));
         const piece = await session.tap('input', next).catch(() => null);
         if (over) return;
         // One look may fail while the input is changed for another.
@@ -106,6 +123,7 @@ async function engineEar(session: CoreSession, onPiece: Hears, onGone: () => voi
     void step();
     return () => {
         over = true;
+        keepAside(false);
         shut();
     };
 }

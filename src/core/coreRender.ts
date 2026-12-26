@@ -34,6 +34,10 @@ export interface RenderAsk {
     format?: 'wav' | 'flac';
     /** The one track of the song that is heard, by its id, and without the master. */
     only?: string;
+    /** The second the file begins at, for one who listens to a part. Such a file is not kept. */
+    from?: number;
+    /** The beat a song is rendered up to. */
+    until?: number;
     /** A name for people, which the blob constant carries; letters, digits, `.`, `_` and `-` are kept. */
     name?: string;
 }
@@ -76,6 +80,8 @@ export function renderLine(ask: RenderAsk): string {
     if (ask.bits) parts.push(`bits=${ask.bits}`);
     if (ask.format) parts.push(`format=${ask.format}`);
     if (ask.only !== undefined) parts.push(`only=${songId(ask.only)}`);
+    if (ask.from !== undefined) parts.push(`from=${seconds(ask.from)}`);
+    if (ask.until !== undefined) parts.push(`until=${seconds(ask.until)}`);
     if (ask.name !== undefined) parts.push(`name=${renderName(ask.name)}`);
     return parts.join(' ');
 }
