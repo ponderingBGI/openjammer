@@ -137,11 +137,9 @@ fn main() {
     // (as serve.rs warm_step does between audio blocks)
     let stored = player.engine().stored();
     for (hash, given) in stored {
-        if !given {
-            if let Ok(blob) = store.get(&hash) {
-                while !player.stage_blob(&hash, &blob, 128 << 10) {}
-                player.give(&hash, &blob);
-            }
+        if !given && let Ok(blob) = store.get(&hash) {
+            while !player.stage_blob(&hash, &blob, 128 << 10) {}
+            player.give(&hash, &blob);
         }
     }
     while !player.warm_audio(128 << 10) {}
