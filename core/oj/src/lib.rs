@@ -22,6 +22,7 @@ mod cover;
 /// Only Linux gives a card to one program directly.
 #[cfg(any(test, all(feature = "cpal", target_os = "linux")))]
 mod direct;
+mod ear;
 pub mod flac;
 pub mod freeze;
 mod timers;

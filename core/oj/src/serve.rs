@@ -10625,15 +10625,24 @@ impl Service {
     }
 
     /// What was in a stream output from a frame on: every sample of it, for
-    /// one who keeps it.
+    /// one who keeps it. `input` is what the sound input hears, with no node
+    /// for it.
     fn tap(&mut self, port: &str, since: &str) -> Result<String, Vec<String>> {
-        let Output { node, at, .. } = self.output(port)?;
         let since = match since {
             "" => u64::MAX,
             said => said
                 .parse()
                 .map_err(|_| vec![format!("'{said}' is not a frame, a whole number")])?,
         };
+        if port == "input" {
+            if self.stage.input.is_none() {
+                return Err(vec!["no sound input is open".to_string()]);
+            }
+            let rate = self.stage.rate;
+            let piece = self.stage.ear.listen(since, rate);
+            return Ok(format!("tap input {}", piece.say(rate)));
+        }
+        let Output { node, at, .. } = self.output(port)?;
         let heard = self.stage.player.overhear(node, at, since);
         heard
             .map(|piece| format!("tap {port} {}", piece.say(self.stage.rate)))
@@ -10642,7 +10651,8 @@ impl Service {
 
     /// A `pour` request: sound for a stream input nothing is wired into, as
     /// 32-bit floats in base64, mono at the rate the patch runs at, or `stop`
-    /// to let go of what waits. Playing is not editing, as for a note.
+    /// to let go of what waits. `output` is the main output, over all it plays.
+    /// Playing is not editing, as for a note.
     fn pour(&mut self, port: &str, sound: &str) -> Result<String, Vec<String>> {
         let refuse = |why: String| vec![why];
         let samples: Option<Vec<f32>> = match sound {
@@ -10657,6 +10667,18 @@ impl Service {
                 Some(each.iter().map(|b| f32::from_le_bytes(*b)).collect())
             }
         };
+        if port == "output" {
+            let rate = self.stage.rate;
+            let voice = &mut self.stage.voice;
+            if samples.is_none() {
+                voice.hush();
+            }
+            if !voice.add(&samples.unwrap_or_default(), rate as f32) {
+                let most = oj_core::pour::MOST;
+                return Err(refuse(format!("{most} seconds wait there already")));
+            }
+            return Ok(format!("pour output {rate} {}", voice.waits()));
+        }
         let (node, name) = port
             .rsplit_once('.')
             .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;

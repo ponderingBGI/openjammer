@@ -688,7 +688,9 @@ impl Engine {
             }
         };
         let pour = &mut self.pours[at];
-        pour.add(samples, self.sample_rate).then(|| pour.waits())
+        pour.voice
+            .add(samples, self.sample_rate)
+            .then(|| pour.voice.waits())
     }
 
     /// Let go of all that waits for an input since [`Engine::pour`].
@@ -696,7 +698,7 @@ impl Engine {
         let steps = &self.program.steps;
         for pour in &mut self.pours {
             if steps[pour.step].node == node && pour.input == input {
-                pour.hush();
+                pour.voice.hush();
             }
         }
     }
@@ -1376,7 +1378,8 @@ impl Engine {
     fn poured(&mut self, frames: usize) {
         for pour in &mut self.pours {
             let from = pour.buffer as usize * self.block;
-            pour.fill(&mut self.streams[from..][..frames], self.sample_rate);
+            pour.voice
+                .fill(&mut self.streams[from..][..frames], self.sample_rate);
         }
     }
 

@@ -15,44 +15,18 @@ const FALLS: f32 = 0.001;
 /// Louder than this is no voice, and hurts whoever wears headphones.
 const LOUDEST: f32 = 1.0;
 
-/// What waits for one input.
-pub(crate) struct Pour {
-    pub(crate) step: usize,
-    pub(crate) input: usize,
-    /// The buffer the input reads, which only this writes.
-    pub(crate) buffer: u32,
+/// Sound that comes in pieces, and is heard one after the other.
+#[derive(Clone, Default)]
+pub struct Voice {
     waiting: VecDeque<f32>,
     /// The frames that pass before what waits is heard.
     hold: usize,
     last: f32,
 }
 
-impl Pour {
-    pub(crate) fn new(step: usize, input: usize) -> Pour {
-        Pour {
-            step,
-            input,
-            buffer: crate::compile::SILENCE,
-            waiting: VecDeque::new(),
-            hold: 0,
-            last: 0.0,
-        }
-    }
-
-    /// The same for the input's place in another program.
-    pub(crate) fn moved(&self, step: usize) -> Pour {
-        Pour {
-            step,
-            input: self.input,
-            buffer: crate::compile::SILENCE,
-            waiting: self.waiting.clone(),
-            hold: self.hold,
-            last: self.last,
-        }
-    }
-
+impl Voice {
     /// Put `samples` behind what waits. `false` when there is no room.
-    pub(crate) fn add(&mut self, samples: &[f32], rate: f32) -> bool {
+    pub fn add(&mut self, samples: &[f32], rate: f32) -> bool {
         if self.waiting.len() + samples.len() > (MOST * rate) as usize {
             return false;
         }
@@ -68,17 +42,23 @@ impl Pour {
     }
 
     /// Let go of all that waits.
-    pub(crate) fn hush(&mut self) {
+    pub fn hush(&mut self) {
         self.waiting.clear();
         self.hold = 0;
     }
 
     /// How many samples wait.
-    pub(crate) fn waits(&self) -> usize {
+    pub fn waits(&self) -> usize {
         self.waiting.len()
     }
 
-    pub(crate) fn fill(&mut self, out: &mut [f32], rate: f32) {
+    /// Whether the next block of it is silence.
+    pub fn silent(&self) -> bool {
+        self.waiting.is_empty() && self.last == 0.0
+    }
+
+    /// The next of it.
+    pub fn fill(&mut self, out: &mut [f32], rate: f32) {
         let left = (1.0 - 1.0 / (FALLS * rate)).max(0.0);
         for out in out {
             let next = match self.hold {
@@ -93,6 +73,36 @@ impl Pour {
                 false => self.last * left,
             });
             *out = self.last;
+        }
+    }
+}
+
+/// What waits for one input.
+pub(crate) struct Pour {
+    pub(crate) step: usize,
+    pub(crate) input: usize,
+    /// The buffer the input reads, which only this writes.
+    pub(crate) buffer: u32,
+    pub(crate) voice: Voice,
+}
+
+impl Pour {
+    pub(crate) fn new(step: usize, input: usize) -> Pour {
+        Pour {
+            step,
+            input,
+            buffer: crate::compile::SILENCE,
+            voice: Voice::default(),
+        }
+    }
+
+    /// The same for the input's place in another program.
+    pub(crate) fn moved(&self, step: usize) -> Pour {
+        Pour {
+            step,
+            input: self.input,
+            buffer: crate::compile::SILENCE,
+            voice: self.voice.clone(),
         }
     }
 }

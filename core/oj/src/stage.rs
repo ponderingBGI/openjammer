@@ -13,6 +13,7 @@ use crate::side::Sides;
 use crate::sound::{Bell, Sound};
 use crate::transport::Command;
 use crate::BLOCK;
+use oj_core::pour::Voice;
 use oj_core::Const;
 use oj_wire::first;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -56,6 +57,10 @@ pub struct Stage {
     /// Frames from when a sound is heard to when what is played to it is in
     /// the patch, evened out; 0 without a card's sound and an input.
     trip: f64,
+    /// What it hears, for one who listens with no node for it.
+    pub ear: crate::ear::Ear,
+    /// What is said to whoever plays, over all that the main output plays.
+    pub voice: Voice,
     /// The nodes routed to a device of their own.
     pub sides: Sides,
     /// MIDI devices, once the patch has a `midi.in` node.
@@ -395,6 +400,8 @@ impl Stage {
             heard_midi: Vec::new(),
             printed: Vec::new(),
             first: false,
+            ear: crate::ear::Ear::default(),
+            voice: Voice::default(),
             since: 0,
             waits,
             going: None,
@@ -507,6 +514,26 @@ impl Stage {
         }
     }
 
+    /// Put what is said over the block that was made.
+    fn say(&mut self, frames: usize) {
+        if self.voice.silent() {
+            return;
+        }
+        let mut said = [0.0; BLOCK];
+        let said = &mut said[..frames];
+        self.voice.fill(said, self.rate as f32);
+        let sandbox = &mut self.player.sandbox;
+        let (made, channels) = match self.mixed.is_empty() {
+            true => (&mut sandbox.output, sandbox.channels.max(1)),
+            false => (&mut self.mixed, 2),
+        };
+        // A patch with no output makes nothing: it is heard there too.
+        made.resize(frames * channels, 0.0);
+        for (frame, said) in made.chunks_exact_mut(channels).zip(said) {
+            frame.iter_mut().take(2).for_each(|sample| *sample += *said);
+        }
+    }
+
     /// How many transports play or count in.
     pub fn rolling(&self) -> usize {
         let transports = self.player.sandbox.transports.nodes();
@@ -544,6 +571,7 @@ impl Stage {
                 heard.channels = 0;
             }
         }
+        self.ear.take(&self.player.sandbox.input, frames);
         self.player.sandbox.recorders.trip = self.trip.round() as usize;
         // When what is made now is heard, for those who play along.
         let told = self.link.is_some() || self.clock.works() || self.player.sandbox.outbox.speaks();
@@ -621,6 +649,7 @@ impl Stage {
         self.player.sandbox.plugins.waited = Duration::ZERO;
         self.take_midi();
         self.make(frames, until);
+        self.say(frames);
         let sandbox = &self.player.sandbox;
         let (made, channels) = heard(sandbox, &self.mixed);
         let rang = self
@@ -684,6 +713,7 @@ impl Stage {
             }
             self.take_midi();
             self.make(BLOCK, None);
+            self.say(BLOCK);
             // Nobody listens: the sound is let go.
             self.let_go();
         }
