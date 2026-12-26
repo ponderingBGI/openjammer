@@ -297,6 +297,7 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **It looks like the recording it is** (`hands.ts`). While something is played the light of Record is on,
   with the song standing still too; the playhead and the place beside Play go along with the hands then,
   and are back where the song stands once they rest. Record, pressed while they play, ends the take and keeps it.
+  A microphone does not light it: a room is never silent, and Record begins a take whatever is heard there.
 - **The first thing played sets the tempo** (`tempoSet.ts`), in a song with nothing in it whose tempo nobody
   set: once the hands rest, or with Play or `Enter`, if a beat is heard in four strokes or more. The notes stay
   as fast as they were played. A tempo that was said, tapped, or found is the song's: nothing played changes it.

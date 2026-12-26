@@ -128,7 +128,10 @@ export function TransportPillHost() {
         if (!arrangement && !byHand) return;
         const write = () => {
             const state = useArrangementStore.getState();
-            writeText(positionRef.current, readout(state.arrangement ?? blank, handsTick() ?? state.currentTick()));
+            const text = readout(state.arrangement ?? blank, handsTick() ?? state.currentTick());
+            writeText(positionRef.current, text);
+            // At rest and in the song its name is React's.
+            if (byHand) positionRef.current?.setAttribute('aria-label', `Playhead at ${text}`);
         };
         if (byHand) {
             const stop = registerTimelineFrameWriter(write);
@@ -321,7 +324,7 @@ export function TransportPillHost() {
                 onPlayToggle={toggleTransport}
                 playLabel={holdsSound ? 'Start sound' : 'Play'}
                 stopLabel={holdsSound ? 'Hold all sound' : arrangement ? 'Stop' : 'Pause'}
-                record={holdsSound ? undefined : {
+                record={holdsSound && !learning ? undefined : {
                     recording: takes || (isRecording && !recordStarting),
                     outsidePunch,
                     onToggle: () => {

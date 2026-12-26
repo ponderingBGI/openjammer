@@ -1,3 +1,4 @@
+import { ownsPointer } from '../components/Arrangement/pointerGestureLifetime';
 import { useCanvasStore } from '../store/canvasStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore, type Pressed } from '../store/keybindingsStore';
@@ -115,17 +116,18 @@ function runs(event: KeyboardEvent, pressed: Pressed, allSets: readonly BindingS
     const activeSurface = useUiViewStore.getState().surface;
     if (!surfacePath.some((entry) => entry.surface === activeSurface)) surfacePath.push({ surface: activeSurface });
     const { isDragging, isPanning, isConnecting } = useCanvasStore.getState();
-    const free = !event.defaultPrevented && !isDragging && !isPanning && !isConnecting && !useEditingContextStore.getState().dragActive && !isFocusableInOpenDialog(event.target);
+    const free = !event.defaultPrevented && !isDragging && !isPanning && !isConnecting && !useEditingContextStore.getState().dragActive && !ownsPointer() && !isFocusableInOpenDialog(event.target);
     if (free && runSets(event, pressed, allSets, (binding) => binding.first)) return true;
     for (const [depth, entry] of surfacePath.entries()) {
         const surfaceSets = allSets.filter((set) => set.scope === 'surface' && set.surface === entry.surface && (!entry.setId || set.id === entry.setId));
-        if (runSets(event, pressed, surfaceSets, depth > 0 ? (binding) => binding.inherit : undefined)) return true;
+        if (runSets(event, pressed, surfaceSets, (binding) => !binding.first && (depth === 0 || binding.inherit))) return true;
     }
     // The song goes on below the canvas, with the timeline open or not: the keys that are about it answer from there too.
     if (activeSurface === 'canvas') {
         const timeline = allSets.filter((set) => set.scope === 'surface' && set.surface === 'arrangement');
-        if (runSets(event, pressed, timeline, (binding) => binding.fromCanvas)) return true;
+        if (runSets(event, pressed, timeline, (binding) => !binding.first && binding.fromCanvas)) return true;
     }
 
-    return runSets(event, pressed, allSets.filter((set) => set.scope === 'global'));
+    // What was asked first and had nothing to do, or was not asked because something is held, is not asked again.
+    return runSets(event, pressed, allSets.filter((set) => set.scope === 'global'), (binding) => !binding.first);
 }

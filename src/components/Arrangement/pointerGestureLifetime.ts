@@ -19,6 +19,9 @@ function abortsFor(surface: GestureSurface) {
     return aborts;
 }
 
+/** Whether a drag has the pointer: Escape is its own then. */
+export const ownsPointer = (): boolean => ownedPointerGestureAborts.size > 0;
+
 export function abortOwnedPointerGestures(surface: GestureSurface = 'arrangement') {
     for (const abort of [...(ownedPointerGestureAborts.get(surface) ?? [])]) abort();
 }

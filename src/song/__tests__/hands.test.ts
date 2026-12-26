@@ -104,6 +104,22 @@ describe('while the hands play and the song stands', () => {
         expect(useHands.getState().playing).toBe(false);
     });
 
+    it('they have not rested while one key is held, and the clock goes on', () => {
+        useGraphStore.setState({ nodes: new Map([node('keys', 'keys.in'), node('synth', 'audio.poly'), node('pads', 'keys.in'), node('bass', 'audio.poly')]), connections: new Map([wire('keys', 'synth'), wire('pads', 'bass')]) });
+        const phrase = (id: number, on: string, startedAt: number, down?: 'key') => ({ id, node: on, on, startTick: 0, along: false, startedAt, ticksPerMs: PER_MS, notes: [{ pitch: 60, vel: 1, tick: 0, durTick: 192, down }] }) as Phrase;
+        store().setArrangement(songWith());
+        const held = phrase(1, 'synth', now, 'key');
+        useInk.setState({ phrases: [held] });
+        pass(1000);
+        useInk.setState({ phrases: [held, phrase(2, 'bass', now)] });
+        pass(5000);
+        expect(useHands.getState().playing).toBe(true);
+        expect(handsTick()).toBeCloseTo(6000 * PER_MS, 0);
+        useInk.setState({ phrases: [{ ...held, notes: [{ ...held.notes[0]!, durTick: 6000 * PER_MS, down: undefined }] }, phrase(2, 'bass', now - 5000)] });
+        pass(3100);
+        expect(useHands.getState().playing).toBe(false);
+    });
+
     it('a pad on Record does what the button does', () => {
         store().setArrangement(songWith());
         strike(60);
@@ -238,6 +254,30 @@ describe('Escape', () => {
         expect(pitches().sort()).toEqual([60, 64]);
     });
 
+    it('gives back what made room for it in a clip', () => {
+        const note = (id: string, tick: number, durTick: number) => ({ id, tick, durTick, pitch: 60, vel: 0.8 });
+        const before = [note('long', 0, 1920), note('under', 1000, 100)];
+        store().setArrangement(songWith({
+            tracks: [{ id: 'track-1', ref: 'synth', name: 'Synth', clips: [{ id: 'clip', sourceId: 'src', startTick: 0, lengthTick: BAR }] }],
+            sources: { src: { id: 'src', kind: 'midi', name: 'Synth', notes: before.slice(0, 1), lengthTick: BAR } },
+        }));
+        const notes = () => { const source = store().arrangement!.sources!.src!; return source.kind === 'midi' ? source.notes.map(({ tick, durTick }) => [tick, durTick]) : []; };
+        store().play(0);
+        at(0);
+        rollTo(0, 960);
+        strike(60);
+        rollTo(960 + 100 * PER_MS, BAR - 10);
+        store().stop();
+        useArrangementStore.setState({ isPlaying: false, transportPending: null });
+        playSong();
+        expect(notes().length).toBe(2);
+        expect(notes()[0]![1]).toBeLessThan(1920);
+        expect(dropPlayed()).toBe(true);
+        expect(notes()).toEqual([[0, 1920]]);
+        useHistoryStore.getState().undo();
+        expect(notes().length).toBe(2);
+    });
+
     it('leaves what was played long ago', () => {
         store().setArrangement(songWith());
         strike(60);
@@ -257,7 +297,27 @@ describe('onto the beat', () => {
         expect(ticks(0, 480, 600, 960)).toEqual([0, 480, 600, 960]);
     });
 
+    it('goes a quick run as one, with the time between its strokes', () => {
+        expect(ticks(0, 40, 80, 960, 1920)).toEqual([0, 40, 80, 960, 1920]);
+        expect(ticks(0, 500, 515, 530, 960), 'a chord').toEqual([0, 480, 495, 510, 960]);
+        expect(ticks(0, 900, 960), 'a grace note').toEqual([0, 900, 960]);
+    });
+
+    it('leaves a held note as long as it was held', () => {
+        setInTime(true);
+        store().setArrangement(songWith());
+        strike(60, 20);
+        pass(63);
+        said.get('noted')!('note keys on 64 0.8');
+        pass(31);
+        keepLatest();
+        const source = Object.values(store().arrangement!.sources!).at(-1)!;
+        const held = source.kind === 'midi' ? source.notes.find(({ pitch }) => pitch === 64)! : undefined;
+        expect(held).toMatchObject({ tick: 240, durTick: Math.round(114 * PER_MS) - Math.round(83 * PER_MS) });
+    });
+
     it('finds triplets', () => {
+        expect(ticks(0, 320, 640)).toEqual([0, 320, 640]);
         expect(ticks(0, 330, 630, 965, 1270, 1610)).toEqual([0, 320, 640, 960, 1280, 1600]);
     });
 

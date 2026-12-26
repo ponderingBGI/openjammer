@@ -42,6 +42,7 @@ export function handsTick(now = performance.now()): number | undefined {
     return clock ? clock.from + (now - clock.since) * clock.ticksPerMs : undefined;
 }
 
+/** Not what a microphone hears: a room is never silent, and Record is there to begin a take whatever goes on in it. */
 const byHand = (phrase: Phrase) => !phrase.take && !phrase.wiped && !phrase.looped;
 /** Until when a phrase may go on. */
 const until = (phrase: Phrase, now: number) => phraseEnd(phrase, now) + PHRASE_GAP_MS;
@@ -96,7 +97,20 @@ function takeOut(phrases: readonly Phrase[]): void {
         return made.has(clip.id ?? '') || (source?.kind === 'midi' && source.notes.some((note) => made.has(note.id ?? '')));
     });
     const notes = eraseNotes(arrangement, { noteIds: [...made] }).verbs;
-    const { sources } = applyVerbs(arrangement, notes).next;
+    let { next } = applyVerbs(arrangement, notes);
+    // What made room for them is as it was, the latest first, unless somebody changed it since.
+    for (const { sourceId, before, after } of [...phrases].reverse().flatMap(({ gaveWay }) => gaveWay ?? [])) {
+        const source = next.sources?.[sourceId];
+        if (source?.kind !== 'midi' || made.has(before.id ?? '')) continue;
+        const is = source.notes.find(({ id }) => id === before.id);
+        const [from, to] = [before.tick, before.tick + before.durTick];
+        if (after ? !is || is.tick !== after.tick || is.durTick !== after.durTick : is) continue;
+        if (source.notes.some((note) => note !== is && note.pitch === before.pitch && note.tick < to && from < note.tick + note.durTick)) continue;
+        const verb: Verb = is ? { kind: 'editNote', noteId: before.id!, patch: { tick: from, durTick: before.durTick } } : { kind: 'addNote', sourceId, index: source.notes.length, note: before };
+        notes.push(verb);
+        ({ next } = applyVerbs(next, [verb]));
+    }
+    const { sources } = next;
     const empty = holding.flatMap((clip): Verb[] => {
         const source = sources?.[clip.sourceId];
         return clip.id && (made.has(clip.id) || (source?.kind === 'midi' && !source.notes.length)) ? [{ kind: 'removeClip', clipId: clip.id }] : [];
@@ -153,35 +167,43 @@ export function dropPlayed(now = performance.now()): boolean {
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-/** Until when the last of them was waited for. */
+/** Until when they were waited for. */
 let due = 0;
+/** The phrase the clock goes along with: another hand that joins in does not move it. */
+let leads: number | undefined;
 
 /** Read again what is being played; `waited` is said once the time of the last one is up. */
 function settle(waited = false): void {
     clearTimeout(timer);
     const now = performance.now();
     const { isPlaying, arrangement } = useArrangementStore.getState();
-    const last = useInk.getState().phrases.filter((phrase) => byHand(phrase) && (phrase.along ? isPlaying : !isPlaying && !phrase.kept)).at(-1);
+    const all = useInk.getState().phrases.filter((phrase) => byHand(phrase) && !phrase.keeping && (phrase.along ? isPlaying : !isPlaying && !phrase.kept));
+    // One may be held while another has rested for long.
+    const going = all.filter((phrase) => until(phrase, now) > (waited ? due : now));
     const was = useHands.getState();
-    if (!last || last.keeping || (last.kept && !last.along) || until(last, now) <= (waited ? due : now)) {
+    const last = going.at(-1);
+    if (!last) {
+        leads = undefined;
         if (!was.playing) return;
         useHands.setState({ playing: false, clock: null });
-        if (last && !last.along) hearTempo();
+        if (all.length && !isPlaying) hearTempo();
         return;
     }
     // A key that is held is asked about again as it comes up.
-    due = until(last, now);
+    due = Math.max(...going.map((phrase) => until(phrase, now)));
     timer = setTimeout(() => settle(true), Math.max(50, due - now));
     if (last.along) {
         if (!was.playing || was.clock) useHands.setState({ playing: true, clock: null });
         return;
     }
-    const on = laneOf(last.on);
+    const lead = all.find(({ id }) => id === leads) ?? last;
+    leads = lead.id;
+    const on = laneOf(lead.on);
     const track = arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
-    const from = phraseWindow(last, track, timebase(arrangement ?? { tempoBpm: UNSET_BPM }), now).notesAt;
+    const from = phraseWindow(lead, track, timebase(arrangement ?? { tempoBpm: UNSET_BPM }), now).notesAt;
     const { clock } = was;
-    if (clock && clock.from === from && clock.since === last.startedAt && clock.ticksPerMs === last.ticksPerMs) return;
-    useHands.setState({ playing: true, clock: { from, since: last.startedAt, ticksPerMs: last.ticksPerMs } });
+    if (clock && clock.from === from && clock.since === lead.startedAt && clock.ticksPerMs === lead.ticksPerMs) return;
+    useHands.setState({ playing: true, clock: { from, since: lead.startedAt, ticksPerMs: lead.ticksPerMs } });
 }
 
 /** Follow the hands while a song is open. Returns what ends it. */
