@@ -17,6 +17,7 @@ import { deviceOf, portNamed, readSource } from '../midi/devices';
 import { readDoes } from '../midi/does';
 import { useArrangementStore } from '../store/arrangementStore';
 import { followToday, graphToday } from '../steps/look';
+import { playedFrom } from '../song/beginSong';
 import { sectionOf, spanAt } from '../song/goTo';
 import type { Arrangement } from '../song/types';
 import { parseNote } from './coreLive';
@@ -25,6 +26,7 @@ import { micIsOn, talksAside } from './microphones';
 import { useCoreClock } from './coreClock';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { quoteText } from './protocol';
+import { isTriedOut } from './tryOut';
 import type { CoreSession } from './CoreSession';
 
 const WHITE: Rgb = [1, 1, 1];
@@ -182,7 +184,14 @@ export function attachDeviceLights(session: CoreSession): () => void {
             const before = lit.find((one) => one.port === port);
             now.push({ port, name, lights, jobs, said: before?.said ?? new Map() });
         }
-        for (const one of lit) if (!now.some(({ port }) => port === one.port)) letGo(one);
+        for (const one of lit) if (!now.some(({ port }) => port === one.port)) {
+            letGo(one);
+            // Pulled out with a pad down, it never says that this came up.
+            for (const light of [...held, ...struck.keys()]) if (light.startsWith(`${one.port} `)) {
+                held.delete(light);
+                struck.delete(light);
+            }
+        }
         lit = now;
         draw();
     };
@@ -269,6 +278,19 @@ export function attachDeviceLights(session: CoreSession): () => void {
         struck.set(light, { t: performance.now(), hard: 0.4 + 0.6 * hard });
         draw();
     };
+    /** A note somebody plays on `node`: a card, or a keyboard that plays one. */
+    const noted = (node: string, words: readonly string[]) => {
+        const note = parseNote([...words]);
+        if (note?.what !== 'on' || !note.velocity || isTriedOut(node)) return;
+        const cards = [node, ...playedFrom(node).map(({ instrument }) => instrument)];
+        const one = lit.find(({ jobs }) => [...jobs.values()].some(({ plays }) => plays !== undefined && cards.includes(plays)));
+        const card = one && [...one.jobs.values()].find(({ plays }) => plays !== undefined && cards.includes(plays))!.plays!;
+        if (!one || !card) return;
+        if (last && performance.now() - last.t < SAME_MS) {
+            padOf.set(`${card} ${note.key}`, last.pad);
+            last = null;
+        } else heard(one, card, note.key!, note.velocity);
+    };
     const offs = [
         useDevices.subscribe((now, before) => { if (now.here !== before.here || now.library !== before.library) look(); }),
         useCoreClock.subscribe(look),
@@ -292,17 +314,11 @@ export function attachDeviceLights(session: CoreSession): () => void {
             if (heard.what === 'note') last = { pad: light, t: performance.now() };
             strike(light, heard.value);
         }),
-        // Played by somebody else, or by the keys of the computer.
-        session.on('played', (node, words) => {
-            const note = parseNote(words.split(' '));
-            if (note?.what !== 'on' || !note.velocity) return;
-            const one = lit.find(({ jobs }) => [...jobs.values()].some(({ plays }) => plays === node));
-            if (!one) return;
-            const key = `${node} ${note.key}`;
-            if (last && performance.now() - last.t < SAME_MS) {
-                padOf.set(key, last.pad);
-                last = null;
-            } else heard(one, node, note.key!, note.velocity);
+        // Played elsewhere, and here: on a card, or by the keys of the computer.
+        session.on('played', (node, words) => noted(node, words.split(' '))),
+        session.on('noted', (line) => {
+            const [, node, ...words] = line.split(/\s+/);
+            if (node) noted(node, words);
         }),
         // Another engine does not know what they are.
         session.on('loaded', () => {

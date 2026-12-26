@@ -1,9 +1,13 @@
 /** What the pads of a device show, and what is said to them. */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MINILAB_3 } from '../../midi/minilab3';
+import { tellHeard, useDevices } from '../../midi/deviceStore';
 import { readSource } from '../../midi/devices';
 import { lightsAt, lightsOf, vivid } from '../../midi/lights';
-import { buttonLight, playedBetween, talkLight, type Now } from '../deviceLights';
+import { useCoreClock } from '../coreClock';
+import { attachDeviceLights, buttonLight, playedBetween, talkLight, type Now } from '../deviceLights';
+import { closePatch, openPatch } from './corePatch';
 import type { Arrangement } from '../../song/types';
 
 const REST: Now = { t: 0, rolls: false, records: false, loops: false, clicks: false, beat: null, talk: null, mic: () => true };
@@ -79,5 +83,45 @@ describe('what the song plays', () => {
         expect(keys(2910, 2930, round)).toEqual([36]);
         expect(keys(3390, 3410, round)).toEqual([38]);
         expect(keys(990, 1010, { sourceStart: 480 })).toEqual([38]);
+    });
+});
+
+describe('a pad that plays a drum', () => {
+    const PORT = 'Minilab3 MIDI';
+    let off = () => {};
+    afterEach(() => { off(); closePatch(); vi.restoreAllMocks(); useDevices.setState({ library: [], here: [] }); useCoreClock.setState({ machines: [] }); });
+    /** What is said to the lights, one word a time they change. */
+    const attached = async () => {
+        useCoreClock.setState({ machines: [{ port: PORT }] as never });
+        const { session } = await openPatch([`node pads midi.in name="${PORT}"`, 'node kit audio.drums', 'wire pads.pads -> kit.notes']);
+        useDevices.setState({ library: [MINILAB_3], here: [PORT], learned: {}, drawn: {} });
+        const said: string[] = [];
+        vi.spyOn(session, 'request').mockImplementation(async (line) => {
+            if (line.startsWith('lights ')) said.push(line);
+            return { ok: true, lines: [], reasons: [], undo: [] } as never;
+        });
+        off = attachDeviceLights(session);
+        return { session, said };
+    };
+
+    it('flashes for a hit on the card in this window', async () => {
+        const { session, said } = await attached();
+        const before = said.length;
+        void session.note('note kit on 36 0.9');
+        await vi.waitFor(() => expect(said.length).toBeGreaterThan(before));
+    });
+
+    it('is not held down for good when its device is pulled out', async () => {
+        const { said } = await attached();
+        tellHeard(PORT, { what: 'note', number: 36, channel: 10, value: 1, raw: 127 });
+        useDevices.setState({ here: [] });
+        useDevices.setState({ here: [PORT] });
+        await new Promise((resolve) => { setTimeout(resolve, 500); });
+        const before = said.length;
+        await new Promise((resolve) => { setTimeout(resolve, 300); });
+        expect(said.length).toBe(before);
+        // At rest, and not as bright as while it is struck.
+        const last = said.filter((line) => line.includes('02021634')).at(-1)!;
+        expect(last).toBe(said.find((line) => line.includes('02021634'))!);
     });
 });
