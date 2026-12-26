@@ -125,6 +125,21 @@ function calledSo(said: string, action: Action): 0 | 1 | 2 {
     return others.includes(name) ? 2 : 1;
 }
 
+/** What every kind can be found by, and no reason to have been found. */
+const SAYS_NOTHING = new Set(['add', 'node', 'create', 'plugin', 'workflow']);
+
+/** A name with a dot is what a program calls it. */
+export const saysSomething = (word: string): boolean => !SAYS_NOTHING.has(word) && !word.includes('.');
+
+/** The word it was found by where its name does not say: "echo" for a delay. */
+export function whyOf(query: string, action: Action): string | undefined {
+    const said = plain(query);
+    if (said.length < 2 || names(query, action) || said.split(' ').some((word) => namesOf(action).parts.some((part) => part.startsWith(word)))) return undefined;
+    const words = [...(action.aka ?? []), ...(action.keywords ?? [])].filter(saysSomething);
+    const why = words.find((word) => plain(word) === said) ?? words.find((word) => plain(word).startsWith(said));
+    return why && plain(why) !== plain(action.from ?? action.group) ? why : undefined;
+}
+
 const together = (words: string) => plain(words).replaceAll(' ', '');
 
 /**
@@ -133,7 +148,9 @@ const together = (words: string) => plain(words).replaceAll(' ', '');
  */
 function isSuch(said: string, action: Action): boolean {
     const words = plain(said);
-    const { keywords, joined, own } = namesOf(action);
+    const { title, keywords, joined, own, takesOut } = namesOf(action);
+    // Who looks for an echo does not want the effects gone: only its own name finds it.
+    if (takesOut) return title.startsWith(`take out ${words}`);
     if (keywords.some((word) => word.startsWith(words))) return true;
     // Fewer letters begin too many words to mean one.
     if (words.length < 3) return false;
@@ -224,7 +241,7 @@ function namedCommands(query: string, ctx: ActionCtx): Fitting[] {
     if (found.length) return found;
     // Of a sentence only the whole name means it: "fix it" is an ask, not the first thing that begins with "fix".
     for (const words of others) {
-        const fits = commandsFor(words, ctx).map((one) => ({ ...one, named: one.named && whole(words, one.action) }));
+        const fits = commandsFor(words, ctx).map((one) => ({ ...one, named: one.named && isNamed(words, one.action) }));
         if (fits.length) return fits;
     }
     return [];
@@ -263,7 +280,7 @@ export function optionSaid(query: string, options: readonly Option[]): Option | 
 }
 
 /** The words are the command's name, or what it is called too. */
-const whole = (words: string, action: Action): boolean => names(words, action) === 2 || calledSo(words, action) === 2;
+export const isNamed = (words: string, action: Action): boolean => names(words, action) === 2 || calledSo(words, action) === 2;
 
 /** From how many letters on the first word of a plugin's name can mean it: "six" and "bus" say too little. */
 const FIRST_WORD_FROM = 4;
@@ -313,12 +330,12 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     // A track is muted by its own name where it has the card's.
     if (card && fitting.some(({ action }) => action.title === card.action.title)) return fitting;
     if (!card) {
-        const adding = (name: string) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action));
+        const adding = (name: string) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && isNamed(name, action));
         const pair = fitting.length ? undefined : dialSaid(said) ?? pairSaid(plain(said), adding, (name) => commandsFor(name, ctx).find(({ action }) => action.plays && !action.away)?.action) ?? keysSaid(plain(said), adding);
         return pair ? [{ action: pair, named: true }] : fitting;
     }
     // The whole name of a card is meant before how another command begins, and a command's own name before that.
-    const first = card.whole && !fitting.some(({ action }) => whole(said, action));
+    const first = card.whole && !fitting.some(({ action }) => isNamed(said, action));
     const one = { action: card.action, named: true };
     return first ? [one, ...fitting] : [...fitting, one];
 }
@@ -348,7 +365,7 @@ export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
     const name = said.replace(/[.,!?…。]+$/u, '');
     for (const words of waysToSay(name)) {
         for (const { action } of commandsFor(words, ctx)) {
-            if (!whole(words, action)) continue;
+            if (!isNamed(words, action)) continue;
             if (!action.setting) return action;
             const control = action.setting.read();
             const option = control?.is === 'choice' && !control.careful ? optionSaid(words, control.options) : undefined;
@@ -370,7 +387,7 @@ export function scopeOf(text: string, ctx: ActionCtx): Scoped | undefined {
     if (said) return said;
     const one = single(text);
     if (one === plain(text)) return undefined;
-    const meant = queryActions(ctx, { surface: 'palette' }).find((action) => !action.away && placeIn(action).startsWith('instruments/') && whole(one, action));
+    const meant = queryActions(ctx, { surface: 'palette' }).find((action) => !action.away && placeIn(action).startsWith('instruments/') && isNamed(one, action));
     const [instruments] = SCOPES;
     const family = meant && instruments!.parts.find(({ place }) => place === placeIn(meant));
     return family && { path: [instruments!, family], rest: one };

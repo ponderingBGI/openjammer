@@ -32,6 +32,7 @@
     "oj": "bun scripts/oj/index.ts",
     "build": "bun run typecheck && bun run build:door && vite build",
     "build:door": "bun scripts/build-door.ts",
+    "build:meaning": "bun scripts/meaning-model.ts",
     "build:core-bundle": "bun scripts/build-core-bundle.ts",
     "build:core-web": "bun scripts/build-core-web.ts",
     "check:core-web": "bun scripts/check-core-web.ts",

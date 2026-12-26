@@ -13,7 +13,7 @@ import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import { announce } from '../../a11y/announce';
 import type { Control, Setting } from '../../store/setting';
 import { followSettings, keysFor } from '../Settings/settings';
-import { firstCommands, fittingCommands, moreOf, nameOf, optionSaid, pickCommand, scopeOf, sectionsIn, soundsFor, type Fitting, type Section } from './commands';
+import { firstCommands, fittingCommands, moreOf, nameOf, optionSaid, pickCommand, scopeOf, sectionsIn, soundsFor, whyOf, type Fitting, type Section } from './commands';
 import { Does, type Doing } from './Does';
 import { fits } from './fits';
 import { SettingControl } from './SettingControl';
@@ -22,12 +22,16 @@ import { hush, stopHearing, useHearing } from '../../core/audition';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { hearKind, phraseId } from '../../core/heardKinds';
 import { kindActionId } from '../../core/kindActions';
+import { placeFor, takePlace } from '../../core/replaceKind';
+import { canTry, leaveTrial, tryKind, useTrial } from '../../core/trial';
+import { onHeard, useDevices } from '../../midi/deviceStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { keyOf, tagChoices } from '../Library/shelf';
 import { SoundRow } from '../Library/SoundRow';
 import { fileOfRow, hearRow, holdRows, placeRow } from '../Library/useSound';
 import { useShelf } from '../Library/useShelf';
 import { nextScope } from './narrower';
+import { useRelated } from './related';
 import { Scopes } from './ScopeWords';
 import { SettingTiles } from './SettingTiles';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
@@ -117,6 +121,12 @@ export function AskField({ from, place, start, words, offer, context, onAsk, onC
     );
 }
 
+/** What is found by name stands there once, and what is only meant under it. */
+function withRelated(found: readonly Section[], more: readonly Section[]): readonly Section[] {
+    const known = new Set(found.flatMap(({ things }) => things.map(({ action }) => action.id)));
+    return [...found, ...more.map((part) => ({ ...part, things: part.things.filter(({ action }) => !known.has(action.id)) }))].filter(({ things }) => things.length);
+}
+
 /** Where the arrows go: along a row, or from one to the next. */
 const STEPS: Readonly<Record<string, { by: 1 | -1; row?: true }>> = { ArrowDown: { by: 1, row: true }, ArrowUp: { by: -1, row: true }, ArrowRight: { by: 1 }, ArrowLeft: { by: -1 } };
 
@@ -152,15 +162,16 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         if (words ? !alone && !(words.path[0]!.id === 'instruments' && words.rest) : !wanted.trim()) return undefined;
         return soundsFor(words ? words.rest : wanted, mine, (sound, { point }) => { if (binding) void placeRow(binding, sound, point); }, alone);
     }, [wanted, mine, binding, ctx]);
+    const related = useRelated(text, ctx, !shelf && !opened);
     /** What was found, the best first, and each sort under a name of its own. */
     const parts = useMemo((): readonly Section[] => {
         void learnt;
-        const own = sounds ? [sounds] : [];
-        if (scoped) return scoped.path[0]!.id === 'sounds' && !scoped.rest ? [...own.map((some) => ({ ...some, name: undefined })), ...sectionsIn(scoped, ctx)] : [...sectionsIn(scoped, ctx), ...own];
+        const own: Section[] = [...(sounds ? [sounds] : []), ...(related.length ? [{ name: 'Related', as: 'rows' as const, things: related }] : [])];
+        if (scoped) return scoped.path[0]!.id === 'sounds' && !scoped.rest ? [...own.map((some) => ({ ...some, name: undefined })), ...sectionsIn(scoped, ctx)] : withRelated(sectionsIn(scoped, ctx), own);
         if (shelf) return [{ as: 'pictures', things: firstCommands(ctx) }];
         const found = text.trim() && !opened ? fittingCommands(text, ctx) : [];
-        return [{ as: 'rows', things: opened ? found : [...found, ...moreOf(text, found, ctx)] }, ...own];
-    }, [text, scoped, shelf, opened, ctx, learnt, sounds]);
+        return withRelated([{ as: 'rows', things: opened ? found : [...found, ...moreOf(text, found, ctx)] }], own);
+    }, [text, scoped, shelf, opened, ctx, learnt, sounds, related]);
     const fitting = useMemo(() => parts.flatMap(({ things }) => things), [parts]);
     // -1 is the ask itself: what the person typed, not a command. Moved by hand, it stays until the words change.
     const [moved, keepMoved] = useState<{ text: string; to: number; id?: string } | null>(null);
@@ -171,7 +182,9 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     // Of the options it is the one there is now, also when more of them come in.
     const now = options && !text && openControl?.is === 'choice' ? options.findIndex(({ value }) => value === openControl.value) : -1;
     const isMoved = moved?.text === text;
-    const meant = opened || fitting[0]?.named || (scoped && fitting.length) ? Math.max(0, now) : -1;
+    // What is only meant comes a moment later: it is never what Enter takes by itself.
+    const byName = fitting.length > 0 && !related.includes(fitting[0]!);
+    const meant = opened || fitting[0]?.named || (scoped && byName) ? Math.max(0, now) : -1;
     const stays = isMoved && moved.id !== undefined ? fitting.findIndex(({ action }) => action.id === moved.id) : -1;
     const chosen = isMoved ? (stays >= 0 ? stays : Math.min(moved.to, (options ?? fitting).length - 1)) : meant;
     const canAsk = text.trim() !== '' && !opened;
@@ -249,8 +262,22 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
     const listen = (at: number) => {
         const fit = fitting[at];
         if (!fit || !binding || !hearable(fit)) return;
+        if (!fit.sound && tried === fit.action.kind && hasKeys) void tryKind(binding.session, tried!);
         void (fit.sound ? hearRow(binding.session, fit.sound) : hearKind(fit.action.kind!)).catch(() => undefined);
     };
+    // An instrument they look at is under their keys, without being in the song: the song's own are again as soon as they look elsewhere. While the song plays their keys may be what is heard of it, so it is asked for by the arrow.
+    const session = binding?.session;
+    const looksAt = fitting[chosen];
+    const tried = looksAt && looksAt.say === undefined && !looksAt.sound && looksAt.action.id === kindActionId(looksAt.action.kind ?? '') && canTry(session?.kinds.get(looksAt.action.kind!)) ? looksAt.action.kind! : undefined;
+    const under = useTrial((state) => state.kind !== null && state.kind === tried);
+    const hasKeys = useDevices((state) => state.here.length > 0);
+    useEffect(() => {
+        if (!session || !tried || !hasKeys || useArrangementStore.getState().isPlaying) return;
+        const rests = setTimeout(() => void tryKind(session, tried), RESTS_MS);
+        return () => { clearTimeout(rests); leaveTrial(session); };
+    }, [session, tried, hasKeys]);
+    // Their own hand is heard, and not the phrase under it.
+    useEffect(() => (under ? onHeard((_, { what, value }) => { if (what === 'note' && value > 0) { clearTimeout(resting.current); hush(); } }) : undefined), [under]);
     const step = (to: number) => {
         setMoved({ text, to });
         clearTimeout(resting.current);
@@ -309,6 +336,8 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         tell(setting);
     };
 
+    /** The card that is selected, where what is looked at could stand in its place. */
+    const instead = binding && looksAt?.say === undefined && looksAt?.action.id === kindActionId(looksAt?.action.kind ?? '') ? placeFor(binding, ctx.node, looksAt.action.kind!) : undefined;
     const run = (fit: Fitting, there?: Partial<ActionCtx>) => {
         if (fit.say !== undefined) return say(fit.say);
         const control = fit.action.setting?.read();
@@ -400,11 +429,19 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         } else if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             const fit = fitting[chosen];
-            if (fit) run(fit);
+            if (fit && instead && (event.ctrlKey || event.metaKey)) {
+                onClose();
+                void takePlace(binding!, ctx.node!, fit.action.kind!);
+            } else if (fit) run(fit);
             else if (text.trim()) void onAsk(text);
         }
     };
 
+    /** The word it was found by, beside a name that does not say. */
+    const why = (fit: Fitting) => {
+        const word = fit.say === undefined && !fit.action.setting ? whyOf(scoped?.rest ?? text, fit.action) : undefined;
+        return word && <em className="ask-field__why">{word}</em>;
+    };
     /** One under the other: its picture, its name, and what there is to say or set at its end. */
     const rows = (things: readonly Fitting[], start: number) => (
                 <ul className="ask-field__fitting" role="group" aria-label="Commands">
@@ -430,7 +467,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
                             data-say={fit.say !== undefined || undefined}
                         >
                             {fit.action.kind && <span className="ask-field__picture"><Picture action={fit.action} lively={i === chosen} /></span>}
-                            <span>{nameOf(fit.action)}</span>
+                            <span>{nameOf(fit.action)}{why(fit)}</span>
                             {/* Else said only where two have one name. */}
                             {fit.count !== undefined && <small>{fit.count.toLocaleString()}</small>}
                             {fit.say !== undefined && fit === fitting.find(({ say }) => say !== undefined) && <Kbd>Tab</Kbd>}
@@ -493,7 +530,7 @@ function Words({ text, offer, onText, context, onAsk, onClose }: { text: string;
         const control = at.action.setting?.read();
         if (at.say !== undefined) return { keys: [{ key: '↵', does: 'Show them' }] };
         if (at.sound) return { about: 'Drag it to a pad, a track or the canvas', keys: [{ key: '→', does: heard ? 'Stop' : 'Hear it' }, { key: '↵', does: 'Bring it in' }] };
-        if (!control) return { keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
+        if (!control) return { about: under ? 'On your keys' : undefined, keys: [...(byArrow(chosen) ? [{ key: '→', does: heard ? 'Stop' : 'Hear it' }] : []), ...(instead ? [{ key: 'Ctrl ↵', does: `In place of ${instead}` }] : []), { key: '↵', does: at.action.away ? `Get and add ${nameOf(at.action)}` : at.action.title }] };
         const { about } = at.action.setting!;
         if (at.level !== undefined) return { about, keys: [{ key: '↵', does: `Set to ${percent(at.level)}` }] };
         if (control.is === 'level') return { about, keys: [{ key: '← →', does: 'Less, more' }] };

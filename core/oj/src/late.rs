@@ -32,8 +32,9 @@ pub struct Turn {
     pub own: f64,
     pub turns: u32,
     /// How often it waited for its memory, and was put aside for something
-    /// else to run ([`oj_wire::held_up`]).
-    pub held_up: [i64; 2],
+    /// else to run, and how often the memory was on the disk
+    /// ([`oj_wire::held_up`]).
+    pub held_up: [i64; 3],
 }
 
 /// Who kept the card waiting.
@@ -89,7 +90,7 @@ pub struct Late {
     closest: Option<Turn>,
     /// The turn that is made: since when, what the card had left, and what
     /// held the thread up before.
-    since: Option<(Instant, f64, [i64; 2])>,
+    since: Option<(Instant, f64, [i64; 3])>,
     given: Option<Instant>,
     /// The underruns that were looked at, and a gap nobody was told of.
     counted: u64,
@@ -210,11 +211,11 @@ impl Late {
         let ms = |seconds: f64| seconds * 1000.0;
         let [woke, waited, made, card] = self.dry;
         let closest = self.closest.unwrap_or_default();
-        let [memory, aside] = closest.held_up;
+        let [memory, aside, disk] = closest.held_up;
         format!(
             " woke_ms={:.2} waited_ms={:.2} made_ms={:.2} \
              late_by=woke:{woke},waited:{waited},made:{made},card:{card} \
-             closest=spare:{:.2},woke:{:.2},plugins:{:.2},own:{:.2},memory:{memory},aside:{aside}",
+             closest=spare:{:.2},woke:{:.2},plugins:{:.2},own:{:.2},memory:{memory},aside:{aside},disk:{disk}",
             ms(self.woke),
             ms(self.waited),
             ms(self.made),
@@ -308,10 +309,10 @@ impl Log {
         let at = now.unwrap_or_default().saturating_sub(gap.at.elapsed());
         let ms = |seconds: f64| seconds * 1000.0;
         let turn = gap.turn;
-        let [memory, aside] = turn.held_up;
+        let [memory, aside, disk] = turn.held_up;
         Some(format!(
             "gap at={} silent_ms={:.1} underruns={underruns} by={} woke_ms={:.2} waited_ms={:.2} \
-             plugins_ms={:.2} own_ms={:.2} turns={} memory={memory} aside={aside} asked={} \
+             plugins_ms={:.2} own_ms={:.2} turns={} memory={memory} aside={aside} disk={disk} asked={} \
              asked_after_ms={:.2}{request}",
             at.as_millis(),
             ms(silent as f64 / f64::from(rate)),

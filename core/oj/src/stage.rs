@@ -12,6 +12,7 @@ use crate::sandbox::Sandbox;
 use crate::side::Sides;
 use crate::sound::{Bell, Sound};
 use crate::transport::Command;
+use crate::trial::Trial;
 use crate::BLOCK;
 use oj_core::pour::Voice;
 use oj_core::Const;
@@ -63,6 +64,9 @@ pub struct Stage {
     pub voice: Voice,
     /// A sound that is heard by itself, over the same output: its left and right.
     pub heard: [Voice; 2],
+    /// The instrument that is played before it is in the patch, last, and
+    /// those before it while they fall silent. The service lets them go.
+    pub trials: Vec<Trial>,
     /// The nodes routed to a device of their own.
     pub sides: Sides,
     /// MIDI devices, once the patch has a `midi.in` node.
@@ -405,6 +409,7 @@ impl Stage {
             ear: crate::ear::Ear::default(),
             voice: Voice::default(),
             heard: Default::default(),
+            trials: Vec::with_capacity(crate::trial::MOST),
             since: 0,
             waits,
             going: None,
@@ -517,8 +522,16 @@ impl Stage {
         }
     }
 
-    /// Put what is said over the block that was made.
+    /// Put what is tried and what is said over the block that was made.
     fn say(&mut self, frames: usize) {
+        let sandbox = &mut self.player.sandbox;
+        let (made, channels) = match self.mixed.is_empty() {
+            true => (&mut sandbox.output, sandbox.channels.max(1)),
+            false => (&mut self.mixed, 2),
+        };
+        for trial in &mut self.trials {
+            trial.play(frames, self.rate as f32, made, channels);
+        }
         let [left, right] = &mut self.heard;
         if [&self.voice, left, right].iter().all(|one| one.silent()) {
             return;
@@ -876,6 +889,12 @@ impl Stage {
                 || matches!(play, Play::Control(_, 64, down) if down < 0.5)
             {
                 self.tail_hears(frame, message.device, play);
+            }
+            let after = frame as i64 - self.player.done() as i64;
+            let tries = |own, trial: &mut Trial| trial.takes(after, play) || own;
+            if self.trials.iter_mut().fold(false, tries) {
+                self.played = Some(at);
+                continue;
             }
             if self
                 .player

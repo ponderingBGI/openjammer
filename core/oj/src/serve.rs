@@ -84,6 +84,7 @@ use crate::notes::{Play, To, When};
 use crate::play::Player;
 use crate::sound::{self, Sound};
 use crate::stage::{Playing, Stage};
+use crate::trial::Trial;
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
 use oj_timeline::host::undos_line;
 use oj_wire::first;
@@ -1139,6 +1140,9 @@ struct Service {
     /// What plays, which the thread that makes the sound has too: held from
     /// the first touch until [`Hold::leave`].
     stage: Hold<Stage>,
+    /// Who tries an instrument, and how many of those are on the stage.
+    trier: Option<u64>,
+    trials: usize,
     /// Reads and compiles kinds for the sandbox on the stage.
     looker: crate::looked::Looker,
     clients: HashMap<u64, Client>,
@@ -1873,6 +1877,8 @@ fn serve_one(
         library: loaded.library,
         running: Arc::clone(&specs),
         specs,
+        trier: None,
+        trials: 0,
         looker: player.sandbox.looker.clone(),
         stage: Hold::new(Stage::new(
             player,
@@ -4950,6 +4956,7 @@ impl Service {
             }
             self.take_stocked();
             self.warm_step();
+            self.clear_trials();
             self.take_job_news();
             // Ctrl-C or SIGTERM: the service ends as a `stop` ends it.
             if crate::stop_asked() {
@@ -6234,6 +6241,9 @@ impl Service {
                 }
             }
             self.give_fetches();
+            if self.trier == Some(client) {
+                self.leave_trial();
+            }
             self.let_go(left.down);
             // Whoever showed itself is gone for everyone who sees it.
             if left.here.is_some() {
@@ -8595,6 +8605,7 @@ impl Service {
                 self.open_midi();
                 Ok(Vec::new())
             }
+            ["trial", rest @ ..] => self.trial(client, rest),
             ["stop"] => {
                 self.stop = true;
                 Ok(Vec::new())
@@ -10844,6 +10855,83 @@ impl Service {
     /// `heard` is the same for a sound that is heard by itself, left and right
     /// in turn.
     /// Playing is not editing, as for a note.
+    /// Have an instrument under the keys of the devices without putting it in
+    /// the patch: `off`, or its kind, `pads` when they play it too, how loud
+    /// it is and what its inputs are set to.
+    fn trial(&mut self, client: u64, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        let (kind, sets) = match words {
+            ["off"] => {
+                if self.trier == Some(client) {
+                    self.leave_trial();
+                }
+                return Ok(Vec::new());
+            }
+            [kind, sets @ ..] if !kind.contains('=') => (*kind, sets),
+            _ => {
+                return Err(vec![
+                    "expected trial <kind> [pads] [level=<n>] [<input>=<value> ...], or trial off"
+                        .into(),
+                ])
+            }
+        };
+        let (pads, sets) = match sets {
+            ["pads", sets @ ..] => (true, sets),
+            sets => (false, sets),
+        };
+        let (level, sets) = match sets.split_first() {
+            Some((first, rest)) if first.starts_with("level=") => {
+                let level = first["level=".len()..]
+                    .parse()
+                    .ok()
+                    .filter(|n: &f32| n.is_finite());
+                (
+                    level.ok_or_else(|| vec!["level is a number from 0 to 1".to_string()])?,
+                    rest,
+                )
+            }
+            _ => (1.0, sets),
+        };
+        let rate = self.stage.rate;
+        // It is made ready while the patch plays on.
+        self.stage.leave();
+        let how = (pads, level);
+        let made = Trial::new(&self.library, &self.path, rate, kind, &sets.join(" "), how)?;
+        self.open_midi();
+        self.leave_trial();
+        self.clear_trials();
+        let trials = &mut self.stage.trials;
+        // More at once than have room: the oldest is cut.
+        let cut = (trials.len() == crate::trial::MOST).then(|| trials.remove(0));
+        trials.push(made);
+        self.trials = trials.len();
+        self.stage.leave();
+        drop(cut);
+        self.trier = Some(client);
+        Ok(vec![format!("trial {kind}")])
+    }
+
+    /// Nobody tries an instrument any more: the keys are the patch's again.
+    fn leave_trial(&mut self) {
+        if self.trier.take().is_some() {
+            self.stage.trials.iter_mut().for_each(Trial::leave);
+        }
+    }
+
+    /// Let go of those that fell silent, while the patch plays on.
+    fn clear_trials(&mut self) {
+        if self.trials == 0 || (self.trials == 1 && self.trier.is_some()) {
+            return;
+        }
+        let trials = &mut self.stage.trials;
+        let over = trials
+            .iter()
+            .position(Trial::over)
+            .map(|n| trials.remove(n));
+        self.trials = trials.len();
+        self.stage.leave();
+        drop(over);
+    }
+
     fn pour(&mut self, port: &str, sound: &str) -> Result<String, Vec<String>> {
         let refuse = |why: String| vec![why];
         let samples: Option<Vec<f32>> = match sound {

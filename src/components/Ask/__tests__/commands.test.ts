@@ -18,7 +18,7 @@ import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
-import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
+import { commandNamed, firstCommands, fittingCommands, pickCommand, whyOf } from '../commands';
 
 const run = vi.fn();
 const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; goodFor?: Record<string, number>; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
@@ -635,6 +635,8 @@ describe('the commands that fit', () => {
         add('out', 'Take out ComfyUI', { keywords: ['comfyui'] });
         expect(fitting('comfyui')).toEqual([['Take out ComfyUI', false]]);
         for (const words of ['take', 'take out']) expect(fitting(words), words).toEqual([]);
+        add('fx', 'Take out Effects', { keywords: ['echo', 'reverb'] });
+        expect(fitting('echo')).toEqual([]);
         expect(fitting('take out com')).toEqual([['Take out ComfyUI', true]]);
     });
 
@@ -645,6 +647,11 @@ describe('the commands that fit', () => {
         // One's own habit goes before that.
         pickCommand(fittingCommands('d', buildPaletteCtx())[1]!.action, buildPaletteCtx(), 'd');
         expect(fitting('d').map(([title]) => title)).toEqual(['Toggle DevLog', 'Add Delay']);
+    });
+
+    it('say the word they were found by where their name does not', () => {
+        const delay = { id: 'delay', kind: 'audio.delay', title: 'Add Delay', group: 'Sound', aka: ['echo', 'tape'], keywords: ['node', 'audio.delay'], targets: ['global' as const], run };
+        expect(['ech', 'tape', 'delay', 'del', 'node', 'audio.d'].map((words) => whyOf(words, delay))).toEqual(['echo', 'tape', undefined, undefined, undefined, undefined]);
     });
 
     it('are none for a sentence', () => {
