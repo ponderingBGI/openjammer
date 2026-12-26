@@ -1,7 +1,8 @@
 /**
  * What is sung into a real engine: `oj serve` with a file as its microphone.
- * The voice is ink as long as it sounds, a press writes it into the song, and
- * what is in the song is the voice sample by sample, heard through the track.
+ * What is sung while the song stands is put aside; fetched, it is ink, a press
+ * writes it into the song, and what is in the song is the voice sample by
+ * sample, heard through the track.
  *
  * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it.
  */
@@ -87,7 +88,12 @@ describe.skipIf(skipWithoutOj())('a voice on a served patch', () => {
     });
 
     it('is in the song as it was sung, once it is kept, and still heard', async () => {
-        const phrase = await until('the voice', () => useInk.getState().phrases.find((item) => item.take?.over));
+        const aside = await until('the voice', () => useInk.getState().aside.find((item) => item.take?.over));
+        // The song stands: it is in no lane until it is asked for ("Get back what I just sang").
+        expect(useInk.getState().phrases).toEqual([]);
+        useInk.getState().fetch(0);
+        const phrase = useInk.getState().phrases[0]!;
+        expect(phrase.id).toBe(aside.id);
         void keepPhrase(phrase, { keys: 'mic', instrument: 'mic', also: [], name: 'Mic' });
         const clip = await until('its clip', () => useArrangementStore.getState().arrangement?.tracks.find((item) => item.ref === 'mic')?.clips[0]);
         await binding.idle();

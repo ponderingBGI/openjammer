@@ -303,7 +303,8 @@ export function attachDeviceLights(session: CoreSession, hub: Pick<CoreValueHub,
             }
             if (more.length) tell(one.port, more);
         }
-        timer = setTimeout(draw, now.moves || flashes ? FRAME_MS : CALM_MS);
+        // With no lights there is nothing to look at again: a device that comes is drawn as it does (`look`).
+        if (lit.length) timer = setTimeout(draw, now.moves || flashes ? FRAME_MS : CALM_MS);
     };
 
     /** A note of a card is heard: it is seen on the pad that would play it. */

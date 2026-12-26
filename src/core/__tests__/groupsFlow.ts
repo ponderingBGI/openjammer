@@ -69,13 +69,15 @@ export function groupsFlow(home: GroupsHome): void {
         expect(patch().wires.get('out.audio')).toBe('group.audio');
         expect(manifest()).toContain('in cutoff value number');
         expect(manifest()).toContain('-> lp.cutoff');
+        // A knob for each node no cable turns is on the front, named after the node (`groupMake.frontLines`).
+        expect(manifest()).toMatch(/^in osc value number default=0\.4 .*-> osc\.level$/m);
         expect(manifest()).toContain('out audio stream audio <- lp.audio');
         expect(layout().nodes.get('group')?.kind).toBe('place');
 
         const card = await until('the group card', () => (store().nodes.get('group')?.childIds.includes('group/osc') ? store().nodes.get('group') : undefined));
         expect(card.type).toBe('container');
         // It makes a sound, so it has a switch, which its card shows as a button.
-        expect(card.ports.map((port) => `${port.direction}:${port.id}`)).toEqual(['input:cutoff', 'input:on', 'output:audio']);
+        expect(card.ports.map((port) => `${port.direction}:${port.id}`)).toEqual(['input:cutoff', 'input:osc', 'input:on', 'output:audio']);
         expect(card.childIds).toEqual(expect.arrayContaining(['group/:inputs', 'group/:outputs', 'group/osc', 'group/lp']));
         expect(card.specialNodes).toEqual(['group/:inputs', 'group/:outputs']);
         expect(store().nodes.get('group/osc')).toMatchObject({ parentId: 'group', data: { freq: 110, level: 0.4 } });

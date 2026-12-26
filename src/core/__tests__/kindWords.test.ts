@@ -23,7 +23,7 @@ const enter = (words: string) => {
 describe('the words people have for things', () => {
     it.each([
         ['piano', 'Piano'], ['rhodes', 'Electric piano'], ['organ', 'Organ'], ['hammond', 'Organ'], ['church organ', 'Pipe organ'], ['guitar', 'Electric guitar'], ['ukulele', 'Nylon guitar'], ['bass', 'Bass'], ['upright bass', 'Double bass'],
-        ['violin', 'Violin'], ['cello', 'Strings'], ['viola', 'Strings'], ['choir', 'Strings'], ['trumpet', 'Trumpet'], ['trombone', 'Brass'], ['tuba', 'Brass'], ['horn', 'French horn'],
+        ['violin', 'Violin'], ['cello', 'Cello'], ['viola', 'Strings'], ['choir', 'Strings'], ['trumpet', 'Trumpet'], ['trombone', 'Brass'], ['tuba', 'Brass'], ['horn', 'French horn'],
         ['sax', 'Saxophone'], ['bassoon', 'Saxophone'], ['flute', 'Flute'], ['xylophone', 'Marimba'], ['celesta', 'Glockenspiel'], ['music box', 'Glockenspiel'], ['vibes', 'Vibraphone'],
         ['drums', 'Drums'], ['kick', 'Drums'], ['808', 'Drum machine'], ['synth bass', 'Synth bass'], ['percussion', 'Drums'], ['lead', 'Lead'], ['pad', 'Pad'], ['strings', 'Strings'],
         ['mic', 'Microphone'], ['microphone', 'Microphone'], ['sound in', 'Microphone'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'EQ'], ['octaver', 'Pitch shift'], ['volume', 'Gain'],
