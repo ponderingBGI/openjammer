@@ -22,6 +22,8 @@ const [TAKES, SOUNDS] = ['takes', 'sounds'];
 /** Written once nothing was played for so long, and in between where somebody plays on and on. */
 const REST_MS = 1200;
 const AT_MOST_MS = 10_000;
+/** Tried again after so long where it could not be written, as when the disk is full. */
+const AGAIN_MS = 30_000;
 /** So much sound that is not in the song is kept for a project: three quarters of an hour of one microphone. */
 const SAMPLES_KEPT = 48_000 * 60 * 45;
 /** How many heights the picture of a sound has. */
@@ -93,8 +95,9 @@ export function tooMany(takes: readonly Played[], room = SAMPLES_KEPT): Played[]
 /** Write down all that is played in the project `key` from now on. Returns what ends it. */
 export function followPlayed(key: string): () => void {
     if (typeof indexedDB === 'undefined') return () => {};
-    /** The phrases that are written, by their number, and as what. */
-    const written = new Map<number, Phrase>();
+    /** The phrases that are written, by their number, and as what. Not the phrases themselves: they hold their sound. */
+    const written = new Map<number, Pick<Phrase, 'kept' | 'notes'>>();
+    let notBefore = 0;
     let base: IDBDatabase | undefined;
     let gone = false;
     let waits: ReturnType<typeof setTimeout> | undefined;
@@ -102,14 +105,17 @@ export function followPlayed(key: string): () => void {
     let since: number | undefined;
     const failed = (error: unknown) => log.warn('what is played is not written down', { error: error instanceof Error ? error.message : String(error) });
 
-    const settle = () => {
+    const settle = (last = false) => {
         clearTimeout(waits);
         waits = since = undefined;
         if (!base) return;
         const now = performance.now();
+        if (now < notBefore && !last) { waits = setTimeout(settle, notBefore - now); return; }
         const { phrases, aside } = useInk.getState();
         const more: Played[] = [];
         const sounds: { at: number; on: string; sides: Float32Array[] }[] = [];
+        /** What these were written as before. */
+        const were = new Map<number, Pick<Phrase, 'kept' | 'notes'> | undefined>();
         for (const phrase of [...phrases, ...aside]) {
             if (phrase.keeping) continue;
             const known = written.get(phrase.id);
@@ -121,28 +127,36 @@ export function followPlayed(key: string): () => void {
                 if (!over) { waits ??= setTimeout(settle, REST_MS); continue; }
                 if (!phrase.take && !phrase.notes.length) continue;
             }
-            written.set(phrase.id, phrase);
+            written.set(phrase.id, { kept: phrase.kept, notes: phrase.notes });
             const at = began(phrase);
             const before = usePlayed.getState().takes.find(same({ at, on: phrase.on }));
             // Had back, or left in its lane by the page before: it is written already.
             if (!known && before) continue;
+            were.set(phrase.id, known);
             const take = takeOf(phrase, at);
             more.push(before ? { ...take, name: before.name, kept: before.kept || take.kept } : take);
             if (!before && phrase.take) sounds.push({ at, on: phrase.on, sides: phrase.take.sound() });
         }
         if (!more.length) return;
-        const takes = [...usePlayed.getState().takes.filter((one) => !more.some(same(one))), ...more].sort((a, b) => a.at - b.at);
-        const out = tooMany(takes);
+        const withThem = () => [...usePlayed.getState().takes.filter((one) => !more.some(same(one))), ...more].sort((a, b) => a.at - b.at);
+        const out = tooMany(withThem());
+        const not = (error: unknown) => {
+            failed(error);
+            notBefore = performance.now() + AGAIN_MS;
+            for (const [id, was] of were) if (was) written.set(id, was); else written.delete(id);
+            if (!gone) waits ??= setTimeout(settle, AGAIN_MS);
+        };
         try {
             const writes = base.transaction([TAKES, SOUNDS], 'readwrite');
-            writes.onerror = () => failed(writes.error);
+            writes.onabort = () => not(writes.error);
+            // It is there to be had back once it is written, and not before.
+            writes.oncomplete = () => { if (!gone) usePlayed.setState({ takes: withThem().filter((one) => !out.some(same(one))) }); };
             for (const take of more) writes.objectStore(TAKES).put(take, [key, take.at, take.on]);
             for (const { at, on, sides } of sounds) writes.objectStore(SOUNDS).put(sides, [key, at, on]);
             for (const { at, on } of out) for (const store of [TAKES, SOUNDS]) writes.objectStore(store).delete([key, at, on]);
         } catch (error) {
-            failed(error);
+            not(error);
         }
-        usePlayed.setState({ takes: takes.filter((one) => !out.includes(one)) });
     };
 
     /** Have one back: in its lane, not in the song yet, from the playhead on. */
@@ -180,12 +194,13 @@ export function followPlayed(key: string): () => void {
         since ??= now;
         waits = setTimeout(settle, Math.max(0, Math.min(REST_MS, since + AT_MOST_MS - now)));
     });
-    window.addEventListener('pagehide', settle);
+    const leave = () => settle(true);
+    window.addEventListener('pagehide', leave);
     return () => {
         gone = true;
         unfollow();
-        window.removeEventListener('pagehide', settle);
-        settle();
+        window.removeEventListener('pagehide', leave);
+        leave();
         clearTimeout(waits);
         base?.close();
         base = undefined;

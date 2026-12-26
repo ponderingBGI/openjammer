@@ -8,6 +8,8 @@ import { Take } from '../soundInk';
 
 /** As much of the browser's database as is asked of it. */
 function database() {
+    /** Whether there is room on the disk. */
+    const disk = { full: false };
     const stores = new Map<string, Map<string, { key: unknown[]; value: unknown }>>();
     const done = <T>(result: T) => {
         const request = { result } as IDBRequest<T>;
@@ -17,8 +19,16 @@ function database() {
     const base = {
         createObjectStore: (name: string) => void stores.set(name, new Map()),
         close: () => {},
-        transaction: () => ({
-            objectStore: (name: string) => {
+        transaction: () => {
+            const writes = { error: null as Error | null } as { error: Error | null; oncomplete?: () => void; onabort?: () => void };
+            const kept = new Map([...stores].map(([name, store]) => [name, new Map(store)]));
+            queueMicrotask(() => {
+                if (!disk.full) return writes.oncomplete?.();
+                for (const [name, store] of kept) stores.set(name, store);
+                writes.error = new Error('no room');
+                return writes.onabort?.();
+            });
+            return Object.assign(writes, { objectStore: (name: string) => {
                 const store = stores.get(name)!;
                 return {
                     put: (value: unknown, key: unknown[]) => void store.set(JSON.stringify(key), { key, value: structuredClone(value) }),
@@ -26,10 +36,11 @@ function database() {
                     getAll: ({ project }: { project: string }) => done([...store.values()].filter(({ key }) => key[0] === project).map(({ value }) => value)),
                     delete: (key: unknown[]) => void store.delete(JSON.stringify(key)),
                 };
-            },
-        }),
+            } });
+        },
     };
     return {
+        disk,
         open: () => {
             const request = { result: base } as unknown as IDBOpenDBRequest;
             queueMicrotask(() => { if (!stores.size) request.onupgradeneeded?.({} as IDBVersionChangeEvent); request.onsuccess?.({} as Event); });
@@ -46,11 +57,14 @@ const place = { tick: 0, rolling: false, ticksPerMs: 1.92 };
 const strike = async (key: number, on = 'synth') => { ink().press('keys', key, 90, now, place, on); await pass(100); ink().release('keys', key, now); };
 const sung = (seconds: number): Take => { const take = new Take(100, 1, 0, 0); take.add(Float32Array.from({ length: seconds * 100 }, (_, i) => Math.fround(i / 1000))); return take; };
 let leave = () => {};
+let disk: { full: boolean };
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.spyOn(performance, 'now').mockImplementation(() => now);
-    vi.stubGlobal('indexedDB', database());
+    const base = database();
+    ({ disk } = base);
+    vi.stubGlobal('indexedDB', base);
     vi.stubGlobal('IDBKeyRange', { bound: ([project]: string[]) => ({ project }) });
     now += 100_000;
     ink().clear();
@@ -74,6 +88,17 @@ describe('what was played', () => {
         await strike(60);
         for (let i = 0; i < 14; i++) { await strike(40, 'bass'); await pass(900); }
         expect(takes()).toMatchObject([{ on: 'synth', notes: [{ pitch: 60 }] }]);
+    });
+
+    it('is not said to be kept where it could not be written, and is tried again', async () => {
+        disk.full = true;
+        ink().sound('mic', Object.assign(sung(2), { over: true }), now, { ...place, looped: false });
+        await pass(5000);
+        expect(takes()).toEqual([]);
+        disk.full = false;
+        await pass(31_000);
+        expect(takes()).toHaveLength(1);
+        expect(await usePlayed.getState().bring(takes()[0]!)).toBe(true);
     });
 
     it('is had back after it was dropped, from the playhead on, and is written once', async () => {
