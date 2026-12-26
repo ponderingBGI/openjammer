@@ -91,8 +91,10 @@ function outcome(id: number, onHeard: () => void): Promise<{ text: string; faile
             const ask = useAskStore.getState().asks.find((one) => one.id === id);
             if (ask?.phase === 'hearing') return;
             if (ask?.phase === 'working') {
-                if (!heard) onHeard();
+                // Telling it changes the asks, which comes back here.
+                const first = !heard;
                 heard = true;
+                if (first) onHeard();
                 return;
             }
             off();

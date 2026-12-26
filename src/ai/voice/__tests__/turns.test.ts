@@ -21,7 +21,11 @@ function room(spoken: string[] = []) {
         signal: (what) => heard.push(what),
         onEnd: () => {},
         hangUp: () => {},
-        onWords: (who, words) => read.push(`${who}: ${words}`),
+        onWords: (who, words) => {
+            read.push(`${who}: ${words}`);
+            // As in the app: what is read is kept where the asks are.
+            useAskStore.setState(({ asks }) => ({ asks: [...asks] }));
+        },
     };
     const call = talkInTurns(
         line,
@@ -61,6 +65,18 @@ describe('talking in turns', () => {
         expect(spoken).toEqual(['Darker now.']);
         expect(heard).toEqual(['up', 'hush', 'heard', 'voice']);
         expect(read).toEqual(['they: …', 'they: x', 'it: Darker now.']);
+    });
+
+    it('tells once what was heard, however often the asks change meanwhile', async () => {
+        const { hear, settle, read, heard } = room();
+        useAskStore.setState({ asks: [] });
+        hear(tone(1, 0.1));
+        hear(tone(1, 0.001));
+        settle({ phase: 'hearing' });
+        settle({ phase: 'working', words: 'make it darker' });
+        settle({ doing: 'edit' });
+        expect(read.filter((one) => one.startsWith('they: ') && !one.endsWith('…'))).toHaveLength(1);
+        expect(heard.filter((one) => one === 'heard')).toHaveLength(1);
     });
 
     it('does not answer over somebody who speaks again', async () => {

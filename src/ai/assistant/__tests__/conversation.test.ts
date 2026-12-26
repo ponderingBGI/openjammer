@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Account } from '../../ask/account';
 import { runAsk, type LoopWork } from '../../ask/loop';
+import type { AskTool } from '../../ask/toolbox';
 import { useQuestions } from '../allow';
 import { letSpareGo } from '../conversation';
 
@@ -55,6 +56,16 @@ afterEach(() => {
     letSpareGo();
     vi.unstubAllGlobals();
     useQuestions.setState({ questions: [] });
+});
+
+it('tells Claude Code in its instructions what it would cut off a long tool, and leaves the others theirs', () => {
+    const long: AskTool = { ...work('claudecode').tools[0]!, description: `Edits.\n${'more '.repeat(2_000)}the end` };
+    const brief = { ...long, name: 'look' as const, description: 'Looks.' };
+    const { tools, besides } = conversation.short('claude', [long, brief]);
+    expect(tools.map(({ description }) => description)).toEqual(['Edits.\n\nHow to use it is in your instructions, under "The tool edit".', 'Looks.']);
+    expect(besides).toContain('# The tool edit\n\nEdits.');
+    expect(besides).toMatch(/the end$/);
+    expect(conversation.short('codex', [long, brief])).toEqual({ tools: [long, brief], besides: '' });
 });
 
 it('has Claude Code use a tool of the page and say what is there', async () => {

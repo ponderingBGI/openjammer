@@ -32,6 +32,7 @@ export const MINILAB_3: Device = {
     look: 'minilab3',
     // The main knob turned with Shift, its click in both modes, and the pads as Loop, Stop, Play, Record and Tap.
     besides: ['29', '112', '113', '115', '118', '119', '27', '105', '106', '107', '108', '109'],
+    printed: { 105: 'Loop', 106: 'Stop', 107: 'Play', 108: 'Record', 109: 'Tap' },
     controls: [
         at('wheel', 'Pitch', 'bend', 15, 57, 33, 118),
         at('wheel', 'Mod', '1', 52, 57, 33, 118),

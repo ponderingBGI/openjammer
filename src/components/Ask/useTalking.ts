@@ -57,7 +57,8 @@ export function useTalking(onNobody: () => void): { startTalk: (at?: About) => P
     // Whoever does the asking is made ready before anybody talks: where a talkback or a pad says that somebody will.
     useEffect(() => (binding && hub ? followTalkbacks(binding, binding.session, hub, onTake, onCall, readyToTalk) : undefined), [binding, hub, account, onTake, onCall]);
     useEffect(() => {
-        if (!binding || !account || !byPad) return undefined;
+        // The account from last time is looked up by it.
+        if (!binding || !byPad) return undefined;
         const soon = setTimeout(readyToTalk, READY_AFTER_MS);
         return () => clearTimeout(soon);
     }, [binding, account, byPad]);

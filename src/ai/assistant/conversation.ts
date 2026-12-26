@@ -30,6 +30,19 @@ export function whyNot(who: Program, said: string): TalkError {
 const CALLED: Partial<Record<Program, string>> = { claude: 'mcp__openjammer__', pi: 'openjammer_', agy: 'mcp_openjammer_' };
 const called = (who: Program) => (CALLED[who] ? `\n\nThe tools of Openjammer are called ${CALLED[who]}edit, ${CALLED[who]}look and so on here.` : '');
 
+/** Claude Code cuts what a tool says of itself off after 4096 characters. */
+const CLAUDE_READS = 4_000;
+
+/** The same tools for one that reads only so much of each: the rest of a long one goes to the instructions. */
+export function short(who: Program, tools: readonly AskTool[]): { tools: readonly AskTool[]; besides: string } {
+    if (who !== 'claude') return { tools, besides: '' };
+    const long = tools.filter(({ description }) => description.length > CLAUDE_READS);
+    return {
+        tools: tools.map((tool) => (long.includes(tool) ? { ...tool, description: `${tool.description.split('\n')[0]!.slice(0, CLAUDE_READS / 2)}\n\nHow to use it is in your instructions, under "The tool ${tool.name}".` } : tool)),
+        besides: long.map(({ name, description }) => `\n\n# The tool ${name}\n\n${description}`).join(''),
+    };
+}
+
 /** What it hears besides when it may reach further than the canvas. */
 export const outside = (folder: string) => `
 
@@ -63,10 +76,11 @@ function take(key: string, fresh: () => Promise<Started>): Promise<Started> {
     return fresh();
 }
 
-function ways(account: Account, system: string, tools: readonly AskTool[]) {
+function ways(account: Account, system: string, all: readonly AskTool[]) {
     const who = programOf(account.service)!;
+    const { tools, besides } = short(who, all);
     const { folder, unasked } = useReach.getState();
-    const instructions = system + called(who) + (folder ? outside(folder) : '');
+    const instructions = system + besides + called(who) + (folder ? outside(folder) : '');
     const key = JSON.stringify([who, account.model, folder, unasked, instructions, tools.map(({ name }) => name)]);
     return { who, instructions, key, fresh: () => start(who, account.model, instructions, tools) };
 }
