@@ -23,6 +23,7 @@ import type { Action } from '../../store/commandRegistry';
 import { keybindingActions, useKeybindingsStore } from '../../store/keybindingsStore';
 import type { Setting } from '../../store/setting';
 import { setInTime, useInTime } from '../../song/inTime';
+import { setTempoFollows, useTempoFollows } from '../../song/tempoFollow';
 import { useUpdatePreferences, type UpdateChannel } from '../../store/updatePreferencesStore';
 import { inputsToChoose, NULL, outputsToChoose, ratesToChoose } from './audioChoices';
 import { changeTheme } from './changeTheme';
@@ -183,6 +184,10 @@ const SETTINGS: readonly Listed[] = [
     {
         id: 'in-time', title: 'Snap to the beat', part: 'audio', keywords: ['quantize', 'in time', 'timing', 'grid', 'tighten', 'record', 'magnet'],
         read: () => ({ is: 'switch', on: useInTime.getState().on, turn: setInTime }),
+    },
+    {
+        id: 'tempo-follows', title: 'Tempo follows your playing', part: 'audio', keywords: ['dynamic', 'bpm', 'beats per minute', 'rubato', 'slower', 'faster', 'free', 'tempo'],
+        read: () => ({ is: 'switch', on: useTempoFollows.getState().on, turn: setTempoFollows }),
     },
     {
         id: 'auto-update', title: 'Automatic updates', part: 'updates', keywords: ['update', 'updates', 'version'], freshen: lookAtUpdates,

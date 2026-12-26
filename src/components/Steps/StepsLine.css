@@ -11,7 +11,7 @@
     color: var(--text-primary);
 }
 .oj-steps__line {
-    height: var(--oj-steps-height);
+    height: 60px;
     overflow: auto hidden;
     scrollbar-width: none;
     border-block: 1px solid var(--border-subtle);

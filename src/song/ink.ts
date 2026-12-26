@@ -17,12 +17,13 @@ import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
 import { asKept } from './inTime';
-import { drawNotes, ownNotes, type Bent, type GaveWay, type OpResult } from './ops';
+import { drawNotes, ownNotes, type Bent, type GaveWay, type OpResult, type TurnedTempo } from './ops';
 import { lengthOfRound, roundAt, roundsOf, tickInSource } from './rounds';
 import { MOST_SAMPLES, type Take } from './soundInk';
 import { begun, from as linesFrom, moved, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
 import { barEnd, barStart, meterAt, timebase, type Timebase } from './time';
-import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
+import type { Pace } from './tempoFollow';
+import type { Arrangement, ArrangementClip, ArrangementTrack, SongTempo } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
 export interface InkNote {
@@ -66,6 +67,10 @@ export interface Phrase {
     take?: Take;
     /** The tempo of the song it was sung to, 0 where nothing kept time ({@link tempoSungTo}): said once it is over. */
     bpm?: number;
+    /** The tempo it goes at by itself, from its first tick on: the song has it there from when this is in it ({@link useTempoFollows}). */
+    pace?: readonly SongTempo[];
+    /** When it was begun, by the clock on the wall, where that was before this page or it was had back. */
+    at?: number;
     /** On its way into the song. */
     keeping?: boolean;
     /** It is in the song now. */
@@ -78,6 +83,8 @@ export interface Phrase {
     gaveWay?: readonly GaveWay[];
     /** What its strips wrote over in a clip that was there. */
     bent?: readonly Bent[];
+    /** The tempos of the song from before it brought its own, and with them. */
+    turnedTempo?: TurnedTempo;
     /** From where to where in the song it went. */
     lies?: readonly [from: number, to: number];
     /** Wiped away by hand. */
@@ -153,7 +160,11 @@ export interface InkState {
     wipeAll: (ids: readonly number[], wiped: boolean) => void;
     /** The song got another tempo: these were played as fast as they were, and stand on its beats. */
     retime: (ids: readonly number[], ticksPerMs: number) => void;
-    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'gaveWay' | 'bent' | 'lies' | 'meant'>) => void;
+    /** They were played at a tempo of their own, and stand on its beats, `room` on in the song. */
+    pace: (ids: readonly number[], pace: Pace, since: number, room: number, at: number) => void;
+    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'gaveWay' | 'bent' | 'turnedTempo' | 'lies' | 'meant'>) => void;
+    /** One that was played before is what its lane shows. */
+    again: (phrase: Omit<Phrase, 'id'>) => void;
     /** Phrases of an earlier page, drawn again. */
     bring: (phrases: readonly Omit<Phrase, 'id'>[]) => void;
     clear: () => void;
@@ -161,6 +172,11 @@ export interface InkState {
 
 const ticksAt = (phrase: Phrase, at: number): number => Math.max(0, Math.round((at - phrase.startedAt) * phrase.ticksPerMs));
 const endOf = (phrase: Phrase): number => (phrase.take ? Math.round(phrase.take.seconds * 1000 * phrase.ticksPerMs) : Math.max(0, ...phrase.notes.map((note) => note.tick + note.durTick)));
+/** Its notes as they are written: one still held is as long as it is held until `at`. */
+export function notesUntil({ notes, startedAt, ticksPerMs }: Phrase, at: number): InkNote[] {
+    const until = Math.round((at - startedAt) * ticksPerMs);
+    return notes.map(({ tick, durTick, pitch, vel, down }) => ({ tick, durTick: down ? Math.max(1, until - tick) : durTick, pitch, vel }));
+}
 const isDown = (phrase: Phrase): boolean => phrase.notes.some((note) => note.down);
 
 /** Whether a note at `at` goes on with `phrase`, or begins another. */
@@ -305,11 +321,32 @@ export const useInk = create<InkState>((set) => ({
             return { ...phrase, ticksPerMs, notes: phrase.notes.map((note) => ({ ...note, tick: to(note.tick), durTick: Math.max(1, to(note.durTick)) })), ...(phrase.strips && { strips: moved(phrase.strips, to) }) };
         }),
     })),
+    pace: (ids, { tempos, tickAt }, since, room, at) => set((state) => ({
+        phrases: state.phrases.map((phrase) => {
+            if (!ids.includes(phrase.id)) return phrase;
+            const began = phrase.startedAt - since;
+            const to = (tick: number) => tickAt(began + tick / phrase.ticksPerMs) - tickAt(began);
+            const notes = phrase.notes.map((note) => {
+                const tick = to(note.tick);
+                return { ...note, tick, durTick: Math.max(1, to(note.tick + note.durTick) - tick) };
+            });
+            // What is still held is counted from the start until it is let go, which is about now.
+            const held = isDown(phrase) ? ticksAt(phrase, at) : 0;
+            const [was, is] = held ? [held, to(held)] : [endOf(phrase), endOf({ ...phrase, notes })];
+            return { ...phrase, notes, room, pace: tempos, ticksPerMs: was ? (phrase.ticksPerMs * is) / was : phrase.ticksPerMs, ...(phrase.strips && { strips: moved(phrase.strips, to) }) };
+        }),
+    })),
     setKept: (id, kept, how) => set((state) => ({
         phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, keeping: false, kept, ...how } : phrase)),
         // Taken out again, it is no longer the one looked at.
         looked: Object.fromEntries(Object.entries(state.looked).filter(([, looked]) => kept || looked !== id)),
     })),
+    again: (phrase) => set((state) => {
+        const { [phrase.on]: _looked, ...looked } = state.looked;
+        // The same one twice is the one that is there, brought to the front.
+        const phrases = state.phrases.filter((one) => one.kept || one.at !== phrase.at || one.on !== phrase.on);
+        return { looked, phrases: latest([...phrases, { ...phrase, id: ++lastId }]) };
+    }),
     bring: (phrases) => set((state) => ({ phrases: latest([...phrases.map((phrase) => ({ ...phrase, id: ++lastId })), ...state.phrases]) })),
     clear: () => set({ phrases: [], aside: [], looked: {}, pedals: {}, stand: {} }),
 }));
@@ -471,6 +508,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     const selectedNoteIds: string[] = [];
     const gaveWay: GaveWay[] = [];
     const bent: Bent[] = [];
+    let turnedTempo: TurnedTempo | undefined;
     const found = landings(phrase, track.clips, tb, at);
     const begins = phrase.along || phrase.inside ? phrase.startTick : found[0]?.from ?? 0;
     const ends = begins + Math.max(phraseTicks(phrase, at), ...STRIPS.map((strip) => phrase.strips?.[strip]?.at(-1)?.tick ?? 0));
@@ -479,6 +517,12 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
         const [first, last] = [Math.max(from, begins), Math.min(to, ends)];
         return { from: first - begins, to: last - begins, at: first - origin };
     };
+    // Behind all there is, the song goes at the tempo this was played at. Among other things it is on their beat.
+    if (phrase.pace && !phrase.along && !phrase.inside && arrangement.tracks.every(({ clips }) => clips.every((clip) => clipEnd(clip) <= begins))) {
+        const { tempos = [{ tick: 0, bpm: arrangement.tempoBpm }] } = arrangement;
+        put([{ kind: 'setTempos', tempos: [...tempos.filter(({ tick }) => tick < begins), ...phrase.pace.map(({ tick, bpm }) => ({ tick: begins + tick, bpm }))] }]);
+        turnedTempo = { before: tempos, after: now.tempos ?? [{ tick: 0, bpm: now.tempoBpm }] };
+    }
     for (const { clip, from, to, notes } of found) {
         const source = clip && now.sources?.[clip.sourceId];
         if (clip && source?.kind === 'midi') {
@@ -516,7 +560,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
         ]);
         selectedClipIds.push(clipId);
     }
-    return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds, gaveWay, bent };
+    return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds, gaveWay, bent, turnedTempo };
 }
 
 /** The tempo of the song that what a microphone heard was sung to, asked as it ends: 0 where nothing kept time, or the tempo was moved meanwhile. */
@@ -580,7 +624,7 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
     } finally {
         useHistoryStore.getState().commit();
     }
-    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, gaveWay: made.gaveWay, bent: made.bent, lies, meant: choose !== false });
+    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, gaveWay: made.gaveWay, bent: made.bent, turnedTempo: made.turnedTempo, lies, meant: choose !== false });
     if (choose) chooseKept(phrase, made.selectedClipIds, choose === 'too');
 }
 

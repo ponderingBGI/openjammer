@@ -7,6 +7,7 @@
 import { useEffect } from 'react';
 import { Hint, IconButton } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
+import { usePlayed } from '../../song/played';
 import { registerAll } from '../../store/commandRegistry';
 import { useSteps } from '../../steps/view';
 import { coversCanvas, useUiViewStore } from '../../store/uiViewStore';
@@ -24,12 +25,14 @@ const byName = (id: string, title: string, aka: string[], run: () => void) => ({
 export function StepsButton() {
     const there = useSteps((s) => s.keeper !== null);
     const some = useSteps((s) => s.turn >= 0 && s.keeper !== null && s.keeper.recipe.steps.some((step) => !step.quiet));
+    const played = usePlayed((s) => s.takes.length > 0);
     const covered = useUiViewStore((s) => coversCanvas(s.surface));
     const open = useSteps((s) => s.open) && !covered;
     const { toggle, show } = useSteps.getState();
+    useEffect(() => (there && played ? registerAll([byName('played', 'Everything you played', ['takes', 'recordings', 'get back a take', 'what I played', 'what I sang', 'discarded', 'dropped', 'lost take', 'undelete'], show)]) : undefined), [there, played, show]);
     useEffect(() => (there ? registerAll([byName('show', 'History', ['versions', 'steps', 'earlier version', 'go back', 'go back in time', 'restore', 'backup', 'what did I delete'], show)]) : undefined), [there, show]);
     if (!there) return null;
-    return <IconButton label="History" hint={HINTS.steps} icon={<ClockGlyph />} disabled={!some} aria-expanded={open} onClick={toggle} />;
+    return <IconButton label="History" hint={HINTS.steps} icon={<ClockGlyph />} disabled={!some && !played} aria-expanded={open} onClick={toggle} />;
 }
 
 export function BackToNow() {
