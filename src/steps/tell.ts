@@ -42,8 +42,8 @@ export interface Told {
 }
 
 /** The whole of it, for the one step that is looked at. */
-export function tell(recipe: Recipe, step: Step, kinds: Kinds, ids: ReadonlySet<string>): Told {
-    const [before, after] = [recipe.before(step.id), recipe.after(step.id)];
+export function tell(recipe: Recipe, step: Step, kinds: Kinds, ids: ReadonlySet<string>, version?: number): Told {
+    const [before, after] = [recipe.before(step.id, version), recipe.after(step.id, version)];
     const cards = (state: State) => projectGraph({ kinds, patch: state.patch, layout: state.layout, song: state.song }, emptyOverlay()).nodes;
     const [was, is] = [cards(before), cards(after)];
     const here = [...ids];
@@ -51,7 +51,7 @@ export function tell(recipe: Recipe, step: Step, kinds: Kinds, ids: ReadonlySet<
     const came = here.filter((id) => is.has(id) && !was.has(id));
     const names = (from: typeof was, of: readonly string[]) => of.flatMap((id) => (from.has(id) ? [nodeName(from.get(id)!)] : []));
     if (gone.length) {
-        const at = recipe.steps[recipe.place(step.id) - 1]?.id ?? 0;
+        const at = recipe.previous(step.id, version);
         return { text: names(was, gone).length ? `Deleted ${list(names(was, gone))}` : toPast(step.says), ids: gone, at };
     }
     const told = { ids: here.filter((id) => is.has(id) || after.song.nodes.has(id)), at: step.id };

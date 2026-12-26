@@ -1,4 +1,4 @@
-/** The project after a step, made ready to be shown in place of today's. */
+/** The project after a step of a version, made ready to be shown in place of today's. */
 
 import { arrangementFromSong } from '../core/coreSong';
 import { firstTransport } from '../core/coreTransport';
@@ -7,8 +7,8 @@ import { readMap } from '../song/tempoMap';
 import type { Looked } from './look';
 import type { Recipe } from './recipe';
 
-export function thenOf(recipe: Recipe, at: number): Looked {
-    const state = recipe.after(at);
+export function thenOf(recipe: Recipe, at: number, version?: number): Looked {
+    const state = recipe.after(at, version);
     const sets = state.patch.nodes.get(firstTransport(state.patch) ?? '')?.sets;
     const map = sets?.get('map');
     const { tempos, meters } = (map && readMap(unquoteText(map))) || {};
