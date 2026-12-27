@@ -80,3 +80,21 @@ it('waits for an engine that is started again, and reads once more what that cut
     await job.takeOn('The producer', { asked: 'x', sound: '', run: cut }, async (leg) => ((look = (await leg.run('look', { what: 'patch' })).text), 'ok'));
     expect(look).toBe('node bass');
 });
+
+it('does nothing more once it is stopped, also what waited for the engine', async () => {
+    const { useCoreRuntime } = await import('../../../core/coreRuntime');
+    useCoreRuntime.setState({ status: 'retrying' });
+    run.mockClear();
+    let answer: { ok: boolean } | undefined;
+    const done = job.takeOn('The producer', { asked: 'x', sound: '', run }, async (leg) => {
+        answer = await leg.run('edit', { lines: 'del bass' });
+        return null;
+    });
+    await settled();
+    job.stopJob();
+    expect(await done).toBeNull();
+    useCoreRuntime.setState({ status: 'live' });
+    await settled();
+    expect(answer).toMatchObject({ ok: false });
+    expect(run).not.toHaveBeenCalled();
+});

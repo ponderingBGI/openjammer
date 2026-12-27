@@ -120,29 +120,34 @@ export async function jobDone(): Promise<{ words: string | null } | null> {
     return current ? { words: await current.done } : null;
 }
 
-async function engineBack(): Promise<void> {
+async function engineBack(signal: AbortSignal): Promise<void> {
     const isUp = () => !['connecting', 'retrying', 'closed'].includes(useCoreRuntime.getState().status);
-    if (isUp()) return;
+    if (isUp() || signal.aborted) return;
     await new Promise<void>((resolve) => {
         const end = () => {
             clearTimeout(timer);
             off();
+            signal.removeEventListener('abort', end);
             resolve();
         };
+        signal.addEventListener('abort', end);
         const timer = setTimeout(end, ENGINE_BACK_MS);
         const off = useCoreRuntime.subscribe(() => isUp() && end());
     });
 }
 
-/** Carries out a tool, over a start of the engine. */
-async function steady(run: Leg['run'], name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-    await engineBack();
+const STOPPED: ToolAnswer = { ok: false, text: 'This was not done: the person stopped you.' };
+
+/** Carries out a tool, over a start of the engine, and nothing more once it is stopped. */
+async function steady(run: Leg['run'], name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolAnswer> {
+    await engineBack(signal);
+    if (signal.aborted) return STOPPED;
     let away = false;
     const off = useCoreRuntime.subscribe(({ status }) => (away ||= status === 'retrying' || status === 'closed'));
     const did = await run(name, args).finally(off);
     if (did.ok || !away) return did;
-    await engineBack();
-    if (READS.has(name)) return run(name, args);
+    await engineBack(signal);
+    if (!signal.aborted && READS.has(name)) return run(name, args);
     return { ...did, text: `${did.text}\nThe engine was started again in the middle of this. \`look\` whether it was done before you do it again.` };
 }
 
@@ -197,7 +202,7 @@ export function takeOn(
                     early.splice(0).forEach(([one, heard]) => now(one, heard));
                 },
                 run: async (name, args) => {
-                    const answer = await steady(run, name, args);
+                    const answer = await steady(run, name, args, stopped.signal);
                     did = true;
                     change((now) => ({ did: [...now.did, { tool: name, args: (typeof args.lines === 'string' ? args.lines : JSON.stringify(args)).slice(0, LONGEST_STEP), answer: answer.text.slice(0, LONGEST_ANSWER) }] }));
                     const { at } = useJob.getState();
