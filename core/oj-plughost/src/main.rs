@@ -64,7 +64,7 @@ use oj_hosting::{
     HostedEvent, HostedPlugin, MainSide, ParamGesture, Place, PluginDescriptor, Song,
 };
 use oj_wire::{first, kind, Region};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
@@ -290,6 +290,10 @@ struct GestureQueue {
     slots: Box<[AtomicGestureSlot; GESTURE_CAP]>,
     head: AtomicUsize,
     tail: AtomicUsize,
+    /// Set by the audio thread if a gesture was dropped because the ring filled;
+    /// cleared by the main thread when it reconciles parameter values & closes
+    /// any dangling gesture boundaries.
+    overflowed: AtomicBool,
 }
 
 impl GestureQueue {
@@ -298,15 +302,17 @@ impl GestureQueue {
             slots: Box::new(std::array::from_fn(|_| AtomicGestureSlot::empty())),
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
+            overflowed: AtomicBool::new(false),
         }
     }
 
-    /// Push one gesture from the audio thread. Returns `false` if full (drops
-    /// cleanly without blocking or allocating).
+    /// Push one gesture from the audio thread. Returns `false` if full (marks
+    /// `overflowed` for main-thread reconciliation without blocking or allocating).
     fn push(&self, gesture: ParamGesture) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         let tail = self.tail.load(Ordering::Acquire);
         if head.wrapping_sub(tail) >= GESTURE_CAP {
+            self.overflowed.store(true, Ordering::Release);
             return false;
         }
         let slot = &self.slots[head & GESTURE_MASK];
@@ -334,6 +340,11 @@ impl GestureQueue {
         }
         self.head.store(head.wrapping_add(1), Ordering::Release);
         true
+    }
+
+    /// Returns `true` once if any gesture was dropped since the last check.
+    fn take_overflow(&self) -> bool {
+        self.overflowed.swap(false, Ordering::AcqRel)
     }
 
     /// Drain all pending gestures on the main thread.
@@ -373,6 +384,8 @@ struct Instance {
     thread: Option<std::thread::JoinHandle<()>>,
     /// Lock-free SPSC queue carrying gestures from the audio thread to the main thread.
     gestures: Arc<GestureQueue>,
+    /// Parameter ids that emitted `gesture begin` without a matching `end` yet.
+    open_gestures: HashSet<u32>,
     /// CLAP parameter id -> 0-based parameter index for O(1) lookup on gestures & presets.
     id_to_index: HashMap<u32, usize>,
     /// When each of the plugin's timers is next due.
@@ -900,25 +913,34 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>) -> Vec<u8> {
             preset.push(*n);
         }
     }
-    for (n, instance) in instances.iter() {
+    for (n, instance) in instances.iter_mut() {
+        let open_gestures = &mut instance.open_gestures;
+        let id_to_index = &instance.id_to_index;
+        let main = &mut instance.main;
         instance.gestures.drain(|gesture| match gesture {
             ParamGesture::Begin { id } | ParamGesture::End { id } => {
-                let Some(&at) = instance.id_to_index.get(&id) else {
+                let Some(&at) = id_to_index.get(&id) else {
                     return;
                 };
                 let what = match gesture {
-                    ParamGesture::Begin { .. } => "begin",
-                    _ => "end",
+                    ParamGesture::Begin { .. } => {
+                        open_gestures.insert(id);
+                        "begin"
+                    }
+                    _ => {
+                        open_gestures.remove(&id);
+                        "end"
+                    }
                 };
                 said.push_str(&format!("gesture\t{n}\t{what}\t{at}\n"));
             }
             ParamGesture::Adjust { id, value, was } => {
-                let Some(&at) = instance.id_to_index.get(&id) else {
+                let Some(&at) = id_to_index.get(&id) else {
                     return;
                 };
                 if value.is_finite() {
                     said.push_str(&format!("param\t{n}\t{at}\t{value}"));
-                    let was = was.or_else(|| instance.main.moved(id, value));
+                    let was = was.or_else(|| main.moved(id, value));
                     if let Some(was) = was.filter(|was| was.is_finite()) {
                         said.push_str(&format!("\t{was}"));
                     }
@@ -926,6 +948,23 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>) -> Vec<u8> {
                 }
             }
         });
+        if instance.gestures.take_overflow() {
+            // Reconcile after ring overflow: close any dangling gesture boundaries
+            // and push current parameter values from the plugin to the engine.
+            let mut dangling: Vec<usize> = instance
+                .open_gestures
+                .drain()
+                .filter_map(|id| instance.id_to_index.get(&id).copied())
+                .collect();
+            dangling.sort_unstable();
+            for at in dangling {
+                said.push_str(&format!("gesture\t{n}\tend\t{at}\n"));
+            }
+            drop(instance.plugin.lock());
+            if !preset.contains(n) {
+                preset.push(*n);
+            }
+        }
     }
     for n in preset {
         let instance = &instances[&n];
@@ -1073,6 +1112,7 @@ fn open(
         stop,
         thread: Some(thread),
         gestures,
+        open_gestures: HashSet::new(),
         id_to_index,
         timers: HashMap::new(),
         main,
@@ -1136,11 +1176,15 @@ mod tests {
             ]
         );
 
-        // Fill to capacity, verify overflow returns false, drain, and wrap cleanly.
+        // Fill to capacity, verify overflow returns false and marks `overflowed`, drain, and wrap cleanly.
+        assert!(!q.take_overflow());
         for i in 0..GESTURE_CAP {
             assert!(q.push(ParamGesture::Begin { id: i as u32 }));
         }
+        assert!(!q.take_overflow());
         assert!(!q.push(ParamGesture::End { id: 9999 }));
+        assert!(q.take_overflow());
+        assert!(!q.take_overflow());
         let mut drained = 0usize;
         q.drain(|g| {
             assert_eq!(g, ParamGesture::Begin { id: drained as u32 });
@@ -1148,6 +1192,7 @@ mod tests {
         });
         assert_eq!(drained, GESTURE_CAP);
         assert!(q.push(ParamGesture::End { id: 42 }));
+        assert!(!q.take_overflow());
         let mut tail = Vec::new();
         q.drain(|g| tail.push(g));
         assert_eq!(tail, vec![ParamGesture::End { id: 42 }]);
