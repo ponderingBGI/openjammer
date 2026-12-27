@@ -950,7 +950,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         session.on('settled', drawEchoes),
         // A track's card is called what the song calls it.
         session.on('songRead', () => schedule()),
-        session.on('song', (op) => { if (op.op === 'set' ? op.ref.endsWith('.name') : op.op === 'node' && op.kind === 'track') schedule(); }),
+        session.on('song', (op, _line, echoOfEdit) => {
+            if (op.op === 'set' ? op.ref.endsWith('.name') : op.op === 'node' && op.kind === 'track') {
+                if (echoOfEdit) echo();
+                else schedule();
+            }
+        }),
         session.on('inside', (_kind, line) => {
             if (/^(node|kind) /.test(line)) readGroups();
             schedule();
