@@ -383,6 +383,79 @@ pub(crate) fn problems(patch: &Patch, kinds: &Kinds, open: &[PortRef]) -> Vec<Er
     errors
 }
 
+/// Check `patch` when it has no wires, no patch-backed kinds, and no shared
+/// inputs (such as a timeline song): validates every node's kind and every
+/// `set` port/type/range with identical error messages to [`compile`], without
+/// building a node-index `BTreeMap`, wire adjacency, or a compiled [`Program`].
+/// Falls back to [`compile`] if any wire, patch-kind, or shared input is present.
+pub fn check_unwired(patch: &Patch, kinds: &Kinds) -> Result<(), Vec<Error>> {
+    if !patch.wires.is_empty() {
+        return compile(patch, kinds).map(|_| ());
+    }
+    let mut errors = Vec::new();
+    let mut set_errors = Vec::new();
+    for node in &patch.nodes {
+        let Some(spec) = kinds.get(&node.kind) else {
+            errors.push(Error::new(format!(
+                "node '{}': unknown kind '{}'",
+                node.id, node.kind
+            )));
+            continue;
+        };
+        if spec.is_patch() || spec.switched || spec.ins.iter().any(|p| p.shared.is_some()) {
+            return compile(patch, kinds).map(|_| ());
+        }
+        check_node_sets(node, spec, &mut set_errors);
+    }
+    errors.append(&mut set_errors);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// Validate every `set` value on `node` against `spec`.
+fn check_node_sets(node: &Node, spec: &crate::KindSpec, errors: &mut Vec<Error>) {
+    for (port, value) in &node.sets {
+        match spec.ins.iter().find(|p| p.name == *port) {
+            None => errors.push(Error::new(format!(
+                "node '{}': kind '{}' has no input '{port}'{}",
+                node.id,
+                spec.id,
+                list(&spec.ins)
+            ))),
+            Some(p) if p.flow != Flow::Value => errors.push(Error::new(format!(
+                "node '{}': input '{port}' is {} {} and cannot be set",
+                node.id,
+                article(p.flow),
+                p.flow.name()
+            ))),
+            Some(p) if p.ty != value.type_name() => errors.push(Error::new(format!(
+                "node '{}': input '{port}' carries {} and {value} is a {}{}",
+                node.id,
+                p.ty,
+                value.type_name(),
+                match p.ty.as_str() {
+                    "text" => " (write a text in double quotes)",
+                    "colour" => " (write a colour as red,green,blue such as 1,0.5,0)",
+                    "number" => "",
+                    "bytes" => " (name stored bytes as blob:<hash>, which `oj blob add` gives)",
+                    _ => " (it cannot be written in a patch: wire one in)",
+                }
+            ))),
+            Some(p) => {
+                if let Some(v) = value.number().filter(|v| *v < p.min || *v > p.max) {
+                    errors.push(Error::new(format!(
+                        "node '{}': {port}={v} is outside {}..{}",
+                        node.id, p.min, p.max
+                    )));
+                }
+            }
+        }
+    }
+}
+
 /// Check `patch` and, unless only the check is wanted, schedule it.
 fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>> {
     let mut errors = Vec::new();
@@ -406,43 +479,8 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
     // Values given by `set` must name a value input of their own type and,
     // for a number, sit inside its range.
     for (node, spec) in patch.nodes.iter().zip(&specs) {
-        let Some(spec) = spec else { continue };
-        for (port, value) in &node.sets {
-            match spec.ins.iter().find(|p| p.name == *port) {
-                None => errors.push(Error::new(format!(
-                    "node '{}': kind '{}' has no input '{port}'{}",
-                    node.id,
-                    spec.id,
-                    list(&spec.ins)
-                ))),
-                Some(p) if p.flow != Flow::Value => errors.push(Error::new(format!(
-                    "node '{}': input '{port}' is {} {} and cannot be set",
-                    node.id,
-                    article(p.flow),
-                    p.flow.name()
-                ))),
-                Some(p) if p.ty != value.type_name() => errors.push(Error::new(format!(
-                    "node '{}': input '{port}' carries {} and {value} is a {}{}",
-                    node.id,
-                    p.ty,
-                    value.type_name(),
-                    match p.ty.as_str() {
-                        "text" => " (write a text in double quotes)",
-                        "colour" => " (write a colour as red,green,blue such as 1,0.5,0)",
-                        "number" => "",
-                        "bytes" => " (name stored bytes as blob:<hash>, which `oj blob add` gives)",
-                        _ => " (it cannot be written in a patch: wire one in)",
-                    }
-                ))),
-                Some(p) => {
-                    if let Some(v) = value.number().filter(|v| *v < p.min || *v > p.max) {
-                        errors.push(Error::new(format!(
-                            "node '{}': {port}={v} is outside {}..{}",
-                            node.id, p.min, p.max
-                        )));
-                    }
-                }
-            }
+        if let Some(spec) = spec {
+            check_node_sets(node, spec, &mut errors);
         }
     }
 

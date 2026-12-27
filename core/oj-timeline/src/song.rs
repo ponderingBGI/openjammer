@@ -60,7 +60,7 @@
 //! any manifest is.
 
 use oj_core::order::{gathered, sort_by};
-use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch, ON};
+use oj_core::{parse_kind, Const, Kinds, Node, Patch, ON};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -196,11 +196,58 @@ pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
         .map(|w| format!("wire {} -> {}: nothing in a song is wired", w.from, w.to))
         .collect();
     let mut heads: Vec<&str> = heads.to_vec();
-    heads.extend(
-        (song.nodes.iter())
-            .filter(|n| n.kind == "song")
-            .map(|n| n.id.as_str()),
-    );
+    for node in &song.nodes {
+        match node.kind.as_str() {
+            "song" => heads.push(node.id.as_str()),
+            "clip" => {
+                for port in ["fade_in_curve", "fade_out_curve"] {
+                    let set = node.sets.iter().rev().find(|(name, _)| name == port);
+                    if let Some((_, Const::Text(name))) = set
+                        && Curve::parse(name).is_none()
+                    {
+                        problems.push(format!(
+                            "{}.{port} is \"{name}\": a fade's curve is one of {}",
+                            node.id,
+                            Curve::NAMES.join(", ")
+                        ));
+                    }
+                }
+                let wrong = match parse_points(text(node, "gain_points")) {
+                    Err(why) => Some(why),
+                    Ok(points) => (points.iter())
+                        .find(|(_, by)| !(0.0..=4.0).contains(by))
+                        .map(|(at, by)| format!("the point {at}:{by} is no gain from 0 to 4")),
+                };
+                problems.extend(wrong.map(|why| format!("{}.gain_points: {why}", node.id)));
+            }
+            "automation" => problems.extend(lane_problems(node)),
+            "midi" => {
+                for (port, min, max) in STRIPS {
+                    let wrong = match parse_points(text(node, port)) {
+                        Err(why) => Some(why),
+                        Ok(points) => (points.iter()).find(|(_, v)| !(min..=max).contains(v)).map(
+                            |(at, v)| format!("the point {at}:{v} is not from {min} to {max}"),
+                        ),
+                    };
+                    problems.extend(wrong.map(|why| format!("{}.{port}: {why}", node.id)));
+                }
+            }
+            _ => {}
+        }
+        if let Some((_, ports)) = TICKS.iter().find(|(kind, _)| *kind == node.kind) {
+            for port in *ports {
+                let set = node.sets.iter().rev().find(|(name, _)| name == port);
+                let fraction =
+                    set.and_then(|(_, value)| value.number().filter(|v| v.fract() != 0.0));
+                if let Some(v) = fraction {
+                    problems.push(format!(
+                        "{}.{port} is {v}: ticks are whole numbers",
+                        node.id
+                    ));
+                }
+            }
+        }
+    }
     if heads.len() > 1 {
         problems.push(format!(
             "a song has one node of kind song, and this one has {} ({})",
@@ -208,59 +255,9 @@ pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
             heads.join(", ")
         ));
     }
-    for node in song.nodes.iter().filter(|n| n.kind == "clip") {
-        for port in ["fade_in_curve", "fade_out_curve"] {
-            let set = node.sets.iter().rev().find(|(name, _)| name == port);
-            if let Some((_, Const::Text(name))) = set
-                && Curve::parse(name).is_none()
-            {
-                problems.push(format!(
-                    "{}.{port} is \"{name}\": a fade's curve is one of {}",
-                    node.id,
-                    Curve::NAMES.join(", ")
-                ));
-            }
-        }
-        let wrong = match parse_points(text(node, "gain_points")) {
-            Err(why) => Some(why),
-            Ok(points) => (points.iter())
-                .find(|(_, by)| !(0.0..=4.0).contains(by))
-                .map(|(at, by)| format!("the point {at}:{by} is no gain from 0 to 4")),
-        };
-        problems.extend(wrong.map(|why| format!("{}.gain_points: {why}", node.id)));
-    }
-    for node in song.nodes.iter().filter(|n| n.kind == "automation") {
-        problems.extend(lane_problems(node));
-    }
-    for node in song.nodes.iter().filter(|n| n.kind == "midi") {
-        for (port, min, max) in STRIPS {
-            let wrong = match parse_points(text(node, port)) {
-                Err(why) => Some(why),
-                Ok(points) => (points.iter())
-                    .find(|(_, v)| !(min..=max).contains(v))
-                    .map(|(at, v)| format!("the point {at}:{v} is not from {min} to {max}")),
-            };
-            problems.extend(wrong.map(|why| format!("{}.{port}: {why}", node.id)));
-        }
-    }
-    for node in &song.nodes {
-        let Some((_, ports)) = TICKS.iter().find(|(kind, _)| *kind == node.kind) else {
-            continue;
-        };
-        for port in *ports {
-            let set = node.sets.iter().rev().find(|(name, _)| name == port);
-            let fraction = set.and_then(|(_, value)| value.number().filter(|v| v.fract() != 0.0));
-            if let Some(v) = fraction {
-                problems.push(format!(
-                    "{}.{port} is {v}: ticks are whole numbers",
-                    node.id
-                ));
-            }
-        }
-    }
     // Read once: each edit of a song comes through here.
     static KINDS: LazyLock<Kinds> = LazyLock::new(song_kinds);
-    if let Err(errors) = compile(song, &KINDS) {
+    if let Err(errors) = oj_core::check_unwired(song, &KINDS) {
         problems.extend(errors.iter().map(|e| {
             let text = e.to_string();
             match text.contains("unknown kind") {
