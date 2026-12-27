@@ -259,7 +259,7 @@ export class HeadlessPages {
             case 'export_song':
                 return this.#exportSong(session, args);
             case 'read_song':
-                return this.#readSong();
+                return this.#readSong(args);
             case 'edit_song':
                 return this.#editSong(session, args);
             case 'transport':
@@ -285,6 +285,11 @@ export class HeadlessPages {
         const kindOf = (id: string) => session.patch.nodes.get(id)?.kind;
         switch (what) {
             case 'patch': {
+                const pageMatch = /^summary(?:\s+(?:page\s+)?(\d+))?$/i.exec(of);
+                if (pageMatch || (!of && session.patch.nodes.size > 60)) {
+                    const page = pageMatch?.[1] ? Math.max(1, Number(pageMatch[1])) : 1;
+                    return { ok: true, text: summarizeHeadlessPatch(session, this.#arrangement, page) };
+                }
                 const levels = printLevels(model, session.insides);
                 const music = this.#arrangement?.tracks.length
                     ? printMusic(this.#arrangement, this.#loopEnabled, kindOf, sendsOf(session.patch))
@@ -296,6 +301,19 @@ export class HeadlessPages {
             case 'song': {
                 const arr = this.#arrangement;
                 if (!arr?.tracks.length) return { ok: true, text: 'There is no music on the timeline yet.' };
+                const pageMatch = /^summary(?:\s+(?:page\s+)?(\d+))?$/i.exec(of);
+                if (pageMatch || (!of && arr.tracks.length > 32)) {
+                    const page = pageMatch?.[1] ? Math.max(1, Number(pageMatch[1])) : 1;
+                    return { ok: true, text: summarizeHeadlessSong(arr, session, page) };
+                }
+                if (of) {
+                    const byTrack = filterArrangementByTrackQuery(arr, of);
+                    if (byTrack) {
+                        const bars = byTrack.rest ? barsAsked(byTrack.rest, barsOfSections(arr)) : undefined;
+                        if (typeof bars === 'string') return { ok: false, text: `look: ${bars}` };
+                        return { ok: true, text: printMusic(byTrack.filtered, this.#loopEnabled, kindOf, sendsOf(session.patch), bars) };
+                    }
+                }
                 const bars = of ? barsAsked(of, barsOfSections(arr)) : undefined;
                 if (typeof bars === 'string') return { ok: false, text: `look: ${bars}` };
                 return { ok: true, text: printMusic(arr, this.#loopEnabled, kindOf, sendsOf(session.patch), bars) };
@@ -767,9 +785,25 @@ export class HeadlessPages {
 
     // ---- read_song / edit_song / transport / addons --------------------------
 
-    #readSong(): Answer {
-        if (!this.#arrangement) return { ok: true, text: 'No song is open on the timeline yet.' };
-        return { ok: true, text: describeArrangement(this.#arrangement) };
+    #readSong(args: Record<string, unknown> = {}): Answer {
+        const arr = this.#arrangement;
+        if (!arr) return { ok: true, text: 'No song is open on the timeline yet.' };
+        const tracks = Array.isArray(args.tracks)
+            ? args.tracks.map(String).map((s) => s.trim()).filter(Boolean)
+            : typeof args.tracks === 'string'
+                ? args.tracks.split(',').map((s) => s.trim()).filter(Boolean)
+                : undefined;
+        const fromBar = typeof args.from === 'number' && Number.isFinite(args.from) ? Math.max(1, Math.floor(args.from)) : undefined;
+        const toBar = typeof args.to === 'number' && Number.isFinite(args.to) ? Math.max(1, Math.floor(args.to)) : undefined;
+        const page = typeof args.page === 'number' && Number.isFinite(args.page) ? Math.max(1, Math.floor(args.page)) : undefined;
+        const totalClips = arr.tracks.reduce((sum, t) => sum + t.clips.length, 0);
+        const hasFilter = Boolean(tracks?.length || fromBar !== undefined || toBar !== undefined);
+        const summary = typeof args.summary === 'boolean' ? args.summary : !hasFilter && (arr.tracks.length > 32 || totalClips > 128);
+
+        if (!summary && !hasFilter && page === undefined) {
+            return { ok: true, text: describeArrangement(arr) };
+        }
+        return { ok: true, text: describeHeadlessSong(arr, { tracks, fromBar, toBar, summary, page }) };
     }
 
     async #editSong(session: CoreSession, args: Record<string, unknown>): Promise<Answer> {
@@ -1043,6 +1077,153 @@ function filterLines(text: string, query: string): string {
     const words = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
     const matched = text.split('\n').filter((line) => words.some((w) => line.toLowerCase().includes(w)));
     return matched.length ? matched.join('\n') : `Nothing in the patch matches "${query}".`;
+}
+
+const HEADLESS_PAGE_SIZE = 40;
+
+function summarizeHeadlessPatch(session: CoreSession, arr: Arrangement | null, page: number): string {
+    const byKind = new Map<string, string[]>();
+    for (const [id, node] of session.patch.nodes) {
+        const list = byKind.get(node.kind);
+        if (list) list.push(id);
+        else byKind.set(node.kind, [id]);
+    }
+    const kindLines = [...byKind.entries()]
+        .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+        .map(([kind, ids]) => `  ${kind}: ${ids.length} (${ids.slice(0, 6).join(', ')}${ids.length > 6 ? `, +${ids.length - 6} more` : ''})`);
+    const lines = [
+        `Patch summary: ${session.patch.nodes.size} nodes, ${session.patch.wires.size} wires.`,
+        'Nodes by kind:',
+        ...kindLines.slice(0, 20),
+        ...(kindLines.length > 20 ? [`  ...and ${kindLines.length - 20} more kinds`] : []),
+    ];
+    if (arr?.tracks.length) {
+        lines.push('', summarizeHeadlessSong(arr, session, page));
+    }
+    lines.push('Use `look patch <node or kind>` to filter lines, `look node <id>` for one node, or `look song <track> [bars]` for musical detail.');
+    return lines.join('\n');
+}
+
+function summarizeHeadlessSong(arr: Arrangement, session: CoreSession, page: number): string {
+    const tb = timebase(arr);
+    const totalBars = Math.max(0, tickToBarBeat(tb, arrangementLengthTicks(arr)).bar - 1);
+    const totalPages = Math.max(1, Math.ceil(arr.tracks.length / HEADLESS_PAGE_SIZE));
+    const curPage = Math.max(1, Math.min(page, totalPages));
+    const start = (curPage - 1) * HEADLESS_PAGE_SIZE;
+    const slice = arr.tracks.slice(start, start + HEADLESS_PAGE_SIZE);
+    const sections = (arr.locations ?? []).filter((l) => l.kind === 'section');
+    const lines = [
+        `Song summary: tempo ${arr.tempoBpm}${arr.key ? `, key ${arr.key}` : ''}, ${totalBars} bars, ${arr.tracks.length} tracks (page ${curPage}/${totalPages}).`,
+        ...(sections.length ? [`Sections: ${sections.map((s) => `${s.name} (${formatBarBeat(tb, s.startTick)})`).join(', ')}.`] : []),
+        ...slice.map((t, i) => {
+            const id = t.id ?? t.ref;
+            const kind = session.patch.nodes.get(t.ref)?.kind;
+            const label = t.name && t.name !== id ? `${id} "${t.name}"` : id;
+            return `  ${start + i + 1}. ${label} -> ${t.ref}${kind ? ` (${kind})` : ''}: ${t.clips.length} clip(s), gain ${(t.gainDb ?? 0).toFixed(1)} dB${t.mute ? ' MUTED' : ''}${t.solo ? ' SOLO' : ''}`;
+        }),
+    ];
+    const hints: string[] = [];
+    if (curPage < totalPages) hints.push(`next page: look song "summary ${curPage + 1}"`);
+    hints.push('inspect tracks: look song "<track> [from to]" or look song "<Section>"');
+    lines.push(`(${hints.join('; ')})`);
+    return lines.join('\n');
+}
+
+function filterArrangementByTrackQuery(arr: Arrangement, query: string): { filtered: Arrangement; rest: string } | null {
+    const tokens = query.split(/[\s,]+/).filter(Boolean);
+    if (!tokens.length) return null;
+    const matched: ArrangementTrack[] = [];
+    const matchedSet = new Set<ArrangementTrack>();
+    let consumed = 0;
+    for (const token of tokens) {
+        const lower = token.toLowerCase();
+        const found = arr.tracks.find(
+            (t) =>
+                isCalled(t, token)
+                || t.id === token
+                || t.ref === token
+                || (t.name?.toLowerCase() === lower),
+        );
+        if (!found) break;
+        if (!matchedSet.has(found)) {
+            matchedSet.add(found);
+            matched.push(found);
+        }
+        consumed++;
+    }
+    if (!matched.length) return null;
+    return {
+        filtered: { ...arr, tracks: matched },
+        rest: tokens.slice(consumed).join(' '),
+    };
+}
+
+function describeHeadlessSong(
+    arr: Arrangement,
+    opts: { tracks?: readonly string[]; fromBar?: number; toBar?: number; summary: boolean; page?: number },
+): string {
+    const tb = timebase(arr);
+    const totalBars = Math.max(0, tickToBarBeat(tb, arrangementLengthTicks(arr)).bar - 1);
+    const fromTick = opts.fromBar !== undefined ? barToTick(tb, opts.fromBar) : 0;
+    const toTick = opts.toBar !== undefined ? barToTick(tb, opts.toBar + 1) : Infinity;
+
+    let matching = arr.tracks.map((track, idx) => ({ track, idx }));
+    if (opts.tracks?.length) {
+        const exact = new Set(opts.tracks);
+        const lower = new Set(opts.tracks.map((s) => s.toLowerCase()));
+        matching = matching.filter(
+            ({ track }) =>
+                (track.id && (exact.has(track.id) || lower.has(track.id.toLowerCase())))
+                || exact.has(track.ref)
+                || lower.has(track.ref.toLowerCase())
+                || (track.name && (exact.has(track.name) || lower.has(track.name.toLowerCase()))),
+        );
+    }
+
+    if (!matching.length) {
+        return `No tracks matched (${opts.tracks?.join(', ')}). Song has ${arr.tracks.length} tracks.`;
+    }
+
+    const boundedTracks = matching.map(({ track }) =>
+        fromTick > 0 || toTick < Infinity
+            ? { ...track, clips: track.clips.filter((c) => c.startTick < toTick && c.startTick + c.lengthTick > fromTick) }
+            : track,
+    );
+
+    if (!opts.summary && opts.page === undefined) {
+        return describeArrangement({ ...arr, tracks: boundedTracks });
+    }
+
+    const pageSize = opts.summary ? HEADLESS_PAGE_SIZE : 16;
+    const totalPages = Math.max(1, Math.ceil(boundedTracks.length / pageSize));
+    const curPage = Math.max(1, Math.min(opts.page ?? 1, totalPages));
+    const start = (curPage - 1) * pageSize;
+    const slice = boundedTracks.slice(start, start + pageSize);
+
+    if (!opts.summary) {
+        const detail = describeArrangement({ ...arr, tracks: slice });
+        return `${detail}\n(page ${curPage}/${totalPages}, showing ${slice.length} of ${boundedTracks.length} tracks)`;
+    }
+
+    const [bpb, unit] = arr.timeSignature ?? [4, 4];
+    const sections = (arr.locations ?? []).filter((l) => l.kind === 'section');
+    const lines = [
+        `"${arr.name}" — ${arr.tempoBpm} BPM, ${bpb}/${unit}, ${totalBars} bars (ppq ${tb.ppq}, ticksPerBar ${tb.ticksPerBar})`,
+        ...(sections.length ? [`Sections: ${sections.map((s) => `${s.name} (${formatBarBeat(tb, s.startTick)})`).join(', ')}`] : []),
+        `Tracks (${start + 1}–${start + slice.length} of ${boundedTracks.length}, page ${curPage}/${totalPages}, summary):`,
+        ...slice.map((t, i) => {
+            const notes = t.clips.reduce((n, c) => {
+                const src = arr.sources?.[c.sourceId];
+                return n + (src?.kind === 'midi' ? src.notes.length : 0);
+            }, 0);
+            return `  ${matching[start + i]!.idx + 1}. "${t.name ?? t.ref}" (id ${t.id ?? t.ref}, ref ${t.ref}, gain ${(t.gainDb ?? 0).toFixed(1)} dB, pan ${(t.pan ?? 0).toFixed(2)}): ${t.clips.length} clip(s), ${notes} notes`;
+        }),
+    ];
+    const hints: string[] = [];
+    if (curPage < totalPages) hints.push(`next page: read_song with page=${curPage + 1}, summary=true`);
+    hints.push('for clip/note ids: read_song with tracks="<id or name>" (and optional from/to bars)');
+    lines.push(`(${hints.join('; ')})`);
+    return lines.join('\n');
 }
 
 // Re-export emptyDoc/mono so callers inspecting headless state have typed helpers.

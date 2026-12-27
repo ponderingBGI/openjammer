@@ -283,6 +283,64 @@ describe('HeadlessPages on CoreSession', () => {
             await headless.close();
         }
     });
+
+    it('auto-summarizes and paginates look patch, look song, and read_song on 60-track headless songs without truncating', async () => {
+        const engine = new FakeEngine(['node clock ctl.transport bpm=120 autoplay=0', 'node out audio.out']);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        const headless = new HeadlessPages('/tmp/fake-60.oj', {
+            engine: {
+                patchPath: '/tmp/fake-60.oj',
+                session,
+                owned: false,
+                close: async () => session.close(),
+            },
+        });
+        try {
+            const editLines: string[] = ['tempo 120', 'section 1 2 Intro'];
+            for (let i = 0; i < 45; i++) {
+                editLines.push(`node p${i} audio.pluck`, `wire p${i}.audio -> out.audio`, `track t${i} -> p${i}`, `notes t${i} 1 D4:2 A4:2`);
+            }
+            const edited = await headless.call('edit', { lines: editLines.join('\n') });
+            expect(edited.ok, edited.text).toBe(true);
+
+            // look patch auto-summarizes instead of dumping 200+ lines
+            const patchRes = await headless.call('look', { what: 'patch' });
+            expect(patchRes.ok).toBe(true);
+            expect(patchRes.text).toContain('Patch summary:');
+            expect(patchRes.text).toContain('audio.pluck: 45');
+            expect(patchRes.text).not.toContain('(the rest is left out');
+
+            // look song auto-summarizes + supports track drill-down
+            const songRes = await headless.call('look', { what: 'song' });
+            expect(songRes.ok).toBe(true);
+            expect(songRes.text).toContain('45 tracks (page 1/2)');
+            expect(songRes.text).not.toContain('(the rest is left out');
+
+            const trackDrill = await headless.call('look', { what: 'song', of: 't44' });
+            expect(trackDrill.ok, trackDrill.text).toBe(true);
+            expect(trackDrill.text).toContain('track t44 -> p44');
+            expect(trackDrill.text).not.toContain('track t0 -> p0');
+
+            // read_song auto-summarizes page 1/2 and drills down into t44 clip & note ids
+            const readSummary = await headless.call('read_song', {});
+            expect(readSummary.ok).toBe(true);
+            expect(readSummary.text).toContain('Tracks (1–40 of 45, page 1/2, summary):');
+            expect(readSummary.text).not.toContain('(the rest is left out');
+
+            const readPage2 = await headless.call('read_song', { page: 2, summary: true });
+            expect(readPage2.ok).toBe(true);
+            expect(readPage2.text).toContain('Tracks (41–45 of 45, page 2/2, summary):');
+
+            const readFiltered = await headless.call('read_song', { tracks: 't44' });
+            expect(readFiltered.ok).toBe(true);
+            expect(readFiltered.text).toContain('ref p44');
+            expect(readFiltered.text).toContain('• clip ');
+            expect(readFiltered.text).not.toContain('ref p0');
+        } finally {
+            await headless.close();
+        }
+    });
 });
 
 const REAL_OJ = process.env.OJ_BIN && existsSync(process.env.OJ_BIN) ? process.env.OJ_BIN : undefined;
