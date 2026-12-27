@@ -817,8 +817,11 @@ describe('soundsFor incremental ranking', () => {
         expect(soundsFor('warm pa', rows, noop, false)?.count).toBe(1);
         expect(soundsFor('warm pad', rows, noop, false)?.things.map(({ action }) => action.title)).toEqual(['Warm Pad Deep']);
 
-        // Typing a short musical key ("Am") then extending to "Ambient" must NOT drop "Ambient Pad".
+        // Typing a short musical key ("Am", "F♯") then extending must NOT drop text matches.
         expect(soundsFor('Am', rows, noop, false)?.things.map(({ action }) => action.title)).toEqual(['Ambient Pad']);
         expect(soundsFor('Amb', rows, noop, false)?.things.map(({ action }) => action.title)).toEqual(['Ambient Pad']);
+        const sharpRows: ShelfRow[] = [row('s1', 'F♯minor Arp', { key: 'Cm' }), row('s2', 'Bell', { key: 'F#' })];
+        expect(soundsFor('F♯', sharpRows, noop, false)?.things.map(({ action }) => action.title)).toEqual(['F♯minor Arp']);
+        expect(soundsFor('F♯minor', sharpRows, noop, false)?.things.map(({ action }) => action.title)).toEqual(['F♯minor Arp']);
     });
 });

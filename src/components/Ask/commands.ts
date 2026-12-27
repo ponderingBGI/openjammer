@@ -21,6 +21,7 @@ import { keySaid, panSaid, timeSaid } from './songCommands';
 import { byPlace } from '../Settings/keyboardKeys';
 import { allShortcuts, shortcutActions } from '../Settings/settings';
 import { searched, type ShelfRow } from '../Library/shelf';
+import { keyAsked } from '../../core/songKeys';
 import { orderOf } from '../../core/families';
 import { CATEGORIES } from '../../store/setting';
 import { actionsIn, placeIn, scopesBegun, scopeSaid, SCOPES, wordsFor, type Scope, type Scoped } from './narrower';
@@ -469,8 +470,8 @@ function isMonotonicPrefix(prev: string, next: string): boolean {
     if (/\s$/.test(prev) || next[prev.length] === ' ') return true;
     const space = prev.lastIndexOf(' ');
     const tail = space >= 0 ? prev.slice(space + 1) : prev;
-    // Short tokens that could be musical keys ("Am", "C") or BPM ranges ("120-126") may widen when extended.
-    return tail.length >= 2 && !/\d/.test(tail) && !/^[A-G][#b]?m?$/.test(tail);
+    // Short tokens that are musical keys (e.g. "Am", "F♯", "8A") or BPM ranges may widen when extended.
+    return tail.length >= 2 && !/\d/.test(tail) && !keyAsked(tail);
 }
 
 function fitting(said: string, rows: readonly ShelfRow[]): readonly ShelfRow[] {
