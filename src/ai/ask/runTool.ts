@@ -143,7 +143,7 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
         case 'devices':
             return runDevices(binding, args, place.label ?? 'Ask');
         case 'read_song':
-            return said(readSong());
+            return said(readSong(args as Parameters<typeof readSong>[0]));
         case 'edit_song': {
             const answer = said(editSong(binding, args));
             return answer.ok ? { ...answer, changed: true } : answer;

@@ -112,8 +112,18 @@ export const ASK_TOOLS: readonly AskTool[] = [
     {
         name: 'read_song',
         reads: true,
-        description: 'Read the clips, notes, markers and automation of the timeline with the ids and ticks that edit_song needs. The music itself, and where in a recording something sounds, is in the patch text already.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        description: 'Read the clips, notes, markers and automation of the timeline with the ids and ticks that edit_song needs. On large songs it returns a compact paginated summary automatically; pass `tracks`, `from`/`to` bars, or `page` to drill into specific clip and note ids.',
+        parameters: {
+            type: 'object',
+            properties: {
+                tracks: text('Optional comma-separated track ids or names to inspect in detail, e.g. `lead, bass`.'),
+                from: { type: 'number', description: 'Optional first bar (1-based) to filter clips.' },
+                to: { type: 'number', description: 'Optional last bar (1-based) to filter clips.' },
+                summary: { type: 'boolean', description: 'True for a compact one-line-per-track outline without per-note dumps.' },
+                page: { type: 'number', description: '1-based page number when paginating large songs.' },
+            },
+            additionalProperties: false,
+        },
     },
     {
         name: 'edit_song',
