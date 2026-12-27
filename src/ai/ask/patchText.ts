@@ -327,6 +327,12 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 say(...wireLines(after, model.kinds, from, to, mint, (other) => asked.has(other)));
                 touch(to);
                 touch(from);
+                // Connecting a timeline.track or backstage strip/joint can change where throughTrack() resolves subsequent targets.
+                const fromKind = after.nodes.get(splitRef(from)[0])?.kind ?? '';
+                const toKind = after.nodes.get(splitRef(to)[0])?.kind ?? '';
+                if (fromKind === 'timeline.track' || toKind === 'timeline.track' || JOINT_KINDS.has(fromKind) || JOINT_KINDS.has(toKind)) {
+                    wiresByTarget = null;
+                }
                 break;
             }
             case 'unwire': {

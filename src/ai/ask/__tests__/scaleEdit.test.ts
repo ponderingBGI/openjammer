@@ -369,4 +369,43 @@ describe('agent edit & validation scaling', () => {
             expect(wireTargets).toContain('k2.notes');
         }
     });
+
+    it('refreshes wiresByTarget aliases when an earlier wire connects a timeline.track to an instrument', async () => {
+        const { planEdit } = await import('../patchText');
+        const kinds = new Map([
+            ['keys.in', { id: 'keys.in', dir: '', in: [], out: [{ name: 'notes', flow: 'event' as const, type: 'note' }] }],
+            ['timeline.track', { id: 'timeline.track', dir: '', in: [{ name: 'input', flow: 'event' as const, type: 'note' }], out: [{ name: 'notes', flow: 'event' as const, type: 'note' }] }],
+            ['audio.poly', { id: 'audio.poly', dir: '', in: [{ name: 'notes', flow: 'event' as const, type: 'note' }], out: [{ name: 'audio', flow: 'stream' as const, type: 'audio' }] }],
+            ['note.mix', { id: 'note.mix', dir: '', in: [{ name: 'a', flow: 'event' as const, type: 'note' }, { name: 'b', flow: 'event' as const, type: 'note' }], out: [{ name: 'notes', flow: 'event' as const, type: 'note' }] }],
+        ]);
+        const model = {
+            patch: {
+                nodes: new Map([
+                    ['k1', { kind: 'keys.in', sets: new Map() }],
+                    ['k2', { kind: 'keys.in', sets: new Map() }],
+                    ['t', { kind: 'timeline.track', sets: new Map() }],
+                    ['synth', { kind: 'audio.poly', sets: new Map() }],
+                ]),
+                wires: new Map<string, string>(),
+            },
+            kinds,
+            layout: { nodes: new Map(), wires: new Map() },
+            song: { nodes: new Map(), wires: new Map() },
+        };
+        // First wire connects t.notes -> synth.notes, changing throughTrack(after, 'synth.notes') -> 't.input'.
+        // Both subsequent wires to synth.notes must recognize each other as same-target edits and mix into t.input.
+        const planned = planEdit(
+            model as unknown as Parameters<typeof planEdit>[0],
+            new Set(['k1', 'k2', 't', 'synth']),
+            'wire t.notes -> synth.notes\nwire k1.notes -> synth.notes\nwire k2.notes -> synth.notes',
+            { placeOf: () => undefined },
+        );
+        expect('refused' in planned).toBe(false);
+        if (!('refused' in planned)) {
+            const sources = [...planned.after.wires.values()];
+            expect(sources).toContain('t.notes');
+            expect(sources).toContain('k1.notes');
+            expect(sources).toContain('k2.notes');
+        }
+    });
 });
