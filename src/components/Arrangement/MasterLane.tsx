@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { Hint, IconMaster } from '@openjammer/oj-ui';
 import { planEdit } from '../../ai/ask/patchText';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -19,7 +19,7 @@ import { sayDb } from './laneLevel';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { CompareButton } from './CompareButton';
 import { emptyLoudness, heldDown, listenToSong, loudWith, SILENT, wholeLoudness, type Loudness, type Setting } from './songLoudness';
-import { usePlayheadTransform } from './usePlayheadTransform';
+import { registerScrollWriter, usePlayheadTransform, type ScrollPlace } from './usePlayheadTransform';
 import { carriesSound, soundsIn } from './useSoundDrop';
 import { heldSounds } from '../../utils/droppedFiles';
 
@@ -61,11 +61,11 @@ export function MasterButton() {
  * played, and how loud that makes it as a whole. The line across turns all of
  * it up or down; what the master's ceiling then holds down hangs from the top.
  */
-export function MasterLane({ master, pxPerTick, scrollLeft, scrollRef, width, headerWidth, ppq }: {
+export const MasterLane = memo(function MasterLane({ master, pxPerTick, place, width, headerWidth, ppq }: {
     master: string;
     pxPerTick: number;
-    scrollLeft: number;
-    scrollRef: RefObject<HTMLDivElement | null>;
+    /** Where the lanes are scrolled to, now. */
+    place: ScrollPlace;
     width: number;
     headerWidth: number;
     ppq: number;
@@ -85,13 +85,18 @@ export function MasterLane({ master, pxPerTick, scrollLeft, scrollRef, width, he
     const heard = useMemo<Loudness>(() => emptyLoudness(ppq), [ppq]);
     const [whole, setWhole] = useState<number | undefined>(undefined);
 
-    const now = useRef({ gain, ceiling, pxPerTick, scrollLeft, width });
+    const now = useRef({ gain, ceiling, pxPerTick, scrollLeft: 0, width });
     const paint = useCallback(() => paintLoudness(canvasRef.current, heard, now.current), [heard]);
     useEffect(() => {
-        now.current = { gain, ceiling, pxPerTick, scrollLeft, width };
+        now.current = { gain, ceiling, pxPerTick, scrollLeft: place.left, width };
         paint();
         setWhole(wholeLoudness(heard, now.current));
-    }, [gain, ceiling, pxPerTick, scrollLeft, width, paint, heard]);
+    }, [gain, ceiling, pxPerTick, place, width, paint, heard]);
+    useEffect(() => registerScrollWriter(({ left }) => {
+        if (left === now.current.scrollLeft) return;
+        now.current.scrollLeft = left;
+        paint();
+    }), [paint]);
     useEffect(() => {
         if (!isPlaying) return undefined;
         const off = listenToSong(master, heard, () => ({ gain: now.current.gain, ceiling: now.current.ceiling }), paint);
@@ -103,7 +108,7 @@ export function MasterLane({ master, pxPerTick, scrollLeft, scrollRef, width, he
             setWhole(wholeLoudness(heard, now.current));
         };
     }, [isPlaying, master, heard, paint]);
-    const scrolled = useCallback(() => scrollRef.current?.scrollLeft ?? 0, [scrollRef]);
+    const scrolled = useCallback(() => place.left, [place]);
     usePlayheadTransform(headRef, pxPerTick, isPlaying, undefined, scrolled);
 
     const set = (to: number) => {
@@ -194,7 +199,7 @@ export function MasterLane({ master, pxPerTick, scrollLeft, scrollRef, width, he
             </div>
         </div>
     );
-}
+});
 
 interface View extends Setting {
     pxPerTick: number;

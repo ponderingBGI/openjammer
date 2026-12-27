@@ -61,11 +61,13 @@ pub(crate) fn spawn(mut command: Command) -> std::io::Result<Child> {
 mod tests {
     #[test]
     fn what_is_started_in_the_background_gives_way_and_its_starter_does_not() {
+        // The tests may be run in the background themselves.
+        let before = rustix::process::getpriority_process(None).unwrap();
         let mut nice = std::process::Command::new("nice");
         nice.stdout(std::process::Stdio::piped());
         let said = super::spawn(nice).unwrap().wait_with_output().unwrap();
         assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "19");
         let mine = rustix::process::getpriority_process(None).unwrap();
-        assert!(mine < 19, "{mine}");
+        assert_eq!(mine, before);
     }
 }

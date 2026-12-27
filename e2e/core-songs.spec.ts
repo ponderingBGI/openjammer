@@ -71,6 +71,9 @@ test('what is typed as the song still flies back goes into the field, and a pres
     await field.evaluate((element) => element.blur());
     await page.keyboard.press('Control+k');
     await expect(field).toBeFocused();
+    // One step back at a time: the words, then the field.
+    await page.keyboard.press('Escape');
+    await expect(field).toHaveValue('');
     await page.keyboard.press('Escape');
     await expect(field).toHaveCount(0);
 });

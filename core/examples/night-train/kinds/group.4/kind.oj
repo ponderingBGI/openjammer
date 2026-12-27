@@ -1,0 +1,4 @@
+kind group.4
+in a value number default=0 -> bow.a softness.a
+out value value number <- bow.value
+out softness_value value number <- softness.value

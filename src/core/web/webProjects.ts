@@ -128,7 +128,7 @@ export async function chooseProject(options: ChooseOptions): Promise<ProjectChoi
         // A project made from an old one starts from the patch it was made of, until its log holds it.
         if (!log) {
             const made = readStart(await storage.readNote(meta.id, 'start.json'));
-            if (made) choice.start = { patch: made.patch, layout: made.layout, lenient: true, ...(made.song ? { song: made.song } : {}), ...(made.groups ? { groups: made.groups } : {}) };
+            if (made) choice.start = { patch: made.patch, layout: made.layout, lenient: true, ...(made.song ? { song: made.song } : {}), ...(made.own ? { own: made.own } : {}), ...(made.groups ? { groups: made.groups } : {}) };
         }
         return choice;
     } catch (error) {
@@ -143,6 +143,8 @@ interface StartNote {
     layout: string;
     /** The song beside the patch, as a song file holds it. */
     song?: string;
+    /** Its groups, as `own` lines without the word: known before the patch that has them. */
+    own?: string;
     /** The requests that make the old containers groups again (`CoreImport.groups`). */
     groups?: string[];
     /** Made of a shipped example, not of anything of a person's own. */
@@ -174,7 +176,7 @@ export function exampleProjectName(example: string, all: readonly ProjectMeta[])
 export async function projectFromExample(storage: ProjectStorage, example: WebExample, name?: string): Promise<ProjectMeta> {
     const meta = await storage.create(name ?? exampleProjectName(example.name, await storage.list()));
     for (const blob of example.blobs) await storage.writeBlob(meta.id, blob.hash, blob.bytes);
-    await storage.writeNote(meta.id, 'start.json', startText({ patch: example.patch, layout: example.layout, song: example.song, example: true }));
+    await storage.writeNote(meta.id, 'start.json', startText({ patch: example.patch, layout: example.layout, song: example.song, ...(example.groups && { own: example.groups }), example: true }));
     return meta;
 }
 
@@ -186,6 +188,7 @@ export function readStart(text: string): StartNote | null {
         if (typeof note.patch !== 'string' || typeof note.layout !== 'string') return null;
         const start: StartNote = { patch: note.patch, layout: note.layout };
         if (typeof note.song === 'string' && note.song) start.song = note.song;
+        if (typeof note.own === 'string' && note.own) start.own = note.own;
         const groups = Array.isArray(note.groups) ? note.groups.filter((line) => typeof line === 'string' && /^(group|inside|layout|set|wire) [^\n\r]+$/.test(line)) : [];
         if (groups.length) start.groups = groups;
         if (note.oldSong === true) start.oldSong = true;

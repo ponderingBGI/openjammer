@@ -19,7 +19,7 @@ use super::programs::Who;
 
 /// How one begins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Begin {
     /// Where the last one was.
     On,
@@ -27,6 +27,10 @@ pub enum Begin {
     Anew,
     /// Beside the one that is at something: nothing of it is kept.
     Aside,
+    /// A long job beside the others, kept for itself so that it outlives a start.
+    Job,
+    /// Where the last job was.
+    JobOn,
 }
 
 /// The conversation of one that runs.
@@ -84,8 +88,13 @@ impl Talk {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let at = folder.map_or_else(String::new, |at| at.display().to_string());
-        let key = format!("{} {tools} {at}", who.name());
-        let on = (begin == Begin::On)
+        let job = if matches!(begin, Begin::Job | Begin::JobOn) {
+            "-job"
+        } else {
+            ""
+        };
+        let key = format!("{}{job} {tools} {at}", who.name());
+        let on = matches!(begin, Begin::On | Begin::JobOn)
             .then(|| read(&file).remove(&key))
             .flatten()
             .filter(|id| is_number(id))
@@ -207,6 +216,18 @@ mod tests {
         assert!(!begin(Some(work), &tools, Begin::Aside).is_kept());
         let anew = begin(Some(work), &tools, Begin::Anew);
         assert!(anew.is_kept() && anew.on.is_none());
+        // A job is kept for itself, and leaves the conversation where it was.
+        let job = begin(Some(work), &tools, Begin::Job);
+        assert!(job.is_kept() && job.on.is_none());
+        job.keep("j-1");
+        let on = |how| begin(Some(work), &tools, how).on;
+        assert_eq!(on(Begin::JobOn).as_deref(), Some("j-1"));
+        assert_eq!(on(Begin::On).as_deref(), Some("t-1"));
+        assert_eq!(on(Begin::Job), None);
+        assert_eq!(
+            serde_json::from_str::<Begin>("\"job-on\"").unwrap(),
+            Begin::JobOn
+        );
         // What is no number is not kept.
         for id in ["", "--yolo", "../x", "a b"] {
             anew.keep(id);

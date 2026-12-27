@@ -116,13 +116,36 @@ it('sends Codex what a tool heard as something they say, for it passes no sound 
     const sound = { url: 'data:audio/wav;base64,BB', about: 'x' };
     const here = app((line, write) => {
         if (line.method === 'thread/start') write({ line: { id: line.id, result: { thread: { id: 't1' } } } });
-        if (line.method === 'turn/start' && !String(line.params.input[0].text).startsWith('What `listen`')) write({ line: { id: 90, method: 'item/tool/call', params: { tool: 'listen', arguments: {} } } });
+        if (line.method === 'turn/start' && !String(line.params.input[0].text).startsWith('This is what `listen`')) write({ line: { id: 90, method: 'item/tool/call', params: { tool: 'listen', arguments: {} } } });
         else if (line.method === 'turn/start') write({ line: { method: 'turn/completed', params: { turn: { status: 'completed', error: null } } } });
     });
     await run(work('codex', { account: { service: 'codex', model: 'gpt-6.3-astra' } as never, run: async () => ({ ok: true, text: 'Bars 1 to 2.', sound }) }));
     const [answer, turn] = here.said().slice(-2);
-    expect(answer!.result.contentItems[0].text).toBe('Bars 1 to 2. The sound follows.');
+    expect(answer!.result.contentItems[0].text).toBe('You hear this yourself: the sound comes to you as the next message.\nBars 1 to 2.');
     expect(turn!.params).toMatchObject({ threadId: 't1', input: [{ type: 'text' }, { type: 'audio', url: sound.url }] });
+});
+
+it('gives Antigravity what a tool heard once its turn is over, and it goes on from there', async () => {
+    const sound = { url: 'data:audio/wav;base64,BB', about: 'x' };
+    let prompts = 0;
+    const here = app((line, write) => {
+        const says = (text: string) => write({ line: { method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } } });
+        if (line.method === 'initialize') write({ line: { id: line.id, result: {} } });
+        if (line.method === 'session/new') write({ line: { id: line.id, result: { sessionId: 's' } } });
+        if (line.method === 'session/prompt' && ++prompts === 1) write({ call: 5, name: 'listen', args: {} });
+        else if (line.method === 'session/prompt') {
+            says('The bass is late.');
+            write({ line: { id: line.id, result: { stopReason: 'end_turn' } } });
+        }
+    }, {
+        assistant_answer: () => {
+            const { id } = here.said().find(({ method }) => method === 'session/prompt')!;
+            setTimeout(() => here.tell({ id: 1, line: { id, result: { stopReason: 'end_turn' } } }));
+        },
+    });
+    const done = await run(work('antigravity', { account: { service: 'antigravity', model: 'gemini-4-neon' } as never, run: async () => ({ ok: true, text: 'Bars 1 to 2.', sound }) }));
+    expect(done.text).toBe('The bass is late.');
+    expect(here.said().at(-1)!.params.prompt).toEqual([{ type: 'text', text: expect.stringContaining('`listen` heard') as string }, { type: 'audio', mimeType: 'audio/wav', data: 'BB' }]);
 });
 
 it('asks the person before Pi acts on the computer, and tells it what they said', async () => {

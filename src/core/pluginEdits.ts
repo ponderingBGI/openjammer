@@ -51,6 +51,17 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
         return `${at?.within ?? ''}${value === undefined ? `unset ${ref}` : `set ${ref} ${value}`}`;
     };
 
+    /** The line that gives the input a line sets what it has now. A knob on the front of a group is the group's, not the node's whose window it is in. */
+    const nowOf = (line: string): string => {
+        const [, within = '', kind, ref = ''] = /^(inside (\S+) )?(\S+)$/.exec(aimOf(line)) ?? [];
+        const [node, port] = splitRef(ref);
+        const doc = kind === undefined ? session.patch : session.insides.get(kind)?.patch;
+        const value = doc?.nodes.get(node)?.sets.get(port);
+        return `${within}${value === undefined ? `unset ${ref}` : `set ${ref} ${value}`}`;
+    };
+    /** An input of a node's, or of a group's around it, which is said with its name. */
+    const inputOf = (node: string, input: string): [node: string, port: string] => (input.includes('.') ? splitRef(input) : [node, input]);
+
     /** Record what was done to a node: part of its sound's step, or of what added it, when it comes with one. */
     const record = (place: string, step: PluginStep, more: boolean, comes?: Taken, also?: () => void) => {
         const taken = comes ?? sounds.get(place);
@@ -108,12 +119,12 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
 
     const offs = [
         session.on('step', (node, count, { more, owes, bare }) => {
-            coming = { node, count, more, owes, bare: bare.map((port) => aimOf(now(node, port))), lines: [], undo: [] };
+            coming = { node, count, more, owes, bare: bare.map((input) => aimOf(now(...inputOf(node, input)))), lines: [], undo: [] };
         }),
         session.on('edited', (node, line) => {
             if (coming?.node !== node) return;
             coming.undo.push(line);
-            coming.lines.push(now(node, splitRef(aimOf(line).split(' ').at(-1)!)[1]));
+            coming.lines.push(nowOf(line));
             if (coming.undo.length < coming.count) return;
             const step = coming;
             coming = null;

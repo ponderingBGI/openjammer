@@ -321,14 +321,16 @@ fn run(
     let mut ins = vec![vec![0.0f32; block]; shape.ins as usize];
     let mut outs = vec![vec![0.0f32; block]; shape.outs as usize];
     let (n_ins, n_outs) = (ins.len(), outs.len());
-    // The engine waits for each block of this thread.
-    first::come_first(first::Carries::Blocks);
+    // The engine waits for each block of this thread, and sees to it that it
+    // comes first: this process is confined and cannot.
+    let mut guest = first::Guest::new(first::Carries::Blocks);
     // A new region starts at block 0: the engine may post the first block
     // before this thread looks.
     let mut last = 0;
     // For how many frames each block had something in it that is no number.
     let mut lost = 0;
     while !stop.load(Ordering::Relaxed) {
+        region.set_wants_first(guest.wants());
         let Some(seq) = region.wait_request(last, Duration::from_millis(100)) else {
             continue;
         };
@@ -536,7 +538,6 @@ fn read_requests(to: Sender<Request>) {
 /// do the main-thread work of the plugins: their timers, their descriptors,
 /// their callbacks, and telling the engine what their editors did.
 fn serve() -> i32 {
-    first::start();
     let regions: Arc<Mutex<Vec<Arc<Region>>>> = Arc::default();
     // The engine tells a hung host from a busy one by this beat.
     let beating = Arc::clone(&regions);

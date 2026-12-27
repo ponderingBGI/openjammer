@@ -23,8 +23,8 @@ const FIVE = readFileSync(join(__dirname, 'fixtures/old/five-voices.workflow.jso
 /** Each type, what plays it and the semitones it was moved by. */
 const VOICES = [
     { type: 'piano', kind: 'instrument.piano', transpose: undefined },
-    { type: 'cello', kind: 'instrument.strings', transpose: '-12' },
-    { type: 'electricCello', kind: 'instrument.strings', transpose: '-12' },
+    { type: 'cello', kind: 'instrument.cello', transpose: '-12' },
+    { type: 'electricCello', kind: 'instrument.cello', transpose: '-12' },
     { type: 'violin', kind: 'instrument.violin', transpose: '12' },
     { type: 'saxophone', kind: 'instrument.saxophone', transpose: undefined },
 ] as const;

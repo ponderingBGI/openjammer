@@ -111,6 +111,8 @@ export class StepKeeper {
     private replaced: HistoryEntry | null = null;
     /** The ports of each group, kept current line by line: the kinds are read again only a moment later. */
     private readonly ports = new Map<string, Map<string, string>>();
+    /** What was said of the ports of a group before it was read here: the kinds may still say what they were before that. */
+    private readonly portsAhead = new Map<string, Map<string, string | null>>();
     private moves = new WeakMap<HistoryEntry, Moves>();
     /** Work on the steps, one after another. */
     private chain: Promise<void>;
@@ -162,8 +164,7 @@ export class StepKeeper {
             }),
             session.on('inside', (kind, line) => {
                 const port = /^(remove )?((?:in|out) \S+)/.exec(line);
-                if (port?.[1]) this.ports.get(kind)?.delete(port[2]!);
-                else if (port) this.ports.get(kind)?.set(port[2]!, portAs(line));
+                if (port) this.portSaid(kind, port[2]!, port[1] ? null : portAs(line));
                 touched.insides.add(kind);
                 this.changed(false);
             }),
@@ -173,6 +174,7 @@ export class StepKeeper {
                 this.loaded = true;
                 Object.assign(touched, { patch: true, layout: true });
                 this.ports.clear();
+                this.portsAhead.clear();
                 // Another engine, or the files were changed: what differs is a step too.
                 if (this.started) void this.askPen();
             }),
@@ -223,10 +225,23 @@ export class StepKeeper {
 
     private docs(): State {
         const { session } = this.binding;
-        for (const kind of session.insides.keys()) if (!this.ports.has(kind)) this.ports.set(kind, stateNow(session).insides.get(kind)!.ports);
         const now = stateNow(session);
+        for (const [kind, { ports }] of now.insides) {
+            if (this.ports.has(kind)) continue;
+            this.ports.set(kind, ports);
+            for (const [port, line] of this.portsAhead.get(kind) ?? []) this.portSaid(kind, port, line);
+            this.portsAhead.delete(kind);
+        }
         for (const [kind, inside] of now.insides) inside.ports = this.ports.get(kind)!;
         return now;
+    }
+
+    /** A port of a group was written, or taken away (null). */
+    private portSaid(kind: string, port: string, line: string | null): void {
+        const ports = this.ports.get(kind);
+        if (!ports) this.portsAhead.set(kind, (this.portsAhead.get(kind) ?? new Map<string, string | null>()).set(port, line));
+        else if (line === null) ports.delete(port);
+        else ports.set(port, line);
     }
 
     /** A copy to keep: the session changes its nodes in place. */

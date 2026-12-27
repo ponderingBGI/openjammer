@@ -14,6 +14,7 @@ import { fileOfSound } from '../../store/folderStore';
 import { formatClock, formatSampleDuration } from '../../utils/audioMetadata';
 import { wavePath } from '../Nodes/drawn/pads';
 import { heardAs, type ShelfRow } from './shelf';
+import './CoreLibraryPanel.css';
 
 const WAVE = { x: 0, y: 0, width: 72, height: 24 };
 /** The line in place of a wave that is not known. */
@@ -25,6 +26,8 @@ const LONG = 10;
 const INTO = <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 2v7.5M4.8 6.6 8 9.8l3.2-3.2M2.5 10v3.5h11V10" /></svg>;
 
 interface SoundRowProps {
+    /** What the keys that walk in a field above it know it by. */
+    id?: string;
     session: CoreSession;
     row: ShelfRow;
     current: boolean;
@@ -33,7 +36,7 @@ interface SoundRowProps {
     into: string | null;
     /** Said in place of its length: why it stays, or why it is not heard. */
     said: string | null;
-    style: CSSProperties;
+    style?: CSSProperties;
     /** `part`: how far along the wave of a long sound the press was, 0 to 1. */
     onPress: (row: ShelfRow, event: MouseEvent, part?: number) => void;
     onUse: (row: ShelfRow) => void;
@@ -42,7 +45,7 @@ interface SoundRowProps {
     onKeep: (row: ShelfRow) => void;
 }
 
-export const SoundRow = memo(function SoundRow({ session, row, current, chosen, into, said, style, onPress, onUse, onHold, onKeep }: SoundRowProps) {
+export const SoundRow = memo(function SoundRow({ id, session, row, current, chosen, into, said, style, onPress, onUse, onHold, onKeep }: SoundRowProps) {
     const { kept, file, web, licence, lacks } = row;
     const missing = kept?.blob.where === 'missing';
     const hash = missing ? undefined : kept?.blob.hash;
@@ -82,6 +85,7 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
     const hint = missing ? HINTS.soundMissing : web ? HINTS.freeSong : lacks ? HINTS.songLacking : kept && inUse(kept.blob) ? { ...HINTS.librarySound, hint: placesOf(kept.blob) } : HINTS.librarySound;
     return <ListRow
         ref={ref}
+        id={id}
         role="option"
         tabIndex={current ? 0 : -1}
         selected={chosen}

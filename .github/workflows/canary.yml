@@ -160,6 +160,12 @@ jobs:
           key: ${{ steps.juce-key.outputs.prefix }}${{ hashFiles('core/oj-hosting/cpp/**', 'core/oj-hosting/build.rs') }}
           restore-keys: ${{ steps.juce-key.outputs.prefix }}
 
+      # What the search by meaning reads: too large for the repository. Without it
+      # the search finds by name alone, so a host that is away stops no build.
+      - name: The table of the search by meaning
+        continue-on-error: true
+        run: bun run build:meaning
+
       # The installers carry the new core, as release.yml and
       # build-installers.yml stage it: `--config src-tauri/tauri.core.conf.json`
       # in the matrix args adds these as sidecars and resources, so a canari

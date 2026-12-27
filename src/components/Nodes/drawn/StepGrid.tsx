@@ -11,7 +11,7 @@ import { NodeFold, useNodeRest } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { stepInput } from '../../../core/kindPorts';
-import { useCoreValue } from '../../../core/useCoreValue';
+import { useSeenValue } from '../../../core/useCoreValue';
 import { useGraphStore } from '../../../store/graphStore';
 import { isBlackKey, noteLabel } from '../../controls/noteNames';
 import { useGestureBracket } from '../nodeControls';
@@ -47,7 +47,7 @@ export function StepGrid({ node }: { node: GraphNode }) {
     const keys = steps.map(({ value }) => (value >= 0 ? Math.trunc(value) : REST));
     const long = useDialled(node.id, 'length', from.length, Number(data.length ?? STEPS));
     const length = Math.min(STEPS, Math.max(1, Math.trunc(long.value)));
-    const playing = Number(useCoreValue(`${node.id}.at`) ?? 0) - 1;
+    const playing = Number(useSeenValue(`${node.id}.at`) ?? 0) - 1;
 
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const { begin, end } = useGestureBracket();

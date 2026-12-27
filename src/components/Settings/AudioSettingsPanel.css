@@ -98,19 +98,6 @@
 /* ── Controls ──────────────────────────────────────────────────────────── */
 
 /* What sounds, and what is heard: the name, and the device in the rest of the line. */
-.oj-aud-pick { flex-wrap: nowrap; }
-.oj-aud-pick .oj-set-row__control { flex: 0 1 244px; min-width: 0; }
-.oj-aud-device { flex: 1; min-width: 0; }
-
-.oj-aud-slider .oj-slider {
-    width: 128px;
-}
-
-.oj-aud-slider .oj-set-value {
-    min-width: 4ch;
-    text-align: right;
-}
-
 /* ── Advanced disclosure ───────────────────────────────────────────────── */
 
 .oj-aud-advanced {

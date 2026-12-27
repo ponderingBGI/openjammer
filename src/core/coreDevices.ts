@@ -49,6 +49,7 @@ import { records } from './looperTakes';
 import { morphAt } from './morph';
 import { doesHere, forgetPadsBefore, padsBefore } from './padsAlong';
 import { emptyOverlay, type CoreModel } from './projection';
+import { triesKey } from './trial';
 import { press } from './presses';
 import { formatNumber, quoteText, splitRef } from './protocol';
 import { onceHere } from './web/soundsComing';
@@ -461,6 +462,11 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const heard = readMessage(bytes);
         if (!heard) return;
         const nodes = midiNodes(session).filter(({ name, any }) => any || hearsPort(name, port));
+        if (triesKey(heard)) {
+            // It plays what is looked at in the search: no card comes for it, and nothing it is joined to moves.
+            for (const { id } of nodes) light(id, bytes);
+            return tellHeard(port, heard);
+        }
         for (const { id } of nodes) (passes(port) ? pass : light)(id, bytes);
         if (heard.what === 'note') {
             if (heard.raw) strikes++;

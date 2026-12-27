@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Arrangement, ArrangementTrack } from '../../../song/types';
-import { clipGeometry, laneFor, partInSight, shareBox, sharesOf, tickToPx, virtualizationWindow } from '../geometry';
+import { clipGeometry, laneFor, partInSight, shareBox, sharesOf, stretchInSight, tickToPx, virtualizationWindow } from '../geometry';
 
 describe('arrangement clip geometry', () => {
     it('maps ticks to pixels relative to the visible origin', () => {
@@ -94,5 +94,16 @@ describe('how high a lane is by itself', () => {
         expect(high(sung(10))).toBeGreaterThanOrEqual(10 * 44);
         expect(shareBox(high(sung(10)), { row: 9, of: 10 }).height).toBeGreaterThan(40);
         expect(high(sung(3, 1))).toBe(72);
+    });
+});
+
+describe('stretchInSight', () => {
+    it('holds what is seen, and is the same one while the lanes scroll a little', () => {
+        for (const left of [0, 1, 511, 512, 5000]) {
+            const { from, to } = stretchInSight(left, 900);
+            expect(from).toBeLessThanOrEqual(left);
+            expect(to).toBeGreaterThanOrEqual(left + 900);
+        }
+        expect(stretchInSight(20, 900)).toEqual(stretchInSight(100, 900));
     });
 });

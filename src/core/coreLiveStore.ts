@@ -66,6 +66,19 @@ export function showPlayed(node: string, note: CoreNote): void {
     });
 }
 
+type Same = (a: unknown, b: unknown) => boolean;
+
+/** Whether two objects hold the same, as `same` has it. */
+const alike = (same: Same): Same => (a, b) => {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    const [was, now] = [Object.entries(a), new Map(Object.entries(b))];
+    return was.length === now.size && was.every(([key, value]) => now.has(key) && same(value, now.get(key)));
+};
+
+/** Things that say the same twice are one thing: who shows it is not drawn again for the answer to a question asked every few seconds. */
+const kept = <T>(was: T, now: T): T => (alike(alike(Object.is))(was, now) ? was : now);
+
 /**
  * Follow one session. Returns the function that stops following and clears
  * what was shown.
@@ -78,7 +91,12 @@ export function attachCoreLive(session: CoreSession): () => void {
         if (!alive || answer.gone) return;
         const line = answer.lines.find((l) => l.head === 'audio');
         const input = answer.lines.find((l) => l.head === 'input');
-        useCoreLive.setState({ audio: atAskedLevel(line ? parseAudioLine(line.rest) : null), input: input ? parseInputLine(input.rest) : null, routes: routesOf(answer.lines), audioKnown: true });
+        useCoreLive.setState((was) => ({
+            audio: kept(was.audio, atAskedLevel(line ? parseAudioLine(line.rest) : null)),
+            input: kept(was.input, input ? parseInputLine(input.rest) : null),
+            routes: kept(was.routes, routesOf(answer.lines)),
+            audioKnown: true,
+        }));
     };
     const hasPlugins = () => [...session.patch.nodes.values()].some((node) => session.kinds.get(node.kind)?.plugin);
     const readPlugins = async () => {

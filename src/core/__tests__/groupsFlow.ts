@@ -69,13 +69,15 @@ export function groupsFlow(home: GroupsHome): void {
         expect(patch().wires.get('out.audio')).toBe('group.audio');
         expect(manifest()).toContain('in cutoff value number');
         expect(manifest()).toContain('-> lp.cutoff');
+        // A knob for each node no cable turns is on the front, named after the node (`groupMake.frontLines`).
+        expect(manifest()).toMatch(/^in osc value number default=0\.4 .*-> osc\.level$/m);
         expect(manifest()).toContain('out audio stream audio <- lp.audio');
         expect(layout().nodes.get('group')?.kind).toBe('place');
 
         const card = await until('the group card', () => (store().nodes.get('group')?.childIds.includes('group/osc') ? store().nodes.get('group') : undefined));
         expect(card.type).toBe('container');
         // It makes a sound, so it has a switch, which its card shows as a button.
-        expect(card.ports.map((port) => `${port.direction}:${port.id}`)).toEqual(['input:cutoff', 'input:on', 'output:audio']);
+        expect(card.ports.map((port) => `${port.direction}:${port.id}`)).toEqual(['input:cutoff', 'input:osc', 'input:on', 'output:audio']);
         expect(card.childIds).toEqual(expect.arrayContaining(['group/:inputs', 'group/:outputs', 'group/osc', 'group/lp']));
         expect(card.specialNodes).toEqual(['group/:inputs', 'group/:outputs']);
         expect(store().nodes.get('group/osc')).toMatchObject({ parentId: 'group', data: { freq: 110, level: 0.4 } });
@@ -98,10 +100,20 @@ export function groupsFlow(home: GroupsHome): void {
         expect(useCanvasNavigationStore.getState().currentViewNodeId).toBe('group');
         expect(useCanvasNavigationStore.getState().getCurrentPath().map((node) => node.data.displayName)).toEqual(['Wobbly']);
 
+        store().updateNodeData('group/osc', { freq: 220 });
+        await settle();
+        expect(inner().nodes.get('osc')?.sets.get('freq')).toBe('220');
+        // The knob on the front is the same as the one inside: it is turned from both.
         store().updateNodeData('group/osc', { level: 0.2 });
         await settle();
-        expect(inner().nodes.get('osc')?.sets.get('level')).toBe('0.2');
-        expect(store().nodes.get('group/osc')?.data).toMatchObject({ level: 0.2 });
+        expect(patch().nodes.get('group')?.sets.get('osc')).toBe('0.2');
+        expect(inner().nodes.get('osc')?.sets.get('level')).toBe('0.4');
+        for (const [id, port] of [['group', 'osc'], ['group/osc', 'level']] as const) expect(store().nodes.get(id)?.data).toMatchObject({ [port]: 0.2 });
+        store().updateNodeData('group', { osc: 0.3 });
+        await settle();
+        expect(store().nodes.get('group/osc')?.data).toMatchObject({ level: 0.3 });
+        store().updateNodeData('group/osc', { freq: 110 });
+        await settle();
 
         const added = await binding.addKind('ctl.lfo', { x: 40, y: 400 });
         await settle();

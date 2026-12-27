@@ -10,6 +10,7 @@
 import type { CoreInside } from '../../core/CoreSession';
 import { dropLeadLines, freeGroupKind, freePortName, isGroupKind, kindAfter, leadInLines, leadOutLines, PANEL_IN, PANEL_OUT, portLine, portUses, scopedLines, scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
 import type { Position } from '../../engine/types';
+import { groupInsideLines } from '../../core/groupMake';
 import { patchAfter, withJoints } from '../../core/joins';
 import { freeName, type CoreModel } from '../../core/projection';
 import { quoteText, splitRef, type CoreDoc, type CoreNode, type Kind } from '../../core/protocol';
@@ -148,6 +149,7 @@ export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<
     let asked: string[] = [];
     const together: string[][] = [];
     const apart: string[] = [];
+    const deeper: string[][] = [];
     for (const raw of text.split('\n')) {
         const line = withoutRemark(raw);
         if (!line) continue;
@@ -157,11 +159,20 @@ export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<
             continue;
         }
         if (!id || (op === 'group') !== rest.length > 0) return { refused: `group <id> <node> <node> ..., or ungroup <id>: ${line}` };
-        if ([id, ...rest].some((one) => one.includes('/'))) return { refused: `groups are made and taken apart at the top of the patch only: ${line}` };
-        if (op === 'group') together.push([id, ...rest]);
+        if ([id, ...rest].some((one) => one.includes('/'))) {
+            if (op === 'ungroup') return { refused: `a group inside a group is not taken apart: ${line}` };
+            const { holder } = splitStoreId(id);
+            if (rest.some((one) => splitStoreId(one).holder !== holder)) return { refused: `a group is made where its nodes are, as in: group voice/clean voice/hiss voice/cut. This is not: ${line}` };
+            deeper.push([id, ...rest]);
+        } else if (op === 'group') together.push([id, ...rest]);
         else apart.push(id);
     }
-    if (!asked.length && !together.length && !apart.length) return { refused: 'the edit holds no line' };
+    if (!asked.length && !together.length && !apart.length && !deeper.length) return { refused: 'the edit holds no line' };
+    const called = new Map(asked.flatMap((line) => {
+        const [, id, name] = NAME_LINE.exec(line) ?? [];
+        return id && deeper.some(([made]) => made === id) ? [[id, name!] as const] : [];
+    }));
+    asked = asked.filter((line) => !called.has(NAME_LINE.exec(line)?.[1] ?? ''));
     // The canvas is tidied as the groups leave it.
     const tidy = together.length > 0 && asked.includes('tidy');
     if (tidy) asked = asked.filter((line) => line !== 'tidy');
@@ -179,7 +190,8 @@ export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<
         // What letting go of a port did at the top is done before what is asked there.
         ?? planTop(now, claimed, first.top, placeAt(null), together.length > 0, plan)
         ?? planGroups(now, claimed, together, apart, plan)
-        ?? planFresh(now, asked.filter(waits), fresh, placeAt, plan);
+        ?? planFresh(now, asked.filter(waits), fresh, placeAt, plan)
+        ?? planDeeper(now, deeper, called, claimed, plan);
     if (refused) return refused;
     for (const id of groups) {
         const said = asked.some((line) => NAME_LINE.exec(line)?.[1] === id) ? undefined : wordsOf(id);
@@ -267,6 +279,33 @@ function planGroups(now: Planned, claimed: ReadonlySet<string>, together: string
     const there = (id: string) => !gone.has(id);
     plan.added = [...plan.added.filter(there), ...stands];
     plan.touched = [...plan.touched.filter(there), ...stands];
+    return null;
+}
+
+/** Puts nodes inside a group together into a group in there. Comes last: nothing else in the edit may be about what is in it. */
+function planDeeper(now: Planned, deeper: string[][], called: ReadonlyMap<string, string>, claimed: ReadonlySet<string>, plan: PlannedEdit): Refused | null {
+    const kinds = new Set<string>();
+    const stands = new Set<string>();
+    for (const [asked, ...members] of deeper) {
+        const { holder, local } = splitStoreId(asked!);
+        const level = scopeOf(now.root, now.insides, holder);
+        if (!level?.kind) return { refused: `there is no group ${holder} to go into: make that in an edit before this one` };
+        const ids = members.map((id) => splitStoreId(id).local);
+        const lost = ids.find((id) => !level.model.patch.nodes.has(id));
+        if (lost) return { refused: `there is no node ${holder}/${lost} to group` };
+        const kind = freeGroupKind(now.root.kinds, kinds);
+        const stand = freeName(now.root, 'group', new Set([...claimed, ...stands]));
+        const id = freeName(level.model, local);
+        const lines = groupInsideLines(level.model, now.root.kinds.get(level.kind)!, withJoints(level.model.patch, ids), kind, id, stand);
+        if (!lines) return { refused: `what is in ${holder} is not known yet: try again` };
+        kinds.add(kind);
+        stands.add(stand);
+        now.say(lines);
+        now.say([`inside ${level.kind} layout set ${id}.text ${quoteText(called.get(asked!) ?? wordsOf(id) ?? id)}`]);
+        if (id !== local) plan.renamed.set(asked!, level.prefix + id);
+        plan.added.push(level.prefix + id);
+        plan.touched.push(level.prefix + id);
+    }
     return null;
 }
 

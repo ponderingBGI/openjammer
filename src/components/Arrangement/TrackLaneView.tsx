@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, laneId, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
@@ -60,7 +60,8 @@ function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phr
     }, [sounds, phrase, track, tb, ppq, at]);
 }
 
-export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, takesHeight = 0, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1 }: {
+/** Rendered when something of its own changes, and not for each step of a scroll. */
+export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, takesHeight = 0, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1 }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -194,12 +195,16 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const punch = arrangement.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const ghostStart = Math.max(recordStartTick ?? 0, punch?.startTick ?? 0);
     const ghostEnd = punch?.endTick ?? Number.POSITIVE_INFINITY;
+    // Nothing, for most of them: a header with nothing new is not rendered again.
+    const within = ups.length || at > 0 || isInside ? <>
+            {ups.map((up, depth) => <span key={up.id ?? up.ref} className="arrangement-track__into" style={{ left: `calc(${depth} * var(--step-in))`, background: trackTint(up) }} />)}
+            {at > 0 && <KeyBed trackRef={track.ref} pitches={pitches} top={4 + top} row={row} height={height - top - below} drums={drums} at={at} held={held} />}
+            {isInside && !drums && openSource?.kind === 'midi' && <StripSwitch height={VELOCITY_HEIGHT} at={at} />}
+    </> : undefined;
     return (
         <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${cardChosen ? ' is-card-chosen' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}${shown < 1 ? ' is-folding' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: (laneHeight + takesHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0)) * shown, marginBottom: gap, gridTemplateRows: [laneHeight, ...(takesHeight ? [takesHeight] : []), ...(visibleAutomation ? [AUTOMATION_LANE_HEIGHT] : [])].map((row) => `${row}px`).join(' '), '--track-tint': tint, '--open': at, '--in': ups.length } as CSSProperties}>
             <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} blank={blank} silent={silent} folded={folded}>
-                {ups.map((up, depth) => <span key={up.id ?? up.ref} className="arrangement-track__into" style={{ left: `calc(${depth} * var(--step-in))`, background: trackTint(up) }} />)}
-                {at > 0 && <KeyBed trackRef={track.ref} pitches={pitches} top={4 + top} row={row} height={height - top - below} drums={drums} at={at} held={held} />}
-                {isInside && !drums && openSource?.kind === 'midi' && <StripSwitch height={VELOCITY_HEIGHT} at={at} />}
+                {within}
             </TrackHeader>
             <div className={`arrangement-lane${silent ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerDownCapture={() => useEditingContextStore.setState({ enteredTrackId: trackId })}>
                 {group && <GroupLane arrangement={arrangement} groupId={trackId} pxPerTick={pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight} folded={folded ?? 0} />}
@@ -243,4 +248,4 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
             {!at && !blank && <div className="arrangement-lane__resize" role="separator" aria-orientation="horizontal" aria-label={`Resize ${track.name ?? track.ref} lane`} tabIndex={0} style={{ top: laneHeight - 7 }} onDoubleClick={() => useTrackLaneViewStore.getState().fitLane(trackId)} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); const startY = event.clientY; const before = laneHeight; const all = event.altKey; const ids = arrangement.tracks.map((item) => item.id ?? item.ref); const cleanup = ownPointerGesture(event.pointerId, { move(move) { const next = before + move.clientY - startY; const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, next); else view.setLaneHeight(trackId, next); }, commit() { cleanup(); }, abort() { const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, before); else view.setLaneHeight(trackId, before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />}
         </div>
     );
-}
+});

@@ -120,6 +120,7 @@ function noteOf({ attack: rise, decay: fall, release: end, level: loudest, ends 
             ];
         },
         paths: loudest === LOUDEST ? upToLoudest : pathsOf(loudest),
+        drawsSound: true,
         beads: [peak, ...(fall ? [shoulder] : []), tail],
     };
 }
@@ -133,6 +134,7 @@ const LEAST = 36;
 const DAMPED = 0.99;
 const string: Drawing = {
     ports: ['attack', 'damping', 'level'],
+    drawsSound: true,
     pose: ({ attack, damping, level }) => [EDGE + 24 * roomOf(attack!, 1), highOf(level!, 4), LEAST + RING * clamp((damping! - DAMPED) / (1 - DAMPED), 0, 1)],
     paths: ([x = 0, high = 0, ring = 0], sound) => {
         const gone = x + APART + ring;

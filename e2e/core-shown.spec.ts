@@ -165,6 +165,7 @@ test('what a key does is pulled onto another key as the hand shows it, and Ctrl+
     await explaining(page);
     await page.getByRole('button', { name: 'Settings' }).click();
     const settings = page.getByRole('region', { name: 'Settings' });
+    await settings.getByRole('button', { name: /^Shortcuts/ }).click();
     const own = () => page.evaluate(() => (JSON.parse(localStorage.getItem('openjammer-keybindings') ?? '{}') as { state?: { customBindings: object } }).state?.customBindings ?? {});
     await settings.locator('[data-key="l"]').scrollIntoViewIfNeeded();
     await doAsShown(page, await middle(page, '[data-key="l"]'), 'shownKey');

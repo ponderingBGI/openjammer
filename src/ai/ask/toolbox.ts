@@ -23,7 +23,7 @@ export interface AskTool {
     desktop?: true;
 }
 
-export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'listen' | 'export_song' | 'settings' | 'addons' | 'write_node' | 'remember';
+export type AskToolName = 'edit' | 'look' | 'find' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'listen' | 'export_song' | 'settings' | 'addons' | 'write_node' | 'remember';
 
 const text = (description: string) => ({ type: 'string', description });
 
@@ -49,7 +49,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'tempo* 96, meter* 3/4, section 9 16 Chorus, loop 1 8, loop off   (each a line of its own. The song never gets past a loop that is on)',
             'notes lead 5 A4:0.5 C5 D5!110 -:1 E5:1.5 | F3+A3+C4:4 | =5   (one after another: a key or a drum, + for together, - a rest, :beats, else as the one before, !how hard 1 to 127, else 96. | between bars is checked; =5 is bar 5 again; x4 before the notes plays them four times. They come on top of what is there: clear first to write anew)',
             'chords keys 1 1.5!80 1!65 1.5!70 | Dm9 | Bbmaj7 | F/A C7 | =1   (in place of what the track has in those bars. The rhythm of every bar stands before the first |; without one they are held. Each lies near the one before; Dm9=F3+A3+C4+E4 says its keys)',
-            'drums beat 1 x4 | kick x--xx--- snare --x---x- hat xoxoxoxo   (a bar in even steps: x a hit, o soft, X an accent. In place of those drums there)',
+            'drums beat 1 x4 | kick x--xx--- snare --x---x- hat xoxoxoxo   (a bar in even steps: x a hit, o soft, X an accent. All drums of a bar stand together, and | begins the next bar. In place of those drums there)',
             'clear lead 5 8   (beat.hat is one drum of a track, here and in `bars`)',
             'bars* 1 8 lead +2 steps   (changes what is there and keeps how it is played, of the tracks named or of all: copy 17, move 5, del, +12 semitones, +2 steps in the key, !-15 softer, snap 1/4, swing 58, loose 8. Write straight, then: bars Verse beat.hat swing 58)',
             'chosen* +12   (the same for what they have chosen on the timeline: "this", "these notes")',
@@ -76,6 +76,11 @@ export const ASK_TOOLS: readonly AskTool[] = [
             required: ['what'],
             additionalProperties: false,
         },
+    },
+    {
+        name: 'find',
+        description: 'The search of the app, the same the person has with Ctrl+K: instruments, effects, the sounds of their plugins, their own sound files, songs, settings and all the app can do. `words` are what is looked for (trumpets, dark pad, kick 120-126, effects space, sounds vocal); without them you get the groups there are. Each line begins with what it is known by: a kind goes into `edit`, a setting into `settings`. With `take`, one of the others is taken as a press on it would: a sound of a plugin or a sound file comes onto the canvas, and you are told its node; anything else is done.',
+        parameters: { type: 'object', properties: { words: text('What is looked for, or a group.'), take: text('What one of the lines begins with. Say the same words with it.') }, additionalProperties: false },
     },
     {
         name: 'transport',
@@ -130,10 +135,20 @@ export const ASK_TOOLS: readonly AskTool[] = [
         name: 'listen',
         reads: true,
         description:
-            'Hear the song. You get its sound where you have ears, and else what somebody who has them says of it, with how loud it is. `from` and `to` are a bar (5), a beat of it (5.3) or a section by its name, and one of them alone is that bar or section; without both it is the song from its start, a minute at most. `only` is one track by its name, by itself. `now` hears what comes out at the moment for eight seconds, for one who plays without a song. Nobody else hears it and what plays goes on. When you write music, listen to it once it is there, with what goes before and after it, mend what does not sound good, and listen again: two or three rounds are enough. Notes and counts are read from the patch, not heard. `question` is what you want to know, where it is something of its own.',
+            [
+                'Hear the song: all of it, a part, or single instruments. You get the sound itself where you have ears, and else what somebody who has them says of it. Either way it says where each bar is in the sound, how loud it is and in which range it lies. Nobody else hears it, what plays goes on, and the song need not play for it.',
+                '- Without anything: the whole song, up to five minutes.',
+                '- `from` and `to`: a bar (5), a beat of it (5.3) or a section by its name. One of them alone is that bar or section.',
+                '- `only`: one track or a few by their names, like `bass` or `kick, bass`, together and without the rest.',
+                '- `each`: every instrument by itself, one after the other, where it plays the most; or those in `only`, or in the bars you say. The way to judge the sounds of a song, and to find the one that is off.',
+                '- `question`: what you want to know, where it is something of its own.',
+                '- `mend`: for one that does not hear. Somebody who does takes it in hand as the producer: sounds, mix, notes, parts and form, listening again and again until it is good. Say once what the music is about and what must stay, then leave the rest to them, and do not check or confirm what they do: you cannot hear it. It takes many minutes, changes the patch, and tells you what it did. It goes on by itself when Openjammer is started again. While it is at work, `mend` with something else tells it that; `mend=?` waits for it and gives you what it said.',
+                '- `now`: eight seconds of what comes out at this moment, for one who plays by hand. It is silent when nothing plays: a song is heard without it.',
+                'When you write music, listen once it is there, with what goes before and after it, mend what does not sound good, and listen again: two or three rounds are enough. Notes and counts are read from the patch, not heard.',
+            ].join('\n'),
         parameters: {
             type: 'object',
-            properties: { from: text('A bar, bar.beat or a section.'), to: text('Up to and with this bar or section, or up to this beat.'), only: text('A track by its name.'), now: { type: 'boolean' }, question: text('Like: does the bass cover the kick?') },
+            properties: { from: text('A bar, bar.beat or a section.'), to: text('Up to and with this bar or section, or up to this beat.'), only: text('Tracks by their names, with commas between them.'), each: { type: 'boolean' }, now: { type: 'boolean' }, question: text('Like: does the bass cover the kick?'), mend: text('Like: make the cello sing over the plucks from bar 5, warm and close. The rhythm of the plucks stays.') },
             additionalProperties: false,
         },
     },
@@ -152,8 +167,8 @@ export const ASK_TOOLS: readonly AskTool[] = [
     },
     {
         name: 'settings',
-        description: 'Read the settings, or change some with `patch`: outputDevice (a name from the answer), outputLevel (0 to 1, how loud it plays; a new output starts no louder than the one before, or low where that is not known), sampleRate, themeId. The latency is no setting: it is the shortest the card holds, found by itself, and the answer says it. How loud you yourself speak is none of these: it is `level` of the `audio.talkback` card, called Assistant, which you add where there is none. Without a patch it changes nothing.',
-        parameters: { type: 'object', properties: { patch: { type: 'object' } }, additionalProperties: false },
+        description: 'Every setting of the app. Alone it lists them with what each is and can be; `name` is one of them, or a category like sound, playing, look or keys (the shortcuts). With `to` it is changed: volume 0.5, output M4, theme dark, in-time on, keys.undo Ctrl+Z. A new output starts no louder than the one before. What is the person\'s own to decide is opened in front of them instead. How loud you yourself speak is none of these: it is `level` of the `audio.talkback` card, called Assistant, which you add where there is none.',
+        parameters: { type: 'object', properties: { name: text('A setting or a category.'), to: text('What to put it to.') }, additionalProperties: false },
     },
     {
         name: 'addons',

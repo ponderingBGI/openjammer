@@ -1,7 +1,9 @@
 /** What an agent from outside is doing here, and that the page is open to one at all. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { onDoorWork, startDoor } from '../../ai/door';
+import { loadAskWork } from '../../ai/ask/loadWork';
+import { keptJob, useJob } from '../../ai/assistant/job';
 import { registerWebMcp } from '../../ai/webmcp';
 
 /** An agent thinks between two calls: it is still at work for this long after one. */
@@ -18,6 +20,7 @@ export function useAgentWork(): AgentWork | null {
     useEffect(() => {
         startDoor();
         void registerWebMcp();
+        if (keptJob()) void loadAskWork().then(({ goOnWithJob }) => goOnWithJob()).catch((error: unknown) => console.warn('[job] it does not go on:', error));
     }, []);
     useEffect(() => {
         let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -31,5 +34,7 @@ export function useAgentWork(): AgentWork | null {
             clearTimeout(quiet);
         };
     }, []);
-    return work;
+    // One at a long job shows for as long as that takes, whoever asked for it.
+    const job = useJob(({ at }) => at);
+    return useMemo(() => (job?.apart ? { agent: job.who, touched: job.touched } : work), [job, work]);
 }

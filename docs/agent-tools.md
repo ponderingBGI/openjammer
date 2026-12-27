@@ -33,8 +33,9 @@ There are two ways in, and one toolbox behind both.
 | `transport` | play, stop, go to a place, set the tempo, press a button of a card (`looper.record`) and read what it says then; never one whose run costs something |
 | `devices` | the MIDI devices plugged in: what each control turns, join controls to dials, draw a device no one has drawn ([devices.md](devices.md)); a drawing is not part of undo |
 | `read_song`, `edit_song` | the clips of the timeline, by id and tick ([timeline.md](timeline.md)) |
-| `listen` | hear some bars, a section, one track, or what comes out now: as sound for a model with ears, else in the words of one of the person's Codex, and how loud it is either way |
+| `listen` | hear the whole song, some bars, a section, a few tracks, each instrument by itself (`each`), or what comes out now: as sound for a model with ears, else in the words of one of the person's Codex or Antigravity. Either way with where each bar is in it, how loud it is and in which range it lies |
 | `export_song` | render the song to a file beside the patch, or as a download when the page runs its own engine |
+| `find` | the search of the app (Ctrl+K) in words: instruments, effects, plugin sounds, sound files, settings, actions; `take` does what a press on one would |
 | `settings` | read and change the sound card's settings and the theme; not part of undo |
 | `addons` | list the add-ons, add or remove one; not part of undo. Whether a file adds what it needs without asking stays the person's to say |
 | `write_node` | desktop only: write a new kind of node |

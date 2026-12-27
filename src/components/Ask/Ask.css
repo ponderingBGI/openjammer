@@ -9,6 +9,9 @@
     font-family: var(--font-sans);
 }
 
+/* Over the timeline and the controls. */
+.ask.is-over { z-index: calc(var(--z-panel) + 3); }
+
 /* ---- the box that changes shape: the field, and the slip it leaves behind ---- */
 
 .ask-box {
@@ -49,8 +52,15 @@
 }
 
 .ask-field__inside {
-    width: 340px;
+    /* One width for all it shows, and the last row at its foot: nothing jumps while words are typed. */
+    display: flex;
+    flex-direction: column;
+    width: 526px;
+    max-width: calc(100vw - 24px);
 }
+
+.ask-field__inside > * { flex: none; }
+.ask-field__inside > .ask-does { margin-top: auto; }
 
 .ask-field__words {
     display: flex;
@@ -122,6 +132,8 @@
 }
 
 .ask-field__words textarea::placeholder { color: var(--text-muted); }
+/* Why it was found, where its name does not say. */
+.ask-field__why { margin-left: var(--space-sm); font-style: normal; color: var(--text-muted); }
 .ask-field__fitting .ask-field__none { color: var(--text-muted); cursor: default; }
 
 /* A setting is changed in its row: its name, and the control at the end of it. */
@@ -176,6 +188,59 @@
     translate: 0 -50%;
 }
 
+/* The way to the assistant, as one more thing to choose. */
+.ask-field__ask { padding: 8px 12px 8px 44px; margin: 0 8px 8px; font-size: var(--text-md); line-height: 20px; color: var(--text-secondary); cursor: pointer; border-radius: 14px; }
+.ask-field__ask[aria-selected='true'] { color: var(--text-primary); background: var(--bg-tertiary); }
+
+/* What the keys do now. */
+.ask-does { display: flex; gap: var(--space-md); align-items: center; min-height: 20px; padding: 7px 16px 8px; margin: 0; font-size: var(--text-sm); line-height: 18px; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); }
+.ask-does__about { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-does__key { flex: none; white-space: nowrap; }
+.ask-field__fitting li[data-say] { align-items: center; justify-content: flex-start; color: var(--text-secondary); }
+.ask-field__fitting li[data-say] kbd { margin-left: auto; }
+
+/* The person's own sounds, as the library has them. */
+.ask-sounds { padding: 0 8px 8px; }
+.ask-sounds .sound-row { position: relative; font-weight: 400; border-radius: 14px; }
+.ask-sounds .ask-field__fitting { padding: 0; }
+.ask-found h3 small { margin-left: var(--space-sm); font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--text-muted); }
+.ask-field:has(.ask-found[data-carried]) { pointer-events: none; opacity: 0; transition: opacity var(--motion-fast); }
+
+/* ---- what the search can be made smaller to: words to press ---- */
+
+.ask-scopes { position: relative; display: flex; flex-wrap: nowrap; gap: 4px; padding: 0 12px 10px; overflow: hidden; }
+.ask-scopes[data-all] { flex-wrap: wrap; }
+.ask-scopes button { flex: none; }
+/* Measured, but not there. */
+.ask-scopes [data-over] { visibility: hidden; order: 1; }
+.ask-scopes button { padding: 5px 11px; font: inherit; font-size: var(--text-sm); line-height: 18px; color: var(--text-secondary); cursor: pointer; background: var(--bg-secondary); border: 0; border-radius: 14px; transition: background-color var(--motion-fast), color var(--motion-fast); }
+.ask-scopes button:hover { color: var(--text-primary); background: var(--bg-tertiary); }
+.ask-scopes button[aria-pressed='true'] { color: var(--bg-node); background: var(--text-primary); }
+p.ask-field__none { padding: 0 16px 14px; margin: 0; font-size: var(--text-md); color: var(--text-muted); }
+
+/* ---- the shortcuts: their keyboard, over the list ---- */
+
+.ask-keys { padding: 2px 16px 14px; }
+
+/* ---- the settings: tiles that are flicked ---- */
+
+.ask-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 12px 12px; margin: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; scrollbar-width: none; }
+.ask-tiles li { display: flex; flex-direction: column; gap: 6px; justify-content: space-between; min-height: 62px; padding: 9px 12px 10px; cursor: pointer; user-select: none; background: var(--bg-secondary); border-radius: 14px; transition: background-color var(--motion-fast); }
+.ask-tiles li[aria-selected='true'] { background: var(--bg-tertiary); }
+.ask-tiles li[data-is='level'] { cursor: default; }
+.ask-tiles__name { font-size: var(--text-sm); line-height: 16px; color: var(--text-secondary); }
+.ask-tiles__now { display: flex; gap: var(--space-sm); align-items: center; justify-content: space-between; min-width: 0; min-height: 20px; font-size: var(--text-md); font-weight: 600; }
+.ask-tiles__now .oj-slider { flex: 1; min-width: 0; }
+.ask-tiles__now output { font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ask-tiles__now svg { flex: none; color: var(--text-muted); }
+/* What was found, a part under the other. */
+.ask-found { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ask-found > :is(.ask-shelf, .ask-tiles, .ask-field__fitting) { max-height: none; overflow: visible; }
+.ask-found h3 { padding: 6px 16px 4px; margin: 0; font-size: var(--text-sm); font-weight: 600; line-height: 18px; color: var(--text-secondary); }
+.ask-tiles__value [data-other] { font-weight: 400; color: var(--text-muted); }
+.ask-tiles__value > span + span { margin-left: var(--space-sm); }
+.ask-tiles__value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* ---- the shelf: what can be added, each as a picture of itself ---- */
 
 .ask-field__inside:has(.ask-shelf) {
@@ -198,6 +263,9 @@
 }
 
 .ask-shelf li {
+    /* There are hundreds of plugins: those out of sight cost nothing. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 85px;
     display: grid;
     gap: 6px;
     justify-items: center;
@@ -602,6 +670,38 @@
     place-items: center;
 }
 
+/* At the pebble it is the pebble, grown to the side. */
+.ask-slip[data-joined='true'] {
+    border-radius: 17px;
+}
+
+.ask-slip[data-joined='true'] .ask-slip__inside {
+    gap: 0;
+    align-items: flex-end;
+    max-width: 360px;
+    min-height: 46px;
+    padding: 0 6px 0 0;
+}
+
+.ask-slip[data-joined='true'] .ask-slip__strand {
+    width: 46px;
+    height: 46px;
+}
+
+.ask-slip[data-joined='true'] .ask-slip__text {
+    align-self: center;
+    padding: 12px 8px 12px 0;
+}
+
+.ask-slip[data-joined='true'] .ask-slip__stop {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    min-height: 0;
+    padding: 0;
+    margin: 9px 0;
+}
+
 .ask-slip__strand > * {
     grid-area: 1 / 1;
 }
@@ -619,7 +719,7 @@
     opacity: 1;
 }
 
-.ask-slip:hover .ask-strand,
+.ask-slip:not([data-joined='true']):hover .ask-strand,
 .ask-slip__strand:focus-within .ask-strand {
     opacity: 0;
 }
@@ -928,6 +1028,22 @@
 .ask-pebble:focus-visible {
     outline: 0;
     box-shadow: var(--shadow-overlay), var(--focus-ring);
+}
+
+/* What was asked is drawn around it: it is only pressed there. */
+.ask-pebble[data-joined='true'],
+.ask-pebble[data-joined='true']:is(:hover, :focus-visible) {
+    grid-template-columns: auto 0fr;
+    background: transparent;
+    box-shadow: none;
+}
+
+.ask-pebble[data-joined='true'] > * {
+    visibility: hidden;
+}
+
+.ask-pebble[data-joined='true']:focus-visible {
+    box-shadow: var(--focus-ring);
 }
 
 /* While the field that grew out of it is open, the pebble is the field. */

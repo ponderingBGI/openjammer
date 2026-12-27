@@ -1,0 +1,13 @@
+node room place x=4502 y=40
+node duck place x=2546 y=40
+node swirl place x=2878 y=14
+node echo place x=3206 y=14
+node mix8 place x=0 y=0
+node mix9 place x=0 y=0
+node mix12 place x=0 y=0
+node mix14 place x=2288 y=0
+node mix17 place x=0 y=0
+node mix18 place x=0 y=0
+node backing place x=1632 y=-799 text="Backing Strings"
+node clarity place x=1960 y=-799 text="String Clarity"
+node bass_eq place x=-328 y=0 text="Bass eq"

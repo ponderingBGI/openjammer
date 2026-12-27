@@ -47,6 +47,8 @@ export async function takeBack(binding: CoreGraphBinding, who: string): Promise<
             await binding.idle();
             if (isBack() || held) break;
         }
+        // The nodes that went are gone from the patch too, so that their names are free for what comes next.
+        await binding.idle();
         const refused = await songEditsSent();
         if (!isBack() || refused.length) return { ok: false, summary: held || refused.join('; ') || 'the engine did not take it back' };
         for (const entry of those) gone.add(entry);

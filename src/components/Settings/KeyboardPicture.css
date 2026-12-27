@@ -33,8 +33,13 @@
     cursor: pointer;
     touch-action: none;
 }
+.keyboard-picture__key.does.is-beside:not(.is-picked, .is-under) {
+    background: color-mix(in oklab, var(--text-primary) 4%, transparent);
+    box-shadow: none;
+    color: var(--text-muted);
+}
 .keyboard-picture__key.is-own { color: var(--accent-ink); }
-.keyboard-picture__key.does:hover { background: color-mix(in oklab, var(--text-primary) 12%, var(--bg-tertiary)); }
+.keyboard-picture__key.does:hover:not(.is-picked, .is-under) { background: color-mix(in oklab, var(--text-primary) 12%, var(--bg-tertiary)); }
 
 /* A key goes down as far as it stands up. */
 .keyboard-picture__key.does:active,

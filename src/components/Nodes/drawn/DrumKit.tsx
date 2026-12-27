@@ -6,7 +6,7 @@
  * the same drums.
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { GraphNode } from '../../../engine/types';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
@@ -18,12 +18,23 @@ import { prefersReducedMotion } from '../../../motion/spring';
 import { useDialled } from '../useDialled';
 import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, letterAt, pieceOf, recordedKey, recordedPieceOf, under as placeUnder, type Piece } from './kit';
 import { Letter } from './Letter';
+import { put, putStyle } from './put';
 import { useHands } from './useHands';
 import './DrumKit.css';
 
 type Under = NonNullable<ReturnType<typeof placeUnder>>;
 
-export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
+/** The parts of a drum on the page, found once: it is drawn anew each frame while it rings. */
+interface Parts {
+    group: SVGGElement | null;
+    moves: Element | null;
+    ripple: Element | null;
+    dome: Element | null;
+    left: Element | null;
+    right: Element | null;
+}
+
+export const DrumKit = memo(function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
     const recorded = kind === DRUM_KIT.kind;
     /** How long it rings, by the name each kind has for it. */
     const rings = recorded ? 'release' : 'decay';
@@ -35,24 +46,41 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
     const letters = useStruckBy(node.id);
 
     const svgRef = useRef<SVGSVGElement>(null);
+    const drums = useRef<Parts[]>([]);
     const motion = useRef(new KitMotion());
     const stop = useRef<(() => void) | null>(null);
     const longer = useRef(decay);
     const size = useRef(1);
+    useLayoutEffect(() => {
+        const svg = svgRef.current;
+        drums.current = svg
+            ? KIT.map((one) => {
+                const group = svg.querySelector<SVGGElement>(`[data-drum="${one.name}"]`);
+                return {
+                    group,
+                    moves: group?.querySelector('[data-part="moves"]') ?? null,
+                    ripple: group?.querySelector('[data-part="ripple"]') ?? null,
+                    dome: group?.querySelector('[data-part="dome"]') ?? null,
+                    left: group?.querySelector('[data-part="left"]') ?? null,
+                    right: group?.querySelector('[data-part="right"]') ?? null,
+                };
+            })
+            : [];
+    }, []);
     useEffect(() => {
         longer.current = decay;
         // A smaller drum sounds higher.
         size.current = 1 - tune * 0.008;
-        draw(svgRef.current, motion.current, size.current);
+        draw(drums.current, motion.current, size.current);
     }, [decay, tune]);
     useEffect(() => () => stop.current?.(), []);
 
     const strike = useCallback((piece: number, edge: boolean, velocity: number, at?: readonly [number, number]) => {
         motion.current.hit(piece, edge, velocity, longer.current, at);
-        draw(svgRef.current, motion.current, size.current);
+        draw(drums.current, motion.current, size.current);
         stop.current ??= everyLiveInCard((seconds) => {
             const moving = motion.current.step(seconds);
-            draw(svgRef.current, motion.current, size.current);
+            draw(drums.current, motion.current, size.current);
             if (!moving) stop.current = null;
             return !moving;
         });
@@ -94,7 +122,7 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
         </g>)}
         {letters && [...letters].map(([key, letter], at) => <Letter key={key} letter={letter} at={at} {...letterAt(key)} />)}
     </svg>;
-}
+});
 
 /** The light on lathed metal: two wedges across from each other. */
 function sheen(r: number): string {
@@ -141,43 +169,42 @@ function Shape({ one, skin }: { one: Piece; skin: string }) {
 }
 
 /** Put the kit on the screen as it is now. */
-function draw(svg: SVGSVGElement | null, motion: KitMotion, size: number): void {
-    if (!svg) return;
+function draw(kit: readonly Parts[], motion: KitMotion, size: number): void {
+    if (!kit.length) return;
     const still = prefersReducedMotion();
-    KIT.forEach((one, i) => {
-        const group = svg.querySelector<SVGGElement>(`[data-drum="${one.name}"]`);
-        if (!group) return;
+    for (let i = 0; i < KIT.length; i++) {
+        const one = KIT[i]!;
+        const parts = kit[i];
+        if (!parts?.group) continue;
+        const { group, moves } = parts;
         const now = motion.pieces[i]!;
         const swing = still ? 0 : now.swing;
-        const part = (name: string) => group.querySelector(`[data-part="${name}"]`);
-        group.style.setProperty('--lit', now.lit.toFixed(3));
-        const moves = part('moves');
+        putStyle(group, '--lit', now.lit.toFixed(3));
         switch (one.make) {
             case 'skin': {
-                moves?.setAttribute('transform', `translate(${one.x} ${one.y}) scale(${(size * (1 - swing)).toFixed(4)})`);
-                const ripple = part('ripple');
-                ripple?.setAttribute('cx', String(now.at[0] * one.r));
-                ripple?.setAttribute('cy', String(now.at[1] * one.r));
-                ripple?.setAttribute('r', String(still ? 0 : now.ripple * one.r * 1.7));
-                group.style.setProperty('--ripple', (1 - now.ripple).toFixed(3));
+                put(moves, 'transform', `translate(${one.x} ${one.y}) scale(${(size * (1 - swing)).toFixed(4)})`);
+                put(parts.ripple, 'cx', String(now.at[0] * one.r));
+                put(parts.ripple, 'cy', String(now.at[1] * one.r));
+                put(parts.ripple, 'r', String(still ? 0 : now.ripple * one.r * 1.7));
+                putStyle(group, '--ripple', (1 - now.ripple).toFixed(3));
                 break;
             }
             case 'cymbal': {
                 const { disc, dome } = leaning(one, { ...now, swing });
-                moves?.setAttribute('transform', disc);
-                part('dome')?.setAttribute('transform', `translate(${dome[0].toFixed(2)} ${dome[1].toFixed(2)})`);
+                put(moves, 'transform', disc);
+                put(parts.dome, 'transform', `translate(${dome[0].toFixed(2)} ${dome[1].toFixed(2)})`);
                 break;
             }
             case 'hands': {
                 // Apart, and together with the clap.
                 const apart = Math.max(0, 1 - Math.abs(swing) * 1.8);
-                moves?.setAttribute('transform', `translate(${one.x} ${one.y})`);
-                part('left')?.setAttribute('transform', `translate(${(-2 - 4.5 * apart).toFixed(2)} 0) rotate(${(-8 - 14 * apart).toFixed(1)})`);
-                part('right')?.setAttribute('transform', `translate(${(2 + 4.5 * apart).toFixed(2)} 0) rotate(${(8 + 14 * apart).toFixed(1)})`);
+                put(moves, 'transform', `translate(${one.x} ${one.y})`);
+                put(parts.left, 'transform', `translate(${(-2 - 4.5 * apart).toFixed(2)} 0) rotate(${(-8 - 14 * apart).toFixed(1)})`);
+                put(parts.right, 'transform', `translate(${(2 + 4.5 * apart).toFixed(2)} 0) rotate(${(8 + 14 * apart).toFixed(1)})`);
                 break;
             }
             case 'egg':
-                moves?.setAttribute('transform', `translate(${(one.x - swing * 4).toFixed(2)} ${(one.y - swing * 7).toFixed(2)}) rotate(${(-30 + swing * 26).toFixed(1)})`);
+                put(moves, 'transform', `translate(${(one.x - swing * 4).toFixed(2)} ${(one.y - swing * 7).toFixed(2)}) rotate(${(-30 + swing * 26).toFixed(1)})`);
         }
-    });
+    }
 }

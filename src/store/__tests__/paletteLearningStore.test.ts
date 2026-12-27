@@ -37,7 +37,7 @@ function resetStore(): void {
     usePaletteLearningStore.setState({
         frecency: {},
         ctxFrecency: {},
-        prefixWins: {},
+        taken: {},
         lastUsed: {},
     });
 }
@@ -98,9 +98,9 @@ describe('paletteLearningStore (M2)', () => {
                 .getState()
                 .recordPick('node.add.looper', ctx, 'loop');
 
-            expect(usePaletteLearningStore.getState().prefixWins['loo']).toBe(
-                'node.add.looper',
-            );
+            expect(usePaletteLearningStore.getState().takenFor(' LOOP ')).toEqual({ key: 'node.add.looper', times: 1 });
+            expect(usePaletteLearningStore.getState().takenFrom('lo')).toBe('node.add.looper');
+            expect(usePaletteLearningStore.getState().takenFor('loo')).toBeUndefined();
         });
 
         it('overrides the prefix winner when a different pick uses the same prefix', () => {
@@ -110,10 +110,12 @@ describe('paletteLearningStore (M2)', () => {
             const store = () => usePaletteLearningStore.getState();
 
             store().recordPick('node.add.looper', ctx, 'lo');
-            expect(store().prefixWins['lo']).toBe('node.add.looper');
+            expect(store().takenFor('lo')?.key).toBe('node.add.looper');
 
             store().recordPick('node.add.lowpass', ctx, 'lo');
-            expect(store().prefixWins['lo']).toBe('node.add.lowpass');
+            expect(store().takenFor('lo')).toEqual({ key: 'node.add.lowpass', times: 1 });
+            store().recordPick('node.add.lowpass', ctx, 'lo');
+            expect(store().takenFor('lo')?.times).toBe(2);
         });
     });
 

@@ -1,0 +1,26 @@
+node room audio.reverb size=0.65 damping=0.48 mix=0.15
+node duck audio.duck depth=0.26 release=0.16
+node swirl audio.phaser rate=0.38 depth=0.86 feedback=0.54 mix=0
+node echo audio.delay time=0.41667 feedback=0.46 mix=0
+node mix8 audio.mix
+node mix9 audio.mix
+node mix12 audio.mix
+node mix14 audio.mix
+node mix17 audio.mix
+node mix18 audio.mix
+node backing audio.gain glide=0.045
+node clarity audio.eq low=-2.4 low_freq=145 mid=-2.8 mid_freq=285 mid_q=0.82
+node bass_eq audio.eq low=-2 low_freq=66 mid=-3 mid_freq=185 mid_q=1 high=1.5 high_freq=1100
+
+wire room.audio -> duck.audio
+wire duck.audio -> mix8.b
+wire mix8.audio -> mix9.a
+wire swirl.audio -> echo.audio
+wire mix9.audio -> mix12.a
+wire mix12.audio -> swirl.audio
+wire mix14.audio -> mix17.a
+wire mix17.audio -> mix18.a
+wire mix18.audio -> room.audio
+wire backing.audio -> clarity.audio
+wire clarity.audio -> mix14.a
+wire bass_eq.audio -> mix17.b

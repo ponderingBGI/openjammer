@@ -117,6 +117,9 @@ test('Stop stops a song that was put into a group while it played, and Play begi
     await expect.poll(() => loudness(page), { timeout: 15_000 }).toBeGreaterThan(0.01);
     await page.keyboard.press('ControlOrMeta+g');
     await expect(node(page, 'player')).toHaveCount(0);
+    // A group is named as it is made: until that is done the keys write its name.
+    await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect.poll(() => loudness(page), { timeout: 15_000 }).toBeGreaterThan(0.01);
     await page.keyboard.press('Space');
     await expect.poll(async () => (await askEngine(page, 'transport')).join()).toContain(' paused ');

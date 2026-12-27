@@ -112,11 +112,11 @@ describe('chooseProject', () => {
         const { storage, blobsOf } = memory();
         await storage.create('Sampler');
         const bytes = new Uint8Array([1, 2, 3]);
-        const meta = await projectFromExample(storage, { name: 'sampler', patch: 'node smp audio.sampler\n', layout: 'node smp place x=0 y=0\n', song: 'node song song\n', blobs: [{ hash: 'a'.repeat(64), bytes }] });
+        const meta = await projectFromExample(storage, { name: 'sampler', patch: 'node smp audio.sampler\n', layout: 'node smp place x=0 y=0\n', song: 'node song song\n', groups: 'group.1\ngroup.1 node lp audio.lowpass', blobs: [{ hash: 'a'.repeat(64), bytes }] });
         expect(meta.name).toBe('Sampler 2');
         expect(blobsOf(meta.id).get('a'.repeat(64))).toEqual(bytes);
         const choice = await chooseProject(options(storage, { remembered: () => meta.id }));
-        expect(choice.start).toEqual({ patch: 'node smp audio.sampler\n', layout: 'node smp place x=0 y=0\n', song: 'node song song\n', lenient: true });
+        expect(choice.start).toEqual({ patch: 'node smp audio.sampler\n', layout: 'node smp place x=0 y=0\n', song: 'node song song\n', own: 'group.1\ngroup.1 node lp audio.lowpass', lenient: true });
         expect(exampleProjectName('loop-station', [])).toBe('Loop station');
     });
 

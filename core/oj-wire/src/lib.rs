@@ -64,6 +64,7 @@ const BAR_AT: usize = 284;
 const BAR_START_AT: usize = 288;
 const PER_BAR_AT: usize = 292;
 const UNIT_AT: usize = 296;
+const FIRST_AT: usize = 300;
 const EVENTS_AT: usize = 320;
 const EVENT_BYTES: usize = 24;
 const MADE_AT: usize = EVENTS_AT + MAX_EVENTS * EVENT_BYTES;
@@ -341,6 +342,18 @@ impl Region {
         self.get(LATENCY_AT)
     }
 
+    /// The host's thread that runs the blocks says by its number that it wants
+    /// to come before ordinary ones ([`first::Guest`]), or by 0 that it does
+    /// not, or already comes first.
+    pub fn set_wants_first(&self, thread: u32) {
+        self.put(FIRST_AT, thread);
+    }
+
+    /// The thread of the host that wants to come first, or 0.
+    pub fn wants_first(&self) -> u32 {
+        self.get(FIRST_AT)
+    }
+
     /// Say how the plugin does: 0 when it does well, or [`LOST`].
     pub fn set_status(&self, status: u32) {
         self.put(STATUS_AT, status);
@@ -520,10 +533,11 @@ impl Region {
     }
 }
 
-/// How often this thread had to wait for its memory, and how often something
-/// else was run in its place, since it began.
+/// How often this thread had to wait for its memory, how often something else
+/// was run in its place, and how often the memory had to come from the disk,
+/// since it began.
 #[cfg(target_os = "linux")]
-pub fn held_up() -> [i64; 2] {
+pub fn held_up() -> [i64; 3] {
     // SAFETY: a struct of plain numbers, for which zeros are fine, that the
     // kernel fills in.
     let used = unsafe {
@@ -531,12 +545,16 @@ pub fn held_up() -> [i64; 2] {
         libc::getrusage(libc::RUSAGE_THREAD, &mut used);
         used
     };
-    [used.ru_minflt + used.ru_majflt, used.ru_nivcsw]
+    [
+        used.ru_minflt + used.ru_majflt,
+        used.ru_nivcsw,
+        used.ru_majflt,
+    ]
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn held_up() -> [i64; 2] {
-    [0, 0]
+pub fn held_up() -> [i64; 3] {
+    [0; 3]
 }
 
 /// Sleep until `word` may no longer hold `expected`, or `timeout` passes. It

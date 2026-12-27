@@ -4,6 +4,8 @@ says  Play keys, strings, winds and drums
 kind  instrument.acoustic-guitar
 kind  instrument.bass
 kind  instrument.brass
+kind  instrument.brushes
+kind  instrument.cello
 kind  instrument.clarinet
 kind  instrument.double-bass
 kind  instrument.drum-machine

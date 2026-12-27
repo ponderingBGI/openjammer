@@ -55,6 +55,7 @@ serde_json = "1.0.150"
 cpal = { version = "0.18.1", optional = true }
 # MIDI controllers, behind the `midir` feature. On Linux it needs the ALSA
 # headers (libasound2-dev) to build, so it is off by default. MIT.
+# Not with its `avoid_timestamping`: on Linux it stops at the first message.
 midir = { version = "0.11.2", optional = true }
 # Light over the network (`light.rs`): the networks this computer is on, and
 # the one a packet for everybody leaves through, which the standard library
@@ -77,7 +78,7 @@ default = []
 # Play a served patch on the computer's sound card (`oj serve --play`).
 cpal = ["dep:cpal", "dep:alsa"]
 # Take notes from MIDI controllers (`midi.in`).
-midir = ["dep:midir"]
+midir = ["dep:midir", "dep:alsa"]
 
 # Confines the compiler that builds kinds. Linux only; elsewhere builds are not confined.
 [target.'cfg(target_os = "linux")'.dependencies]

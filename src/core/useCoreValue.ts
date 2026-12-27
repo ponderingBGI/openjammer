@@ -3,9 +3,10 @@
  * frame, and a meter driver that does not render at all.
  */
 
-import { useCallback, useEffect, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useSyncExternalStore, type RefObject } from 'react';
 import type { MeterHandle } from '@openjammer/oj-ui';
 import { useCoreRuntime } from './coreRuntime';
+import { hearSeen, SightContext, useLast } from './inSight';
 
 const nothing = () => () => {};
 
@@ -21,13 +22,27 @@ export function useCoreValue(ref: string | null): string | undefined {
     return useSyncExternalStore(subscribe, read);
 }
 
+/**
+ * {@link useCoreValue} for what only shows it, on a card: out of sight it asks for nothing and
+ * stays at what it saw last. `shut`: it cannot be seen now though its card is.
+ */
+export function useSeenValue(ref: string | null, shut = false): string | undefined {
+    const hub = useCoreRuntime((state) => state.hub);
+    const sight = useContext(SightContext);
+    const asks = hub !== null && ref !== null && !shut;
+    const subscribe = useCallback((changed: () => void) => (asks ? hearSeen(hub, sight, ref, changed) : nothing()), [asks, hub, ref, sight]);
+    const read = useCallback(() => (asks ? hub.get(ref) : undefined), [asks, hub, ref]);
+    return useLast(ref, useSyncExternalStore(subscribe, read));
+}
+
 /** Drive a {@link MeterHandle} from an output holding a 0..1 level, with no React work per value. */
 export function useCoreMeter(ref: string | null, meter: RefObject<MeterHandle | null>): void {
     const hub = useCoreRuntime((state) => state.hub);
+    const sight = useContext(SightContext);
     useEffect(() => {
         if (!hub || !ref) return undefined;
         const show = (value: string | undefined) => meter.current?.setSignal(Number(value ?? 0));
         show(hub.get(ref));
-        return hub.subscribe(ref, show);
-    }, [hub, ref, meter]);
+        return hearSeen(hub, sight, ref, show);
+    }, [hub, ref, meter, sight]);
 }

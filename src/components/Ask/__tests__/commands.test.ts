@@ -18,7 +18,7 @@ import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
-import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
+import { commandNamed, firstCommands, fittingCommands, pickCommand, whyOf } from '../commands';
 
 const run = vi.fn();
 const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; goodFor?: Record<string, number>; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
@@ -635,6 +635,8 @@ describe('the commands that fit', () => {
         add('out', 'Take out ComfyUI', { keywords: ['comfyui'] });
         expect(fitting('comfyui')).toEqual([['Take out ComfyUI', false]]);
         for (const words of ['take', 'take out']) expect(fitting(words), words).toEqual([]);
+        add('fx', 'Take out Effects', { keywords: ['echo', 'reverb'] });
+        expect(fitting('echo')).toEqual([]);
         expect(fitting('take out com')).toEqual([['Take out ComfyUI', true]]);
     });
 
@@ -645,6 +647,11 @@ describe('the commands that fit', () => {
         // One's own habit goes before that.
         pickCommand(fittingCommands('d', buildPaletteCtx())[1]!.action, buildPaletteCtx(), 'd');
         expect(fitting('d').map(([title]) => title)).toEqual(['Toggle DevLog', 'Add Delay']);
+    });
+
+    it('say the word they were found by where their name does not', () => {
+        const delay = { id: 'delay', kind: 'audio.delay', title: 'Add Delay', group: 'Sound', aka: ['echo', 'tape'], keywords: ['node', 'audio.delay'], targets: ['global' as const], run };
+        expect(['ech', 'tape', 'delay', 'del', 'node', 'audio.d'].map((words) => whyOf(words, delay))).toEqual(['echo', 'tape', undefined, undefined, undefined, undefined]);
     });
 
     it('are none for a sentence', () => {
@@ -658,6 +665,19 @@ describe('the commands that fit', () => {
         pickCommand(recorder, ctx, 're');
         expect(run).toHaveBeenCalledOnce();
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
+    });
+
+    it('are what was taken for the same words before, also where it is not called so', () => {
+        const ctx = buildPaletteCtx();
+        const [undo] = fittingCommands('undo', ctx);
+        pickCommand(fittingCommands('reverb', ctx)[0]!.action, ctx, 'Like in a  cave');
+        expect(fittingCommands('like in a cave', ctx)).toMatchObject([{ action: { id: 'reverb' }, named: true, before: true }]);
+        expect(fitting('like in a')).toEqual([]);
+        // Once is not enough to stand before what has the name.
+        pickCommand(undo!.action, ctx, 'reverb');
+        expect(fitting('reverb').map(([title]) => title)).toEqual(['Add Reverb', 'Undo']);
+        pickCommand(undo!.action, ctx, 'reverb');
+        expect(fitting('reverb').map(([title]) => title)).toEqual(['Undo', 'Add Reverb']);
     });
 
     it('are the shelf while nothing is typed, always at the same places, and behind it what else the person adds', () => {
@@ -752,13 +772,13 @@ describe('the parts of the app, by the names people have for them', () => {
         expect(meant('keyboard')).toBe('Add Keys');
     });
 
-    it('a part of the settings opens at that part', () => {
-        const parts = ['settings', 'audio settings', 'keyboard shortcuts', 'updates'].map((words) => {
+    it('a category of the settings opens at it', () => {
+        const parts = ['settings', 'audio settings', 'keyboard shortcuts', 'updates', 'about'].map((words) => {
             useSettingsPanel.getState().close();
             pick(words);
-            return useSettingsPanel.getState().asked?.part;
+            return useSettingsPanel.getState().asked?.category;
         });
-        expect(parts).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
+        expect(parts).toEqual([undefined, 'sound', 'keys', 'app', 'app']);
         useSettingsPanel.getState().close();
     });
 });

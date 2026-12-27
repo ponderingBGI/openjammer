@@ -63,6 +63,7 @@ use oj_core::order::{gathered, sort_by};
 use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch, ON};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// The ticks a beat has when a song does not say.
 pub const PPQ: f64 = 960.0;
@@ -257,7 +258,9 @@ pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
             }
         }
     }
-    if let Err(errors) = compile(song, &song_kinds()) {
+    // Read once: each edit of a song comes through here.
+    static KINDS: LazyLock<Kinds> = LazyLock::new(song_kinds);
+    if let Err(errors) = compile(song, &KINDS) {
         problems.extend(errors.iter().map(|e| {
             let text = e.to_string();
             match text.contains("unknown kind") {
@@ -671,17 +674,20 @@ pub(crate) fn aside(n: &Node) -> bool {
     number(n, "aside", 0.0) >= 0.5
 }
 
-/// Leave only the track `track` to be heard, for a file of its own: through
+/// Leave only the track `track` to be heard, or a few with a comma between
+/// them (`kick,bass`), for a file of their own: through
 /// its effects, its level, the groups it is in and what it shares with others,
 /// as in the song, and past the master, which is for all of it together. So
 /// the files of all tracks, one on the other, are the song before its master.
 pub fn only(patch: &mut Patch, song: &mut Patch, track: &str) -> Result<(), Vec<String>> {
-    if !(song.nodes.iter()).any(|n| n.kind == "track" && n.id == track) {
+    let some: BTreeSet<&str> = track.split(',').collect();
+    let is = |id: &str| (song.nodes.iter()).any(|n| n.kind == "track" && n.id == id);
+    if let Some(track) = some.iter().find(|id| !is(id)) {
         return Err(vec![format!("the song has no track '{track}'")]);
     }
     for n in song.nodes.iter_mut().filter(|n| n.kind == "track") {
         n.sets.retain(|(name, _)| name != "solo");
-        if n.id == track {
+        if some.contains(&*n.id) {
             n.sets.push(("solo".to_string(), Const::Number(1.0)));
         }
     }
@@ -1894,5 +1900,17 @@ node c automation track=\"t\"",
         let needed = ["t", "lead", "bass", "l", "b", "duck", "ll", "mix", "out"];
         assert_eq!(left, needed);
         assert!((patch.wires.iter()).all(|w| patch.node(&w.to.node).is_some()));
+        // A few of them, each as it is beside the others.
+        only(&mut patch, &mut song, "lead,bass").unwrap();
+        let solo = |song: &Patch| {
+            song.nodes
+                .iter()
+                .filter(|n| number(n, "solo", 0.0) > 0.0)
+                .count()
+        };
+        assert_eq!(solo(&song), 2);
+        let refused = only(&mut patch, &mut song, "lead,horn").unwrap_err();
+        assert_eq!(refused, ["the song has no track 'horn'"]);
+        assert_eq!(solo(&song), 2);
     }
 }

@@ -13,7 +13,7 @@ import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport }
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
-import { partsOfDeed, useHistoryStore } from '../../store/historyStore';
+import { partsOfDeed, useHistoryStore, type HistoryEntry } from '../../store/historyStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { sendsOf } from '../../core/sends';
@@ -36,7 +36,8 @@ import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { planAll, printLevels } from './levels';
 import { firstNoOp, KINDS_LEGEND, printKinds, type PlannedEdit } from './patchText';
-import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
+import { runFind } from './find';
+import { runSettings } from './settings';
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
@@ -46,7 +47,9 @@ import { printPlayed, takePlayed } from './played';
 import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
 import { madeBy, takeBack } from './takeBack';
 import { barsAsked, barsOfSections } from './sectionBars';
-import { isAskToolName } from './toolbox';
+import { reportOfWork, type Mending } from '../assistant/ears';
+import { systemText } from './loop';
+import { ASK_TOOLS, isAskToolName } from './toolbox';
 import { WRITE, writeNode } from './writeNode';
 
 export interface ToolAnswer {
@@ -58,7 +61,7 @@ export interface ToolAnswer {
     /** It changed something the person can take back. */
     changed?: true;
     /** What it heard, as a `data:` address, and what is to be said of it: for the model itself, or one that hears for it. */
-    sound?: { url: string; about: string };
+    sound?: { url: string; about: string; mend?: Mending };
     /** What it will know of the person from now on. */
     learnt?: string[];
 }
@@ -99,21 +102,37 @@ export async function runAskTool(name: string, args: unknown, place: ToolPlace =
     const given = args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : null;
     if (!given) return no(`${name}: the arguments are not an object.`);
     const before = new Set(useHistoryStore.getState().entries);
+    /** What a command it took made, which has the name of the command. */
+    const taken = new Set<HistoryEntry>();
     try {
-        const answer = await run(binding, name, given, place);
+        const answer = await run(binding, name, given, place, (made) => made.forEach((entry) => taken.add(entry)));
         return answer.text.length > MOST_TEXT ? { ...answer, text: `${answer.text.slice(0, MOST_TEXT)}\n(the rest is left out: ask for less)` } : answer;
     } catch (error) {
         return no(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
         // What the person did meanwhile is their own step.
         const ours = (label: string) => label === (place.label ?? 'Ask') || label === EDIT_SONG || label.startsWith(WRITE);
-        const those = useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && ours(entry.label));
+        const those = useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && (taken.has(entry) || ours(entry.label)));
         partsOfDeed(those, place);
         madeBy(place.label ?? 'Ask', those);
     }
 }
 
-async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolName>[0], args: Record<string, unknown>, place: ToolPlace): Promise<ToolAnswer> {
+/** What one works with that makes the music good for another: all but what is the person's own to decide. */
+const MENDS_WITH: ReadonlySet<string> = new Set(['edit', 'look', 'listen', 'read_song', 'edit_song', 'addons', 'write_node']);
+
+/** What one needs who takes the song in hand. What it does is a part of what the one who asked is at: taken back with it. */
+export function mendingOf(binding: CoreGraphBinding, asked: string, place: ToolPlace): Mending {
+    return {
+        asked,
+        system: systemText(printKinds(binding.model().kinds)),
+        patch: printAll(binding),
+        tools: ASK_TOOLS.filter(({ name }) => MENDS_WITH.has(name)),
+        run: (name, given) => (MENDS_WITH.has(name) ? runAskTool(name, { ...given, mend: undefined }, place) : Promise.resolve(no(`There is no tool ${name}.`))),
+    };
+}
+
+async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolName>[0], args: Record<string, unknown>, place: ToolPlace, taken: (made: readonly HistoryEntry[]) => void): Promise<ToolAnswer> {
     switch (name) {
         case 'edit':
             return edit(binding, typeof args.lines === 'string' ? args.lines : '', place);
@@ -130,15 +149,22 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
             return answer.ok ? { ...answer, changed: true } : answer;
         }
         case 'listen': {
+            const asked = typeof args.mend === 'string' ? args.mend.trim() : '';
+            if (asked === '?') return { ok: true, text: await reportOfWork() };
             const heard = await listenToSong(binding, args);
             const { sound } = heard;
             const question = typeof args.question === 'string' ? args.question.trim() : '';
-            return { ...said({ ok: heard.ok, summary: heard.summary }), ...(sound ? { sound: { url: sound, about: `${question ? `What is asked: ${question}\n` : ''}${heard.summary}` } } : {}) };
+            const about = `${question ? `What is asked: ${question}\n` : ''}${heard.summary}`;
+            const answer = said({ ok: heard.ok, summary: heard.summary });
+            if (!sound) return answer;
+            return asked ? { ...answer, sound: { url: sound, about, mend: mendingOf(binding, asked, place) }, changed: true } : { ...answer, sound: { url: sound, about } };
         }
         case 'export_song':
             return said(await exportSong(binding, args));
+        case 'find':
+            return said(await runFind(binding, args, taken));
         case 'settings':
-            return said(await (args.patch === undefined ? readSettings(binding) : changeSettings(binding, (args.patch ?? {}) as AskSettingsPatch)));
+            return said(await runSettings(args));
         case 'addons':
             return said(await changeAddons(binding, args));
         case 'write_node': {

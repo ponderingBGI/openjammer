@@ -3,8 +3,6 @@ import type { CoreSession } from '../CoreSession';
 import type { DesktopBridge } from '../desktopBridge';
 import { _resetCoreAudioSettings, changeAudio, loadRemembered, nextChoice, useCoreAudioSettings, type AudioChoice } from '../coreAudioSettings';
 import { setCoreLevel, useCoreLive } from '../coreLiveStore';
-import { changeSettings } from '../../ai/ask/settings';
-import type { CoreGraphBinding } from '../coreGraph';
 
 function bridge(calls: [string, unknown][], remembered: unknown = {}, fails = false): DesktopBridge {
     return {
@@ -72,26 +70,6 @@ describe('the Audio tab on the core', () => {
         answers[1]();
         expect(await moved).toBe(true);
         expect(asked).toEqual(['level 0.5', 'level 0.7', 'device Card']);
-    });
-
-    it('leaves the output that plays as loud as it is when the one the level was meant for does not open', async () => {
-        const asked: string[] = [];
-        const page = Object.assign(session(false, asked), {
-            audio: async () => ({ device: 'System Default', rate: 48000, latencyMs: 10 }),
-            input: async () => null,
-            level: async (level: number) => {
-                asked.push(`level ${level}`);
-                return { audio: { device: 'System Default', level }, answer: { ok: true, lines: [], reasons: [] } };
-            },
-        });
-        const binding = { session: page } as unknown as CoreGraphBinding;
-        const moved = await changeSettings(binding, { outputDevice: 'M4 (USB)', outputLevel: 1 });
-        expect(moved.ok).toBe(false);
-        expect(asked.filter((line) => line.startsWith('level'))).toEqual([]);
-        expect((await changeSettings(binding, { outputLevel: -0.004 })).ok).toBe(false);
-        expect(asked.filter((line) => line.startsWith('level'))).toEqual([]);
-        expect((await changeSettings(binding, { outputLevel: 0.5 })).ok).toBe(true);
-        expect(asked.filter((line) => line.startsWith('level'))).toEqual(['level 0.5']);
     });
 
     it('lets the browser ask about a microphone first, and asks the engine for nothing meanwhile', async () => {

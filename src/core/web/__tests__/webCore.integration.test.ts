@@ -748,4 +748,23 @@ describe.skipIf(skip)('the examples a project can start from', () => {
         expect(Math.max(first, rest)).toBeLessThan(0.891);
         expect(loudest(engine, seconds(2))).toBeGreaterThan(0.1);
     });
+
+    it('night-train comes whole: with its groups, which are kept as it is made, and its song', async () => {
+        const { patch, layout, song, groups } = await loadExample('staged:/', 'night-train', files);
+        const { engine, session, kept } = await start({ patch, layout, song, own: groups });
+        await giveShipped(engine);
+        expect(lackingOf(engine)).toEqual({ lacking: [], sounds: [], songs: [] });
+        for (const id of session.layout.nodes.keys()) expect(session.patch.nodes.has(id)).toBe(true);
+        const used = [...session.patch.nodes.values()].map(({ kind }) => kind).filter((kind) => kind.startsWith('group.'));
+        expect(used).toHaveLength(4);
+        for (const kind of used) expect(session.kinds.has(kind)).toBe(true);
+        // What it began as is all in its log: opened again from there it has the same groups.
+        const again = await bootEngine({ log: kept[0]! });
+        expect(again.booted.problems).toEqual([]);
+        expect(snapshotOf(again.engine).own.split('\n').sort()).toEqual(snapshotOf(engine).own.split('\n').sort());
+        expect((await session.transport('play', 'song')).ok).toBe(true);
+        const heard = loudest(engine, Math.ceil((10 * RATE) / BLOCK));
+        expect(heard).toBeGreaterThan(0.02);
+        expect(heard).toBeLessThan(0.891);
+    });
 });

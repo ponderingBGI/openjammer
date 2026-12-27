@@ -27,6 +27,7 @@ export const BODIES: Readonly<Record<string, Body>> = {
     'instrument.double-bass': neckOf({ open: [28, 33, 38, 43], made: 'fholes', tune: LOW }),
     'instrument.strings': neckOf({ open: SECTION, made: 'fholes', bow: true, tune: [55, 64, 72, 71] }),
     'instrument.violin': neckOf({ open: VIOLIN, made: 'fholes', bow: true, tune: [67, 74, 79, 76] }),
+    'instrument.cello': neckOf({ open: [36, 43, 50, 57], made: 'fholes', bow: true, tune: [48, 55, 60, 59] }),
     'instrument.pizzicato': neckOf({ open: SECTION, made: 'fholes', tune: [55, 64, 67, 72] }),
     'instrument.harp': harpOf(48, 22, [48, 55, 60, 64, 67, 72, 76, 79, 84]),
     'instrument.marimba': barsOf({ low: 48, count: 15, long: 1, short: 0.62, wide: 13, tune: [48, 55, 60, 64, 67, 72] }),

@@ -381,6 +381,13 @@ describe('music lines', () => {
 
     describe('say what is wrong with what they wrote, and nothing of what is right', () => {
         const [keys, low] = ['track keys -> piano\n', 'track low -> bass\n'];
+        const wrongIn = (plan: { said: string[] }) => plan.said.filter((one) => !one.startsWith('Written:'));
+
+        it('and in which bars it stands now', () => {
+            const said = write(`${keys}${low}chords keys 1 x4 Am\nchords keys 7 F | G\nnotes low 2 C2:4`).said;
+            expect(said).toEqual(['Written: keys in bars 1 to 4, 7 to 8; low in bar 2.']);
+        });
+
         it.each([
             ['bars that add up', `${keys}notes keys 1 | C4 D4 E4 F4 | G4:2 A4 | C5:4 |`, []],
             ['a bar begun on the way, and the last left open', `${keys}notes keys 1.4 C4 | D4:4 | E4:1`, []],
@@ -392,12 +399,12 @@ describe('music lines', () => {
             ['a passing note, and a seventh', `${keys}${low}notes keys 1 F4:0.5 E4:3.5 B4:4\nnotes low 1 E3:4 C4:4`, []],
             ['a line that ends too late', `${keys}section 1 2 Verse\nsection 3 4 Chorus\nnotes keys 2 C4:4 D4:1.5`, ['keys runs on into Chorus, 1.5 beats of bar 3.']],
             ['a line for both sections', `${keys}section 1 2 Verse\nsection 3 4 Chorus\nnotes keys 1 x3 C4:4`, []],
-        ])('%s', (_, text, wrong) => expect(write(text).said).toEqual(wrong));
+        ])('%s', (_, text, wrong) => expect(wrongIn(write(text))).toEqual(wrong));
 
         it('what was wrong before is not said again', () => {
             const { song } = write(`${keys}${low}notes keys 1 A#4:4\nnotes low 1 A3:4`);
-            expect(write('notes keys 2 C5:4', song).said).toEqual([]);
-            expect(write('bars 1 1 keys copy 2\nbars 1 1 low copy 2', song).said).toEqual(['Bar 2: A3 in low against A#4 in keys for 4 beats.']);
+            expect(wrongIn(write('notes keys 2 C5:4', song))).toEqual([]);
+            expect(wrongIn(write('bars 1 1 keys copy 2\nbars 1 1 low copy 2', song))).toEqual(['Bar 2: A3 in low against A#4 in keys for 4 beats.']);
         });
     });
 
@@ -478,7 +485,7 @@ describe('music lines', () => {
             expect(plan('notes keys 5 =4', song)).toEqual({ refused: 'there is nothing in bar 4 for =4 to be the same as' });
             expect(plan('notes keys 1 =2 | C4:4', song)).toEqual({ refused: '=2 is the same as bar 2, and that comes later in this line' });
             // Nothing is said of bars that add up, and a bar of the same takes the bar the meter has.
-            expect(write('notes keys 3 =1 | C4:4 | =2', song).said).toEqual([]);
+            expect(write('notes keys 3 =1 | C4:4 | =2', song).said).toEqual(['Written: keys in bars 3 to 5.']);
         });
     });
 

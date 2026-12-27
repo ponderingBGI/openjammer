@@ -65,7 +65,7 @@ describe('explain mode', () => {
         expect(panel.textContent).toContain('Point at anything.');
         // Pointing at nothing, the keyboard with every shortcut on it is one press away.
         fireEvent.click(screen.getByRole('button', { name: 'Shortcuts' }));
-        expect(useSettingsPanel.getState()).toMatchObject({ open: true, asked: { part: 'keybindings' } });
+        expect(useSettingsPanel.getState()).toMatchObject({ open: true, asked: { category: 'keys' } });
         useSettingsPanel.getState().close();
     });
 

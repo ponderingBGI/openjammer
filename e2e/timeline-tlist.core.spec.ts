@@ -718,9 +718,11 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
             const scroll = document.querySelector<HTMLElement>('.arrangement-scroll')!;
             const lane = document.querySelector<HTMLElement>('.arrangement-lane');
             const laneHeight = lane ? lane.getBoundingClientRect().height : 72;
-            return { mounted: document.querySelectorAll('.arrangement-track').length, viewportLanes: Math.ceil(scroll.clientHeight / laneHeight) };
+            // Lanes are there before they are scrolled to, for 600 px or a view's height above and below.
+            const around = 2 * Math.max(600, scroll.clientHeight);
+            return { mounted: document.querySelectorAll('.arrangement-track').length, wanted: Math.ceil((scroll.clientHeight + around) / laneHeight) };
         });
-        expect(measured.mounted).toBeLessThanOrEqual(measured.viewportLanes + 4);
+        expect(measured.mounted).toBeLessThanOrEqual(measured.wanted + 4);
         expect(errors).toEqual([]);
     });
 });

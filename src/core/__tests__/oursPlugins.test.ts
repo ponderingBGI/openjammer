@@ -9,7 +9,8 @@ vi.mock('sonner', () => ({ toast: said }));
 
 import { fittingCommands } from '../../components/Ask/commands';
 import { buildPaletteCtx } from '../../store/actionContext';
-import { _resetForTests, registerAll } from '../../store/commandRegistry';
+import { _resetForTests, registerAll, unregister } from '../../store/commandRegistry';
+import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import type { DesktopBridge } from '../desktopBridge';
 import { takeOut, takeOutActions } from '../oursPlugins';
 import type { Kind } from '../protocol';
@@ -23,6 +24,7 @@ const HALL = { file: '/home/a/.clap/h.clap', kinds: ['clap.hall'], in: '' };
 
 beforeEach(() => {
     _resetForTests();
+    usePaletteLearningStore.getState().resetAll();
     looked.findPlugins.mockClear();
     said.error.mockClear();
 });
@@ -35,8 +37,17 @@ describe('a plugin this app installed', () => {
         registerAll(actions);
         const fitting = (words: string) => fittingCommands(words, buildPaletteCtx()).map(({ action, named }) => [action.title, named]);
         for (const words of ['take out surge', 'take out surge xt', 'uninstall surge']) expect(fitting(words), words).toEqual([['Take out Surge XT', true]]);
-        // Its name alone never takes it out.
-        expect(fitting('surge xt')).toEqual([]);
+        // Its name alone means the plugin: taking it out comes after that, and Enter never does it, however often it was picked so.
+        const add = { id: 'node.add.clap.surge', title: 'Add Surge XT', group: 'Instruments', kind: 'clap.surge', plays: true, keywords: [], targets: ['global' as const], surfaces: ['palette' as const], run: vi.fn() };
+        const listed = [['Take out Surge XT', false]];
+        expect(fitting('surge xt')).toEqual(listed);
+        registerAll([add]);
+        for (let times = 0; times < 3; times++) {
+            for (const words of ['surge xt', 'surge', 'surg']) expect(fitting(words), `${words} ${times}`).toEqual([['Add Surge XT', true], ...listed]);
+            for (const words of ['surge xt', 'surge']) usePaletteLearningStore.getState().recordPick(actions[0]!.id, buildPaletteCtx(), words);
+        }
+        unregister(add.id);
+        expect(fitting('surge xt')).toEqual(listed);
         actions[0]!.run(buildPaletteCtx());
         expect(out).toHaveBeenCalledWith(SURGE, 'Surge XT');
     });

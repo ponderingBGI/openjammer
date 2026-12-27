@@ -18,6 +18,7 @@ import { openSongs } from '../Songs/door';
 import { prefersReducedMotion, Spring } from '../../motion/spring';
 import { between, css, drawPaper, inverse, STILL, through, type Camera } from './camera';
 import { fitLevel, wholeZoom } from './levelBounds';
+import { putBack } from './liveCables';
 import { AWAY } from './zoomBy';
 import { insideOf, miniatureCamera, rememberSizes, WINDOW } from './miniature';
 
@@ -43,6 +44,9 @@ let leaving: Leaving | null = null;
 let trip: Trip | null = null;
 /** The windows gone through, for a way out over several levels at once. */
 const holes = new Map<string, Camera>();
+
+/** Whether a level is being gone into or come out of. */
+export const inFlight = (): boolean => trip !== null || leaving !== null;
 
 const viewNow = (): Camera => {
     const { pan, zoom } = useCanvasStore.getState();
@@ -144,6 +148,7 @@ function holeOf(nodeId: string): Camera | null {
 function depart(from: string | null, to: string | null): void {
     if (!stage || prefersReducedMotion()) return;
     rememberSizes(stage.clip);
+    putBack();
     const before = trip;
     const going = before && from === (before.ghost.level === 'outer' ? before.inner : before.outer);
     leaving = {

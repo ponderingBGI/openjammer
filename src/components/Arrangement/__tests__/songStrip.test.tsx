@@ -25,7 +25,8 @@ afterEach(cleanup);
 function strip(at = 20, bars = 10) {
     const goTo = vi.fn<(view: TimeView) => void>();
     const showNow = vi.fn<(view: TimeView) => void>();
-    render(<SongStrip arrangement={song} lengthTicks={BARS * BAR} field={FIELD} left={148} shown view={{ leftTick: at * BAR, pxPerTick: FIELD / (bars * BAR) }} goTo={goTo} showNow={showNow} />);
+    useEditingContextStore.getState().setViewport('arrangement', { leftTick: at * BAR, pxPerTick: FIELD / (bars * BAR) });
+    render(<SongStrip arrangement={song} lengthTicks={BARS * BAR} field={FIELD} left={148} hasClips goTo={goTo} showNow={showNow} />);
     const last = () => {
         const { leftTick, pxPerTick } = showNow.mock.lastCall![0];
         return { from: Math.round(leftTick / BAR * 100) / 100, bars: Math.round(FIELD / pxPerTick / BAR * 100) / 100 };

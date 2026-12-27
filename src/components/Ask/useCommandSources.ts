@@ -37,25 +37,30 @@ import { inDesktopCore } from "../../core/coreSwitch";
 import { besideNow, stepSong } from "../../core/setList";
 import { useCanvasStore } from "../../store/canvasStore";
 import { useCoreRelink } from "../Dialogs/coreRelinkStore";
-import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
+import { CATEGORIES, type Category } from "../../store/setting";
+import { useSettingsPanel } from "../Settings/settingsOpen";
 import { settingActions } from "../Settings/settings";
+import { pickFolder } from "../../folders/folderSource";
+import { addFolder } from "../Library/useSound";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { useArrangementStore } from "../../store/arrangementStore";
 import { playedForSong, useInk } from "../../song/ink";
 import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
 import { keysCommands } from './keysCommands';
 
-/** A page of the settings, by its name. */
-const settings = (title: string, page: SettingsPart, keywords: string[], aka: string[] = []): Action => ({
-  id: `app.settings.${page}`,
-  title,
+/** The settings, and each category of them by its name. */
+const settingsPages: readonly Action[] = [{ id: "", name: "Settings", words: ["preferences"] }, ...CATEGORIES.map(({ id, name, words }) => ({ id, name: id === "keys" ? name : `${name} settings`, words }))].map(({ id, name, words }) => ({
+  id: `app.settings.${id || "all"}`,
+  title: name,
   group: "App",
-  aka,
-  keywords,
+  aka: [...words],
+  keywords: [],
   targets: ["global"],
   surfaces: ["palette"],
-  run: () => useSettingsPanel.getState().show(page),
-});
+  // In no group: what is on it is shown there.
+  place: "pages",
+  run: () => (id ? useSettingsPanel.getState().show(id as Category) : useSettingsPanel.setState({ open: true, asked: null })),
+}));
 
 /** What needs something chosen is offered only once it is. */
 const hasChosenTime = () => useEditingContextStore.getState().viewports.arrangement.selection.timeRange !== null;
@@ -154,11 +159,18 @@ export function buildAppCommands(): Array<Command | Action> {
       surfaces: ["palette"],
       run: () => useCoreLibraryPanel.getState().show(),
     },
-    settings("Settings", "appearance", ["preferences", "theme", "colours", "colors"]),
-    settings("Audio settings", "audio", ["sound card", "audio device", "output device", "input device", "audio interface", "buffer size", "latency"]),
-    settings("Shortcuts", "keybindings", ["keybindings", "hotkeys", "remap", "change shortcut"], ["keyboard shortcuts"]),
-    settings("Updates", "updates", ["check for updates", "new version", "version"]),
-    settings("About", "about", ["rust", "compiler", "licence", "license", "source code", "releases"]),
+    {
+      id: "app.library.folder",
+      title: "Add a folder of sounds…",
+      group: "App",
+      aka: ["add folder", "add my samples", "sample folder"],
+      keywords: ["samples", "sounds", "files", "import"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      place: "sounds",
+      run: () => void addFolder(pickFolder()),
+    },
+    ...settingsPages,
     {
       id: "app.help.toggle",
       title: "Help",
@@ -298,7 +310,7 @@ function loopersCommand(id: "pause" | "resume", title: string, keywords: string[
 
 /** Going to another project, by its name. Every edit is kept by itself, so there is nothing to save. */
 export function projectCommands(others: OtherProject[], examples: OtherProject[], thrown: ReturnType<typeof useThrownProjects> = []): Action[] {
-  const command = (id: string, title: string, keywords: string[], run: () => void, more: Pick<Action, "aka" | "enabled"> = {}): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run, ...more });
+  const command = (id: string, title: string, keywords: string[], run: () => void, more: Pick<Action, "aka" | "enabled"> = {}): Action => ({ id: `app.project.${id}`, title, group: "Projects", ...(id === "clear" ? {} : { place: "songs" }), keywords, targets: ["global"], surfaces: ["palette"], run, ...more });
   return [
     command("all", "Songs", ["projects", "recent", "file"], openSongs, { aka: ["all songs", "my songs", "projects", "open", "open project", "recent projects"], enabled: keepsSongs }),
     command("copy", "Save a copy", ["backup", "folder"], () => void saveCopy(), { aka: ["save as", "save project", "save my set", "save my song", "download project"] }),

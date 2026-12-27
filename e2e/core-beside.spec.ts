@@ -31,6 +31,7 @@ test('the settings stand beside the canvas, which stays live, and make room for 
     // Dark at once, with the canvas still in the hand.
     const ground = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary'));
     const light = await ground();
+    await settings.getByRole('button', { name: /^Look/ }).click();
     await settings.getByRole('radio', { name: 'Dark' }).click();
     await expect.poll(ground).not.toBe(light);
     const card = cards(page).first().locator('.oj-node__header');
@@ -44,7 +45,7 @@ test('the settings stand beside the canvas, which stays live, and make room for 
     await expect.poll(async () => Math.round((await card.boundingBox())!.y - before.y)).toBeGreaterThan(20);
 
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:ask', { detail: { words: 'library' } })));
-    await expect(page.getByRole('option', { name: 'Library', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('option', { name: /^Library/ })).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('region', { name: 'Library' })).toBeVisible();
     await expect(settings).toBeHidden();

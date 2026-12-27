@@ -518,6 +518,8 @@ pub struct Shelf {
     start: usize,
     /// Each blob, in the order of their addresses.
     held: Vec<Held>,
+    /// The kind has no room to keep any free for more node states.
+    tight: bool,
 }
 
 /// A blob on the shelf.
@@ -548,10 +550,13 @@ impl Held {
 }
 
 /// A blob up to this large is copied in one run, whoever waits.
-const AT_ONCE: usize = 1 << 20;
+const AT_ONCE: usize = 64 << 10;
 
 /// How much of a larger one is copied in a run that the sound waits for.
-pub const PIECE: usize = 512 << 10;
+pub const PIECE: usize = 64 << 10;
+
+/// How many more nodes of a kind find room below its shelf ([`Shelf::place`]).
+pub const MORE_NODES: usize = 16;
 
 /// Where the input blobs of one run lie, from [`Shelf::place`].
 #[derive(Debug, Clone, Default)]
@@ -588,6 +593,7 @@ impl Shelf {
     /// Forget what the shelf holds: the memory may have been written over.
     pub fn clear(&mut self) {
         self.held.clear();
+        self.start = 0;
     }
 
     /// The first address after everything on the shelf.
@@ -595,8 +601,12 @@ impl Shelf {
         self.held.last().map_or(self.start, Held::end)
     }
 
-    /// Find a place for each of `blobs`, the blob inputs of one run, with
-    /// the shelf starting at `start`, and write them into `placed`. Blobs
+    /// Find a place for each of `blobs`, the blob inputs of one run, on a
+    /// shelf after the node states, which end at `states`, and write them
+    /// into `placed`. It starts `spare` bytes further up, so that nodes put in
+    /// later have their states below it: were they to move the shelf, every
+    /// blob on it would be copied again in one block, and an instrument has
+    /// megabytes. Blobs
     /// that are there keep their place. When the shelf would end past
     /// `room`, it is emptied and holds this run's blobs alone. False when
     /// even those end past `room`. A run whose blobs are all there makes no
@@ -604,12 +614,21 @@ impl Shelf {
     /// `hurry`, a large blob that is new comes in pieces.
     pub fn place<'a>(
         &mut self,
-        start: usize,
+        states: usize,
+        spare: usize,
         blobs: impl Iterator<Item = &'a Blob> + Clone,
         room: usize,
         hurry: bool,
         placed: &mut Placed,
     ) -> bool {
+        let start = match self.tight {
+            true => states,
+            false if self.start >= states => self.start,
+            false => match spare.min(room / 16) {
+                0 => states,
+                spare => (states + spare).next_multiple_of(16),
+            },
+        };
         // What the run before copied is let go first, so that it does not
         // count as read.
         placed.at.clear();
@@ -644,6 +663,10 @@ impl Shelf {
                 index += 1;
             }
             self.held.insert(index, Held::new(blob, at));
+        }
+        if self.end() > room && start > states {
+            self.tight = true;
+            return self.place(states, 0, blobs, room, hurry, placed);
         }
         if self.end() > room {
             // This run's alone, with what is there of each.
@@ -688,6 +711,88 @@ impl Shelf {
         placed.end = self.end();
         true
     }
+
+    /// Put `blobs` on the shelf ahead of the audio thread, copying at most
+    /// `max_bytes` in this call. Returns `(fits, all_copied, copied_bytes)`.
+    pub fn stage<'a>(
+        &mut self,
+        states: usize,
+        spare: usize,
+        blobs: impl Iterator<Item = &'a Blob> + Clone,
+        room: usize,
+        max_bytes: usize,
+        placed: &mut Placed,
+    ) -> (bool, bool, usize) {
+        let start = match self.tight {
+            true => states,
+            false if self.start >= states => self.start,
+            false => match spare.min(room / 16) {
+                0 => states,
+                spare => (states + spare).next_multiple_of(16),
+            },
+        };
+        placed.at.clear();
+        placed.copy.clear();
+        let used = |blob: &Blob| blobs.clone().any(|b| Blob::ptr_eq(b, blob));
+        self.held
+            .retain(|held| Arc::strong_count(&held.blob) > 1 || used(&held.blob));
+        if start != self.start {
+            self.start = start;
+            let mut at = start;
+            for held in &mut self.held {
+                held.whole |= held.there == held.blob.len();
+                (held.at, held.there) = (at, 0);
+                at = held.end();
+            }
+        }
+        for blob in blobs.clone() {
+            if self.held.iter().any(|h| Blob::ptr_eq(&h.blob, blob)) {
+                continue;
+            }
+            let size = blob.len().next_multiple_of(16);
+            let mut at = self.start;
+            let mut index = 0;
+            for held in &self.held {
+                if held.at >= at + size {
+                    break;
+                }
+                at = held.end();
+                index += 1;
+            }
+            self.held.insert(index, Held::new(blob, at));
+        }
+        if self.end() > room && start > states {
+            self.tight = true;
+            return self.stage(states, 0, blobs, room, max_bytes, placed);
+        }
+        if self.end() > room {
+            return (false, true, 0);
+        }
+        let mut budget = max_bytes;
+        let mut copied = 0;
+        let mut all_done = true;
+        for blob in blobs {
+            let Some(held) = self.held.iter_mut().find(|h| Blob::ptr_eq(&h.blob, blob)) else {
+                continue;
+            };
+            let left = blob.len() - held.there;
+            if left > 0 {
+                let now = left.min(budget);
+                budget -= now;
+                copied += now;
+                if now > 0 {
+                    let part = held.there..held.there + now;
+                    placed.copy.push((held.at + part.start, blob.clone(), part));
+                    held.there += now;
+                }
+            }
+            let all = held.there == blob.len();
+            all_done &= all;
+            placed.at.push((held.at, if all { blob.len() } else { 0 }));
+        }
+        placed.end = self.end();
+        (true, all_done, copied)
+    }
 }
 
 /// What a failed node gives on every block: each output does what its kind
@@ -720,12 +825,34 @@ mod tests {
     use alloc::vec;
 
     #[test]
+    fn a_node_put_in_later_moves_no_blob_while_there_is_room() {
+        let mut shelf = Shelf::default();
+        let mut placed = Placed::default();
+        let song = Blob::from(vec![1u8; 4000]);
+        let room = 16_000;
+        let mut place = |states: usize, spare: usize| {
+            assert!(shelf.place(states, spare, [&song].into_iter(), room, false, &mut placed));
+            (placed.at[0].0, placed.copy.len())
+        };
+        assert_eq!(place(100, 500), (608, 1));
+        // The states of nodes put in later end below it.
+        assert_eq!(place(400, 500), (608, 0));
+        assert_eq!(place(608, 500), (608, 0));
+        // One more, and it moves on, with room for the next.
+        assert_eq!(place(609, 500), (1120, 1));
+        // Little of the room is kept free, and none where all is needed.
+        assert_eq!(place(1200, 9000), (2208, 1));
+        assert_eq!(place(11_500, 9000), (11_500, 1));
+        assert_eq!(place(11_600, 9000), (11_600, 1));
+    }
+
+    #[test]
     fn a_shelf_keeps_blobs_that_are_read_and_lets_go_of_the_others() {
         let mut shelf = Shelf::default();
         let mut placed = Placed::default();
         let (a, b) = (Blob::from(&[1u8; 20][..]), Blob::from(&[2u8; 40][..]));
         let mut place = |shelf: &mut Shelf, start, blobs: &[&Blob], room| {
-            let fits = shelf.place(start, blobs.iter().copied(), room, false, &mut placed);
+            let fits = shelf.place(start, 0, blobs.iter().copied(), room, false, &mut placed);
             let at: Vec<usize> = placed.at.iter().map(|(at, _)| *at).collect();
             fits.then_some((at, placed.copy.len(), placed.end))
         };
@@ -771,7 +898,7 @@ mod tests {
         let runs = (AT_ONCE + 10).div_ceil(PIECE);
         let mut copied = 0;
         for run in 1..=runs {
-            assert!(shelf.place(0, [&small, &song].into_iter(), room, true, &mut placed));
+            assert!(shelf.place(0, 0, [&small, &song].into_iter(), room, true, &mut placed));
             // The small one is there from the first run on.
             assert_eq!(placed.at[0], (0, 40));
             let song_now = placed.copy.iter().find(|(_, b, _)| Blob::ptr_eq(b, &song));
@@ -783,15 +910,15 @@ mod tests {
             assert_eq!(placed.at[1], (48, there));
         }
         assert_eq!(copied, song.len());
-        assert!(shelf.place(0, [&small, &song].into_iter(), room, true, &mut placed));
+        assert!(shelf.place(0, 0, [&small, &song].into_iter(), room, true, &mut placed));
         assert!(placed.copy.is_empty());
         // What plays does not fall silent when it has to move.
-        assert!(shelf.place(64, [&song].into_iter(), room, true, &mut placed));
+        assert!(shelf.place(64, 0, [&song].into_iter(), room, true, &mut placed));
         assert_eq!(placed.at, [(64 + 48, song.len())]);
         assert_eq!(placed.copy.len(), 1);
         // A render waits for all of it.
         let mut shelf = Shelf::default();
-        assert!(shelf.place(0, [&song].into_iter(), room, false, &mut placed));
+        assert!(shelf.place(0, 0, [&song].into_iter(), room, false, &mut placed));
         assert_eq!(placed.at, [(0, song.len())]);
     }
 

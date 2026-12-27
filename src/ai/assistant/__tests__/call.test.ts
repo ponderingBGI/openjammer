@@ -97,6 +97,19 @@ it('hands on what is to be done, and says what came of it', async () => {
     expect(doing.heard).not.toContainEqual(['end', expect.anything()]);
 });
 
+it('gives what a tool heard as sound to the one who does the work', async () => {
+    const { said, thread, codex } = app();
+    const doing = { ...work(), account: { service: 'codex', key: '', model: 'gpt-6.3-astra' } as never };
+    doing.onTurn = () => ({ more: () => {}, run: async () => ({ ok: true, text: 'Bars 1 to 8.', sound: { url: 'data:audio/wav;base64,AA', about: '' } }), text: () => {}, done: () => {}, failed: () => {}, left: () => {} });
+    const held = holdCall(doing);
+    await vi.waitFor(() => expect(thread()).toBeDefined());
+    codex({ id: thread()!.id, result: { thread: { id: 't' } } });
+    await held;
+    codex({ id: 3, method: 'item/tool/call', params: { tool: 'listen', arguments: {} } });
+    await vi.waitFor(() => expect(said.at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 't', input: [{ type: 'text' }, { type: 'audio', url: 'data:audio/wav;base64,AA' }] } }));
+    expect((said.at(-2)!.result as { contentItems: Array<{ text: string }> }).contentItems[0]!.text).toMatch(/^You hear this yourself.*\nBars 1 to 8\.$/);
+});
+
 it('thinks in a call as long as they chose last, though it stood by before', async () => {
     const { said, codex, invoked } = app();
     const doing = work();
@@ -150,4 +163,18 @@ it('tells when the other side ends it, once', async () => {
     codex({ method: 'thread/realtime/error', params: { message: 'You have reached your usage limit.' } });
     codex({ method: 'thread/realtime/closed', params: {} });
     expect(doing.heard).toEqual([['end', 'You have reached your usage limit.']]);
+});
+
+it('does not have Codex start again when it turns a call down before it began', async () => {
+    const { thread, codex, invoked } = app();
+    const held = holdCall(work());
+    await vi.waitFor(() => expect(thread()).toBeDefined());
+    codex({ id: thread()!.id, result: { thread: { id: 't' } } });
+    await held;
+    const opened = () => invoked.filter((one) => one === 'assistant_open').length;
+    expect(opened()).toBe(1);
+    codex({ method: 'thread/realtime/error', params: { message: 'Not now.' } });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(opened()).toBe(1);
+    expect(invoked).not.toContain('assistant_close');
 });

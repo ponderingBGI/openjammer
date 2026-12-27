@@ -711,10 +711,14 @@ test('the page asks for MIDI only on a click, and then the device takes the midi
     await expect(node(page, 'm').getByText('Test Keys')).toBeVisible();
     await expect(node(page, 'm').locator('[data-device] [data-control]')).toHaveCount(1);
 
-    // Settings, Audio: the browser's sound, nothing to choose.
+    // Settings, Sound: the browser's sound, nothing to choose.
     await page.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByText('This browser', { exact: true }).last()).toBeVisible();
+    const settings = page.getByRole('region', { name: 'Settings' });
+    await settings.getByRole('button', { name: /^Sound/ }).click();
+    await expect(settings.getByText('This browser', { exact: true }).last()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Devices' })).toHaveCount(0);
+    await settings.getByRole('button', { name: 'All settings' }).click();
+    await settings.getByRole('button', { name: /^Playing/ }).click();
     await expect(page.getByRole('slider', { name: 'Key velocity' })).toBeVisible();
 });
 

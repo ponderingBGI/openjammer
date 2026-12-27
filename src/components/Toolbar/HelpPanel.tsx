@@ -116,7 +116,7 @@ export function HelpPanel() {
             )}
 
             {!pointed && (
-                <button type="button" className="oj-help__shortcuts" onClick={() => useSettingsPanel.getState().show('keybindings')}>
+                <button type="button" className="oj-help__shortcuts" onClick={() => useSettingsPanel.getState().show('keys')}>
                     Shortcuts
                 </button>
             )}

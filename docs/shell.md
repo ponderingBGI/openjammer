@@ -36,8 +36,10 @@ keys they would play. A browser starts sound on a person's first
 touch, and that number is one.
 
 **Starter sets** to begin from instead, at the foot of [the songs](#the-songs) and in the field, in the page and in
-the desktop app (`src-tauri/src/core_engine/starters.rs`): Beat, Loop station and Lofi, each a patch in
-`core/examples` with its layout beside it, Lofi with its song too. Each waits for Play, opens whole and
+the desktop app (`src-tauri/src/core_engine/starters.rs`): Beat, Loop station, Lofi and Night train, each a patch in
+`core/examples` with its layout beside it, the last two with their song too. Night train is a whole one
+(four and a half minutes, seventeen instruments, groups, automation, a tempo that moves): what to open to try
+something on a real song. Each waits for Play, opens whole and
 in sight, and has a keyboard to play over it.
 
 ## A card at rest

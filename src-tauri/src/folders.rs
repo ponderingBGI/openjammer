@@ -311,6 +311,49 @@ pub struct Heard {
     bpm: f64,
     /// Such as `Am` or `Db`.
     key: Option<&'static str>,
+    /// Its small picture: the loudest of each of [`BARS`] parts, 255 at full
+    /// scale.
+    peaks: Vec<u8>,
+}
+
+/// How many parts the picture of a sound has (`shapeOf` in
+/// `src/core/coreSamples.ts`).
+const BARS: usize = 64;
+
+/// The picture from the drawing the player makes: for each short moment the
+/// peak of the lows, the mids and the highs.
+fn peaks(bands: &[u8]) -> Vec<u8> {
+    let moments = bands.len() / 3;
+    (0..BARS.min(moments))
+        .map(|bar| {
+            let part = bar * moments / BARS.min(moments)..(bar + 1) * moments / BARS.min(moments);
+            bands[part.start * 3..part.end * 3]
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+/// Do something long on a thread of its own that gives way to everything
+/// else: a whole library is listened to while they play.
+fn giving_way<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let thread = std::thread::Builder::new().name("listens to songs".into());
+    let started = thread.spawn(move || {
+        #[cfg(target_os = "linux")]
+        // SAFETY: it takes three numbers. 0 is this thread, and no other.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+        }
+        work()
+    });
+    started
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|_| "this song cannot be listened to".to_string())?
 }
 
 /// Listen to a song of a folder, as its player will. `null` for one that the
@@ -323,12 +366,15 @@ pub async fn folder_hear(
 ) -> Result<Option<Heard>, String> {
     let kept = Kept::of(&app)?;
     away(move || {
-        let song = read(&kept.folder(&id)?, &path, 0, u64::MAX)?;
-        Ok(oj_player::find(song.into()).ok().map(|found| Heard {
-            seconds: found.frames as f64 / f64::from(found.rate),
-            bpm: found.grid.bpm,
-            key: found.key,
-        }))
+        giving_way(move || {
+            let song = read(&kept.folder(&id)?, &path, 0, u64::MAX)?;
+            Ok(oj_player::find(song.into()).ok().map(|found| Heard {
+                seconds: found.frames as f64 / f64::from(found.rate),
+                bpm: found.grid.bpm,
+                key: found.key,
+                peaks: peaks(&found.bands),
+            }))
+        })
     })
     .await
 }
@@ -360,6 +406,16 @@ pub async fn folder_add(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picture_of_a_song_is_the_loudest_of_each_part() {
+        assert!(peaks(&[]).is_empty());
+        assert_eq!(peaks(&[1, 9, 3, 4, 5, 6]), [9, 6]);
+        let mut long = vec![10; 64 * 5 * 3];
+        long[64 * 5 * 3 - 1] = 200;
+        let drawn = peaks(&long);
+        assert_eq!((drawn.len(), drawn[0], drawn[63]), (64, 10, 200));
+    }
 
     /// A folder of its own for one test, gone when the test is.
     struct Room(PathBuf);

@@ -224,7 +224,7 @@ describe('the playhead line and its cap are written by one scroll-synchronous wr
         const cap = container.querySelector<HTMLElement>('.arrangement-playhead-cap')!;
         const content = container.querySelector<HTMLElement>('.arrangement-ruler-content')!;
         const viewport = container.querySelector<HTMLElement>('.arrangement-ruler-viewport')!;
-        // The content is the React/rAF-translated box; the viewport is static
+        // The content is the box that moves; the viewport is static
         // and already clips at the header edge, which is why the cap can leave.
         expect(content.style.transform).toContain('translateX');
         expect(content.contains(cap)).toBe(false);
@@ -242,6 +242,22 @@ describe('the playhead line and its cap are written by one scroll-synchronous wr
             scrollField(scroll, scrollLeft, 0);
             expect(translation(origin)[0]).toBe(-HEADER_WIDTH - scrollLeft);
             expect(translation(cap)[0]).toBeCloseTo(3840 * pxPerTick - scrollLeft, 6);
+        }
+    });
+
+    it('moves the bars in the scroll event, and draws others once their stretch is left', async () => {
+        const { container, scroll } = mount();
+        const content = container.querySelector<HTMLElement>('.arrangement-ruler-content')!;
+        const grid = container.querySelector<HTMLElement>('.arrangement-grid-anchor')!;
+        const frame = () => act(() => new Promise<void>((done) => { requestAnimationFrame(() => done()); }));
+        for (const [left, from] of [[60, 0], [500, 0], [600, 512], [1500, 1024], [30, 0]] as const) {
+            scrollField(scroll, left, 0);
+            expect(content.style.transform).toBe(`translateX(${-left}px)`);
+            await frame();
+            expect(translation(grid)[0]).toBe(from);
+            // Nothing puts it back to where the stretch begins.
+            expect(content.style.transform).toBe(`translateX(${-left}px)`);
+            expect(scroll.scrollLeft).toBe(left);
         }
     });
 

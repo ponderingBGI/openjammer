@@ -105,7 +105,7 @@ test('a double click on the paper adds a card there, and one on a card asks noth
     await page.mouse.dblclick(300, 560);
     await expect(field).toBeFocused();
     await page.keyboard.type('tremolo');
-    await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeVisible();
+    await expect(page.getByRole('listbox', { name: 'Found' }).getByRole('option').first()).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(card(page, 'tremolo')).toBeVisible();
 });
@@ -116,13 +116,13 @@ test('after the first Play, undo takes back the card that was added, and the son
     await showCanvas(page);
     await page.mouse.click(640, 560, { button: 'right' });
     await page.keyboard.type('guitar');
-    await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeVisible();
+    await expect(page.getByRole('listbox', { name: 'Found' }).getByRole('option').first()).toBeVisible();
     await page.keyboard.press('Enter');
-    await expect(card(page, 'guitar')).toBeVisible();
+    await expect(card(page, 'acoustic-guitar')).toBeVisible();
     await page.getByRole('button', { name: 'Play', exact: true }).click();
-    await expect.poll(() => wires(page)).toContain('track-1.notes -> guitar.notes');
+    await expect.poll(() => wires(page)).toContain('track-1.notes -> acoustic-guitar.notes');
     await page.keyboard.press('Control+z');
-    await expect(card(page, 'guitar')).toHaveCount(0);
+    await expect(card(page, 'acoustic-guitar')).toHaveCount(0);
     expect(await wires(page)).toEqual(expect.arrayContaining(['keys.notes -> track-1.input', 'track-1.notes -> synth.notes']));
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 });

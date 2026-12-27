@@ -103,6 +103,24 @@ export function writtenAt({ patch, insides }: { patch: CoreDoc; insides: Readonl
     return { doc, local, within };
 }
 
+/** Whether an input of the group `id` is a knob on its front: a value no cable brings. */
+const onFront = (level: CoreModel, id: string, port: KindPort): boolean => port.flow === 'value' && !level.patch.wires.has(`${id}.${port.name}`);
+
+/**
+ * The knob on the front of the group around it that turns the input `input` of
+ * the node `node` (a store id), or null: what that input holds itself is not
+ * heard then.
+ */
+export function frontOf(root: CoreModel, insides: ReadonlyMap<string, CoreInside>, node: string, input: string): { node: string; port: string } | null {
+    const { holder, local } = splitStoreId(node);
+    if (holder === null) return null;
+    const around = splitStoreId(holder);
+    const level = scopeOf(root, insides, around.holder)?.model;
+    const kind = level?.kinds.get(level.patch.nodes.get(around.local)?.kind ?? '');
+    const port = kind?.in.find(({ inside }) => inside?.includes(`${local}.${input}`));
+    return level && port && onFront(level, around.local, port) ? { node: holder, port: port.name } : null;
+}
+
 /** Op lines of a level as the engine is asked for them: inside a kind they go through `inside <kind>`. */
 export function scopedLines(kind: string | null, lines: readonly string[]): string[] {
     if (kind === null) return [...lines];
@@ -399,12 +417,15 @@ export interface GroupView {
  * The name of a group nobody named, read off what is in it: what makes sound
  * there, else what its outputs come from, else everything. `Synth` for keys
  * into a synth, `Saw + Kick` for two, `Saw + 3` for more; none for an empty one.
+ * A chain of effects is not its last one: it is `Effects`.
  */
 function nameFromInside(kind: Kind, level: CoreModel, insides: GroupView['insides'], depth = 0): string | undefined {
     const nodes = [...level.patch.nodes];
     const sources = new Set(kind.out.flatMap((port) => port.inside ?? []).map((ref) => splitRef(ref)[0]));
+    const plays = nodes.filter(([, node]) => categoryOf(level.kinds.get(node.kind)) === 'instruments');
+    if (!plays.length && nodes.filter(([, node]) => categoryOf(level.kinds.get(node.kind)) === 'effects').length > 1) return 'Effects';
     const telling = [
-        nodes.filter(([, node]) => categoryOf(level.kinds.get(node.kind)) === 'instruments'),
+        plays,
         nodes.filter(([id]) => sources.has(id)),
         nodes,
     ].find((some) => some.length) ?? [];
@@ -467,6 +488,16 @@ function dressHolders(level: CoreModel, slice: GraphSlice, prefix: string, view:
             moved.ports = moved.ports.map((port) => (port.follows ? { ...port, follows: `${innerPrefix}${port.follows}` } : port));
             slice.nodes.set(moved.id, moved);
             projected.childIds.push(moved.id);
+        }
+        // A knob on the front is the one inside: it stands where the front's does.
+        for (const port of kind.in) {
+            const held = (projected.data as Record<string, unknown>)[port.name];
+            if (held === undefined || !onFront(level, id, port)) continue;
+            for (const lead of port.inside ?? []) {
+                const [target, input] = splitRef(lead);
+                const data = slice.nodes.get(`${innerPrefix}${target}`)?.data as Record<string, unknown> | undefined;
+                if (data) data[input] = held;
+            }
         }
         for (const [to, wire] of inner.connections) {
             slice.connections.set(`${innerPrefix}${to}`, { ...wire, id: `${innerPrefix}${to}`, sourceNodeId: `${innerPrefix}${wire.sourceNodeId}`, targetNodeId: `${innerPrefix}${wire.targetNodeId}` });

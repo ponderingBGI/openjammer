@@ -1,0 +1,3 @@
+kind group.1
+in notes event note -> hit0.notes hit1.notes hit2.notes hit3.notes hit4.notes hit5.notes hit6.notes
+out notes event note <- mix13.notes

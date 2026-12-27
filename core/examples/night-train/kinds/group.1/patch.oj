@@ -1,0 +1,26 @@
+node hit0 note.range low=36 high=36 transpose=0
+node hit1 note.range low=37 high=37 transpose=1
+node mix8 note.mix
+node hit2 note.range low=38 high=38 transpose=4
+node mix9 note.mix
+node hit3 note.range low=39 high=39 transpose=7
+node mix10 note.mix
+node hit4 note.range low=40 high=40 transpose=-1
+node mix11 note.mix
+node hit5 note.range low=41 high=41 transpose=0
+node mix12 note.mix
+node hit6 note.range low=42 high=42 transpose=7
+node mix13 note.mix
+
+wire hit0.notes -> mix8.a
+wire hit1.notes -> mix8.b
+wire mix8.notes -> mix9.a
+wire hit2.notes -> mix9.b
+wire mix9.notes -> mix10.a
+wire hit3.notes -> mix10.b
+wire mix10.notes -> mix11.a
+wire hit4.notes -> mix11.b
+wire mix11.notes -> mix12.a
+wire hit5.notes -> mix12.b
+wire mix12.notes -> mix13.a
+wire hit6.notes -> mix13.b

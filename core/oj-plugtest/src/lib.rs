@@ -13,7 +13,8 @@
 //! - `org.openjammer.test.crash`, an effect that lets its sound through and
 //!   aborts its process when it reaches block number `After`.
 //! - `org.openjammer.test.slow`, an effect that turns its sound upside down
-//!   and sleeps `Delay` milliseconds in every block.
+//!   and sleeps `Delay` milliseconds in every block, or, with
+//!   `OJ_TEST_SPINS`, works that many times as long without a pause.
 //! - `org.openjammer.test.delay`, an effect that plays its sound
 //!   [`DELAY`] frames late, times `Level`, and says so as its latency.
 //! - `org.openjammer.test.many`, an effect with [`MANY`] parameters, `Level 1`
@@ -459,7 +460,17 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
         }
         if which == Which::Slow {
             let ms = self.shared.value();
-            std::thread::sleep(std::time::Duration::from_secs_f64(ms / 1000.0));
+            let long = std::time::Duration::from_secs_f64(ms / 1000.0);
+            let spins = std::env::var("OJ_TEST_SPINS").ok();
+            match spins.and_then(|times| times.parse::<u32>().ok()) {
+                Some(times) => {
+                    let began = std::time::Instant::now();
+                    while began.elapsed() < long * times {
+                        std::hint::spin_loop();
+                    }
+                }
+                None => std::thread::sleep(long),
+            }
         }
         if which == Which::MidiTone
             && self.blocks == 1

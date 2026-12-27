@@ -5,10 +5,12 @@
  */
 
 export { drawDevice } from './devices';
-export { holdCall, holdsCalls } from '../assistant/call';
+export { CALL_ROOM, holdCall, holdsCalls } from '../assistant/call';
 export { readyAssistant } from '../assistant/conversation';
 export { beginAnew } from '../assistant/standing';
-export { heardBy, plain, runAsk, stateText, systemText, unheard } from './loop';
+export { heardBy } from '../assistant/ears';
+export { goOnWithJob } from './goOn';
+export { plain, runAsk, shortened, stateText, systemText, unheard } from './loop';
 export { printPlayed } from './played';
 export { printKinds } from './patchText';
 export { printAll, printInSong, runAskTool } from './runTool';

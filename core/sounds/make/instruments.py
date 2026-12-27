@@ -251,6 +251,19 @@ def violin():
 
 
 @instrument
+def cello():
+    names = ["p", "mp", "mf", "f"]
+    takes = []
+    # Each note twice: the bow going down, and going up.
+    for path in sorted((SFZ / "karoryfer-bigcat.cello/Samples/sus").glob("*.wav")):
+        note, layer, bow = path.stem.split("_")
+        takes.append((key_of(note), names.index(layer), "dg".index(bow), path))
+    return tuned("cello", "Karoryfer x bigcat cello, played by Kamila Borowiak, CC0." + CHANGED, sorted(takes, key=lambda t: t[:3]),
+                 held=True, side=0.7, loop_at=(1.3, 1.0), span=(1.0, 3.2), cross=0.25, release=0.22, under=24, attack=0.004,
+                 loudest=-16, power=1.4, lean=0.3, ends=[52, 80, 106, 127], cut=(45, 0))
+
+
+@instrument
 def pipes():
     folder = LIBRARY / "Aerophones/Edge-blown Aerophones/Pipe Organ"
     return alone("pipes", VCSL, files(folder, rf"Rode_Man3Open_{NOTE}(?:_rr1)?\.wav"), power=0.0, release=0.9, loop_at=(1.5, 1.2),

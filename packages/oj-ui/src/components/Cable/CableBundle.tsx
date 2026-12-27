@@ -3,7 +3,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { bundleGeometry, cableHang, cablePath, cablePoint, sameWay, strandPath } from './cablePath';
 import type { CableHang, CablePoint } from './cablePath';
 import type { CableKind } from './Cable';
-import { drawCable } from './cableLook';
+import { drawCable, lendCable, strokeOf } from './cableLook';
 import type { CableHandle } from './cableLook';
 import './Cable.css';
 
@@ -60,6 +60,7 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
     ropeKey,
     temp = false,
 }, ref) {
+    const root = useRef<SVGGElement>(null);
     const live = useRef<SVGGElement>(null);
     const hit = useRef<SVGPathElement>(null);
     const glow = useRef<SVGPathElement>(null);
@@ -79,12 +80,31 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
         ...wires.map((w) => strandPath(w.end, ropeEnd, hang.b)),
     ]);
     const strands = useRef<SVGGElement>(null);
+    /** The strands as they were drawn last: while the rope hangs still only what is in it moves. */
+    const last = useRef<{ wires: readonly CableBundleWire[]; hang: CableHang; paths: string[] } | null>(null);
+    const strandsNow = (hang: CableHang) => {
+        if (last.current?.hang !== hang || last.current.wires !== wires) last.current = { wires, hang, paths: strandsOf(hang) };
+        return last.current.paths;
+    };
+    const putPill = (middle: CablePoint) => {
+        if (!temp) pill.current?.setAttribute('transform', `translate(${middle.x} ${middle.y})`);
+    };
     useImperativeHandle(ref, () => ({
         draw(look) {
             drawCable(look, live.current, hit.current, glow.current, body.current);
-            strandsOf(look.hang).forEach((d, i) => strands.current?.children[i]?.setAttribute('d', d));
-            if (!temp) pill.current?.setAttribute('transform', `translate(${look.middle.x} ${look.middle.y})`);
+            strandsNow(look.hang).forEach((d, i) => strands.current?.children[i]?.setAttribute('d', d));
+            putPill(look.middle);
         },
+        lend(look, far) {
+            lendCable(look, live.current, hit.current);
+            putPill(look.middle);
+            return [
+                ...strandsNow(look.hang).map((d) => strokeOf('strand', d, look.signal)),
+                strokeOf('glow', look.curve, look.signal),
+                strokeOf(one ? 'wire' : 'bundled', look.curve, look.signal, far),
+            ];
+        },
+        get root() { return root.current; },
     }));
     const count = String(wires.length);
     const pillWidth = 10 + count.length * 7;
@@ -92,6 +112,7 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
 
     return (
         <g
+            ref={root}
             className={['oj-bundle', `oj-bundle--${kind}`, ...states].join(' ')}
             data-cable-rope={ropeKey}
             data-cable-count={wires.length}

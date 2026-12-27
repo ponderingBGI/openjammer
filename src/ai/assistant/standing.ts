@@ -70,11 +70,11 @@ async function begin(way: Way, how: 'on' | 'anew' | 'aside', back: Standing['bac
         if (!pipe) return void early.push(from);
         if ('ended' in from) settle!.no(new Error(from.ended));
         const heard = 'line' in from ? { line: from.line, meant: dialect.hear(from.line) } : from;
-        dialect.later?.().forEach(pipe.say);
         if ('meant' in heard) for (const meant of heard.meant) if ('failed' in meant) settle!.no(new Error(meant.failed));
         if (dialect.thread?.()) settle!.up();
         if (to) to(heard);
         else before.push(heard);
+        dialect.later?.().forEach(pipe.say);
     };
     const pipe = await openAssistant(who, mind, instructions, tools, how, take);
     open.pipe = pipe;

@@ -294,11 +294,13 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
             return ids.every(Boolean) && (ids as [string, string]);
         });
         const inner = (node: string) => Object.fromEntries(session.insides.get(kind)!.patch.nodes.get(node)?.sets ?? []);
+        // The group has both knobs on its front: what is turned in there is turned here.
+        const gainOf = (node: string) => sets(group)[node];
         const at = steps();
 
         await focusEditor(`${group}/${gain}`);
         await until('the step of the knob', () => steps() === at + 1);
-        expect(inner(gain).gain).toBe('0.25');
+        expect(gainOf(gain)).toBe('0.25');
         await until('what the plugin holds', () => inner(gain).state);
 
         useGraphStore.getState().selectNodes([`${group}/${preset}`]);
@@ -309,22 +311,22 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         // It went into that card, which is called after it, and into no new one.
         expect(session.patch.nodes.size).toBe(nodes);
         await until('its name', () => called(`${group}/${preset}`) === 'Deep "one"');
-        await until('its value', () => inner(preset).gain === '0.25');
+        await until('its value', () => gainOf(preset) === '0.25');
         await until('what it holds', () => inner(preset).state);
         await new Promise((resolve) => setTimeout(resolve, 2500));
         expect(steps()).toBe(at + 2);
         const held = inner(preset);
 
         history().undo();
-        await until('no value', () => !inner(preset).gain && inner(preset).state !== held.state);
+        await until('no value', () => !gainOf(preset) && inner(preset).state !== held.state);
         await until('the name before', () => called(`${group}/${preset}`) === name);
-        expect(inner(gain).gain).toBe('0.25');
+        expect(gainOf(gain)).toBe('0.25');
         history().redo();
-        await until('the sound again', () => inner(preset).gain === '0.25' && inner(preset).state === held.state);
+        await until('the sound again', () => gainOf(preset) === '0.25' && inner(preset).state === held.state);
         history().undo();
-        await until('no value again', () => !inner(preset).gain);
+        await until('no value again', () => !gainOf(preset));
         history().undo();
-        await until('the knob before', () => inner(gain).gain !== '0.25');
+        await until('the knob before', () => gainOf(gain) !== '0.25');
         await new Promise((resolve) => setTimeout(resolve, 2500));
         expect(steps()).toBe(at);
         expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);

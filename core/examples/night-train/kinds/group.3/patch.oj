@@ -1,0 +1,2 @@
+node hand ctl.add b=0.14
+node body audio.eq low=-1.9 low_freq=240 mid=-4.3 mid_freq=890 mid_q=1.15 high=0.6 high_freq=3900

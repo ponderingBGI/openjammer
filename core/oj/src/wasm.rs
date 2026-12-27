@@ -4,7 +4,7 @@
 //! of the thread that runs them: the engine's ([`crate::sandbox`]) or the one
 //! that makes pictures beside it ([`crate::beside`]).
 
-use oj_core::abi::{Layout, Placed, Shelf, PAGE};
+use oj_core::abi::{Layout, Placed, Shelf, MORE_NODES, PAGE};
 use oj_core::{Io, KindSpec, Slot, Step};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -233,6 +233,8 @@ pub struct Loaded {
     seconds: f32,
     /// The states whose sound holds no numbers now, and for how many frames.
     lost: Vec<(usize, usize)>,
+    /// Bytes of `memory` already touched and backed by RAM.
+    faulted: usize,
 }
 
 /// A sound a node holds in its state, as its kind says (`pub fn sound`).
@@ -496,8 +498,83 @@ impl Wasm {
             mebibytes,
             seconds,
             lost: Vec::with_capacity(16),
+            faulted: 0,
             from,
         })
+    }
+
+    /// Touch newly grown pages of loaded kinds so the audio thread does not
+    /// take minor page faults on first access. Returns `(all_done, bytes_touched)`.
+    pub fn prefault_all(&mut self, max_bytes: usize) -> (bool, usize) {
+        const OS_PAGE: usize = 4096;
+        let mut remaining = max_bytes;
+        let mut touched = 0;
+        for loaded in &mut self.loaded {
+            let len = loaded.memory.data_size(&self.store);
+            if loaded.faulted >= len {
+                continue;
+            }
+            if remaining == 0 {
+                return (false, touched);
+            }
+            let data = loaded.memory.data_mut(&mut self.store);
+            let start = loaded.faulted;
+            let end = len.min(start.saturating_add(remaining));
+            let mut at = start;
+            while at < end {
+                // Read-modify-write of the existing byte faults the page into
+                // writable RAM without altering live state. A compiler that saw
+                // the same byte go back would leave the write out.
+                data[at] = std::hint::black_box(data[at]);
+                at = at.saturating_add(OS_PAGE);
+            }
+            let done = end - start;
+            loaded.faulted = end;
+            touched += done;
+            remaining = remaining.saturating_sub(done);
+            if loaded.faulted < len {
+                return (false, touched);
+            }
+        }
+        (true, touched)
+    }
+
+    /// Stage `blobs` onto kind `k`'s shelf off the audio thread, copying at
+    /// most `max_bytes`. Returns `(all_copied, bytes_copied)`.
+    pub fn stage_blobs(
+        &mut self,
+        k: usize,
+        blobs: &[&oj_core::Blob],
+        max_bytes: usize,
+    ) -> (bool, usize) {
+        let Some(loaded) = self.loaded.get_mut(k) else {
+            return (true, 0);
+        };
+        if !loaded.layout.has_blobs || loaded.layout.publishes_blobs || blobs.is_empty() {
+            return (true, 0);
+        }
+        self.store.data_mut().memory = loaded.room;
+        let arena = loaded.next_state.next_multiple_of(16);
+        let spare = MORE_NODES * loaded.state_bytes;
+        let have = loaded.memory.data_size(&self.store);
+        let (fits, all_done, copied) = loaded.shelf.stage(
+            arena,
+            spare,
+            blobs.iter().copied(),
+            loaded.room,
+            max_bytes,
+            &mut loaded.placed,
+        );
+        if !fits {
+            return (true, 0);
+        }
+        let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
+        if pages > 0 && loaded.memory.grow(&mut self.store, pages).is_err() {
+            return (true, 0);
+        }
+        let data = loaded.memory.data_mut(&mut self.store);
+        loaded.placed.copy_into(data);
+        (all_done, copied)
     }
 
     /// A node goes on under another name, with its state.
@@ -594,6 +671,11 @@ impl Wasm {
             if loaded.layout.publishes_blobs {
                 loaded.shelf.clear();
             }
+            // Room below them for the states of nodes put in later.
+            let spare = match loaded.layout.publishes_blobs {
+                true => 0,
+                false => MORE_NODES * loaded.state_bytes,
+            };
             let mut grown = false;
             // Blobs kept for other nodes may leave no room to grow into:
             // then this run's blobs are placed again, alone.
@@ -603,7 +685,7 @@ impl Wasm {
                 }
                 let have = loaded.memory.data_size(&self.store);
                 let (room, placed) = (loaded.room, &mut loaded.placed);
-                let fits = (loaded.shelf).place(arena, blobs.clone(), room, hurry, placed);
+                let fits = (loaded.shelf).place(arena, spare, blobs.clone(), room, hurry, placed);
                 let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
                 grown = fits && (pages == 0 || loaded.memory.grow(&mut self.store, pages).is_ok());
                 if grown || !fits {

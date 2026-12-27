@@ -167,7 +167,7 @@ fn sustains(kind: &str) -> bool {
 #[test]
 fn every_instrument_that_ships_plays_at_once_and_as_loud_as_the_others() {
     let all = instruments();
-    assert!(all.len() >= 28, "{}", all.len());
+    assert!(all.len() >= 30, "{}", all.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for worker in 0..4 {
@@ -178,7 +178,7 @@ fn every_instrument_that_ships_plays_at_once_and_as_loud_as_the_others() {
                     all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                 {
                     let key = match kind.as_str() {
-                        "instrument.drums" => 38,
+                        "instrument.drums" | "instrument.brushes" => 38,
                         "instrument.bass" | "instrument.double-bass" => 40,
                         "instrument.glockenspiel" => 84,
                         "instrument.tubular-bells" => 69,
@@ -232,7 +232,7 @@ fn the_modulation_wheel_is_heard_on_every_instrument_with_a_pitch() {
         if name.starts_with("instrument.") {
             let ports = std::fs::read_to_string(kind.path().join("kind.oj")).unwrap();
             // Drums have no pitch that a vibrato would suit.
-            let drums = name.contains("drum");
+            let drums = name.contains("drum") || name == "instrument.brushes";
             assert_eq!(ports.contains("in  wheel "), !drums, "{name}");
             with.push(name);
         }

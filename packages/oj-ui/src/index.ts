@@ -27,7 +27,7 @@ export { NodeShell } from './components/NodeShell/NodeShell';
 export type { NodeShellProps } from './components/NodeShell/NodeShell';
 export { NodeFold } from './components/NodeShell/NodeFold';
 export { useTells } from './components/NodeShell/useTells';
-export { NodeRestContext, useNodeRest } from './components/NodeShell/nodeRest';
+export { NodeRestContext, useFoldShut, useNodeRest } from './components/NodeShell/nodeRest';
 export type { NodeRest } from './components/NodeShell/nodeRest';
 
 // ── Surfaces & feedback ──────────────────────────────────────────────────────
@@ -193,7 +193,7 @@ export type { ValueScrubberProps } from './components/ValueScrubber/ValueScrubbe
 
 export { Cable } from './components/Cable/Cable';
 export type { CableProps, CableKind } from './components/Cable/Cable';
-export type { CableHandle, CableLook } from './components/Cable/cableLook';
+export type { CableCurve, CableHandle, CableLook, CableStroke } from './components/Cable/cableLook';
 export { CableBundle } from './components/Cable/CableBundle';
 export type { CableBundleProps, CableBundleWire } from './components/Cable/CableBundle';
 export { bundleGeometry, cableAlong, cableHang, cablePath, cablePoint, sameWay, smoothPath } from './components/Cable/cablePath';

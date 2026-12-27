@@ -68,6 +68,8 @@ import { attachCoreLink } from './coreLink';
 import { followedNames } from './coreSongNotes';
 import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
+import { nameCard } from '../components/Nodes/naming';
+import { frontLines, groupInsideLines } from './groupMake';
 import { attachCoreSong, takeOutTracks, TRACK_KIND } from './coreSong';
 import { doubleTracks } from './trackLike';
 import { installCoreKeys, setKeysDrums, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
@@ -147,6 +149,7 @@ import {
     leadConnectionId,
     leadInLines,
     leadOutLines,
+    frontOf,
     PANEL_IN,
     PANEL_OUT,
     parseLeadConnection,
@@ -437,7 +440,7 @@ export interface CoreGraphBinding {
     /** Listen to notices: refusals, failures, problems, prints, stopped plugins and their notes. */
     onNotice(listener: (notice: CoreNotice) => void): () => void;
     /** Make the chosen nodes at the top of the patch into a group, as one edit. Resolves to the group's id, or null. */
-    groupSelected(): Promise<string | null>;
+    groupSelected(onMade?: (id: string) => void): Promise<string | null>;
     /** Take a chosen group apart into the nodes inside it, as one edit. */
     ungroupSelected(): Promise<boolean>;
     /** Live output values for faces. */
@@ -704,7 +707,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             keywords: ['group', 'container', 'make', 'kind', 'wrap'],
             targets: ['selection'] as const,
             enabled: (ctx: { selectedIds: readonly string[] }) => ctx.selectedIds.length > 0,
-            run: () => void binding.groupSelected(),
+            // It is given a name as it is made: that is what it is found by.
+            run: () => void binding.groupSelected(nameCard),
         },
         {
             id: 'node.ungroup.core',
@@ -1668,6 +1672,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 delete fields.displayName;
                 if (!Object.keys(fields).length) return;
             }
+            // One that is on the front of the group around it is turned there, or it would not be heard.
+            for (const [input, value] of Object.entries(fields)) {
+                const front = frontOf(model(), session.insides, nodeId, input);
+                if (!front) continue;
+                store.getState().updateNodeData(front.node, { [front.port]: value }, options);
+                delete fields[input];
+            }
+            if (!Object.keys(fields).length) return;
             const shown = overlayOf(key);
             // A dial that a fader holds or listens to sets the fader (`morph.ts`), from where the fader is now.
             const { listening } = useListening.getState();
@@ -2123,7 +2135,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
         swapKind: (nodeId, kind, label = 'Change kind') => swap(nodeId, (level, local) => swapLines(level, local, kind), label),
         become: (nodeId, choice) => swap(nodeId, (level, local) => becomeLines(level, local, choice), `Play ${choice.name}`),
-        async groupSelected() {
+        async groupSelected(onMade) {
             const picked = [...store.getState().selectedNodeIds].filter((id) => !isPanel(splitStoreId(id).local));
             if (!picked.length) return null;
             // A track is played by the node of its name at the top of the patch: it stays there, wired to the group.
@@ -2132,32 +2144,42 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 refuse('a track stays outside a group: choose what it plays');
                 return null;
             }
-            if (chosen.some((id) => splitStoreId(id).holder !== null)) {
-                refuse('nodes inside a group are not grouped from here yet: group them at the top of the patch');
+            const { holder } = splitStoreId(chosen[0]!);
+            if (chosen.some((id) => splitStoreId(id).holder !== holder)) {
+                refuse('these are not all in one place: choose nodes of one group');
                 return null;
             }
             const kind = freeGroupKind(session.kinds, reservedKinds);
-            const id = freeName(model(), 'group', reserved);
+            const id = freeName(scope(holder)?.model ?? model(), 'group', holder === null ? reserved : undefined);
+            const groupId = holder === null ? id : `${holder}/${id}`;
+            const stand = holder === null ? id : freeName(model(), 'group', reserved);
             reservedKinds.add(kind);
-            reserved.add(id);
+            reserved.add(stand);
             let made = false;
             let there: ReadonlySet<string> = new Set();
             enqueue({
                 // Each member keeps where it is seen: the group's places come from theirs.
                 build: () => {
+                    const level = scope(holder);
+                    if (!level) return [];
+                    const members = withJoints(level.model.patch, chosen.map((one) => splitStoreId(one).local));
+                    if (level.kind !== null) return groupInsideLines(level.model, session.kinds.get(level.kind)!, members, kind, id, stand) ?? [];
                     choosing = there = new Set(session.patch.nodes.keys());
-                    return [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${withJoints(session.patch, chosen).join(' ')}`];
+                    return [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${members.join(' ')}`, ...frontLines(model(), kind, members)];
                 },
                 record: true,
                 label: 'Group',
                 after: (ok) => {
                     made = ok;
-                    if (ok) chooseNew(there);
+                    if (ok && holder === null) chooseNew(there);
                     choosing = null;
+                    if (ok) onMade?.(groupId);
                 },
             });
             await this.idle();
-            return !detached && made && session.patch.nodes.has(id) ? id : null;
+            if (detached || !made || !scope(holder)?.model.patch.nodes.has(id)) return null;
+            if (holder !== null) store.setState({ selectedNodeIds: new Set([groupId]), selectedConnectionIds: new Set() });
+            return groupId;
         },
         async ungroupSelected() {
             const chosen = [...store.getState().selectedNodeIds];

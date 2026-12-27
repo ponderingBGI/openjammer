@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { NodeShell } from './NodeShell';
 import { NodeFold } from './NodeFold';
-import { NodeRestContext } from './nodeRest';
+import { NodeRestContext, useFoldShut } from './nodeRest';
 import { Knob } from '../Knob/Knob';
 import { Jack } from '../PortRow/Jack';
 import { PortRow } from '../PortRow/PortRow';
@@ -141,5 +141,22 @@ describe('NodeShell', () => {
         // The rope it is part of goes into the card at the notes.
         expect(jack('bend').getAttribute('data-goes-in')).toBe('notes');
         expect(nodeShellCss).toMatch(/\.oj-node:not\(\.is-open[^{]*\{[^]*\.oj-jack\.is-tucked/);
+    });
+
+    it('reports folded controls as shut until the card opens or shown is set', () => {
+        const Probe = () => <span data-testid="shut">{String(useFoldShut())}</span>;
+        const view = (open: boolean, shown = false) => (
+            <NodeRestContext.Provider value={{ open }}>
+                <NodeShell title="t">
+                    <NodeFold shown={shown}><Probe /></NodeFold>
+                </NodeShell>
+            </NodeRestContext.Provider>
+        );
+        const { getByTestId, rerender } = render(view(false));
+        expect(getByTestId('shut').textContent).toBe('true');
+        rerender(view(false, true));
+        expect(getByTestId('shut').textContent).toBe('false');
+        rerender(view(true, false));
+        expect(getByTestId('shut').textContent).toBe('false');
     });
 });

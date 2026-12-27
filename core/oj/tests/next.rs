@@ -731,3 +731,59 @@ fn the_app_keeps_the_engine_across_the_change() {
         wait(20);
     }
 }
+
+#[test]
+fn an_instrument_that_is_tried_has_the_keys_and_leaves_the_patch_as_it_was() {
+    let _quiet = quiet::alone();
+    let scratch = Scratch::new("trial");
+    let patch = scratch.write("a.oj", KEYS);
+    let capture = scratch.path("heard.wav");
+    let devices = oj::midi::Virtual::default();
+    devices.plug("Keys");
+    let served = serve_here(&patch, &devices, &capture);
+    until("the keys are opened", || devices.is_open("Keys"));
+    wait(100);
+    let mut client = Client::new(&patch);
+    let strikes = |key: u8| {
+        devices.send("Keys", &[0x90, key, 100]);
+        wait(300);
+        devices.send("Keys", &[0x80, key, 0]);
+        wait(500);
+    };
+    // An octave up, so that who plays is told by what is heard.
+    client.does("trial instrument.trumpet level=0.5 transpose=12");
+    strikes(69);
+    client.told.clear();
+    client.does("trial off");
+    // Through an effect that lets nothing by, the keys are silent.
+    client.does("trial instrument.trumpet transpose=12 through audio.gain gain=0");
+    strikes(69);
+    client.does("trial off");
+    strikes(69);
+    // One that leaves with a trial on gives the keys back.
+    let mut other = Client::new(&patch);
+    other.does("trial instrument.trumpet transpose=12");
+    other.leaves();
+    wait(200);
+    strikes(69);
+    assert!(!client.does("patch").join("\n").contains("trumpet"));
+    client.does("stop");
+    served.join().unwrap().unwrap();
+    assert_eq!(std::fs::read_to_string(&patch).unwrap(), KEYS);
+
+    let heard = left(&capture);
+    let own = tone(&heard, 440.0);
+    let strikes: Vec<usize> = (1..own.len())
+        .filter(|&n| own[n - 1] <= 0.01 && own[n] > 0.01)
+        .collect();
+    assert_eq!(strikes.len(), 2, "{own:.3?}");
+    // The patch was silent under the first key, and the trumpet was not.
+    let loudest = |from: usize, to: usize| {
+        let some =
+            &heard[(strikes[0].saturating_sub(from)) * RATE / 50..(strikes[0] - to) * RATE / 50];
+        some.iter().fold(0.0f32, |most, s| most.max(s.abs()))
+    };
+    assert!(loudest(100, 42) > 0.02, "{}", loudest(100, 42));
+    // Nor was anything heard through what lets nothing by.
+    assert!(loudest(30, 2) < 0.001, "{}", loudest(30, 2));
+}

@@ -2489,6 +2489,21 @@ else:
 done()
 "##;
 
+/// A folder for the path that holds the worker's Python and nothing else, so
+/// that a Codex or an agy installed on this computer is not found.
+fn only_python(scratch: &Scratch) -> String {
+    let only = scratch.0.join("only-python");
+    if !only.exists() {
+        std::fs::create_dir_all(&only).unwrap();
+        let python = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("python3"))
+            .find(|file| file.is_file())
+            .expect("python3 is on the path");
+        std::os::unix::fs::symlink(&python, only.join("python3")).unwrap();
+    }
+    only.display().to_string()
+}
+
 /// A home folder with `~/.codex`, a file of the person's that no worker
 /// should read, and `codex` and another program on a path of their own.
 struct CodexHome {
@@ -2515,11 +2530,7 @@ impl CodexHome {
         let share = scratch.0.join("tools/share");
         std::fs::create_dir_all(&share).unwrap();
         std::fs::write(share.join("picture.png"), picture).unwrap();
-        let path = format!(
-            "{}:{}",
-            scratch.path("tools/bin"),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        let path = format!("{}:{}", scratch.path("tools/bin"), only_python(&scratch));
         let grants = scratch.path("grants");
         CodexHome {
             scratch,
@@ -3029,19 +3040,10 @@ fn picture_codex_says_what_went_wrong_in_one_line() {
         "shape is square, wide, tall or two numbers such as 16:9, found '",
     );
     assert!(ran.err.contains(&format!("{}...'", "\u{5f62}".repeat(100))));
-    // Codex is not installed: not on the path oj was started with. That
-    // path holds the worker's Python and nothing else, so a Codex installed
-    // on this computer is not found either.
+    // Codex is not installed: not on the path oj was started with.
     let patch = person.patch("prompt=\"x\" take=2");
-    let only = person.scratch.0.join("only-python");
-    std::fs::create_dir_all(&only).unwrap();
-    let python = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join("python3"))
-        .find(|file| file.is_file())
-        .expect("python3 is on the path");
-    std::os::unix::fs::symlink(&python, only.join("python3")).unwrap();
     let ran = person.oj(
-        &[("PATH", only.to_str().unwrap())],
+        &[("PATH", &only_python(&person.scratch))],
         &["render", &patch, "--seconds", "0.2"],
     );
     assert!(
@@ -3920,11 +3922,7 @@ impl AgyHome {
             "logged/kinds/picture.banana/kind.oj",
             &format!("{manifest}needs files write {}\n", scratch.path("log")),
         );
-        let path = format!(
-            "{}:{}",
-            scratch.path("tools/bin"),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        let path = format!("{}:{}", scratch.path("tools/bin"), only_python(&scratch));
         let grants = scratch.path("grants");
         AgyHome {
             scratch,
@@ -4336,7 +4334,7 @@ fn picture_banana_says_what_went_wrong_in_one_line() {
     .unwrap();
     // agy is not installed: not on the path oj was started with.
     let ran = person.oj(
-        &[("PATH", "/usr/local/bin:/usr/bin:/bin")],
+        &[("PATH", &only_python(&person.scratch))],
         &[
             "render",
             &person.patch("prompt=\"x\" take=3"),

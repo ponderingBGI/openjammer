@@ -357,8 +357,10 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-grid-anchor {
     /* Where the last lane ends; the surface writes it. */
     --lanes-end: 0px;
-    position: absolute;
+    /* Up and down the browser holds it in its place itself: moved by a script it was a frame behind the lanes. */
+    position: sticky;
     top: var(--arrangement-ruler-height);
+    margin-left: var(--arrangement-header-width, 148px);
     z-index: 2;
     pointer-events: none;
     mask-image: linear-gradient(to bottom, currentcolor var(--lanes-end), color-mix(in srgb, currentcolor 45%, transparent) var(--lanes-end), transparent 100%);
@@ -372,10 +374,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     border-bottom: 1px solid var(--timeline-lane-divider);
     /* See-through: the grid is one, under it and past the last track. */
     background: color-mix(in oklab, var(--timeline-lane-bg) 70%, transparent);
-    content-visibility: auto;
-    contain-intrinsic-size: auto 72px;
+    /* Not skipped out of sight (`content-visibility`): scrolled to, a lane was empty until the page had time to fill it. */
+    contain: layout style paint;
 }
-.arrangement-track.has-automation { contain-intrinsic-size: auto 168px; }
 /* Soloed elsewhere: this lane is not the one you are hearing. */
 .arrangement-track.is-dimmed .arrangement-lane,
 .arrangement-track.is-dimmed .arrangement-track__header { opacity: .55; }
@@ -504,7 +505,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * small.
  */
 .arrangement-track { --step-in: 9px; --in: 0; }
-.arrangement-track.is-folding { overflow: clip; align-content: end; content-visibility: visible; }
+.arrangement-track.is-folding { overflow: clip; align-content: end; contain: none; }
 .arrangement-track__into { position: absolute; top: 0; bottom: 0; width: 5px; pointer-events: none; }
 .arrangement-group { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .arrangement-group > span { position: absolute; border-radius: 2px; }
@@ -977,10 +978,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 
 /*
  * A direct child of `.arrangement-ruler-viewport`, NOT of
- * `.arrangement-ruler-content`: the content box is counter-translated from
- * React state and the cap must be counter-translated from the live scroll. It
- * writes its own `-scrollLeft` instead, which is why it can sit outside the
- * only box in the ruler that moves.
+ * `.arrangement-ruler-content`: the content box is clipped where the bars
+ * begin, and the cap may hang over that edge. It writes its own
+ * `-scrollLeft`, in the same scroll event.
  */
 .arrangement-playhead-cap {
     position: absolute;

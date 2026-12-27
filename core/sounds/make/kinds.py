@@ -23,6 +23,7 @@ INSTRUMENTS = [
     ("strings", "strings", "The strings of an orchestra, bowed", 0.22, 0.75, "D1 to E7"),
     ("pizzicato", "pizzicato", "The strings of an orchestra, plucked", 0.22, 0.75, "D1 to E7"),
     ("violin", "violin", "One violin, bowed with vibrato", 0.20, 0.7, "E3 to E7"),
+    ("cello", "cello", "One cello, bowed", 0.20, 0.7, "C2 to C6"),
     ("brass", "brass", "Tuba, trombone and trumpet, from low to high", 0.18, 0.7, "E1 to F#6"),
     ("trumpet", "trumpet", "One trumpet with vibrato", 0.18, 0.7, "D3 to D#6"),
     ("horn", "french-horn", "One French horn", 0.22, 0.75, "F#1 to G#5"),
@@ -37,6 +38,7 @@ INSTRUMENTS = [
     ("bells", "tubular-bells", "Tubular bells", 0.22, 0.8, "A3 to G5"),
     ("kalimba", "kalimba", "A kalimba from Kenya", 0.12, 0.45, "C3 to C7"),
     ("drums", "drums", "A drum kit and hand percussion, on the keys of General MIDI", 0.05, 0.35, "36 a kick, 38 a snare, 42 a closed hi-hat"),
+    ("brushes", "brushes", "A drum kit played with brushes, on the keys of General MIDI", 0.10, 0.35, "36 a kick, 38 a tap on the snare, 37 a brush stirred, 42 a closed hi-hat"),
 ]
 PORTS = [
     ("notes", "event note", "player.notes"),

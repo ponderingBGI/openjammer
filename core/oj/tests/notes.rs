@@ -1152,8 +1152,9 @@ fn it_is_said_when_a_note_was_played_however_late_that_is_read() {
             }
         }
         for (asked, frame) in asked.iter().zip(&frames) {
-            // Played right after the engine said its time.
-            assert!(frame >= asked && frame - asked < 2400, "{asked} {frame}");
+            // Played right after the engine said its time. An engine that was held
+            // up drops what it was late by, and its time steps back by that.
+            assert!(frame.abs_diff(*asked) < 2400, "{asked} {frame}");
         }
         client.now()
     });

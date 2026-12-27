@@ -10,6 +10,7 @@ import { levelOf, useAccount, type Account } from '../ask/account';
 import { TalkError, type Call, type Conversation, type Reply } from '../ask/talk';
 import type { AskTool } from '../ask/toolbox';
 import { hears } from '../voice/ear';
+import { HEARD } from './ears';
 import { ask } from './allow';
 import { NAMES, programOf, SIGN_IN } from './programs';
 import { lookForAssistants, useReach, type Mind, type Program } from './shell';
@@ -47,12 +48,17 @@ export const outside = (folder: string) => `
 
 You also have your own tools, and you work in ${folder} on this computer. Use them when what they ask for is there: a file, a recording, a script, another program. What is on the canvas is changed with the tools of Openjammer alone, which are the ones described above, never by editing its files.`;
 
+/** For one that has ears: it may have been told, or have said, that it has none. */
+const EARS = `
+
+You can hear. What \`listen\` gives reaches you as sound, a part of the song or all of it, and you judge it with your ears as a producer does. What you said before about not hearing holds no more.`;
+
 /** This account's assistant, as it is told and equipped now. */
 export function wayOf(account: Account, system: string, all: readonly AskTool[]): Way {
     const who = programOf(account.service)!;
     const { tools, besides } = short(who, all);
     const { folder, unasked } = useReach.getState();
-    const instructions = system + besides + called(who) + (folder ? outside(folder) : '');
+    const instructions = system + besides + (hears(account) && who !== 'pi' ? EARS : '') + called(who) + (folder ? outside(folder) : '');
     const mind = mindOf(account);
     // Codex is told how long to think with each thing it is asked.
     const key = JSON.stringify([who, mind.model, who === 'codex' ? '' : mind.level, folder, unasked, instructions, tools.map(({ name }) => name)]);
@@ -89,8 +95,7 @@ export async function talkWithAssistant(account: Account, system: string, tools:
     /** What it wants and nobody has taken yet. */
     const wants: Array<{ call: Call } | { done: string | undefined } | { failed: string }> = [];
     const answers = new Map<string, (ok: boolean, text: string) => void>();
-    /** Codex takes a sound with what it is asked, and passes none on that a tool gives. */
-    const listens = who === 'codex' && hears(account);
+    const ears = hears(account) ? dialect.ears : undefined;
     let calls = 0;
     let said = '';
     /** It answered to the end: it can be asked the next thing. */
@@ -136,13 +141,13 @@ export async function talkWithAssistant(account: Account, system: string, tools:
     return {
         name: standing.name,
         told: standing.told,
-        hears: listens,
+        hears: ears?.told,
         say: (text, sound) => dialect.ask(text, sound).forEach(pipe.say),
         answer: (results) => {
             for (const { id, ok, text, sound } of results) {
                 answers.get(id)?.(ok, text);
                 answers.delete(id);
-                if (sound && listens) dialect.ask('What `listen` heard:', sound).forEach(pipe.say);
+                if (sound) ears?.give(HEARD, sound).forEach(pipe.say);
             }
         },
         next: async (signal, hears): Promise<Reply> => {

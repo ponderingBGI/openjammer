@@ -121,6 +121,8 @@ interface Following {
     stop: () => void;
 }
 const followed = new WeakMap<CoreSession, Map<string, Following>>();
+/** Kept across off-screen pauses so panning away and back never clears what was already heard. */
+const remembered = new WeakMap<CoreSession, Map<string, Heard>>();
 
 /**
  * Follow what a speaker plays while someone looks: `changed` runs at each
@@ -131,11 +133,14 @@ export function followHeard(session: CoreSession, speaker: string, changed: () =
     followed.set(session, all);
     let on = all.get(speaker);
     if (!on) {
-        const heard = new Heard();
+        let kept = remembered.get(session);
+        if (!kept) remembered.set(session, (kept = new Map()));
+        let heard = kept.get(speaker);
+        if (!heard) kept.set(speaker, (heard = new Heard()));
         const listeners = new Set<() => void>();
         let timer: ReturnType<typeof setTimeout> | undefined;
         let done = false;
-        let known: number | undefined;
+        let known: number | undefined = heard.to > 0 ? heard.to : undefined;
         const ask = async () => {
             // A page nobody sees asks for nothing; the engine remembers.
             const part = document.hidden ? null : await session.past(speaker, known);

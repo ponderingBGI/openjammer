@@ -1,6 +1,6 @@
 import { heldBy, turnedBy } from '../../core/coreDevices';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { useCoreValue } from '../../core/useCoreValue';
+import { useSeenValue } from '../../core/useCoreValue';
 import { isMoving, swayOf } from '../../core/nodeKeys';
 import { turnInSong } from '../../song/turns';
 import { useGraphStore } from '../../store/graphStore';
@@ -22,14 +22,14 @@ export interface Held {
  * one that something moves around where it is (`ctl.sway`) and no cable turns: `value` is
  * where that is, without the movement.
  */
-export function useDialled(node: string, port: string | undefined, wired: string | undefined, value: number): Held & { turn: ((value: number) => void) | null } {
+export function useDialled(node: string, port: string | undefined, wired: string | undefined, value: number, shut = false): Held & { turn: ((value: number) => void) | null } {
     const moving = useGraphStore((state) => Boolean(port && isMoving(swayOf(state.nodes.get(node)?.data, port), wired)));
     const from = moving ? undefined : wired;
     const binding = useCoreRuntime((state) => state.binding);
     const by = binding && from ? turnedBy(binding, node, from) : null;
     const held = binding && from ? heldBy(binding, node, from) : null;
-    const given = Number(useCoreValue(by?.from ?? held ?? from ?? null) ?? NaN);
-    const ref = port && (!from || by) ? `${node}.${port}` : null;
+    const given = Number(useSeenValue(by?.from ?? held ?? from ?? null, shut) ?? NaN);
+    const ref = !shut && port && (!from || by) ? `${node}.${port}` : null;
     const sung = useSongValue(ref);
     if (ref && sung !== undefined) return { value: sung, driven: false, turn: by?.turn ?? ((next) => void turnInSong(ref, next)) };
     return { value: Number.isFinite(given) ? given : value, driven: Boolean(from) && !by && !held, turn: by?.turn ?? null };

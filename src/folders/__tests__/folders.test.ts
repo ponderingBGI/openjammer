@@ -18,8 +18,8 @@ vi.mock('idb-keyval', () => ({
 
 import { useHistoryStore } from '../../store/historyStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
-import { addToFolder, fileNameOf, fileOfSound, idOfFolder, keepWave, lookThrough, movedTo, putFolder, soundId, takeFolderOff, useFolderStore } from '../../store/folderStore';
-import '../waves';
+import { addToFolder, fileNameOf, fileOfSound, idOfFolder, keepLooking, keepWave, lookThrough, movedTo, putFolder, soundId, takeFolderOff, useFolderStore } from '../../store/folderStore';
+import { listenToFolders } from '../waves';
 import { pickFolder, takeFolder, type Listed, type Picked } from '../folderSource';
 
 type Tree = { [name: string]: Tree | string };
@@ -297,6 +297,40 @@ it('has the app listen to a song that comes into a folder, and keeps what its fi
     tell({ payload: 'app-2' });
     await vi.waitFor(() => expect(useFolderStore.getState().folders[id]!.sounds.find(({ path }) => path === 'New.flac')).toMatchObject({ seconds: 90, bpm: 128, key: 'Am' }), 3000);
     expect(asked).toEqual(['New.flac']);
+});
+
+it('knows every sound of the app’s folders before anybody looks, each file once, and sees new ones by itself', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const files = [{ path: 'Hit.wav', size: 9, modified: 1 }, { path: 'Song.wav', size: 9, modified: 2 }];
+    const asked: string[] = [];
+    const invoke = vi.fn(async (command: string, args?: unknown) => {
+        const { path = '' } = (args ?? {}) as { path?: string };
+        if (command === 'folder_list') return [...files];
+        if (command === 'folder_read') return new Uint8Array(9).buffer;
+        if (command !== 'folder_hear') return null;
+        asked.push(path);
+        return path === 'Hit.wav' ? { seconds: 1, bpm: 90, key: 'C', peaks: [9, 5] } : { seconds: 90, bpm: 127.96, key: 'Am', peaks: [200, 100] };
+    });
+    Object.assign(window, { __TAURI__: { core: { invoke }, event: { listen: async () => () => undefined } } });
+    const leave = listenToFolders();
+    const id = await add({ name: 'Music', place: { app: 'app-3' } });
+    const end = keepLooking();
+    await vi.advanceTimersByTimeAsync(6000);
+    const sounds = () => Object.fromEntries(useFolderStore.getState().folders[id]!.sounds.map((sound) => [sound.path, sound]));
+    // A hit has a length, and no tempo to go by.
+    expect(sounds()['Hit.wav']).toMatchObject({ heard: true, seconds: 1 });
+    expect(sounds()['Hit.wav']!.bpm).toBeUndefined();
+    expect(sounds()['Song.wav']).toMatchObject({ heard: true, bpm: 128, key: 'Am' });
+    expect(asked).toEqual(['Song.wav', 'Hit.wav']);
+    expect([...kept.keys()].filter((key) => key.startsWith('wave:'))).toHaveLength(2);
+    // Nobody says that something came: it is seen by looking.
+    files.push({ path: 'Later.wav', size: 9, modified: 3 });
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(sounds()['Later.wav']).toMatchObject({ heard: true });
+    expect(asked).toEqual(['Song.wav', 'Hit.wav', 'Later.wav']);
+    end();
+    leave();
+    vi.useRealTimers();
 });
 
 it('follows a moved file only when one alone can be it', () => {

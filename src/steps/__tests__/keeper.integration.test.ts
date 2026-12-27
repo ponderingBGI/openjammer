@@ -18,6 +18,7 @@ import { CoreSession } from '../../core/CoreSession';
 import { songEditsSent } from '../../core/coreSongQueue';
 import { emptySong } from '../../song/emptySong';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import type { StepKeeper } from '../keeper';
 import type { Step } from '../recipe';
@@ -209,6 +210,21 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         expect(await keeper().go(null)).toBe(true);
         expect([page.patch.nodes.has('box'), page.patch.nodes.has('lp')]).toEqual([true, false]);
         expect(page.insides.get('group.1')?.patch.nodes.get('lp')?.sets.get('cutoff')).toBe('77');
+        await exact();
+    }, 30_000);
+
+    it('knows the knob a new group has on its front from the moment it is made', async () => {
+        const made = [(await binding.addKind('audio.gain'))!, (await binding.addKind('audio.gain'))!];
+        const from = shown().length;
+        useGraphStore.getState().selectNodes(made);
+        const group = (await binding.groupSelected())!;
+        const kind = page.patch.nodes.get(group)!.kind;
+        await until('the inside', () => page.insides.has(kind));
+        await exact();
+        expect([...stateNow(page).insides.get(kind)!.ports.keys()]).toContain(`in ${made[1]}`);
+        expect(shown().length).toBe(from + 1);
+        await history('undo', 3);
+        await until('the group to go', () => !page.patch.nodes.has(group));
         await exact();
     }, 30_000);
 

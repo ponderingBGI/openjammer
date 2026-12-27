@@ -23,12 +23,21 @@ const DIRECT_WITHIN_MS = 10 * 60_000;
 /** What drops out this soon after a card opened, or an engine started, is a set being loaded. */
 const SETTLES_MS = 5_000;
 
-/** How long a longer latency found for a card is kept before the shortest is tried again: a busy day of the computer's says nothing of the next. */
-const KEPT_MS = 24 * 60 * 60 * 1000;
-// What was found with the engine of before canari.90 says nothing of this one.
-const KEPT = 'oj-latency-found-2';
+/**
+ * How long a longer latency found for a card is kept before the shortest is
+ * tried again: a few busy minutes of the computer's say nothing of the rest of
+ * the day. Each time the shortest fails again it is kept four times as long, up
+ * to a day, so a card that cannot do it is soon left alone.
+ */
+const KEPT_MS = 10 * 60 * 1000;
+const KEPT_MOST_MS = 24 * 60 * 60 * 1000;
 
-type Found = Record<string, { ms: number; at: number }>;
+/** A song that rolls on with nobody heard for so long is not being played. */
+const QUIET_MS = 20_000;
+// What was found before says nothing of this engine: it no longer drops out as an instrument comes in.
+const KEPT = 'oj-latency-found-4';
+
+type Found = Record<string, { ms: number; at: number; times?: number }>;
 
 function found(): Found {
     try {
@@ -41,12 +50,16 @@ function found(): Found {
 /** The latency a device begins at: the one it was last found to need, else the shortest of its sort. */
 export function beginsAt(device: string, direct = false, now = Date.now()): number {
     const was = found()[device];
-    return was && STEPS.includes(was.ms) && now - was.at < KEPT_MS ? was.ms : direct ? DIRECT_LATENCY_MS : LOW_LATENCY_MS;
+    return was && STEPS.includes(was.ms) && now - was.at < Math.min(KEPT_MOST_MS, KEPT_MS * 4 ** ((was.times ?? 1) - 1)) ? was.ms : direct ? DIRECT_LATENCY_MS : LOW_LATENCY_MS;
 }
 
 function keep(device: string, ms: number): void {
     try {
-        localStorage.setItem(KEPT, JSON.stringify({ ...found(), [device]: { ms, at: Date.now() } }));
+        const was = found()[device];
+        // One step after another is one time that it failed.
+        const again = was && Date.now() - was.at > QUIET_MS ? 1 : 0;
+        const times = was && Date.now() - was.at < KEPT_MOST_MS ? (was.times ?? 1) + again : 1;
+        localStorage.setItem(KEPT, JSON.stringify({ ...found(), [device]: { ms, at: Date.now(), times } }));
     } catch {
         // No storage: it is found again the next time.
     }
@@ -57,10 +70,11 @@ const askedOf = (audio: CoreAudio) => audio.askedMs ?? audio.latencyMs;
 /**
  * Whether to bring the card to `ms` now: it runs at a longer latency and
  * nothing sounds, records or rolls, since opening it again is a moment of
- * silence. An engine that cannot say whether it sounds is left alone.
+ * silence. What rolls and was not heard for `quietMs` rolls for nobody. An
+ * engine that cannot say whether it sounds is left alone.
  */
-export function mayShorten(audio: CoreAudio, ms: number): boolean {
-    return askedOf(audio) > ms && audio.sounding === false && audio.recording === 0 && audio.rolling === 0;
+export function mayShorten(audio: CoreAudio, ms: number, quietMs = 0): boolean {
+    return askedOf(audio) > ms && audio.sounding === false && audio.recording === 0 && (audio.rolling === 0 || quietMs >= QUIET_MS);
 }
 
 /** Counts the moments a card was given silence, and says when it needs a longer latency. */
@@ -104,6 +118,8 @@ export function useCoreLatency(): void {
     const changing = useCoreAudioSettings((s) => s.changing);
     const tried = useRef(new Set<string>());
     const drops = useRef(new Drops());
+    /** Since when nothing was heard. */
+    const quiet = useRef<number | null>(null);
     const desktop = inDesktopCore();
 
     useEffect(() => {
@@ -128,11 +144,15 @@ export function useCoreLatency(): void {
             void move(session, longer);
             return;
         }
+        if (audio.sounding !== false || audio.recording > 0) quiet.current = null;
+        else quiet.current ??= Date.now();
         const begins = beginsAt(audio.device, audio.direct);
         // One chosen when that could be is from now on one that was found.
         if (askedOf(audio) === begins || remembered?.latencyMs !== undefined) void rememberFound(askedOf(audio));
-        if (tried.current.has(audio.device) || !mayShorten(audio, begins)) return;
-        tried.current.add(audio.device);
+        // Once for each time a longer one was found: a card may have one of its own that nobody moves.
+        const once = `${audio.device} ${found()[audio.device]?.at ?? ''}`;
+        if (tried.current.has(once) || !mayShorten(audio, begins, quiet.current === null ? 0 : Date.now() - quiet.current)) return;
+        tried.current.add(once);
         void move(session, begins);
     }, [desktop, live, session, audio, remembered, changing]);
 }

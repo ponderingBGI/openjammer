@@ -100,7 +100,7 @@ export async function runForAgent(agent: string, tool: string, args: unknown): P
     const { ok, text, touched = [] } = await loadAskWork().then(
         async ({ runAskTool, heardBy }) => {
             const answer = await runAskTool(tool, args, { label: agent });
-            return { ...answer, ...(await heardBy(false, answer)) };
+            return { ...answer, ...(await heardBy(undefined, answer)) };
         },
         () => ({ ok: false, text: 'Openjammer could not load what carries this out: try again.', touched: [] }),
     );

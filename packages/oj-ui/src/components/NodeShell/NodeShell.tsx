@@ -1,5 +1,5 @@
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
-import { useNodeRest } from './nodeRest';
+import { NodeKeyedContext, useNodeRest } from './nodeRest';
 import './NodeShell.css';
 
 export interface NodeShellProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
@@ -86,7 +86,7 @@ export function NodeShell({
                         <div className="oj-node__ports-out">{outputs}</div>
                     </div>
                 )}
-                {children}
+                <NodeKeyedContext value={keyed}>{children}</NodeKeyedContext>
             </div>
         </div>
     );

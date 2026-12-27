@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { handsTick, useHands } from '../../song/hands';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
@@ -16,17 +16,23 @@ import { registerTimelineFrameWriter } from './sharedAnimationFrame';
  * other either. The arrangement's `onScroll` calls `writeScrollTransforms()`
  * exactly once and every registered element moves in that same call.
  */
-const scrollWriters = new Set<() => void>();
+export interface ScrollPlace { left: number; top: number }
+type ScrollWriter = (at: ScrollPlace) => void;
+const scrollWriters = new Set<ScrollWriter>();
 
 /** Registers a DOM write that must happen inside `onScroll`. Returns the undo. */
-export function registerScrollWriter(write: () => void): () => void {
+export function registerScrollWriter(write: ScrollWriter): () => void {
     scrollWriters.add(write);
     return () => { scrollWriters.delete(write); };
 }
 
-/** ONE call per scroll event — the field overlay pane's origin AND the cap. */
-export function writeScrollTransforms(): void {
-    for (const write of [...scrollWriters]) write();
+/**
+ * ONE call per scroll event — the field overlay pane's origin AND the cap. They are told
+ * where the scroller is: each asking for itself, among the writes of the others, made the
+ * browser lay the page out again for each.
+ */
+export function writeScrollTransforms(at: ScrollPlace): void {
+    for (const write of [...scrollWriters]) write(at);
 }
 
 /**
@@ -41,7 +47,7 @@ export function writeScrollTransforms(): void {
  * They also have to be counter-translated by the same scroll, in the same call.
  * The line gets that for free — its pane's origin is written in `onScroll`. The
  * cap does not: it used to ride `.arrangement-ruler-content`, whose
- * `translateX(-scrollLeft)` is React state committed in a rAF, so a wheel notch
+ * `translateX(-scrollLeft)` was React state then, committed in a rAF, so a wheel notch
  * tore the playhead in two — line and cap up to **150px apart** for a frame,
  * exactly one frame of scroll at any rate. So a caller that is NOT inside a
  * counter-translated pane passes `counterScrollX`, and this hook joins the same
@@ -65,17 +71,18 @@ export function usePlayheadTransform(
     // In a song that stands still it goes along with what is played.
     const byHand = useHands((state) => state.clock !== null);
     const moves = isPlaying || byHand;
+    const place = useRef<{ of?: () => number; left: number }>({ left: 0 });
     useEffect(() => {
-        // Asked for once and then only as it scrolls: asked in a frame, where other
+        // Asked for once and then told as it scrolls: asked in a frame, where other
         // writers have moved things already, it makes the browser lay the whole
         // page out again, sixty times a second, for a number that did not change.
-        let scrolled = counterScrollX?.() ?? 0;
+        if (place.current.of !== counterScrollX) place.current = { of: counterScrollX, left: counterScrollX?.() ?? 0 };
         const write = () => {
             const tick = handsTick() ?? useArrangementStore.getState().currentTick();
-            if (ref.current) ref.current.style.transform = `translate3d(${tick * pxPerTick - scrolled}px,0,0)`;
+            if (ref.current) ref.current.style.transform = `translate3d(${tick * pxPerTick - place.current.left}px,0,0)`;
             onWrite?.(tick);
         };
-        const unregister = counterScrollX ? registerScrollWriter(() => { scrolled = counterScrollX(); write(); }) : undefined;
+        const unregister = counterScrollX ? registerScrollWriter(({ left }) => { place.current.left = left; write(); }) : undefined;
         if (!moves) {
             write();
             const unsubscribe = useArrangementStore.subscribe((state, previous) => { if (state.playheadTick !== previous.playheadTick) write(); });

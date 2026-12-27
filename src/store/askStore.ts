@@ -256,7 +256,9 @@ export const useAskStore = create<AskState>()((set, get) => {
             tools: toolsOf(work.ASK_TOOLS),
             now: (name) => {
                 where = name;
-                return work.stateText({ patch: work.printAll(binding), ask: begins, before: work.unheard(saidBefore(), name), known: notes, keeps: noteIsDue(), inSong: work.printInSong(binding, inSong), played: '' }).join('\n\n');
+                const now = { ask: begins, before: work.unheard(saidBefore(), name), known: notes, keeps: noteIsDue(), inSong: work.printInSong(binding, inSong), played: '' };
+                const told = (patch: string) => work.stateText({ ...now, patch }).join('\n\n');
+                return told(work.shortened(work.printAll(binding), work.CALL_ROOM - new TextEncoder().encode(told('')).length));
             },
             rate: line.rate,
             onUp: line.onUp,

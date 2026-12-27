@@ -6,6 +6,7 @@
  */
 
 import { fromCards } from './cards';
+import { listed } from './listed';
 import { recordedOf, wordsOf } from './recorded';
 
 /** By kind, separated by commas: a word can be two. */
@@ -15,7 +16,7 @@ const WORDS: Readonly<Record<string, string>> = {
 
 const READY = fromCards((card) => card.ready);
 
-const listed = (words: string) => words.split(',').map((word) => word.trim());
+
 
 /** What people call a kind, beside its name: an instrument by the one table of them (`recorded.ts`). */
 export function wordsForKind(kind: string): readonly string[] {

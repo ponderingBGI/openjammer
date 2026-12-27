@@ -27,6 +27,12 @@ describe.each(Object.keys(DRAWINGS))('the drawing of %s', (id) => {
         if (id in EFFECTS) expect(drawing.ports).toEqual(expect.arrayContaining(numbers.filter((port) => !port.choices).map((port) => port.name)));
     });
 
+    it('says so where the sound that comes out changes its paths: only then is it drawn again for each', () => {
+        const pose = drawing.pose(values(id));
+        const sounding = drawing.paths(pose, { peak: 0.37, wave: [0, 1, 0.2, -0.6, 0.1, -1, 0] });
+        expect(JSON.stringify(sounding) !== JSON.stringify(drawing.paths(pose))).toBe(drawing.drawsSound === true);
+    });
+
     it('has the dials of what its beads turn in the fold, and only of what it shows', () => {
         const turned = drawing.beads.flatMap((bead) => [bead.x?.port, bead.y?.port]).filter((port) => port !== undefined);
         const said = kindOf(id).in.map((port) => port.name).filter((port) => pictured(id, port));

@@ -28,14 +28,13 @@ import { Button, Hint, IconButton, IconFolder, IconHeart, IconKeep, Input, List,
 import { toast } from 'sonner';
 import { HINTS } from '../../hints';
 import { useBindingSet } from '../../keymap/useKeymap';
-import { hear, hearAddress, hearFile, hearFrom, isShort, keptBytes, keptInfo, stopHearing, useHearing } from '../../core/audition';
+import { hearAddress, hearFrom, keptBytes, stopHearing, useHearing } from '../../core/audition';
 import { listensTo } from '../../artists/countPlays';
 import { addAddon, useAddons } from '../../core/addons';
 import type { CoreGraphBinding } from '../../core/coreGraph';
-import { addToLibrary, constantOf, constantOfAdded, endingOf, fileOf, inUse, itemIdOf, libraryRows, placesOf, syncCoreLibrary } from '../../core/coreLibrary';
+import { addToLibrary, constantOf, constantOfAdded, endingOf, inUse, itemIdOf, libraryRows, placesOf } from '../../core/coreLibrary';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
-import { parseBlobRef, type StoredBlob } from '../../core/coreLive';
-import { useCoreLive } from '../../core/coreLiveStore';
+import { parseBlobRef } from '../../core/coreLive';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { SOUND_ACCEPT, SOUND_FILE } from '../../core/coreSamples';
 import { placeSound } from '../../core/dropFiles';
@@ -49,13 +48,13 @@ import { shopsOf } from '../../songs/shops';
 import { openSide } from '../../side/sideStore';
 import { takeLists, takeWords } from '../../songs/takeLists';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { addToFolder, fileOfSound, foldersOn, idOfFolder, loadFolders, lookAgain, lookThrough, putFolder, soundId, takeFolderOff, useFolderStore, type Folder } from '../../store/folderStore';
+import { addToFolder, fileOfSound, foldersOn, loadFolders, lookAgain, soundId, takeFolderOff, useFolderStore, type Folder } from '../../store/folderStore';
 import { useLibraryStore } from '../../store/libraryStore';
 import { loadLists, removeList, touchList, useListStore } from '../../store/listStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
 import { DOCK_SIZE, useUiViewStore } from '../../store/uiViewStore';
 import { placeInSight } from '../../utils/canvasInSight';
-import { droppedFolders, holdSounds, looseFiles, type Dropped } from '../../utils/droppedFiles';
+import { droppedFolders, looseFiles, type Dropped } from '../../utils/droppedFiles';
 import { unzipped } from '../../utils/unzipped';
 import { ArtistsPanel } from '../Artists/ArtistsPanel';
 import { Beside } from '../Beside/Beside';
@@ -66,6 +65,8 @@ import { stepBackForCards } from '../../utils/stepBack';
 import { LicenceLine } from './LicenceLine';
 import { ShopLine } from './ShopLine';
 import { SoundRow } from './SoundRow';
+import { addFolder, fileOfRow as fileOfOwn, hearRow, holdRows, wordsOf } from './useSound';
+import { useSounds } from './useShelf';
 import { EVERYTHING, heardAs, keyOf, ownSongs, rowsOfList, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, webWords, withWeb, wordsOfRows, type Search, type ShelfRow } from './shelf';
 import { ShelfTags } from './ShelfTags';
 import { useFreeSongs } from './useFreeSongs';
@@ -85,39 +86,6 @@ export function CoreLibraryHost() {
     return artists ? <ArtistsPanel session={binding.session} /> : <CoreLibraryPanel binding={binding} />;
 }
 
-/** The sounds of the project, read again whenever the patch, its song or what is beside them changes. Null until they are read. */
-function useSounds({ session }: CoreGraphBinding): readonly StoredBlob[] | null {
-    const [list, setList] = useState<readonly StoredBlob[] | null>(null);
-    const missing = useCoreLive((state) => state.missing);
-    useEffect(() => {
-        let alive = true;
-        const read = async () => {
-            const blobs = await session.blobs();
-            if (!blobs || !alive) return;
-            syncCoreLibrary(blobs);
-            const sounds: StoredBlob[] = [];
-            for (const blob of blobs) {
-                const file = fileOf(blob);
-                // A project keeps pictures and more beside its sounds. What has no name is looked into.
-                if (file ? SOUND_FILE.test(file) : await keptInfo(session, blob.hash)) sounds.push(blob);
-            }
-            if (alive) setList(sounds);
-        };
-        let timer = setTimeout(() => void read(), 0);
-        const soon = () => {
-            clearTimeout(timer);
-            timer = setTimeout(() => void read(), 150);
-        };
-        const offs = (['op', 'kept', 'missing', 'reloaded', 'recorded', 'song', 'songReloaded'] as const).map((news) => session.on(news, soon));
-        return () => {
-            alive = false;
-            clearTimeout(timer);
-            for (const off of offs) off();
-        };
-    }, [session, missing]);
-    return list;
-}
-
 /** Less room than this above the dock and there is no shelf to speak of. */
 const LEAST = 220;
 /** How high a row is, and how many are drawn past those in sight. */
@@ -125,7 +93,6 @@ const ROW = 40;
 const PAST = 4;
 
 const close = () => useCoreLibraryPanel.getState().close();
-const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const NOBODY: ReadonlySet<string> = new Set();
 /** What else the + takes: lists of songs, and exports. */
 const LIST_ACCEPT = '.m3u,.m3u8,.pls,.xspf,.csv,.tsv,.txt,.json,.html,.zip';
@@ -142,7 +109,7 @@ const SONGS = 'songs';
 
 function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const { session } = binding;
-    const list = useSounds(binding);
+    const list = useSounds(session);
     const items = useLibraryStore((state) => state.items);
     const searches = useLibraryStore((state) => state.searches);
     const said = useFolderStore((state) => state.said);
@@ -252,25 +219,21 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             const { folder, path } = await keep(row);
             return fileOfSound(folder, path);
         }
-        const { id, name, kept, file } = row;
         try {
-            if (!kept) return await fileOfSound(file!.folder, file!.sound.path);
-            const bytes = await keptBytes(session, kept.blob.hash);
-            if (!bytes) throw new Error('Cannot be read');
-            return new File([bytes.slice()], `${name}${endingOf(kept.blob)}`);
+            return await fileOfOwn(session, row);
         } catch (error) {
-            setRefusal({ id, words: wordsOf(error) });
+            setRefusal({ id: row.id, words: wordsOf(error) });
             throw error;
         }
     }, [session, keep]);
 
     const play = useCallback((row: ShelfRow, part?: number) => {
         choose(row.id);
-        const { id, kept, file, web, lacks } = row;
+        const { id, kept, web, lacks } = row;
         if (lacks) return stopHearing();
         if (kept?.blob.where === 'missing') return;
-        listensTo(heardAs(row), row.artist ? { who: { artist: row.artist, title: row.name } } : kept && !isShort({ seconds: row.seconds, size: kept.blob.size }) ? { file: fileOf(kept.blob) } : null);
-        const heard = web ? hearAddress(id, web.hear, part) : kept ? hear(session, kept.blob.hash, part, isShort({ seconds: row.seconds, size: kept.blob.size })) : hearFile(id, isShort(file!.sound), () => fileOfRow(row), part);
+        if (web) listensTo(id, row.artist ? { who: { artist: row.artist, title: row.name } } : null);
+        const heard = web ? hearAddress(id, web.hear, part) : hearRow(session, row, part, () => fileOfRow(row));
         void heard.then((played) => { if (!played) setRefusal({ id, words: web && !navigator.onLine ? 'Offline' : 'Cannot be read' }); }, () => undefined);
     }, [session, choose, fileOfRow]);
     const press = (row: ShelfRow, event: MouseEvent, part?: number) => {
@@ -323,10 +286,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const hold = (row: ShelfRow, transfer: DataTransfer) => {
         const held = withChosen(row);
         own.current = true;
-        transfer.effectAllowed = 'copy';
-        transfer.setData('text/plain', held.map(({ name }) => name).join('\n'));
-        if (held.length === 1 && held[0]!.kept) transfer.setData(BLOB_DRAG_TYPE, constantOf(held[0]!.kept));
-        else holdSounds(transfer, held.map((one) => ({ name: one.name, file: () => fileOfRow(one) })));
+        holdRows(held, transfer, fileOfRow);
     };
     // The rows are drawn again only when what they show changes.
     const latest = useRef({ press, use, hold, keep });
@@ -387,21 +347,9 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         const refused = results.flatMap((result) => ('why' in result ? [`${result.file}: ${result.why}`] : []));
         if (refused.length) toast.warning(`${refused.length} file${refused.length === 1 ? '' : 's'} not added`, { description: refused.slice(0, 4).join('\n') });
     };
-    const addFolder = async (picking: Promise<Picked | null>) => {
+    const bringFolder = async (picking: Promise<Picked | null>) => {
         setAdding('folder');
-        try {
-            const picked = await picking;
-            if (!picked) return;
-            const id = await idOfFolder(picked);
-            recordLibraryEdit('Add folder', () => putFolder(id, picked));
-            setSearch(EVERYTHING);
-            await lookThrough(id);
-            if (!useFolderStore.getState().folders[id]?.sounds.length) toast.warning(`No sounds in ${picked.name}`);
-        } catch (error) {
-            toast.error('The folder could not be read', { description: wordsOf(error) });
-        } finally {
-            setAdding(null);
-        }
+        if (await addFolder(picking).finally(() => setAdding(null))) setSearch(EVERYTHING);
     };
     const keepIn = (folder: Folder, constant: string) => {
         const { hash, name } = parseBlobRef(constant)!;
@@ -434,7 +382,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             if (carried) return whenKept(carried, (constant) => show(itemIdOf(parseBlobRef(constant)!.hash)));
             const folders = droppedFolders(event.dataTransfer).map(takeFolder);
             void unzipped(looseFiles(event.dataTransfer)).then(add).then(async () => {
-                for (const folder of folders) await addFolder(folder);
+                for (const folder of folders) await bringFolder(folder);
             });
         },
     };
@@ -501,7 +449,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             onClose={close}
             actions={<>
                 <IconButton label="Artists" hint={HINTS.artists} icon={<IconHeart />} onClick={() => useCoreLibraryPanel.getState().showArtists(true)} />
-                <IconButton label="Add folder" disabled={adding !== null} icon={adding === 'folder' ? <Spinner size={16} /> : <IconFolder />} onClick={() => void addFolder(pickFolder())} />
+                <IconButton label="Add folder" disabled={adding !== null} icon={adding === 'folder' ? <Spinner size={16} /> : <IconFolder />} onClick={() => void bringFolder(pickFolder())} />
                 <IconButton label="Add sounds" disabled={adding !== null} icon={adding === 'sounds' ? <Spinner size={16} /> : <span className="sound-shelf__plus" aria-hidden="true">+</span>} onClick={() => filesRef.current?.click()} />
             </>}
         />
@@ -569,7 +517,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             {found?.state === 'failed' && <p className="sound-shelf__none">{navigator.onLine ? 'Free songs cannot be reached' : 'Offline'}</p>}
         </div>}
         {/* The sounds of this song alone are no library: until there is a folder, this is where theirs come in. */}
-        {list && !folders.length && !listed && sought === null && <Button variant="ghost" className="sound-shelf__more" hint={HINTS.libraryFolder} disabled={adding !== null} onClick={() => void addFolder(pickFolder())}>Add your music folder</Button>}
+        {list && !folders.length && !listed && sought === null && <Button variant="ghost" className="sound-shelf__more" hint={HINTS.libraryFolder} disabled={adding !== null} onClick={() => void bringFolder(pickFolder())}>Add your music folder</Button>}
         {some.length === 1 && some[0]!.lacks && <ShopLine song={some[0]!.lacks} />}
         {some.length === 1 && some[0]!.licence && <LicenceLine artist={some[0]!.artist} licence={some[0]!.licence} from={some[0]!.web?.from ?? some[0]!.file?.sound.from} />}
         {side.length > 0 && <div className="sound-shelf__licence"><Button variant="link" hint={HINTS.sideSplit} onClick={() => void openSide(() => Promise.all(side.map(async (row) => new Uint8Array(await (await fileOfRow(row)).arrayBuffer()))))}>Split into songs</Button></div>}

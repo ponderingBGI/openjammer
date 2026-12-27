@@ -35,7 +35,7 @@ async function add(page: Page, word: string, id: string): Promise<void> {
     await showCanvas(page);
     await page.mouse.click(640, 560, { button: 'right' });
     await page.keyboard.type(word);
-    await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeVisible();
+    await expect(page.getByRole('listbox', { name: 'Found' }).getByRole('option').first()).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(card(page, id)).toBeVisible();
     // The canvas goes to it, to the side or up and down.

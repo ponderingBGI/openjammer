@@ -58,6 +58,9 @@ fn ask(engine: u32, slice: &str, alone: bool) -> zbus::Result<()> {
     ];
     if alone {
         properties.push(("OOMPolicy", Value::from("continue")));
+        // What the sound is made of stays in memory: a block of it that waits
+        // for the disk is heard as a gap.
+        properties.push(("MemorySwapMax", Value::from(0u64)));
     }
     let others: [(&str, Vec<(&str, Value)>); 0] = [];
     Connection::session()?.call_method(

@@ -66,12 +66,51 @@ impl Piece {
     /// the samples as base64 of 32-bit floats, the lowest byte first, or `-`
     /// for none.
     pub fn say(&self, rate: u32) -> String {
-        let bytes: Vec<u8> = self.samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        let sound = match bytes.is_empty() {
-            true => String::from("-"),
-            false => crate::base64::encode(&bytes),
-        };
-        format!("{} {rate} {} {sound}", self.frame, self.channels)
+        const LETTERS: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        if self.samples.is_empty() {
+            return format!("{} {rate} {} -", self.frame, self.channels);
+        }
+        let byte_len = self.samples.len() * 4;
+        let b64_len = byte_len.div_ceil(3) * 4;
+        let mut out = String::with_capacity(40 + b64_len);
+        let _ = write!(out, "{} {rate} {} ", self.frame, self.channels);
+        let mut buf = Vec::with_capacity(b64_len);
+        // Three f32 samples are 12 bytes, an exact multiple of 3 (16 base64 chars).
+        let (triples, rem) = self.samples.as_chunks::<3>();
+        for &[s0, s1, s2] in triples {
+            let b0 = s0.to_le_bytes();
+            let b1 = s1.to_le_bytes();
+            let b2 = s2.to_le_bytes();
+            let bytes = [
+                b0[0], b0[1], b0[2], b0[3], b1[0], b1[1], b1[2], b1[3], b2[0], b2[1], b2[2], b2[3],
+            ];
+            for chunk in bytes.as_chunks::<3>().0 {
+                let n =
+                    (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
+                buf.extend_from_slice(&[
+                    LETTERS[((n >> 18) & 63) as usize],
+                    LETTERS[((n >> 12) & 63) as usize],
+                    LETTERS[((n >> 6) & 63) as usize],
+                    LETTERS[(n & 63) as usize],
+                ]);
+            }
+        }
+        if !rem.is_empty() {
+            let mut tail = [0u8; 8];
+            let mut len = 0;
+            for &s in rem {
+                tail[len..len + 4].copy_from_slice(&s.to_le_bytes());
+                len += 4;
+            }
+            if let Ok(text) = core::str::from_utf8(&buf) {
+                out.push_str(text);
+            }
+            crate::base64::encode_into(&tail[..len], &mut out);
+        } else if let Ok(text) = core::str::from_utf8(&buf) {
+            out.push_str(text);
+        }
+        out
     }
 }
 
@@ -201,10 +240,16 @@ impl Tap {
         };
         let held = (ring.len() / channels) as u64;
         let frame = since.clamp(*from, *to);
-        let mut samples = Vec::with_capacity((to - frame) as usize * channels);
-        for n in frame..*to {
-            let at = (n % held) as usize * channels;
-            samples.extend_from_slice(&ring[at..at + channels]);
+        let total = (*to - frame) as usize;
+        let mut samples = Vec::with_capacity(total * channels);
+        if total > 0 {
+            let start = (frame % held) as usize;
+            let first = total.min(held as usize - start);
+            samples.extend_from_slice(&ring[start * channels..(start + first) * channels]);
+            let rest = total - first;
+            if rest > 0 {
+                samples.extend_from_slice(&ring[..rest * channels]);
+            }
         }
         Some(Piece {
             frame,

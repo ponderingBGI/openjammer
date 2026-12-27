@@ -977,6 +977,113 @@ fn a_host_no_node_plays_in_ends() {
     assert!(hosts_of(pid).is_empty(), "the host lives on with no node");
 }
 
+/// Of the thread that runs a host's blocks: whether it comes before ordinary
+/// ones, and the processor time its whole process has used.
+#[cfg(target_os = "linux")]
+fn sound_thread(host: u32) -> (bool, Duration) {
+    let fields = |path: PathBuf| -> Vec<String> {
+        let stat = std::fs::read_to_string(path.join("stat")).unwrap_or_default();
+        let (_, after) = stat.rsplit_once(')').unwrap_or_default();
+        after.split_whitespace().map(String::from).collect()
+    };
+    let process = PathBuf::from(format!("/proc/{host}"));
+    let tasks = std::fs::read_dir(process.join("task")).expect("the host lives");
+    let sound = tasks.flatten().map(|task| task.path()).find(|task| {
+        let name = std::fs::read_to_string(task.join("comm")).unwrap_or_default();
+        name.starts_with("oj-plughost-aud")
+    });
+    let sound = fields(sound.expect("a thread runs the blocks"));
+    let ticks = |at: usize| fields(process.clone())[at].parse::<u64>().unwrap();
+    // 2 is SCHED_RR; a tick is a hundredth of a second.
+    let used = Duration::from_millis(10 * (ticks(11) + ticks(12)));
+    (sound[38] == "2", used)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plugin_comes_first_and_one_that_runs_too_long_steps_down_and_lives() {
+    let s = Scratch::new("first");
+    s.scan();
+    let patch = s.write(
+        "p.oj",
+        "node osc audio.sine freq=440\nnode w clap.org.openjammer.test.slow delay=0\n\
+         node out audio.out\nwire osc.audio -> w.audio\nwire w.audio -> out.audio\n",
+    );
+    let mut served = Serving::start_with(&s, &patch, &[], &[("OJ_TEST_SPINS", "4")]);
+    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
+    assert!(said.contains("confined=yes"), "{said}");
+    if !served.tell(&["audio"]).contains("first=yes") {
+        // This computer grants no priority: there is nothing to test.
+        return;
+    }
+    let host = hosts_of(served.child.id())[0];
+    // RealtimeKit takes so many requests of one user in 20 seconds, and the
+    // engines of the tests beside this one ask it too. The engine asks again
+    // a while after it was refused, the last time after 102 seconds.
+    let comes = |first: bool| {
+        let since = Instant::now();
+        while sound_thread(host).0 != first {
+            assert!(since.elapsed().as_secs() < 110, "first is never {first}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    comes(true);
+    // 400 ms in each block: the kernel would end the process after 200.
+    served.tell(&["set", "w.delay", "100"]);
+    comes(false);
+    std::thread::sleep(Duration::from_secs(1));
+    served.tell(&["set", "w.delay", "0"]);
+    comes(true);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(sound_thread(host).0, "it stays first once it is well");
+    let said = served.tell(&["plugins"]);
+    let same = said.contains(&format!("pid={host} "));
+    assert!(same && said.contains("running"), "{said}");
+    served.stop();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plugin_plays_as_an_ordinary_program_where_none_may_come_first() {
+    let s = Scratch::new("not-first");
+    s.scan();
+    let patch = gain_patch(&s, "p.oj", false);
+    // RealtimeKit is asked with this program, which refuses all but the
+    // engine's own threads, and writes down what it was asked.
+    let asked = s.path("asked");
+    std::fs::create_dir_all(s.0.join("bin")).unwrap();
+    let busctl = s.write(
+        "bin/busctl",
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{asked}'\n\
+             case \"$*\" in *\" ttu $PPID \"*) exit 0;; esac\nexit 1\n"
+        ),
+    );
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(busctl, runs).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    let path = format!("{}:{path}", s.path("bin"));
+    let mut served = Serving::start_with(&s, &patch, &[], &[("PATH", &path)]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    if !Path::new(&asked).exists() {
+        // The account may do so itself: nobody has to be asked.
+        return;
+    }
+    let host = hosts_of(served.child.id())[0];
+    let before = sound_thread(host).1;
+    std::thread::sleep(Duration::from_secs(4));
+    let (first, used) = sound_thread(host);
+    assert!(!first);
+    let used = used - before;
+    assert!(used < Duration::from_secs(1), "it took {used:?} of 4 s");
+    let asked = std::fs::read_to_string(asked).unwrap();
+    let times = asked.matches(&format!(" ttu {host} ")).count();
+    assert!((1..=2).contains(&times), "{asked}");
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("running"), "{said}");
+    served.stop();
+}
+
 #[test]
 fn a_time_setting_that_is_no_duration_is_left_at_its_default() {
     let s = Scratch::new("bad-times");
@@ -3668,6 +3775,55 @@ fn what_is_done_to_a_plugin_inside_a_group_is_a_step_too() {
             inner.trim_end().ends_with(undo.rsplit(' ').next().unwrap()),
             "{undo}: {inner}"
         );
+    }
+}
+
+/// A knob that a group has on its front is that one's in the plugin's window
+/// too: turned there, it is turned on the group, and stays where it is.
+#[test]
+fn a_knob_on_the_front_of_a_group_is_turned_in_the_window_of_its_plugin() {
+    let s = Scratch::new("group-front");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let turn = "in turn value number default=1 min=0 max=2 ->";
+    let audio = "in audio stream -> g.audio\nout audio stream <- g.audio\n";
+    let front = wrapped(&s, "front", GAIN);
+    let kind = s.0.join("kinds/front/kind.oj");
+    let said = std::fs::read_to_string(&kind).unwrap();
+    std::fs::write(&kind, format!("{said}{turn} p.gain\n")).unwrap();
+    // The same in a group around it, that has it on its own front, or not.
+    let around = |wrap: &str, more: &str| {
+        let patch = wrapped(&s, wrap, "front");
+        s.write(
+            &format!("kinds/{wrap}/kind.oj"),
+            &format!("kind {wrap}\n{audio}{more}"),
+        );
+        s.write(&format!("kinds/{wrap}/patch.oj"), "node g front\n");
+        patch
+    };
+    let deep = around("deep", &format!("{turn} g.turn\n"));
+    let half = around("half", "");
+    for (patch, window, set, told, bare) in [
+        (&front, "w/p", "set w.turn", "op ", "w.turn"),
+        (&deep, "w/g/p", "set w.turn", "op ", "w.turn"),
+        (&half, "w/g/p", "inside half set g.turn", "", "w/g.turn"),
+    ] {
+        let served = Serving::start(&s, patch, &[]);
+        served.wait_for("plugins", "running", patience);
+        let mut mine = Listener::join(patch);
+        mine.ask(&format!("editor-open {window}"));
+        let word = format!("edited {window} ");
+        let heard = mine.until(&word, patience);
+        assert!(heard.contains(&format!("{told}{set} 0.25")), "{heard:#?}");
+        let step = format!("step {window} 1 bare={bare}");
+        assert!(heard.contains(&step), "{heard:#?}");
+        let undo = heard.last().unwrap().strip_prefix(&word).unwrap();
+        assert_eq!(undo, set.replace("set ", "unset "));
+        // Nothing sets it back.
+        let later = mine.during(Duration::from_millis(1500));
+        assert!(!later.iter().any(|l| l.contains(set)), "{later:#?}");
+        mine.ask(undo);
+        mine.until(&format!("{told}{undo}"), patience);
     }
 }
 

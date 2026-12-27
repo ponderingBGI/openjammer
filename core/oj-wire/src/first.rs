@@ -17,11 +17,20 @@
 //! as a thread comes first. Which thread ran too long, and what the engine was
 //! at ([`now_at`]), is written down. On Windows and macOS a thread asks for
 //! itself.
+//!
+//! A plugin host is confined and can ask nobody. Its thread says in the region
+//! it shares with the engine that it wants to come first ([`Guest`]), and the
+//! engine asks for it ([`bring_first`]). When it ran too long it steps down by
+//! itself, in the signal the kernel sends to that very thread.
 
 #[cfg(target_os = "linux")]
-pub use linux::{come_first, come_first_within, come_last, have_come, now_at, start};
+pub use linux::{
+    bring_first, come_first, come_first_within, come_last, have_come, now_at, start, Guest,
+};
 #[cfg(not(target_os = "linux"))]
-pub use other::{come_first, come_first_within, come_last, have_come, now_at, start};
+pub use other::{
+    bring_first, come_first, come_first_within, come_last, have_come, now_at, start, Guest,
+};
 
 /// What a thread carries. A thread that the next one waits for comes before
 /// it.
@@ -86,14 +95,19 @@ mod linux {
     struct Place {
         /// The thread's number, or 0 for a free place.
         thread: AtomicU32,
+        /// The plugin host it is a thread of, or 0 for this process.
+        process: AtomicU32,
         priority: AtomicU32,
         raised: AtomicBool,
+        /// How often it was asked for in vain, or, for a [`Guest`], how often
+        /// it ran too long and has not paused ahead of others since.
         asked: AtomicU32,
     }
 
     static PLACES: [Place; 64] = [const {
         Place {
             thread: AtomicU32::new(0),
+            process: AtomicU32::new(0),
             priority: AtomicU32::new(0),
             raised: AtomicBool::new(false),
             asked: AtomicU32::new(0),
@@ -224,6 +238,27 @@ mod linux {
         static HELD: Held = const { Held(Cell::new(None)) };
     }
 
+    /// A free place, for a thread of `process`. It counts once its `thread` is
+    /// stored.
+    fn take_place(process: u32, carries: Carries) -> Option<&'static Place> {
+        // This process's own threads always find one.
+        let places = if process == 0 {
+            &PLACES[..]
+        } else {
+            &PLACES[32..]
+        };
+        let place = places.iter().find(|p| {
+            p.thread
+                .compare_exchange(0, u32::MAX, SeqCst, SeqCst)
+                .is_ok()
+        })?;
+        place.process.store(process, SeqCst);
+        place.raised.store(false, SeqCst);
+        place.asked.store(0, SeqCst);
+        place.priority.store(carries as u32, SeqCst);
+        Some(place)
+    }
+
     /// Run the calling thread ahead of every ordinary one: at once where it
     /// may ask for that itself, else soon, when another thread has asked
     /// RealtimeKit. Asking again costs next to nothing, so a sound card's
@@ -236,15 +271,9 @@ mod linux {
             let Some(keeper) = KEEPER.get() else { return };
             // SAFETY: takes nothing and gives the calling thread's number.
             let me = unsafe { libc::gettid() } as u32;
-            let free = PLACES.iter().find(|p| {
-                p.thread
-                    .compare_exchange(0, u32::MAX, SeqCst, SeqCst)
-                    .is_ok()
-            });
-            let Some(place) = free else { return };
-            place.raised.store(false, SeqCst);
-            place.asked.store(0, SeqCst);
-            place.priority.store(carries as u32, SeqCst);
+            let Some(place) = take_place(0, carries) else {
+                return;
+            };
             held.0.set(Some(place));
             let raised =
                 warn_at(RUNS_MOST).is_ok() && schedule(me, libc::SCHED_RR, carries as u32).is_ok();
@@ -475,6 +504,7 @@ mod linux {
                 let thread = place.thread.load(SeqCst);
                 if thread == 0
                     || thread == u32::MAX
+                    || place.process.load(SeqCst) != 0
                     || place.raised.load(SeqCst)
                     || place.asked.load(SeqCst) >= ASKED_MOST
                     || is_resting(thread)
@@ -491,8 +521,11 @@ mod linux {
                             place.raised.store(false, SeqCst);
                         }
                     }
-                    // It ended meanwhile.
-                    Err(_) if pauses(thread).is_none() => {}
+                    // It ended meanwhile. Counted, for its place is given back
+                    // a moment later.
+                    Err(_) if pauses(thread).is_none() => {
+                        place.asked.fetch_add(1, SeqCst);
+                    }
                     Err(_) => {
                         place.asked.fetch_add(1, SeqCst);
                         refused = true;
@@ -502,18 +535,31 @@ mod linux {
             if refused {
                 again = Some(Instant::now() + ASK_AGAIN);
             }
+            // The threads of plugin hosts after this process's own, as
+            // RealtimeKit takes only so many requests. Each is asked for once:
+            // the engine asks again ([`bring_first`]), so that a refusal here
+            // holds up none of its own.
+            for place in PLACES.iter().filter(|_| again.is_none()) {
+                let (process, thread) = (place.process.load(SeqCst), place.thread.load(SeqCst));
+                if process != 0 && thread != 0 && thread != u32::MAX {
+                    let _ = raise_theirs(process, thread, place.priority.load(SeqCst));
+                    place.thread.store(0, SeqCst);
+                }
+            }
             while !wanted(again) {
                 let rests =
                     again.is_none() && rests().iter().any(|r| !r.over && r.tried < TRIED_MOST);
                 let raised = PLACES.iter().any(|p| p.raised.load(SeqCst));
-                let _ = warned_in_time();
+                let _ = warned_within(RUNS_MOST);
                 match again {
                     _ if rests => std::thread::park_timeout(PAUSED),
                     _ if raised => std::thread::park_timeout(LOOK),
-                    Some(again) => {
+                    // Once that time is over there may be nothing to ask for any
+                    // more: a wait of no length would come round without end.
+                    Some(again) if Instant::now() < again => {
                         std::thread::park_timeout(again.saturating_duration_since(Instant::now()))
                     }
-                    None => std::thread::park(),
+                    _ => std::thread::park(),
                 }
             }
         }
@@ -538,9 +584,9 @@ mod linux {
     }
 
     /// Set the limit anew when someone else in this process moved it up.
-    fn warned_in_time() -> io::Result<()> {
-        match limits()?.rlim_cur > RUNS_MOST.as_micros() as libc::rlim_t {
-            true => warn_at(RUNS_MOST),
+    fn warned_within(most: Duration) -> io::Result<()> {
+        match limits()?.rlim_cur > most.as_micros() as libc::rlim_t {
+            true => warn_at(most),
             false => Ok(()),
         }
     }
@@ -551,9 +597,154 @@ mod linux {
         match schedule(thread, libc::SCHED_RR, priority) {
             Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
                 limit(Some(GRANTED_MOST), warns)?;
-                ask_realtime_kit(thread, priority)
+                ask_realtime_kit(std::process::id(), thread, priority)
             }
             done => done,
+        }
+    }
+
+    /// Run `thread` of the plugin host `process` at a real-time priority. The
+    /// number comes from the host, where a plugin may have written it: it is
+    /// taken only for a thread of that host.
+    fn raise_theirs(process: u32, thread: u32, priority: u32) -> io::Result<()> {
+        std::fs::metadata(format!("/proc/{process}/task/{thread}"))?;
+        match schedule(thread, libc::SCHED_RR, priority) {
+            Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
+                ask_realtime_kit(process, thread, priority)
+            }
+            done => done,
+        }
+    }
+
+    /// Have `thread` of the plugin host `process`, which this one started, run
+    /// ahead of ordinary ones soon: it said in its region that it wants to
+    /// ([`Guest::wants`]). Takes no lock, so a thread that carries sound may
+    /// call it. Gives false where it is not asked for now, as before [`start`].
+    pub fn bring_first(process: u32, thread: u32, carries: Carries) -> bool {
+        let Some(keeper) = KEEPER.get() else {
+            return false;
+        };
+        // Not while it still waits to be asked for.
+        let waits =
+            |p: &Place| p.thread.load(SeqCst) == thread && p.process.load(SeqCst) == process;
+        if process == 0 || thread == 0 || thread == u32::MAX || PLACES.iter().any(waits) {
+            return false;
+        }
+        let Some(place) = take_place(process, carries) else {
+            return false;
+        };
+        place.thread.store(thread, SeqCst);
+        keeper.unpark();
+        true
+    }
+
+    /// A thread of a plugin host that another process waits for, and that this
+    /// process cannot raise itself. It never leaves the thread it was made on.
+    pub struct Guest {
+        /// None where the kernel's word would not be heard, which would end
+        /// the process: then the thread stays an ordinary one.
+        place: Option<&'static Place>,
+        me: u32,
+        /// How often it had paused when it was last seen to come first after a
+        /// rest.
+        paused: Option<i64>,
+        _here: std::marker::PhantomData<*const ()>,
+    }
+
+    impl Guest {
+        /// The calling thread, which carries this.
+        pub fn new(carries: Carries) -> Guest {
+            static HEARS: OnceLock<bool> = OnceLock::new();
+            // SAFETY: `step_down` makes system calls and uses atomics, both
+            // allowed in a signal.
+            let hears = || unsafe { signal_hook::low_level::register(SIGXCPU, step_down) }.is_ok();
+            // RealtimeKit looks for this limit in the process it helps.
+            let ready = *HEARS.get_or_init(hears) && limit(Some(GRANTED_MOST), RUNS_MOST).is_ok();
+            // SAFETY: takes nothing and gives the calling thread's number.
+            let me = unsafe { libc::gettid() } as u32;
+            let place = ready.then(|| take_place(0, carries)).flatten();
+            if let Some(place) = place {
+                HELD.with(|held| held.0.set(Some(place)));
+                place.thread.store(me, SeqCst);
+            }
+            Guest {
+                place,
+                me,
+                paused: None,
+                _here: std::marker::PhantomData,
+            }
+        }
+
+        /// Asked before each pause: this thread's number when it wants to be
+        /// brought first, 0 when it is or shall stay an ordinary one.
+        pub fn wants(&mut self) -> u32 {
+            let Some(place) = self.place else { return 0 };
+            let first = comes_first();
+            let mut rests = place.asked.load(SeqCst);
+            if rests > 0 && first {
+                // Once it woke up ahead of others the kernel has forgotten how
+                // long it ran before the rest.
+                let now = own_pauses();
+                if self.paused.is_some_and(|before| before != now) {
+                    place.asked.store(0, SeqCst);
+                    rests = 0;
+                }
+                self.paused = Some(now);
+            } else {
+                self.paused = None;
+            }
+            place.raised.store(first, SeqCst);
+            // A library of the plugin may have moved the limit up. While the
+            // kernel still counts from before a rest it speaks up later.
+            let counts = PLACES.iter().any(|p| p.asked.load(SeqCst) > 0);
+            let _ = warned_within(if counts { TRIED_WARNS } else { RUNS_MOST });
+            match first || rests >= TRIED_MOST {
+                true => 0,
+                false => self.me,
+            }
+        }
+    }
+
+    /// What a plugin host does when the kernel says that a thread of it ran too
+    /// long. The kernel says so to that thread, so this runs on it at once,
+    /// however busy the computer is.
+    fn step_down() {
+        // SAFETY: takes nothing and gives the calling thread's number.
+        let me = unsafe { libc::gettid() } as u32;
+        // One that only had its priority lent gives it back when those that
+        // wait for it have none.
+        let lent = !comes_first();
+        if !lent {
+            let _ = schedule(me, libc::SCHED_OTHER, 0);
+        }
+        for place in &PLACES {
+            let thread = place.thread.load(SeqCst);
+            if thread == me || lent && place.raised.load(SeqCst) {
+                let _ = schedule(thread, libc::SCHED_OTHER, 0);
+                place.raised.store(false, SeqCst);
+                place.asked.fetch_add(1, SeqCst);
+            }
+        }
+        // The kernel moved it up by a second when it said so.
+        let _ = warn_at(TRIED_WARNS);
+    }
+
+    /// Whether the calling thread was given a real-time priority.
+    fn comes_first() -> bool {
+        // SAFETY: asks how the calling thread is run. Not through libc's own
+        // function, as in `schedule`.
+        let policy = unsafe { libc::syscall(libc::SYS_sched_getscheduler, 0) };
+        policy as i32 & !libc::SCHED_RESET_ON_FORK == libc::SCHED_RR
+    }
+
+    /// How often the calling thread went to sleep by itself.
+    fn own_pauses() -> i64 {
+        // SAFETY: all zero is a value of this plain struct, which lives
+        // through the call that fills it.
+        unsafe {
+            let mut used: libc::rusage = std::mem::zeroed();
+            libc::getrusage(libc::RUSAGE_THREAD, &mut used);
+            used.ru_nvcsw as i64
         }
     }
 
@@ -622,7 +813,7 @@ mod linux {
 
     /// Ask RealtimeKit over the system's bus, with the program systemd has
     /// for that: one short question at the start needs no bus of our own.
-    fn ask_realtime_kit(thread: u32, priority: u32) -> io::Result<()> {
+    fn ask_realtime_kit(process: u32, thread: u32, priority: u32) -> io::Result<()> {
         let kit = "org.freedesktop.RealtimeKit1";
         let asked = Command::new("busctl")
             .args(["--system", "--quiet", "--timeout=5"])
@@ -631,7 +822,7 @@ mod linux {
             .args(["call", kit, "/org/freedesktop/RealtimeKit1", kit])
             .args(["MakeThreadRealtimeWithPID", "ttu"])
             .args([
-                std::process::id().to_string(),
+                process.to_string(),
                 thread.to_string(),
                 priority.to_string(),
             ])
@@ -793,6 +984,28 @@ mod other {
 
     /// Nothing to wait for: a thread that asks is answered at once.
     pub fn come_first_within(_: std::time::Duration) {}
+
+    /// Nobody to ask for: a plugin host raises its own threads.
+    pub fn bring_first(_: u32, _: u32, _: Carries) -> bool {
+        false
+    }
+
+    /// A thread of a plugin host that another process waits for. It asks for
+    /// itself.
+    pub struct Guest;
+
+    impl Guest {
+        /// The calling thread, which carries this.
+        pub fn new(carries: Carries) -> Guest {
+            come_first(carries);
+            Guest
+        }
+
+        /// Nothing the engine could do for it.
+        pub fn wants(&mut self) -> u32 {
+            0
+        }
+    }
 
     /// Run the calling thread only when no other needs the processor.
     pub fn come_last() {

@@ -2,7 +2,7 @@ import { forwardRef, memo, useImperativeHandle, useRef } from 'react';
 import type { MouseEvent as ReactMouseEvent, SVGProps } from 'react';
 import { cableHang, cablePath, sameWay } from './cablePath';
 import type { CablePoint } from './cablePath';
-import { drawCable } from './cableLook';
+import { drawCable, lendCable, strokeOf } from './cableLook';
 import type { CableHandle } from './cableLook';
 import './Cable.css';
 
@@ -54,7 +54,14 @@ const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
     const hit = useRef<SVGPathElement>(null);
     const glow = useRef<SVGPathElement>(null);
     const wire = useRef<SVGPathElement>(null);
-    useImperativeHandle(ref, () => ({ draw: (look) => drawCable(look, group.current, hit.current, glow.current, wire.current) }), []);
+    useImperativeHandle(ref, () => ({
+        draw: (look) => drawCable(look, group.current, hit.current, glow.current, wire.current),
+        lend(look, far) {
+            lendCable(look, group.current, hit.current);
+            return [strokeOf('glow', look.curve, look.signal), strokeOf('wire', look.curve, look.signal, far)];
+        },
+        get root() { return group.current; },
+    }), []);
 
     const states = [
         selected && 'is-selected',

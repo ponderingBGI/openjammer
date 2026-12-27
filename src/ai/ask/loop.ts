@@ -6,7 +6,7 @@
 
 import type { Position } from '../../engine/types';
 import type { ChosenInSong } from '../../song/chosen';
-import { borrowEars } from '../assistant/ears';
+import { heardBy } from '../assistant/ears';
 import type { Account } from './account';
 import { KINDS_LEGEND } from './patchText';
 import type { ToolAnswer, ToolPlace } from './runTool';
@@ -133,6 +133,26 @@ export function stateText({ patch, ask, before, known, inSong, played, keeps }: 
     return parts;
 }
 
+const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+/** What a track plays, note by note: the longest part of a long song, and quickly looked up. */
+const PLAYS = /^(notes|drums|moves|chords) /;
+
+/** The patch and its music in so many bytes. Of what is too long the notes go first, and then what stands last. */
+export function shortened(patch: string, room: number): string {
+    if (bytesOf(patch) <= room) return patch;
+    const lines = patch.split('\n');
+    const without = lines.filter((line) => !PLAYS.test(line));
+    const says = `# what the tracks play is left out here: \`look\` at song, with the bars or the section you want, has it`;
+    const kept: string[] = [];
+    let left = room - bytesOf(says) - 1 - 60;
+    for (const line of without) {
+        left -= bytesOf(line) + 1;
+        if (left < 0) break;
+        kept.push(line);
+    }
+    return [...kept, ...(kept.length < without.length ? ['# and there is more: `look` has all of it'] : []), says].join('\n');
+}
+
 /** What the model hears first: how things are, then what was said. */
 export function askText(work: Now & Pick<LoopWork, 'ask'>, told?: Map<string, string>): string {
     const { ask } = work;
@@ -166,14 +186,6 @@ export async function runAsk(work: LoopWork): Promise<Outcome> {
     }
 }
 
-/** What a tool heard, for a model with ears as it is, and for another in the words of one that has them. */
-export async function heardBy(itself: boolean, { text, sound }: ToolAnswer, signal?: AbortSignal): Promise<{ text: string; sound?: string }> {
-    if (!sound) return { text };
-    if (itself) return { text: `${text} The sound follows.`, sound: sound.url };
-    const words = await borrowEars(sound.url, sound.about, signal);
-    return { text: words ? `${text}\nWhat somebody with ears says of it (what they say of exact notes and counts is a guess; the patch has them): ${words}` : `${text}\nNobody here can hear it for you: go by the numbers and the notes. With Codex on this computer, one of its models would.` };
-}
-
 async function carryOut(talk: Conversation, work: LoopWork): Promise<Outcome> {
     const place: ToolPlace = { at: work.ask.at, inside: work.ask.inside, label: work.ask.words.slice(0, 60), inSong: work.ask.inSong, asked: work.ask.asked };
     const touched = new Set<string>();
@@ -191,7 +203,7 @@ async function carryOut(talk: Conversation, work: LoopWork): Promise<Outcome> {
             answer.touched?.forEach((id) => touched.add(id));
             changed ||= answer.changed === true;
             work.onTool?.(call.name, answer);
-            results.push({ id: call.id, ok: answer.ok, ...(await heardBy(talk.hears === true, answer, work.signal)) });
+            results.push({ id: call.id, ok: answer.ok, ...(await heardBy(talk.hears, answer, work.signal)) });
         }
         work.signal.throwIfAborted();
         talk.answer(results);

@@ -309,6 +309,8 @@ test('dark for a stage and light again', async ({ page }) => {
         await expect(page.getByRole('option', { name: new RegExp(`^Theme, .*to ${to}$`) })).toHaveAttribute('aria-selected', 'true');
         await page.keyboard.press('Enter');
         await expect(page.getByRole('option', { name: `Theme, ${to}`, exact: true })).toBeVisible();
+        // One step back at a time: the words, then the field.
+        await page.keyboard.press('Escape');
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog', { name: 'Ask' })).toHaveCount(0);
     };

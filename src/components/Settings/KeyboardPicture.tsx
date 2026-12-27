@@ -7,6 +7,10 @@
  *
  * What a key does is pulled off it and let go on another (`onMove`), with
  * other keys held there if one likes. What was there flies over to the first.
+ *
+ * Beside a list it shows what the list is about: the key of the shortcut that
+ * is looked at, with what is held for it (`picked`), and only the keys of
+ * those that are listed stand up (`among`).
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
@@ -22,8 +26,10 @@ const SAID = 3;
 const PULLED = 5;
 
 interface KeyboardPictureProps {
-    /** The key whose shortcuts are being looked at. */
+    /** The key whose shortcuts are being looked at. While nothing is held, it shows what is held for it. */
     picked: Picked | null;
+    /** The shortcuts looked among: a key with none of them stands back. All without it. */
+    among?: ReadonlySet<string>;
     onPick: (key: string, held: Layer) => void;
     /** What the key under the pointer does, and nothing once there is none. */
     onPoint: (does: string | null) => void;
@@ -31,12 +37,15 @@ interface KeyboardPictureProps {
     onMove: (actionIds: readonly string[], to: KeyCombo) => void;
 }
 
-export function KeyboardPicture({ picked, onPick, onPoint, onMove }: KeyboardPictureProps) {
+export function KeyboardPicture({ picked, among, onPick, onPoint, onMove }: KeyboardPictureProps) {
     const caps = useKeyCaps((state) => state.caps);
     const custom = useKeybindingsStore((state) => state.customBindings);
     const getBinding = useKeybindingsStore((state) => state.getBinding);
     const [down, setDown] = useState<ReadonlySet<string>>(() => new Set());
-    const [latched, setLatched] = useState<Layer>(NONE_HELD);
+    /** What was pressed to be held, for as long as the same key is looked at. */
+    const [pressed, setPressed] = useState<{ at: string; held: Layer } | null>(null);
+    const lookedAt = picked ? `${picked.key} ${Object.values(picked.held).join()}` : '';
+    const latched = pressed && (pressed.at === lookedAt || !picked) ? pressed.held : picked?.held ?? NONE_HELD;
 
     useEffect(() => {
         const press = (event: KeyboardEvent) => setDown((now) => (now.has(event.code) ? now : new Set(now).add(event.code)));
@@ -158,7 +167,7 @@ export function KeyboardPicture({ picked, onPick, onPoint, onMove }: KeyboardPic
                             style={{ gridColumn: `span ${drawn.wide}` }}
                             aria-label={`Hold ${which === 'ctrl' ? 'Ctrl' : which === 'alt' ? 'Alt' : 'Shift'}`}
                             aria-pressed={held[which]}
-                            onClick={() => setLatched((now) => ({ ...now, [which]: !now[which] }))}
+                            onClick={() => setPressed({ at: lookedAt, held: { ...latched, [which]: !latched[which] } })}
                         >{cap}</button>
                     );
                 }
@@ -169,7 +178,7 @@ export function KeyboardPicture({ picked, onPick, onPoint, onMove }: KeyboardPic
                         key={drawn.code}
                         type="button"
                         tabIndex={-1}
-                        className={['keyboard-picture__key', does.length > 0 && 'does', does.some((action) => own[action.id]) && 'is-own', isPicked(picked, name, held) && 'is-picked', down.has(drawn.code) && 'is-down', taken?.from === name && 'is-taken', taken?.over === name && 'is-under'].filter(Boolean).join(' ')}
+                        className={['keyboard-picture__key', does.length > 0 && 'does', among && !does.some(({ id }) => among.has(id)) && 'is-beside', does.some((action) => own[action.id]) && 'is-own', isPicked(picked, name, held) && 'is-picked', down.has(drawn.code) && 'is-down', taken?.from === name && 'is-taken', taken?.over === name && 'is-under'].filter(Boolean).join(' ')}
                         style={{ gridColumn: `span ${drawn.wide}` }}
                         aria-label={said ? `${keysSaid}: ${said}` : keysSaid}
                         data-key={name}

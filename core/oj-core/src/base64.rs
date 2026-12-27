@@ -5,22 +5,54 @@ use alloc::vec::Vec;
 
 /// Bytes as base64 text, with padding.
 pub fn encode(bytes: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for three in bytes.chunks(3) {
-        let n = three
-            .iter()
-            .fold(0u32, |n, byte| (n << 8) | u32::from(*byte))
-            << (8 * (3 - three.len()));
-        for i in 0..4 {
-            if i <= three.len() {
-                out.push(LETTERS[(n >> (18 - 6 * i)) as usize & 63] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    encode_into(bytes, &mut out);
     out
+}
+
+/// Append `bytes` as base64 text with padding onto `out`.
+pub fn encode_into(bytes: &[u8], out: &mut String) {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let encoded_len = bytes.len().div_ceil(3) * 4;
+    if encoded_len == 0 {
+        return;
+    }
+    let mut buf = Vec::with_capacity(encoded_len);
+    let (chunks, rem) = bytes.as_chunks::<3>();
+    for &[a, b, c] in chunks {
+        let n = (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(c);
+        buf.extend_from_slice(&[
+            LETTERS[((n >> 18) & 63) as usize],
+            LETTERS[((n >> 12) & 63) as usize],
+            LETTERS[((n >> 6) & 63) as usize],
+            LETTERS[(n & 63) as usize],
+        ]);
+    }
+    match rem {
+        [a] => {
+            let n = u32::from(*a) << 16;
+            buf.extend_from_slice(&[
+                LETTERS[((n >> 18) & 63) as usize],
+                LETTERS[((n >> 12) & 63) as usize],
+                b'=',
+                b'=',
+            ]);
+        }
+        [a, b] => {
+            let n = (u32::from(*a) << 16) | (u32::from(*b) << 8);
+            buf.extend_from_slice(&[
+                LETTERS[((n >> 18) & 63) as usize],
+                LETTERS[((n >> 12) & 63) as usize],
+                LETTERS[((n >> 6) & 63) as usize],
+                b'=',
+            ]);
+        }
+        _ => {}
+    }
+    // `buf` contains only ASCII base64 characters from `LETTERS` and `'='`.
+    if let Ok(text) = core::str::from_utf8(&buf) {
+        out.push_str(text);
+    }
 }
 
 /// Bytes from base64 text with padding, as [`encode`] writes it. Nothing

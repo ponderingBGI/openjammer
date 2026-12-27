@@ -82,8 +82,10 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
 ) {
     const rootRef = useRef<HTMLSpanElement>(null);
     const clipUntil = useRef(0);
-    /** The level it was last given, and whether it is in the window: one that is not is not drawn until it is. */
+    /** The level it was last given, what was last written to the DOM, and whether it is in the window. */
     const signal = useRef('0.000');
+    const drawn = useRef('');
+    const lastAria = useRef('0');
     const inSight = useRef(true);
 
     useEffect(() => {
@@ -91,7 +93,10 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
         if (!node || typeof IntersectionObserver === 'undefined') return;
         const observer = new IntersectionObserver((entries) => {
             inSight.current = entries.at(-1)?.isIntersecting ?? true;
-            if (inSight.current) node.style.setProperty('--oj-meter-signal', signal.current);
+            if (inSight.current && drawn.current !== signal.current) {
+                drawn.current = signal.current;
+                node.style.setProperty('--oj-meter-signal', signal.current);
+            }
         });
         observer.observe(node);
         return () => observer.disconnect();
@@ -104,15 +109,25 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
                 const node = rootRef.current;
                 if (!node) return;
                 const safe = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
-                signal.current = safe.toFixed(3);
-                if (inSight.current) node.style.setProperty('--oj-meter-signal', signal.current);
+                const next = safe.toFixed(3);
+                signal.current = next;
+                if (inSight.current && drawn.current !== next) {
+                    drawn.current = next;
+                    node.style.setProperty('--oj-meter-signal', next);
+                }
                 const now = Date.now();
                 if (safe >= clipThreshold) clipUntil.current = now + clipLatchMs;
                 const clipping = now < clipUntil.current;
                 if (node.classList.contains('is-clipping') !== clipping) {
                     node.classList.toggle('is-clipping', clipping);
                 }
-                if (label) node.setAttribute('aria-valuenow', String(Math.round(safe * 100)));
+                if (label) {
+                    const ariaNow = String(Math.round(safe * 100));
+                    if (lastAria.current !== ariaNow) {
+                        lastAria.current = ariaNow;
+                        node.setAttribute('aria-valuenow', ariaNow);
+                    }
+                }
             },
         }),
         [clipThreshold, clipLatchMs, label],

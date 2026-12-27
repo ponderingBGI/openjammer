@@ -1,6 +1,6 @@
 /** An ask's slip: what it says while the work goes on and after, and when it goes away. */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRustWait } from '../../../core/rustWait';
 import { _resetAsksForTests, useAskStore, type Ask } from '../../../store/askStore';
@@ -14,6 +14,8 @@ beforeEach(() => {
     useAskStore.setState({ asks: [working] });
 });
 afterEach(() => {
+    // Before the clock is real again: what still waits would end in the next test.
+    cleanup();
     vi.useRealTimers();
     _resetAsksForTests();
     useRustWait.setState({ fraction: null });

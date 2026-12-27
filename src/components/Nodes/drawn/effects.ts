@@ -182,6 +182,7 @@ const DRIVEN = RIGHT - EDGE;
 
 const distortion: Drawing = {
     ports: ['drive', 'level'],
+    drawsSound: true,
     pose: ({ drive, level }) => [EDGE + drive! * DRIVEN, MIDDLE - level! * ONE],
     paths: ([x = 0, y = 0], sound) => {
         // While a sound goes through it is that sound, not the one drawn to show what would happen.
@@ -253,6 +254,7 @@ const TURNS = steps(161).map((t) => Math.sin(t * 16 * Math.PI));
 
 const gain: Drawing = {
     ports: ['gain', 'glide'],
+    drawsSound: true,
     // The longer it takes to get there, the longer the way.
     pose: ({ gain, glide }) => [MIDDLE - heightOfGain(gain!), 70 + glide! * 110],
     paths: ([y = 0, way = 70], sound) => {

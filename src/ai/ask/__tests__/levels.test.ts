@@ -55,6 +55,16 @@ describe('an edit of a group', () => {
         expect(ops('del synth/lp')).toEqual(expect.arrayContaining(['unwire synth.dark', 'inside group.1 remove in dark', 'unwire echo.audio', 'inside group.1 remove out audio', 'inside group.1 del lp']));
     });
 
+    it('puts nodes inside a group together in there, with the name that is asked for', () => {
+        const made = ops('group synth/tone synth/lp', 'name synth/tone Warm Tone');
+        expect(made[0]).toMatch(/^group group\.\d+ group$/);
+        expect(made).toContain('inside group.1 del lp');
+        expect(made).toContain('inside group.1 layout set tone.text "Warm Tone"');
+        expect(made.at(-2)).toBe('del group');
+        expect(plan('group synth/tone synth/lp', 'group synth/tone2 osc')).toEqual({ refused: expect.stringContaining('a group is made where its nodes are') });
+        expect(plan('group lost/tone lost/lp')).toEqual({ refused: expect.stringContaining('there is no group lost') });
+    });
+
     it('is refused where a value or a wire would do nothing, with the line that would', () => {
         expect(plan('set synth/lp.cutoff 300')).toEqual({ refused: expect.stringContaining('set synth.dark') });
         expect(plan('wire synth/osc.audio -> echo.audio')).toEqual({ refused: expect.stringContaining('wire synth/osc.audio -> synth/:outputs.<port>') });

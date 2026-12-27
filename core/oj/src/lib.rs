@@ -68,6 +68,7 @@ mod states;
 pub mod steps;
 pub mod sync;
 pub mod timeline;
+mod trial;
 pub mod trust;
 pub mod video;
 mod wasm;
@@ -710,7 +711,8 @@ pub fn render_as(
     if let Some(track) = &settings.only {
         oj_timeline::song::only(patch.to_mut(), &mut song, track)?;
     }
-    let program = compile(&patch, &loaded.library.specs())
+    let specs = loaded.library.shared_specs();
+    let program = compile(&patch, &specs)
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     let nodes = program.nodes.clone();
     let hears = program.kinds.iter().any(|kind| kind == "audio.in");
@@ -743,7 +745,7 @@ pub fn render_as(
         .stock(&mut store)
         .iter()
         .map(|(hash, lack)| {
-            let named = blobs::named_within(&loaded.patch, &loaded.library.specs());
+            let named = blobs::named_within(&loaded.patch, &specs);
             blobs::say_lack(&loaded.path, &store, hash, named.get(hash), lack)
         })
         .collect();

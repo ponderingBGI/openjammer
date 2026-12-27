@@ -19,6 +19,8 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { keyComboToString, matchesKeyCombo, useKeybindingsStore } from '../../store/keybindingsStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { keepLooking } from '../../store/folderStore';
+import { listenToFolders } from '../../folders/waves';
 import { AskField, type FieldPlace } from './AskField';
 import { AskLines, type AskLine } from './AskLines';
 import { AskAgent } from './AskAgent';
@@ -26,7 +28,7 @@ import { AskPebble } from './AskPebble';
 import { AskTalk } from './AskTalk';
 import { AskTrace } from './AskTrace';
 import { useCommandSources } from './useCommandSources';
-import { canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, onDock, pebbleBox, wholeCanvas } from './onScreen';
+import { fieldHeight, inWindow, canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, onDock, pebbleBox, wholeCanvas } from './onScreen';
 import type { OpenAsk } from './openAsk';
 import { useDockRest, useFollowsDock } from '../Dock/dockMotion';
 import { usePressedBy } from '../Shell/usePressedBy';
@@ -78,14 +80,8 @@ const hangsUnder = (pebble: Box): boolean => pebble.y + pebble.height < GROWS;
 
 const nodeUnder = (x: number, y: number): string | undefined => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
 
-/** Within the canvas, with room to grow down. */
-function within(x: number, y: number, width: number, grows = GROWS): { x: number; y: number } {
-    const canvas = canvasBox();
-    return {
-        x: Math.max(canvas.x + EDGE, Math.min(canvas.x + canvas.width - width - EDGE, x)),
-        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - grows, y)),
-    };
-}
+/** Under the bar at the top, with room for all it may become. */
+const within = (x: number, y: number, width: number) => inWindow({ x, y: Math.max(canvasBox().y + EDGE, y) }, { width, height: fieldHeight() });
 
 /** Under the node, over it or beside it, never on it: where it lies on no other card, and best where it may still grow. */
 function besideNode(id: string, node: DOMRect, width: number, height: number): { x: number; y: number } {
@@ -93,10 +89,12 @@ function besideNode(id: string, node: DOMRect, width: number, height: number): {
     const cards = cardsOnScreen(id);
     const { x } = within(node.left, 0, width);
     const { y } = within(0, node.top, width);
+    // Below it may lie over the timeline and the controls, as everywhere.
+    const below = window.innerHeight - EDGE - node.bottom - BESIDE;
     const sides = [
-        { x, y: node.bottom + BESIDE, room: canvas.y + canvas.height - node.bottom - BESIDE },
+        { x, y: node.bottom + BESIDE, room: below },
         // Under its other end, where the card to the right of it reaches further down.
-        { x: within(node.right - width, 0, width).x, y: node.bottom + BESIDE, room: canvas.y + canvas.height - node.bottom - BESIDE },
+        { x: within(node.right - width, 0, width).x, y: node.bottom + BESIDE, room: below },
         { x, y: node.top - BESIDE - height, room: node.top - BESIDE - canvas.y },
         { x: node.right + BESIDE, y, room: node.right + BESIDE + width <= canvas.x + canvas.width ? ROOM : 0 },
         { x: node.left - BESIDE - width, y, room: node.left - BESIDE - width >= canvas.x ? ROOM : 0 },
@@ -135,6 +133,11 @@ export function AskHost() {
     const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words' || state.surface === 'songs');
 
     useEffect(drawUnknownDevices, []);
+    // Their own sounds are known before the search or the library is opened.
+    useEffect(() => {
+        const leave = [listenToFolders(), keepLooking()];
+        return () => leave.forEach((end) => end());
+    }, []);
 
     /** Open the field about a place on the screen; with no place, in the middle. */
     const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer' | 'ownTrack'>> & { from?: Box } = {}) => {
@@ -144,14 +147,11 @@ export function AskHost() {
         const canvas = canvasBox();
         const inside = point && onCanvas(point) ? point : null;
         const node = inside ? nodeUnder(inside.x, inside.y) : undefined;
-        const at = inside ?? { x: canvas.x + canvas.width / 2 - 170, y: canvas.y + canvas.height * 0.36 };
-        // As tall as it was at its tallest: its words stay where they are as the list gets shorter.
-        let tallest = GROWS;
+        const at = inside ?? { x: canvas.x + canvas.width / 2 - 235, y: canvas.y + canvas.height * 0.18 };
         const place: FieldPlace['place'] = ({ width, height }) => {
-            tallest = Math.max(tallest, height + EDGE);
             const box = node ? nodeOnScreen(node) : null;
             // Its string comes to lie under the pointer.
-            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width, tallest);
+            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width);
         };
         setOpen({
             id: ++openings.current,
@@ -313,19 +313,24 @@ export function AskHost() {
     if (open?.pointing) lines.push({ node: open.pointing, from: () => null, mood: 'about' });
     if (pulledOver) lines.push({ node: pulledOver.node, from: () => pulledOver, mood: 'about' });
 
+    const atPebbleOf = (ask: (typeof asks)[number]) => made.get(ask.id)?.atPebble ?? (ask.spoken || !waiting ? true : waiting.atPebble ?? false);
+    /** At the pebble one is seen at a time, the last that was asked: another that is still at work is seen once that is read. */
+    const lastAtPebble = asks.map((ask) => !(talk && ask.id > talk.since) && atPebbleOf(ask)).lastIndexOf(true);
+    /** It is one with the pebble, where nothing else has that place. */
+    const joined = lastAtPebble >= 0 && !under && !talkShown && !agent && !asked && !open?.byPebble;
     const placed = new Map<string, number>();
     /** The slips of the asks: those made on the canvas, or those made at the pebble, which go where it goes. */
-    const traces = (here: boolean) => asks.map((ask) => {
+    const traces = (here: boolean) => asks.map((ask, n) => {
         if (talk && ask.id > talk.since) return null;
         // What was said and not typed was said to the pebble.
         const { spot, from, atPebble = false } = made.get(ask.id) ?? (ask.spoken ? undefined : waiting) ?? { spot: { x: 0, y: 0 }, from: rest, atPebble: true };
-        if (atPebble !== here) return null;
+        if (atPebble !== here || (atPebble && n !== lastAtPebble)) return null;
         // Asked at one place, one after another: they hang one under the other.
         const near = atPebble ? 'pebble' : `${Math.round(spot.x / 80)}:${Math.round(spot.y / 80)}`;
         const before = placed.get(near) ?? (atPebble && (agent || asked) ? 1 : 0);
         placed.set(near, before + 1);
         const pebble = atPebble ? rest : undefined;
-        return <AskTrace key={ask.id} ask={ask} spot={spot} pebble={pebble} below={before * SLIP} from={pebble ?? from} strand={strandOf} />;
+        return <AskTrace key={ask.id} ask={ask} spot={spot} pebble={pebble} joined={atPebble && joined} below={before * SLIP} from={pebble ?? from} strand={strandOf} />;
     });
 
     return (
@@ -333,6 +338,9 @@ export function AskHost() {
             <div className="ask">
                 <AskLines lines={lines} />
                 {traces(false)}
+            </div>
+            {/* Over everything else: while it is open it is what is looked at. */}
+            <div className="ask is-over">
                 {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} onAsk={onAsk} onClose={close} />}
             </div>
             <div ref={corner} className="ask-corner" hidden={aside && !talkShown}>
@@ -345,6 +353,7 @@ export function AskHost() {
                 <AskTalk pebble={rest} under={under} pad={pad} strand={talkStrand} onTall={setTalkTall} onShown={setTalkShown} />
                 <AskPebble
                     open={(open?.byPebble ?? false) || talkShown}
+                    joined={joined}
                     keys={combo && keyComboToString(combo)}
                     pad={pad}
                     onNear={readyToTalk}

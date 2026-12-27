@@ -41,7 +41,7 @@ import { BARS_LINE, CHOSEN_LINE, heldOf, isEarly, isWithin, planChosen, STRETCH_
 import { CHORDS_LINE, DRUMS_LINE, layBars, PLAIN, printBars, readChords, readDrums, sameAs, sameBar, type BarOf, type ChordsOp, type DrumsOp, type Laid, type Struck } from './barLines';
 import { barsOfSections, withBars } from './sectionBars';
 import { straightened, type HeardNote, type Straight } from './straight';
-import { unevenBars, whatIsWrong, type Written } from './wrong';
+import { unevenBars, whatIsWrong, whereWritten, type Written } from './wrong';
 
 /** The keys of the drums, as General MIDI and `instrument.drums` have them. */
 const DRUMS: Record<string, number> = {
@@ -478,7 +478,7 @@ function chosenOf(words: readonly string[]): ChosenOp | string | null {
         } else if (/^[+-]\d{1,3}$/.test(word)) {
             const inKey = /^steps?$/.test(words[i + 1] ?? '');
             op[inKey ? 'steps' : 'semitones'] = Number(word);
-            if (inKey) i++;
+            if (inKey || /^semitones?$/.test(words[i + 1] ?? '')) i++;
         } else if (hard) {
             const much = Number(hard[2]);
             if (much > 127 || (!hard[1] && !much)) return `${word}: how hard it is played is 1 to 127`;
@@ -859,7 +859,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         }
     }
     if (written.length || ops.some(({ op }) => op === 'chosen')) {
-        plan.said.push(...whatIsWrong(song, now, written, {
+        plan.said.push(...whereWritten(timebase(now), written), ...whatIsWrong(song, now, written, {
             // The keys of a slicer are the pieces of a sample.
             pitched: ({ ref }) => ![...DRUM_KINDS, SLICER].includes(players.kindOf(ref) ?? ''),
             reach: ({ ref }) => players.reach(ref),

@@ -197,7 +197,9 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     if !pictures.is_empty() {
         library.kinds.insert(
             crate::sandbox::GIVEN_KIND.to_string(),
-            kinds::Found::host(crate::sandbox::GIVEN_MANIFEST).map_err(|e| vec![e])?,
+            kinds::Found::host(crate::sandbox::GIVEN_MANIFEST)
+                .map_err(|e| vec![e])?
+                .into(),
         );
     }
     let mut wires = String::new();

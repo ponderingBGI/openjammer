@@ -23,7 +23,7 @@
  */
 
 import { memo, useCallback, useContext, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, IconButton, Input, Hint, NodeFold, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
+import { Button, IconButton, Input, Hint, NodeFold, useFoldShut, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
@@ -37,7 +37,7 @@ import { Choice } from '../params/Choice';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
 import { triggerInputs } from '../../core/projection';
-import { useCoreValue } from '../../core/useCoreValue';
+import { useSeenValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
 import { isEmptyCard } from '../../core/emptyCard';
 import { dialGroups, folded } from '../../core/liveFaces';
@@ -54,8 +54,9 @@ import { HINTS } from '../../hints';
 import './CoreFace.css';
 
 const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { nodeId: string; port: KindPort; from: string; source: KindPort | undefined }) {
+    const shut = useFoldShut();
     // Only a value can be watched. Where it comes from is the wire, and the hint.
-    const value = useCoreValue(source?.flow === 'value' ? from : null);
+    const value = useSeenValue(source?.flow === 'value' ? from : null, shut);
     return <li className="core-face__driven" data-driven-input={port.name}>
         <Hint hint={`From ${refWords(from)}`}><span className="core-face__name">{portWords(port.name)}</span></Hint>
         {source?.flow === 'value' && <output className="core-face__value" aria-label={`${nodeId} ${port.name} now`}>{readout(source, value)}</output>}
@@ -64,8 +65,9 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
 
 /** A row's input that a wire feeds: its socket, its name and what came. */
 export const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: string; port: KindPort; from: string }) {
+    const shut = useFoldShut();
     const socket = useSocket(port.name);
-    const value = useCoreValue(from);
+    const value = useSeenValue(from, shut);
     const shown = value === undefined ? '' : readout(port, value);
     return <div className="core-face__row" data-driven-input={port.name}>
         {socket}
@@ -256,7 +258,7 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
 const FOR_PADS: ReadonlySet<string> = new Set(['level', 'attack']);
 
 /** The generic face for a node of a core kind. */
-export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
+export const CoreFace = memo(function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
     const data = node.data as Record<string, unknown>;
     const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     // A plugin shows some of its parameters (`pluginFaceParams`); the rest are in More.
@@ -321,7 +323,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         <CoreDrivenList node={node} kind={kind} skip={faceInputs(kind, kind.plugin ? new Set(faceKey.split(',')) : null)} />
         {kind.plugin && <CorePluginFace node={node} kind={kind} driven={driven} />}
     </div>;
-}
+});
 
 /**
  * The inputs of a core node that a wire drives and its card has no control for
@@ -329,7 +331,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
  * The pedal and the wheels of an instrument come from the keyboard with its
  * notes: their sockets say so.
  */
-export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Kind; skip?: ReadonlySet<string> }) {
+export const CoreDrivenList = memo(function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Kind; skip?: ReadonlySet<string> }) {
     const driven = ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const session = useCoreRuntime((state) => state.binding?.session);
     const played = kind.in.some(({ name, flow }) => name === 'notes' && flow === 'event');
@@ -349,7 +351,7 @@ export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Ki
             return <DrivenRow key={port.name} nodeId={node.id} port={port} from={from} source={sourceOf(from)} />;
         })}
     </ul></NodeFold>;
-}
+});
 
 /** Make: a filled spark, the card's Make said as a glyph. */
 const MAKE_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M8 1.8c.5 3.4 2.4 5.6 6.2 6.2-3.8.6-5.7 2.8-6.2 6.2-.5-3.4-2.4-5.6-6.2-6.2 3.8-.6 5.7-2.8 6.2-6.2z" fill="currentColor" /></svg>;

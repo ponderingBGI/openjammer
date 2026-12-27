@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import { TimeRuler, type TimeRulerMark } from '@openjammer/oj-ui';
 import type { Location, SongTempo } from '../../song/types';
@@ -9,11 +9,13 @@ import { addMarker } from '../../song/ops';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore, gridAt, snapTimeline, type GridUnit } from '../../store/editingContextStore';
 import { scrollAtEdge } from './edgeScroll';
+import { STRETCH_PX } from './geometry';
 import { LoopRoll } from './LoopRoll';
 import type { Opening } from './Seam';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { PlayheadCap } from './PlayheadLayer';
 import { rulerHeight } from './rulerHeight';
+import { registerScrollWriter } from './usePlayheadTransform';
 import { SectionsRow } from './SectionsRow';
 import { TempoLine } from './TempoLine';
 
@@ -23,12 +25,12 @@ export const HOLD_MS = 320;
 interface RulerStackProps {
     fieldWidth: number;
     contentWidth: number;
+    /** Where the stretch begins that is rendered: what is seen is within `STRETCH_PX` of it. */
     scrollLeft: number;
     /**
-     * The element that actually scrolls, when there is one. The ruler's rows are
-     * translated from `scrollLeft` (React state, a frame late); the playhead CAP
-     * reads this ref instead, live and inside the scroll event, so it can never
-     * be a frame away from its own line. Without one the cap follows `scrollLeft`.
+     * The element that actually scrolls, when there is one. The ruler's rows and
+     * the playhead's cap go along with it inside the scroll event, so they can never
+     * be a frame away from the lanes. Without one they stand at `scrollLeft`.
      */
     scrollRef?: RefObject<HTMLElement | null>;
     pxPerTick: number;
@@ -85,7 +87,7 @@ export function RulerStack(props: RulerStackProps) {
     const meters: { tick: number; bar: number; says: string }[] = [];
     /** Where the number before ends: one that would stand on it is left out. */
     let free = -Infinity;
-    for (const { bar, tick, meter, ladder, drawn, numbered } of barsInSight(tb, props.scrollLeft, props.fieldWidth, props.pxPerTick, props.gridUnit)) {
+    for (const { bar, tick, meter, ladder, drawn, numbered } of barsInSight(tb, props.scrollLeft, props.fieldWidth + STRETCH_PX, props.pxPerTick, props.gridUnit)) {
         const x = tick * props.pxPerTick;
         const changes = tb.meters.length > 1 && bar === meter.bar;
         const label = numbered && (changes || x >= free) ? String(bar) : undefined;
@@ -260,7 +262,20 @@ export function RulerStack(props: RulerStackProps) {
     };
 
     const { scrollRef, scrollLeft } = props;
-    const capOffsetX = useCallback(() => scrollRef?.current?.scrollLeft ?? scrollLeft, [scrollRef, scrollLeft]);
+    // The same one while the lanes scroll: a new one has the cap ask where they are, which lays the page out.
+    const fixed = scrollRef ? 0 : scrollLeft;
+    const capOffsetX = useCallback(() => scrollRef?.current?.scrollLeft ?? fixed, [scrollRef, fixed]);
+    // The bars go along with the scroll itself: they are rendered for a stretch wider than is seen.
+    const content = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const move = ({ left }: { left: number }) => {
+            const style = content.current!.style;
+            style.transform = `translateX(${-left}px)`;
+            style.clipPath = `inset(0 0 0 ${left}px)`;
+        };
+        move({ left: capOffsetX() });
+        return registerScrollWriter(move);
+    }, [capOffsetX]);
 
     return (
         <div className="arrangement-ruler-shell" style={{ height }}>
@@ -273,12 +288,12 @@ export function RulerStack(props: RulerStackProps) {
                 onDoubleClick={pressTwice}
             >
                 {/*
-                  * The playhead's cap is outside `.arrangement-ruler-content`: that
-                  * box moves with React state, a frame behind the scroll. Out here
-                  * it moves in the same `onScroll` call as the line below it.
+                  * The playhead's cap is outside `.arrangement-ruler-content`, which
+                  * is clipped where the bars begin. Both move in the same `onScroll`
+                  * call as the line below.
                   */}
                 <PlayheadCap pxPerTick={props.pxPerTick} offsetX={capOffsetX} />
-                <div className="arrangement-ruler-content" style={{ width: props.contentWidth, height, transform: `translateX(${-props.scrollLeft}px)`, clipPath: `inset(0 0 0 ${props.scrollLeft}px)` }}>
+                <div ref={content} className="arrangement-ruler-content" style={{ width: props.contentWidth, height }}>
                     {props.sections.length > 0 && <SectionsRow locations={props.sections} songEnd={props.songEnd} timebase={tb} pxPerTick={props.pxPerTick} tickUnder={tickUnder} tickOnGrid={locationTick} clearGuide={clearGuide} />}
                     <div className="arrangement-bars-row"><TimeRuler marks={marks} width={props.contentWidth} />{meters.map(({ tick, bar, says }) => <span key={bar} className="arrangement-meter" style={{ left: tick * props.pxPerTick + 6 + (String(bar).length + 1) * NUMBER_PX }}>{says}</span>)}</div>
                     <TempoLine tempos={props.tempos} width={props.contentWidth} pxPerTick={props.pxPerTick} tickAt={locationTick} sayPlace={(tick) => `bar ${barOf(tb, tick)}`} />

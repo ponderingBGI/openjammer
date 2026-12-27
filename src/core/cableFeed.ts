@@ -22,6 +22,13 @@ export function readNotes(said: string): { count: number; held: number[]; began:
     return { count: Number(count) || 0, held: rest.filter((word) => !word.startsWith('+')).map(Number), began };
 }
 
+/** Read only the leading peak value of an audio stream line without allocating the wave array. */
+export function readPeak(said: string): number {
+    const gap = said.indexOf(' ');
+    const peak = Number(gap < 0 ? said : said.slice(0, gap));
+    return Number.isFinite(peak) ? peak : 0;
+}
+
 /** Read a value the engine said of an output. */
 export function readCable(port: Pick<KindPort, 'flow' | 'type'>, said: string): CableReading {
     if (port.flow === 'value') return { carries: 'value', value: said };
@@ -29,8 +36,19 @@ export function readCable(port: Pick<KindPort, 'flow' | 'type'>, said: string): 
         const { count, held } = readNotes(said);
         return { carries: 'notes', count, held: held.length };
     }
-    const [peak, ...wave] = said.split(' ').map(Number);
-    return { carries: 'sound', peak: peak || 0, wave: wave.map((point) => point / 99) };
+    const firstGap = said.indexOf(' ');
+    if (firstGap < 0) return { carries: 'sound', peak: Number(said) || 0, wave: [] };
+    const peak = Number(said.slice(0, firstGap)) || 0;
+    const wave: number[] = [];
+    let pos = firstGap + 1;
+    const len = said.length;
+    while (pos < len) {
+        const next = said.indexOf(' ', pos);
+        const end = next < 0 ? len : next;
+        wave.push(Number(said.slice(pos, end)) / 99);
+        pos = end + 1;
+    }
+    return { carries: 'sound', peak, wave };
 }
 
 const feeds = new WeakMap<CoreValueHub, Map<string, CableFeed>>();
