@@ -18,6 +18,7 @@
  *   public/core-web/examples/<name>.oj    a patch the page can start with, and beside it, when it has them,
  *   public/core-web/examples/<name>.oj.layout   where its cards are
  *   public/core-web/examples/<name>.oj.song     its song on the timeline
+ *   public/core-web/examples/<name>.oj.groups   the groups it has, as `own` lines without the word
  *   public/core-web/examples/<name>.blobs/<hash>   the bytes it names
  *   public/core-web/sounds/<hash>         a sound a shipped instrument names
  *
@@ -46,7 +47,7 @@ const core = join(root, 'core');
 const out = join(root, 'public', 'core-web');
 const debug = process.argv.slice(2).includes('--debug');
 /** The patches a page can start a project from, the first the one a first project is; with the bytes they name. */
-const EXAMPLES = ['start', 'beat', 'loop-station', 'lofi'];
+const EXAMPLES = ['start', 'beat', 'loop-station', 'lofi', 'night-train'];
 /** Patches the tests open in a page: staged like the others, offered to nobody. */
 const FOR_TESTS = ['wobble', 'sampler', 'soundfont'];
 
@@ -137,12 +138,33 @@ const parts = ids.map((id) => {
 const kindsPack = join(home, 'kinds.pack');
 writeFileSync(kindsPack, gzipSync(Buffer.concat(packed), { level: 9 }));
 const kinds = { ...put(kindsPack, 'kinds.pack'), parts };
+/** The kinds beside a patch (its groups) as the engine in a page says and takes them: `<kind>`, then `<kind> <change>` (`core/oj-web/src/own.rs`). */
+function groupsOf(folder: string): string {
+  const lines = (file: string) => readFileSync(file, 'utf8').split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
+  return readdirSync(folder)
+    .sort()
+    .flatMap((kind) => [
+      kind,
+      // The first line of a manifest is its name.
+      ...lines(join(folder, kind, 'kind.oj')).slice(1).map((line) => `${kind} ${line}`),
+      ...lines(join(folder, kind, 'patch.oj')).map((line) => `${kind} ${line}`),
+      ...lines(join(folder, kind, 'patch.oj.layout')).map((line) => `${kind} layout ${line}`),
+    ])
+    .join('\n');
+}
 const examples = [...EXAMPLES, ...FOR_TESTS].map((name) => {
-  const entry: Record<string, unknown> = { name, patch: put(join(core, 'examples', `${name}.oj`), `examples/${name}.oj`) };
+  // One with more than its own files beside it has a folder, as a project does.
+  const at = existsSync(join(core, 'examples', name)) ? join(core, 'examples', name) : join(core, 'examples');
+  const entry: Record<string, unknown> = { name, patch: put(join(at, `${name}.oj`), `examples/${name}.oj`) };
   if (FOR_TESTS.includes(name)) entry.unlisted = true;
   for (const beside of ['layout', 'song']) {
     const file = `${name}.oj.${beside}`;
-    if (existsSync(join(core, 'examples', file))) entry[beside] = put(join(core, 'examples', file), `examples/${file}`);
+    if (existsSync(join(at, file))) entry[beside] = put(join(at, file), `examples/${file}`);
+  }
+  if (existsSync(join(at, 'kinds'))) {
+    const groups = join(home, `${name}.oj.groups`);
+    writeFileSync(groups, groupsOf(join(at, 'kinds')));
+    entry.groups = put(groups, `examples/${name}.oj.groups`);
   }
   // The bytes the example names, under their hash: checked here, and again by the page.
   const stored = join(core, 'examples', `${name}.oj.blobs`);

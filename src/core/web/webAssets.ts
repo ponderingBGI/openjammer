@@ -7,7 +7,7 @@
  *
  * Nothing a patch says chooses what is fetched: the files are the index's,
  * and each name in it must be one of the few shapes below (`oj_web.wasm`,
- * `oj_web_files.wasm`, `addons.json`, `kinds.pack`, `examples/<name>.oj` with its `.layout` and `.song`, `sounds/<hash>`), resolved under the
+ * `oj_web_files.wasm`, `addons.json`, `kinds.pack`, `examples/<name>.oj` with its `.layout`, `.song` and `.groups`, `sounds/<hash>`), resolved under the
  * one folder on the page's own origin, with redirects refused.
  *
  * The kinds are one file: a page needs them all to start, and some 200 files
@@ -43,17 +43,18 @@ interface WebIndex {
     addons: Listed;
     kinds: Listed & { parts: PackedKind[] };
     /** `unlisted`: there for the tests, offered to nobody. */
-    examples: Array<{ name: string; patch: Listed; layout?: Listed; song?: Listed; blobs?: Listed[]; unlisted?: boolean }>;
+    examples: Array<{ name: string; patch: Listed; layout?: Listed; song?: Listed; groups?: Listed; blobs?: Listed[]; unlisted?: boolean }>;
     /** The sounds the shipped instruments name: fetched once a patch needs one (`shippedSounds.ts`). */
     sounds: Listed[];
 }
 
-/** An example a project can start from: its patch, where its cards are, its song and the bytes it names, checked. */
+/** An example a project can start from: its patch, where its cards are, its song, its groups (`own` lines without the word) and the bytes it names, checked. */
 export interface WebExample {
     name: string;
     patch: string;
     layout: string;
     song: string;
+    groups: string;
     blobs: Array<{ hash: string; bytes: Uint8Array }>;
 }
 
@@ -76,7 +77,7 @@ export interface WebBundle {
 }
 
 /** The shapes a listed file may have: nothing outside the folder, no other kind of file. */
-const SHAPE = /^(oj_web(_files)?\.wasm|addons\.json|kinds\.pack|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
+const SHAPE = /^(oj_web(_files)?\.wasm|addons\.json|kinds\.pack|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song|\.groups)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
 const EXAMPLE = /^[a-z0-9][a-z0-9_-]*$/;
 const HASH = /^[0-9a-f]{64}$/;
 const KIND_ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -128,7 +129,7 @@ export function readIndex(text: string): WebIndex {
     for (const example of index.examples) {
         if (typeof example.name !== 'string' || !EXAMPLE.test(example.name)) throw new Error(`the engine's index names an example badly: ${String(example.name)}`);
         if (listed(example.patch, example.name).file !== `examples/${example.name}.oj`) throw new Error(`${example.name}: its patch is not where an example's is`);
-        for (const beside of ['layout', 'song'] as const) {
+        for (const beside of ['layout', 'song', 'groups'] as const) {
             if (example[beside] && listed(example[beside], example.name).file !== `examples/${example.name}.oj.${beside}`) throw new Error(`${example.name}: its ${beside} is not where an example's is`);
         }
         for (const blob of example.blobs ?? []) {
@@ -223,13 +224,14 @@ async function exampleOf(base: string, fetcher: Fetcher, index: WebIndex, name: 
     const chosen = index.examples.find((e) => e.name === name);
     if (!chosen) throw new Error(`the engine for this page has no example patch '${name}'`);
     const text = (file: Listed | undefined) => (file ? checked(base, fetcher, file).then(decode) : Promise.resolve(''));
-    const [patch, layout, song, blobs] = await Promise.all([
+    const [patch, layout, song, groups, blobs] = await Promise.all([
         text(chosen.patch),
         text(chosen.layout),
         text(chosen.song),
+        text(chosen.groups),
         Promise.all((chosen.blobs ?? []).map(async (blob) => ({ hash: blob.sha256, bytes: new Uint8Array(await checked(base, fetcher, blob)) }))),
     ]);
-    return { name, patch, layout, song, blobs };
+    return { name, patch, layout, song, groups, blobs };
 }
 
 /**

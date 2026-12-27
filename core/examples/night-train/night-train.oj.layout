@@ -1,0 +1,94 @@
+node keys place x=2320 y=1080 key=2
+node click place x=0 y=0
+node click-out place x=0 y=0
+node count-in place x=0 y=0
+node count-in-out place x=0 y=0
+node out place x=3040 y=560
+node pizzicato place x=360 y=1080 text="Plucks"
+node velvet place x=700 y=0 text="Soft Pad"
+node cello place x=360 y=0 text="Cello Strings"
+node kit place x=360 y=740 text="Brushes"
+node rhythm place x=0 y=740 text="Drum Pads"
+node plucks place x=0 y=0
+node plucks-pan place x=0 y=0
+node plucks-gain place x=0 y=0
+node harmony place x=0 y=0
+node harmony-pan place x=0 y=0
+node harmony-gain place x=0 y=0
+node strings place x=0 y=0
+node strings-pan place x=0 y=0
+node strings-gain place x=0 y=0
+node track-164 place x=0 y=0
+node track-164-pan place x=0 y=0
+node track-164-gain place x=0 y=0
+node boom place x=720 y=740 text="Deep Kick"
+node mix11 place x=0 y=0
+node kicks place x=0 y=0
+node kicks-pan place x=0 y=0
+node kicks-gain place x=0 y=0
+node solo_cello place x=360 y=400 text="Solo Cello"
+node track-2470 place x=0 y=0
+node track-2470-pan place x=0 y=0
+node track-2470-gain place x=0 y=0
+node felt place x=700 y=1080 text="Piano"
+node piano place x=0 y=0
+node piano-pan place x=0 y=0
+node piano-gain place x=0 y=0
+node upright2 place x=0 y=1080 text="Double Bass"
+node violins2 place x=700 y=400 text="Violins"
+node contrabass-2 place x=0 y=0
+node contrabass-2-pan place x=0 y=0
+node contrabass-2-gain place x=0 y=0
+node violinline-2 place x=0 y=0
+node violinline-2-pan place x=0 y=0
+node violinline-2-gain place x=0 y=0
+node mix19 place x=0 y=0
+node space place x=1240 y=320 text="Space"
+node touch place x=0 y=400 text="Cello Touch"
+node fader place x=0 y=0 text="Strings Fader"
+node reed place x=2660 y=340 text="Clarinet"
+node pocket place x=1640 y=1080 text="Electric Bass"
+node livekit place x=2320 y=680 text="Live Kit"
+node tines place x=2660 y=1080 text="Rhodes"
+node horn place x=2320 y=340 text="Horns"
+node guitar place x=1640 y=340 text="Echo Guitar"
+node shimmer place x=1980 y=340 text="Guitar Echo"
+node current place x=1640 y=680 text="Pulse"
+node ripples place x=1980 y=680 text="Pulse Echo"
+node mix20 place x=0 y=0
+node mix21 place x=0 y=0
+node mix22 place x=0 y=0
+node mix23 place x=0 y=0
+node mix24 place x=0 y=0
+node mix25 place x=0 y=0
+node mix26 place x=0 y=0
+node theme place x=0 y=0
+node theme-pan place x=0 y=0
+node theme-gain place x=0 y=0
+node drums place x=0 y=0
+node drums-pan place x=0 y=0
+node drums-gain place x=0 y=0
+node bass place x=0 y=0
+node bass-pan place x=0 y=0
+node bass-gain place x=0 y=0
+node rhodes place x=0 y=0
+node rhodes-pan place x=0 y=0
+node rhodes-gain place x=0 y=0
+node horns place x=0 y=0
+node horns-pan place x=0 y=0
+node horns-gain place x=0 y=0
+node electric place x=0 y=0
+node electric-pan place x=0 y=0
+node electric-gain place x=0 y=0
+node pulse place x=0 y=0
+node pulse-pan place x=0 y=0
+node pulse-gain place x=0 y=0
+node bass_cab place x=1980 y=1080 text="Bass Cabinet"
+node edge place x=1640 y=0 text="Rhythm Guitar"
+node amp place x=1980 y=0 text="Overdrive"
+node cab place x=2320 y=0 text="Guitar Cabinet"
+node hall place x=2660 y=0 text="Guitar Hall"
+node mix27 place x=0 y=0
+node power place x=0 y=0
+node power-pan place x=0 y=0
+node power-gain place x=0 y=0

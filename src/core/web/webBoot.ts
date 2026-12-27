@@ -18,6 +18,8 @@ import { stampsOf, type Stamped } from './webLog';
 export interface ProjectStart {
     /** A new project: the patch it starts with (empty for an empty one). */
     patch?: string;
+    /** The groups it has already, as `own` lines without the word: known before the patch. */
+    own?: string;
     /** And its layout. */
     layout?: string;
     /**
@@ -129,12 +131,14 @@ export function bootProject(engine: Engine, start: ProjectStart, peer: string, r
         // The log holds the song already: nothing of it is kept again.
         loadSong(engine, start.log.song ?? [], problems);
     } else {
+        const own = start.own ? engine.say(`own load\n${start.own}`) : '';
+        problems.push(...said(own, 'problem'), ...(own ? whys(own) : []));
         if (start.patch) loadSide(engine, false, start.patch, !!start.lenient, problems);
         if (start.layout) loadSide(engine, true, start.layout, true, problems);
         // What is loaded becomes this peer's work: the new project's first lines.
         const named = engine.say(`peer ${peer}`);
         if (!ok(named)) throw new Error(whys(named).join('; ') || 'the engine took no peer name');
-        const lines = named.split('\n');
+        const lines = [...own.split('\n'), ...named.split('\n')];
         for (const request of start.groups ?? []) {
             const made = engine.say(request);
             if (ok(made)) lines.push(...made.split('\n'));

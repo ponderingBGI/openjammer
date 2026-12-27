@@ -1,0 +1,2 @@
+node softness ctl.multiply b=1.4
+node bow ctl.multiply b=0.65

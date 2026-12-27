@@ -5,7 +5,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// A starter: the id the page asks for, the name of its folder, and its files
-/// by what comes after the patch's name.
+/// by what comes after the patch's name, or by where in the folder they are
+/// (`/kinds/group.1/kind.oj`).
 type Starter = (
     &'static str,
     &'static str,
@@ -18,7 +19,17 @@ macro_rules! example {
     };
 }
 
-const STARTERS: [Starter; 4] = [
+/// A file in the folder of Night train, with where it is in there.
+macro_rules! in_train {
+    ($file:literal) => {
+        (
+            $file,
+            include_str!(concat!("../../../core/examples/night-train", $file)),
+        )
+    };
+}
+
+const STARTERS: [Starter; 5] = [
     // A new project: what the first one is too.
     ("song", "Song", &[("", super::START)]),
     (
@@ -44,6 +55,31 @@ const STARTERS: [Starter; 4] = [
             ("", example!("lofi.oj")),
             (".layout", example!("lofi.oj.layout")),
             (".song", example!("lofi.oj.song")),
+        ],
+    ),
+    (
+        "night-train",
+        "Night train",
+        &[
+            ("", example!("night-train/night-train.oj")),
+            (".layout", example!("night-train/night-train.oj.layout")),
+            (".song", example!("night-train/night-train.oj.song")),
+            in_train!("/kinds/group.1/kind.oj"),
+            in_train!("/kinds/group.1/patch.oj"),
+            in_train!("/kinds/group.1/patch.oj.layout"),
+            in_train!("/kinds/group.1/README.md"),
+            in_train!("/kinds/group.2/kind.oj"),
+            in_train!("/kinds/group.2/patch.oj"),
+            in_train!("/kinds/group.2/patch.oj.layout"),
+            in_train!("/kinds/group.2/README.md"),
+            in_train!("/kinds/group.3/kind.oj"),
+            in_train!("/kinds/group.3/patch.oj"),
+            in_train!("/kinds/group.3/patch.oj.layout"),
+            in_train!("/kinds/group.3/README.md"),
+            in_train!("/kinds/group.4/kind.oj"),
+            in_train!("/kinds/group.4/patch.oj"),
+            in_train!("/kinds/group.4/patch.oj.layout"),
+            in_train!("/kinds/group.4/README.md"),
         ],
     ),
 ];
@@ -91,7 +127,14 @@ pub fn make(id: &str, projects: &Path) -> Result<PathBuf, String> {
             made => made.map_err(|e| format!("cannot create {}: {e}", folder.display()))?,
         }
         for (ending, text) in files.iter() {
-            let file = folder.join(format!("{name}.oj{ending}"));
+            let file = match ending.strip_prefix('/') {
+                Some(within) => folder.join(within),
+                None => folder.join(format!("{name}.oj{ending}")),
+            };
+            if let Some(within) = file.parent() {
+                std::fs::create_dir_all(within)
+                    .map_err(|e| format!("cannot create {}: {e}", within.display()))?;
+            }
             std::fs::write(&file, text)
                 .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
         }
@@ -121,12 +164,29 @@ mod tests {
         for id in ["song", "beat", "loop-station"] {
             assert!(make(id, &dir).unwrap().is_file());
         }
+        // One with groups brings them: every group its patch has is a kind beside it.
+        let train = std::fs::read_to_string(make("night-train", &dir).unwrap()).unwrap();
+        let groups: Vec<&str> = train
+            .lines()
+            .filter_map(|line| line.strip_prefix("node ")?.split(' ').nth(1))
+            .filter(|kind| kind.starts_with("group."))
+            .collect();
+        assert_eq!(groups.len(), 4);
+        for group in groups {
+            for file in ["kind.oj", "patch.oj", "patch.oj.layout", "README.md"] {
+                assert!(dir
+                    .join("Night train/kinds")
+                    .join(group)
+                    .join(file)
+                    .is_file());
+            }
+        }
         assert!(make("../lofi", &dir).is_err());
         // It is drawn as it is made.
         let look = look("lofi").unwrap();
         assert_eq!(look.patch, std::fs::read_to_string(&second).unwrap());
         assert!(look.layout.contains(" place ") && look.song.contains(" clip "));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 6);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -159,14 +159,14 @@ describe('the engine’s files', () => {
         await expect(loadBundle('base/', 'nope', folder({ ...FILES, 'index.json': index() }))).rejects.toThrow(/no example patch 'nope'/);
     });
 
-    it('loads an example with its layout and song, and offers no unlisted one', async () => {
-        const [layout, song] = ['node out place x=0 y=0', 'node song song'];
-        const lofi = { name: 'lofi', patch: { file: 'examples/lofi.oj', sha256: hash('node out audio.out') }, layout: { file: 'examples/lofi.oj.layout', sha256: hash(layout) }, song: { file: 'examples/lofi.oj.song', sha256: hash(song) } };
+    it('loads an example with its layout, song and groups, and offers no unlisted one', async () => {
+        const [layout, song, groups] = ['node out place x=0 y=0', 'node song song', 'group.1\ngroup.1 node lp audio.lowpass'];
+        const lofi = { name: 'lofi', patch: { file: 'examples/lofi.oj', sha256: hash('node out audio.out') }, layout: { file: 'examples/lofi.oj.layout', sha256: hash(layout) }, song: { file: 'examples/lofi.oj.song', sha256: hash(song) }, groups: { file: 'examples/lofi.oj.groups', sha256: hash(groups) } };
         const wobble = { name: 'wobble', patch: { file: 'examples/wobble.oj', sha256: hash('node out audio.out') }, unlisted: true };
-        const files = { ...FILES, 'examples/lofi.oj': 'node out audio.out', 'examples/lofi.oj.layout': layout, 'examples/lofi.oj.song': song, 'index.json': index({ examples: [lofi, wobble] }) };
+        const files = { ...FILES, 'examples/lofi.oj': 'node out audio.out', 'examples/lofi.oj.layout': layout, 'examples/lofi.oj.song': song, 'examples/lofi.oj.groups': groups, 'index.json': index({ examples: [lofi, wobble] }) };
         expect((await loadBundle('base/', 'lofi', folder(files))).examples).toEqual(['lofi']);
-        expect(await loadExample('base/', 'lofi', folder(files))).toEqual({ name: 'lofi', patch: 'node out audio.out', layout, song, blobs: [] });
-        expect(await loadExample('base/', 'wobble', folder(files))).toMatchObject({ layout: '', song: '' });
+        expect(await loadExample('base/', 'lofi', folder(files))).toEqual({ name: 'lofi', patch: 'node out audio.out', layout, song, groups, blobs: [] });
+        expect(await loadExample('base/', 'wobble', folder(files))).toMatchObject({ layout: '', song: '', groups: '' });
         expect(() => readIndex(index({ examples: [{ ...lofi, song: lofi.layout }] }))).toThrow(/its song is not where/);
     });
 

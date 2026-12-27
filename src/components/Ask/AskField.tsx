@@ -13,6 +13,8 @@ import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import { announce } from '../../a11y/announce';
 import type { Control, Setting } from '../../store/setting';
 import { followSettings, keysFor } from '../Settings/settings';
+import { useShortcutSteps } from '../Settings/shortcutSteps';
+import { useKeybindingsStore } from '../../store/keybindingsStore';
 import { firstCommands, fittingCommands, learn, moreOf, nameOf, optionSaid, pickCommand, placesHere, scopeOf, sectionsIn, soundsFor, whyOf, type Fitting, type Section } from './commands';
 import { Does, type Doing } from './Does';
 import { fits } from './fits';
@@ -33,9 +35,10 @@ import { songKey } from '../PianoRoll/songKey';
 import { SoundRow } from '../Library/SoundRow';
 import { fileOfRow, hearRow, holdRows, placeRow } from '../Library/useSound';
 import { useShelf } from '../Library/useShelf';
-import { nextScope } from './narrower';
+import { nextScope, wordsFor } from './narrower';
 import { useRelated } from './related';
 import { Scopes } from './ScopeWords';
+import { ShortcutKeys } from './ShortcutKeys';
 import { SettingTiles } from './SettingTiles';
 import { soundWords } from './soundWords';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
@@ -152,8 +155,10 @@ const STILL_MS = 600;
 /** So long the keys rest on a sound before it is heard: walking past is not asking. In milliseconds. */
 const RESTS_MS = 130;
 
-/** How much of the room the words to press take, at two lines, and what the keys do. */
-const TAKES = { groups: 72, does: 36 };
+/** How much of the room the words to press take, at two lines, what the keys do, and the drawn keyboard, which has them on one. */
+const TAKES = { groups: 72, does: 36, keyboard: 122 };
+/** With less room than this the list alone is worth more. */
+const KEYBOARD_FROM = 400;
 
 function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text: string; offer: boolean; onText: (text: string) => void; /** A key of theirs did it. */ onTyped: () => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
     const list = useId();
@@ -170,7 +175,8 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
     const [opened, setOpened] = useState<{ words: string; setting: Setting; row: number } | null>(null);
     const shelf = offer && !text.trim() && !opened;
     /** What the words make it smaller to. */
-    const scoped = useMemo(() => (opened ? undefined : scopeOf(text, ctx)), [text, opened, ctx]);
+    const scoped = useMemo(() => (opened && opened.setting.category !== 'keys' ? undefined : scopeOf(text, ctx)), [text, opened, ctx]);
+    const amongKeys = scoped?.path.at(-1)!.place === 'settings/keys';
     const binding = useCoreRuntime((state) => state.binding);
     const mine = useShelf(binding);
     // The field answers at once, and a hundred thousand sounds follow it.
@@ -234,6 +240,10 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
     }, [settings]);
     const [room] = useState(fieldRoom);
     const [plucked, setPlucked] = useState(0);
+    const keyboard = amongKeys && room >= KEYBOARD_FROM;
+    const shortcuts = useShortcutSteps();
+    /** What the key under the pointer does. */
+    const [pointed, setPointed] = useState<string | null>(null);
     /** A sound is in the hand: the field is out of its way. */
     const [carried, setCarried] = useState(false);
     const heard = useHearing((state) => state.id !== null);
@@ -392,8 +402,8 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
         if (openControl?.is === 'keys') {
             event.preventDefault();
             if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
-            void openControl.put({ key: event.key, ...(event.ctrlKey && { ctrl: true }), ...(event.metaKey && { meta: true }), ...(event.shiftKey && { shift: true }), ...(event.altKey && { alt: true }) });
-            tell(opened!.setting);
+            const { put } = openControl;
+            shortcuts.change(() => void put({ key: event.key, ...(event.ctrlKey && { ctrl: true }), ...(event.metaKey && { meta: true }), ...(event.shiftKey && { shift: true }), ...(event.altKey && { alt: true }) }));
             return back();
         }
         if (options) {
@@ -407,6 +417,7 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
             }
             return;
         }
+        if (amongKeys && shortcuts.takeBack(event.nativeEvent)) return;
         const here = fitting[chosen]?.action.setting;
         // Before it was gone to, the arrows are still about the words.
         const atEnd = event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.selectionStart === text.length;
@@ -555,6 +566,7 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
     );
     const at = fitting[chosen];
     const doing = (): { about?: string; keys: Doing[] } => {
+        if (keyboard && pointed && openControl?.is !== 'keys') return { about: pointed, keys: [] };
         if (openControl?.is === 'keys') return { about: 'Press the keys it is to have', keys: [{ key: 'Esc', does: 'Leave it' }] };
         if (opened) return { about: opened.setting.about, keys: [{ key: '↵', does: 'Choose' }, { key: 'Esc', does: 'Back' }] };
         if (!at) return canAsk ? { keys: [{ key: '↵', does: 'Ask the assistant' }] } : { about: 'Type what you want, or look through it', keys: [{ key: 'Tab', does: 'Instruments' }] };
@@ -565,6 +577,7 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
         const { about } = at.action.setting!;
         if (at.level !== undefined) return { about, keys: [{ key: '↵', does: `Set to ${percent(at.level)}` }] };
         if (control.is === 'level') return { about, keys: [{ key: '← →', does: 'Less, more' }] };
+        if (keyboard) return { about: 'Drag a key onto another to swap them', keys: [{ key: '↵', does: 'Change the keys' }] };
         const other = flips(control) && control.is === 'choice' ? control.options.find(({ value }) => value !== control.value)?.label : undefined;
         return { about, keys: [{ key: '↵', does: control.is === 'switch' ? (control.on ? 'Turn off' : 'Turn on') : other ?? (control.is === 'keys' ? 'Change the keys' : 'Choose') }] };
     };
@@ -594,11 +607,26 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
                 />
             </div>
             {(shelf || scoped) && <Scopes scoped={scoped} tags={tags} has={has} onSay={say} />}
+            {keyboard && fitting.length > 0 && (
+                <ShortcutKeys
+                    listed={fitting.map(({ action }) => action)}
+                    looksAt={at?.action}
+                    onSay={setPointed}
+                    onGo={(to) => {
+                        const all = fitting.findIndex(({ action }) => action.id === to.id);
+                        // One the words leave out: they go, and it is there.
+                        const words = all < 0 ? `${wordsFor(scoped!.path)} ` : text;
+                        if (all < 0) onText(words);
+                        keepMoved({ text: words, to: Math.max(0, all), id: to.id });
+                    }}
+                    onMove={(ids, to) => shortcuts.change(() => useKeybindingsStore.getState().setBinding(ids, to))}
+                />
+            )}
             {meant === -1 && ask}
             {scoped && !fitting.length && <p className="ask-field__none">Nothing is called that</p>}
             {shelf && fitting.length > 0 && <Shelf id={list} room={room - TAKES.groups - TAKES.does} things={fitting} chosen={chosen} onPoint={(to) => setMoved({ text, to })} onPick={run} onPulled={run} />}
             {!shelf && !options && fitting.length > 0 && (
-                <div id={list} className="ask-found" data-carried={carried || undefined} onDragEnd={(event) => { setCarried(false); if (event.dataTransfer.dropEffect !== 'none') onClose(); }} role="listbox" aria-label="Found" style={{ maxHeight: room - TAKES.does - (scoped ? TAKES.groups : 0) }}>
+                <div id={list} className="ask-found" data-carried={carried || undefined} onDragEnd={(event) => { setCarried(false); if (event.dataTransfer.dropEffect !== 'none') onClose(); }} role="listbox" aria-label="Found" style={{ maxHeight: room - TAKES.does - (scoped ? TAKES.groups : 0) - (keyboard ? TAKES.keyboard : 0) }}>
                     {parts.map((part, n) => {
                         const start = parts.slice(0, n).reduce((sum, { things }) => sum + things.length, 0);
                         const name = part.name ?? scoped?.path.at(-1)!.name ?? 'Commands';

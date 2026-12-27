@@ -8,6 +8,7 @@ import { kindActionId } from '../../core/kindActions';
 import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import type { Option } from '../../store/setting';
+import { keybindingActions, keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
 import { cardSaid, pairSaid } from './cardCommands';
@@ -17,6 +18,7 @@ import type { OwnSound } from '../../core/trial';
 import { soundAsked } from './soundWords';
 import { soundCommands } from './soundCommands';
 import { keySaid, panSaid, timeSaid } from './songCommands';
+import { byPlace } from '../Settings/keyboardKeys';
 import { allShortcuts, shortcutActions } from '../Settings/settings';
 import { searched, type ShelfRow } from '../Library/shelf';
 import { orderOf } from '../../core/families';
@@ -502,15 +504,29 @@ const ORDER = ['Song', 'Arrangement', 'Inside a clip', 'Canvas', 'History', 'AI'
 
 const isPlugin = ({ kind = '' }: Action) => /^(clap|vst3|au)\./.test(kind);
 
+const SHORTCUT = new Map(keybindingActions.map((action) => [`keys.${action.id}`, action]));
+/** The shortcut a row of them is about. */
+export const shortcutOf = ({ setting }: Action) => (setting ? SHORTCUT.get(setting.id) : undefined);
+
+/** "ctrl z": the keys themselves are said. */
+function isOnKeys(words: string, action: Action): boolean {
+    const shortcut = shortcutOf(action);
+    const combo = shortcut && useKeybindingsStore.getState().getBinding(shortcut.id);
+    if (!combo) return false;
+    const keys = keyComboToString(combo).toLowerCase().split('+');
+    return words.toLowerCase().split(/[\s+]+/).filter(Boolean).every((word) => keys.includes(word));
+}
+
 /** All that is in it and fits the rest of the words, in the order it is offered: what comes with the app as pictures, by family, then plugins, then their sounds. */
 export function sectionsIn(scoped: Scoped, ctx: ActionCtx): Section[] {
     const { path, rest } = scoped;
     const [top, part] = path as [Scope, Scope?];
     const { place } = part ?? top;
     const all = place === 'settings/keys' ? allShortcuts() : actionsIn(scoped, ctx);
-    const worth = (action: Action) => (rest ? Math.max(names(rest, action), calledSo(rest, action), isSuch(rest, action) ? 0.5 : 0) : 1);
+    const worth = (action: Action) => (rest ? Math.max(names(rest, action), calledSo(rest, action), isSuch(rest, action) ? 0.5 : 0, isOnKeys(rest, action) ? 0.4 : 0) : 1);
     const things = all.map((action) => ({ action, worth: worth(action) })).filter((one) => one.worth > 0)
         .sort((a, b) => b.worth - a.worth || orderOf(a.action.kind) - orderOf(b.action.kind)).map(({ action }) => ({ action, named: true }));
+    if (part?.place === 'settings/keys' && !rest) return byPlace(things, ({ action }) => shortcutOf(action)).map(({ label, actions }) => ({ name: label, as: 'rows', things: actions }));
     if (top.id === 'settings') {
         const order = CATEGORIES.map(({ id }) => `settings/${id}`);
         return sections({ as: part?.id === 'keys' ? 'rows' : 'tiles', things: rest ? things : things.sort((a, b) => order.indexOf(placeIn(a.action)) - order.indexOf(placeIn(b.action))) });

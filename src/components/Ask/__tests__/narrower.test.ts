@@ -6,6 +6,7 @@ import { RECORDED } from '../../../core/recorded';
 import { kindActions } from '../../../core/kindActions';
 import type { Kind } from '../../../core/protocol';
 import { _resetForTests, registerAll, type ActionCtx } from '../../../store/commandRegistry';
+import { keybindingActions } from '../../../store/keybindingsStore';
 import { settingActions } from '../../Settings/settings';
 import type { ShelfRow } from '../../Library/shelf';
 import { fittingCommands, moreOf, nameOf, placesHere, scopeOf, sectionsIn, soundsFor } from '../commands';
@@ -120,6 +121,27 @@ describe('every thing has a place', () => {
         for (const { kind: id } of RECORDED) expect(placeOf({ id }), id).toMatch(/^instruments\/\w/);
         const kinds = [...INSTRUMENTS, ...EFFECTS].flatMap(({ kinds: some = '' }) => some.split(' ')).filter(Boolean);
         expect(new Set(kinds).size).toBe(kinds.length);
+    });
+});
+
+describe('the shortcuts', () => {
+    const rows = (text: string) => sectionsIn(scopeOf(text, ctx)!, ctx);
+    const titles = (text: string) => rows(text).flatMap(({ things }) => things.map(({ action }) => action.title));
+
+    it('are all in one place, by where each is at hand', () => {
+        for (const words of ['shortcuts', 'settings shortcuts', 'keyboard shortcuts', 'hotkeys']) expect(path(words), words).toEqual(['settings', 'keys']);
+        expect(rows('shortcuts').map(({ name }) => name)).toEqual(['Everywhere', 'Canvas', 'Timeline', 'Inside a clip']);
+        expect(titles('shortcuts')).toHaveLength(keybindingActions.length);
+        // Those of a piano are something else.
+        expect(path('keys')).not.toEqual(['settings', 'keys']);
+    });
+
+    it('are found by what they do and by their keys', () => {
+        expect(titles('shortcuts undo')[0]).toBe('Undo');
+        expect(titles('undo shortcut')[0]).toBe('Undo');
+        expect(titles('shortcuts ctrl z')).toContain('Undo');
+        expect(titles('shortcuts ctrl+z')).toContain('Undo');
+        expect(titles('shortcuts ctrl z')).not.toContain('Delete Selected');
     });
 });
 
