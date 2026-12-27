@@ -70,7 +70,7 @@ use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -610,12 +610,24 @@ impl Instance {
 /// tenth of a second at 48 kHz.
 const LOST_AFTER: usize = 4800;
 
-/// Process one block `seq` of a plugin instance using caller-owned scratch buffers.
+/// Non-blocking plugin lock for sharded audio workers: returns `None` while the
+/// main thread holds the plugin mutex (e.g. during `state-set`) so sibling
+/// instances on the same shard never stall.
+fn try_lock_plugin(plugin: &Mutex<HostedPlugin>) -> Option<MutexGuard<'_, HostedPlugin>> {
+    match plugin.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+/// Process one block `seq` of an already-locked plugin instance using
+/// caller-owned scratch buffers. Drops `plugin` before writing shared outputs.
 #[allow(clippy::too_many_arguments)]
-fn process_block(
+fn process_block_locked(
     seq: u32,
     region: &Region,
-    plugin: &Mutex<HostedPlugin>,
+    mut plugin: MutexGuard<'_, HostedPlugin>,
     gesture_queue: &GestureQueue,
     ins: &mut [Vec<f32>],
     outs: &mut [Vec<f32>],
@@ -626,7 +638,6 @@ fn process_block(
 ) {
     let frames = region.frames() as usize;
     let (n_ins, n_outs) = (ins.len(), outs.len());
-    let mut plugin = plugin.lock().unwrap_or_else(|e| e.into_inner());
     for i in 0..region.events() {
         let e = region.event(i);
         let at_frame = e.frame.min(frames.saturating_sub(1) as u32);
@@ -728,7 +739,9 @@ fn process_block(
 }
 
 /// Sharded worker thread: runs all instances assigned to `lane` with zero
-/// audio-thread allocations or pool locks (even when new instances join).
+/// audio-thread allocations and zero blocking locks (busy instances whose
+/// plugin lock is held by `state-set` are skipped until released so sibling
+/// plugins on the same shard never stall).
 fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc<LaneState>) {
     let mut gestures: Vec<ParamGesture> = Vec::with_capacity(256);
     let mut made: Vec<HostedEvent> = Vec::with_capacity(oj_wire::MAX_EVENTS);
@@ -737,6 +750,7 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
     // Pre-allocated to LANE_CAP; `WorkerPool::try_add` caps `active <= LANE_CAP`
     // so `slots.push` never reallocates on this audio thread.
     let mut slots: Vec<PoolSlot> = Vec::with_capacity(LANE_CAP);
+    let mut busy_flags = [false; LANE_CAP];
 
     'outer: loop {
         while let Some(slot) = state.inbox.try_pop() {
@@ -744,15 +758,21 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
         }
 
         let mut did_work = false;
+        let mut had_busy = false;
         let mut idx = 0;
         while idx < slots.len() {
+            busy_flags[idx] = false;
             if slots[idx].stop.load(Ordering::Acquire) {
-                let slot = slots.swap_remove(idx);
+                let Some(mut guard) = try_lock_plugin(&slots[idx].plugin) else {
+                    busy_flags[idx] = true;
+                    had_busy = true;
+                    idx += 1;
+                    continue;
+                };
                 // CLAP audio-thread affinity: stop_processing on the exact thread that ran process().
-                slot.plugin
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .stop_processing();
+                guard.stop_processing();
+                drop(guard);
+                let slot = slots.swap_remove(idx);
                 slot.stopped.store(true, Ordering::Release);
                 state.active.fetch_sub(1, Ordering::AcqRel);
                 did_work = true;
@@ -761,11 +781,17 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
             let req = slots[idx].region.request();
             if req != slots[idx].last {
                 let slot = &mut slots[idx];
+                let Some(guard) = try_lock_plugin(&slot.plugin) else {
+                    busy_flags[idx] = true;
+                    had_busy = true;
+                    idx += 1;
+                    continue;
+                };
                 slot.last = req;
-                process_block(
+                process_block_locked(
                     req,
                     &slot.region,
-                    &slot.plugin,
+                    guard,
                     &slot.gestures,
                     &mut slot.ins,
                     &mut slot.outs,
@@ -787,17 +813,27 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
         if let Some(first_slot) = slots.first() {
             first_slot.region.set_wants_first(guest.wants());
         }
-        // Read door sequence BEFORE rechecking inbox/slots so no wakeup can be lost.
+        // Read door sequence BEFORE rechecking inbox and non-busy slots so no wakeup can be lost.
         let seen = door.seq_lane(lane);
         if state.inbox.has_pending() {
             continue;
         }
-        for slot in &slots {
+        for (i, slot) in slots.iter().enumerate() {
+            if busy_flags[i] {
+                continue;
+            }
             if slot.stop.load(Ordering::Acquire) || slot.region.request() != slot.last {
                 continue 'outer;
             }
         }
-        let _ = door.wait_lane(lane, seen, Duration::from_millis(100));
+        // If only busy (state-restoring) slot(s) remain pending, wait briefly until
+        // either `Request::State` rings this lane on unlock or a sibling receives a block.
+        let patience = if had_busy {
+            Duration::from_micros(200)
+        } else {
+            Duration::from_millis(100)
+        };
+        let _ = door.wait_lane(lane, seen, patience);
     }
     for slot in slots.drain(..) {
         slot.plugin
@@ -832,10 +868,11 @@ fn run(
             continue;
         };
         last = seq;
-        process_block(
+        let guard = plugin.lock().unwrap_or_else(|e| e.into_inner());
+        process_block_locked(
             seq,
             &region,
-            &plugin,
+            guard,
             &gesture_queue,
             &mut ins,
             &mut outs,
@@ -1027,8 +1064,14 @@ fn answer(
         Request::State(n, bytes) => {
             return match instances.get(&n.parse().unwrap_or(u32::MAX)) {
                 Some(instance) => {
-                    let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
-                    match plugin.restore_state_checked(&bytes) {
+                    let ok = {
+                        let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
+                        plugin.restore_state_checked(&bytes)
+                    };
+                    if let Some(RunnerHandle::Pooled { door, lane, .. }) = &instance.runner {
+                        door.ring_lane(*lane);
+                    }
+                    match ok {
                         true => format!("ok\t{n}\n").into_bytes(),
                         false => {
                             format!("failed\t{n}\tthe plugin refused the state\n").into_bytes()
