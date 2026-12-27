@@ -123,12 +123,14 @@ function sameTrackLaneProps(prev: TrackLaneViewProps, next: TrackLaneViewProps):
     if (
         prev.arrangement.sources !== next.arrangement.sources ||
         prev.arrangement.locations !== next.arrangement.locations ||
+        prev.arrangement.key !== next.arrangement.key ||
         prev.arrangement.ppq !== next.arrangement.ppq ||
         prev.arrangement.tempoBpm !== next.arrangement.tempoBpm ||
         prev.arrangement.tempos !== next.arrangement.tempos ||
         prev.arrangement.tracks.length !== next.arrangement.tracks.length
     ) return false;
     const trackId = next.track.id ?? next.track.ref;
+    if (useTrackLaneViewStore.getState().openLanes[trackId]) return false;
     return !isGroup(prev.arrangement.tracks, trackId) && !isGroup(next.arrangement.tracks, trackId);
 }
 
