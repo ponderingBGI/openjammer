@@ -17,16 +17,24 @@ pub use oj_timeline::{Conductor, Song, KIND, TRACK_KIND};
 /// A song file as it holds it now, parsed and not checked, so that an op
 /// can mend it. A file that is not there is an empty song.
 pub fn read_file(file: &Path) -> Result<(String, Patch), Vec<String>> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(vec![format!("{}: {e}", file.display())]),
-    };
-    let song = Patch::parse(&text).map_err(|errors| {
-        let named = errors.iter().map(|e| format!("{}: {e}", file.display()));
-        named.collect::<Vec<_>>()
-    })?;
+    let text = read_text(file)?;
+    let song = parse(file, &text)?;
     Ok((text, song))
+}
+
+fn read_text(file: &Path) -> Result<String, Vec<String>> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(vec![format!("{}: {e}", file.display())]),
+    }
+}
+
+fn parse(file: &Path, text: &str) -> Result<Patch, Vec<String>> {
+    Patch::parse(text).map_err(|errors| {
+        let named = errors.iter().map(|e| format!("{}: {e}", file.display()));
+        named.collect()
+    })
 }
 
 /// The song of the patch at `patch`, as the timeline plays it, with the
@@ -64,22 +72,42 @@ pub fn load_text(patch: &Path, text: &str) -> (Patch, Vec<String>) {
     }
 }
 
-/// What [`change`] made: the file's turn, still held, the text and the song
-/// as written, and what the change did ([`oj_timeline::host::Changed`]):
-/// the ops that undo it, last first, and the nodes it touched.
-pub type Changed = (crate::Turn, String, Patch, oj_timeline::host::Changed);
+/// A song file as [`change`] wrote it last, and whether its song is sound.
+pub struct Written {
+    /// What the file reads.
+    pub text: String,
+    /// The song that text is.
+    pub song: Patch,
+    sound: bool,
+}
+
+/// What [`change`] made: the file's turn, still held, the file as written,
+/// and what the change did ([`oj_timeline::host::Changed`]): the ops that
+/// undo it, last first, and the nodes it touched.
+pub type Changed = (crate::Turn, Written, oj_timeline::host::Changed);
 
 /// Apply ops to a song file in its turn, all or none, and write it. A song
 /// that was wrong before takes any op that applies, so that it can be
 /// mended one op at a time; an op that makes a sound song wrong is refused,
 /// and when there are several, which one is said.
-pub fn change(file: &Path, ops: &[Op]) -> Result<Changed, Vec<String>> {
+///
+/// `last` is what the change before gave. While the file still reads as that
+/// left it, a long song is not parsed and checked whole for each op.
+pub fn change(file: &Path, last: Option<Written>, ops: &[Op]) -> Result<Changed, Vec<String>> {
     let turn = crate::turn(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
-    let (mut text, mut song) = read_file(file)?;
-    let sound = check(&song).is_ok();
-    let changed = oj_timeline::host::change_known(&mut song, ops, sound)?;
-    write(file, &mut text, ops)?;
-    Ok((turn, text, song, changed))
+    let text = read_text(file)?;
+    let mut now = match last {
+        Some(last) if last.text == text => last,
+        _ => {
+            let song = parse(file, &text)?;
+            let sound = check(&song).is_ok();
+            Written { text, song, sound }
+        }
+    };
+    let changed = oj_timeline::host::change_known(&mut now.song, ops, now.sound)?;
+    now.sound = changed.sound;
+    write(file, &mut now.text, ops)?;
+    Ok((turn, now, changed))
 }
 
 /// Add ops to a song file's text and write it.

@@ -1423,11 +1423,13 @@ impl Conductor {
     /// Play another song from the next block on. A note that is on and is
     /// no longer in the song as it was begun (its clip went, its track was
     /// muted, it was moved) is let go on the first frame of the next block;
-    /// one whose end moved ends at its new end. Not called while a block runs.
-    pub fn set_song(&mut self, song: Song) {
+    /// one whose end moved ends at its new end. Gives the song before, to be
+    /// let go of where nothing waits. Not called while a block runs.
+    pub fn set_song(&mut self, song: Song) -> Song {
         self.mixing = mixing(&song);
-        self.song = song;
+        let before = std::mem::replace(&mut self.song, song);
         self.keep_sounding();
+        before
     }
 
     /// The song is another one: let go of the notes that are on and not in it.

@@ -1131,6 +1131,8 @@ struct Service {
     song_text: Arc<Mutex<String>>,
     song_saves: Arc<AtomicU64>,
     song_saves_taken: u64,
+    /// The song file as an op of the song wrote it last.
+    song_written: Option<crate::timeline::Written>,
     patch: Patch,
     library: Library,
     specs: Arc<Kinds>,
@@ -1873,6 +1875,7 @@ fn serve_one(
         song_text,
         song_saves,
         song_saves_taken: 0,
+        song_written: None,
         patch: loaded.patch,
         library: loaded.library,
         running: Arc::clone(&specs),
@@ -6095,7 +6098,7 @@ impl Service {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
-                self.play_song(playing, song);
+                self.play_song(playing, &song);
                 if unseen {
                     self.tell_all("song reloaded");
                 }
@@ -6622,7 +6625,7 @@ impl Service {
                     None => {}
                     Some(Ok(song)) => {
                         let playing = crate::timeline::Song::from_patch(&song);
-                        self.play_song(playing, song);
+                        self.play_song(playing, &song);
                         self.tell_all("song reloaded");
                     }
                     Some(Err(problems)) => {
@@ -6946,23 +6949,27 @@ impl Service {
     /// Play this song, which `patch` is, from now on, or from when the edit it
     /// is part of is whole. What waits for a beat waits in it from the same
     /// block on.
-    fn play_song(&mut self, song: crate::timeline::Song, patch: Patch) {
+    fn play_song(&mut self, song: crate::timeline::Song, patch: &Patch) {
         if !self.holding.is_empty() {
-            self.owed_song = Some((song, patch));
+            self.owed_song = Some((song, patch.clone()));
             return;
         }
         self.owed_song = None;
-        let next = self.cue.ready(&patch, &song).unwrap_or_default();
+        let next = self.cue.ready(patch, &song).unwrap_or_default();
         let sandbox = &mut self.stage.player.sandbox;
-        match next {
+        let before = match next {
             // Its beat came while this song was made: it plays on, and is
             // seen to next.
             Some((_, coming)) if sandbox.timeline.came() => sandbox.set_song(coming),
             next => {
-                sandbox.set_song(song);
+                let before = sandbox.set_song(song);
                 sandbox.cue(next);
+                before
             }
-        }
+        };
+        // The song before is let go of while the sound goes on.
+        self.stage.leave();
+        drop(before);
         self.sounds_due = true;
         self.cue_due = !self.cue.is_empty();
     }
@@ -7037,7 +7044,7 @@ impl Service {
                 let file = crate::timeline::file(&self.path);
                 if let Ok((_, song)) = crate::timeline::read_file(&file) {
                     let playing = crate::timeline::Song::from_patch(&song);
-                    self.play_song(playing, song);
+                    self.play_song(playing, &song);
                 }
             }
             self.tell_cue();
@@ -7079,7 +7086,7 @@ impl Service {
     fn play_owed(&mut self) -> Result<(), Vec<String>> {
         self.go_along();
         if let Some((song, patch)) = self.owed_song.take() {
-            self.play_song(song, patch);
+            self.play_song(song, &patch);
         }
         if !std::mem::take(&mut self.owed) {
             return Ok(());
@@ -9206,7 +9213,8 @@ impl Service {
                 why.replace("the patch file", "the song file")
             )]
         })?;
-        let (_turn, text, song, changed) = crate::timeline::change(&file, ops)?;
+        let last = self.song_written.take();
+        let (_turn, now, changed) = crate::timeline::change(&file, last, ops)?;
         // A save can also land between that look and the read the change
         // makes in its turn: the text it wrote is then not the known text
         // with these ops, and that is a save to tell as well.
@@ -9219,8 +9227,8 @@ impl Service {
         let saves = self.song_saves.load(Ordering::SeqCst);
         let behind = saves != self.song_saves_taken;
         self.song_saves_taken = saves;
-        let unseen = unseen.is_some() || ours != text || behind;
-        *known = text;
+        let unseen = unseen.is_some() || ours != now.text || behind;
+        known.clone_from(&now.text);
         drop(known);
         // The song that plays is the file's, unless a save came unseen:
         // only the tracks the ops touched are worked out again.
@@ -9229,14 +9237,20 @@ impl Service {
                 let owed = self.owed_song.take();
                 let mut playing = match owed {
                     Some((song, _)) => song,
-                    None => self.stage.player.sandbox.song().clone(),
+                    None => {
+                        let playing = self.stage.player.sandbox.song().clone();
+                        // It is worked out while the sound goes on.
+                        self.stage.leave();
+                        playing
+                    }
                 };
-                playing.update(&song, before, after);
+                playing.update(&now.song, before, after);
                 playing
             }
-            _ => crate::timeline::Song::from_patch(&song),
+            _ => crate::timeline::Song::from_patch(&now.song),
         };
-        self.play_song(playing, song);
+        self.play_song(playing, &now.song);
+        self.song_written = Some(now);
         if unseen {
             self.tell_all("song reloaded");
         }

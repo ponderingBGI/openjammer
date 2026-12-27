@@ -534,6 +534,13 @@ fn a_client_changes_the_song_by_many_ops_at_once_all_or_none() {
         "{lines:?}"
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // A save just before an op that is refused is still taken in and told.
+    std::fs::write(&file, format!("{text}node lead track\n")).unwrap();
+    let (_, ok) = one.ask("song ops del nobody");
+    assert!(!ok);
+    other.until("song reloaded");
+    let (lines, ok) = one.ask("song ops del lead");
+    assert!(ok, "{lines:?}");
     // The undo of a batch is one batch of its own.
     let undo: Vec<String> = undo
         .iter()
@@ -547,6 +554,34 @@ fn a_client_changes_the_song_by_many_ops_at_once_all_or_none() {
     assert!(lines.is_empty(), "{lines:?}");
     one.ask("stop");
     served.join().unwrap();
+}
+
+/// An op of the song is made on what the change before it gave, and on the
+/// file where that was saved since; a refused op takes no save in unsaid.
+#[test]
+fn ops_in_a_row_are_made_on_the_song_as_its_file_is() {
+    use oj::timeline::change;
+    let op = |text: &str| [oj_core::Op::parse(text).unwrap().unwrap()];
+    let scratch = Scratch::new("change-in-a-row");
+    let file = scratch.write("p.oj.song", SONG);
+    let mut last = None;
+    for name in ["One", "Two \\\"2\\\"", "Three"] {
+        let (_, now, _) = change(&file, last, &op(&format!("set bass.name \"{name}\""))).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(now.text, text);
+        assert_eq!(now.song, oj_core::Patch::parse(&text).unwrap());
+        last = Some(now);
+    }
+    // Saved by someone else: the next op is made on that.
+    std::fs::write(&file, format!("{SONG}node lead track\n")).unwrap();
+    let (_, now, _) = change(&file, last, &op("set lead.name \"Lead\"")).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(now.song, oj_core::Patch::parse(&text).unwrap());
+    assert!(!text.contains("Three"), "{text}");
+    // Saved wrong: it says so, and is mended by an op.
+    std::fs::write(&file, format!("{SONG}node lead track\nset lead.nosuch 1\n")).unwrap();
+    let (_, now, _) = change(&file, Some(now), &op("del lead")).unwrap();
+    assert!(change(&file, Some(now), &op("set bass.nosuch 1")).is_err());
 }
 
 /// A save of the song that the thread that looks at files reads while an
