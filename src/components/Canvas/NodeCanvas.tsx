@@ -4,9 +4,11 @@
 
 import { Fragment, useCallback, useReducer, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
+import { useShallow } from 'zustand/react/shallow';
 import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore, type Flight } from '../../store/canvasStore';
+import { CULL_NODE_THRESHOLD, cableIntersectsBounds, cullCanvasNodes, visibleCanvasBounds } from './canvasViewportCull';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
@@ -173,6 +175,13 @@ export function NodeCanvas() {
     const stopConnecting = useCanvasStore((s) => s.stopConnecting);
     const ghostMode = useCanvasStore((s) => s.ghostMode);
     const tiled = useCanvasStore((s) => s.tiled);
+    const largePatch = nodes.size > CULL_NODE_THRESHOLD;
+    const cullBounds = useCanvasStore(useShallow((s) =>
+        largePatch ? visibleCanvasBounds(s.pan, s.zoom, s.canvasRect, s.underDock) : null,
+    ));
+    const pinnedSelection = useGraphStore((s) => (largePatch ? s.selectedNodeIds : null));
+    const pinnedOpen = useCanvasStore((s) => (largePatch ? s.openNodeId : null));
+    const pinnedRoom = useCanvasStore((s) => (largePatch ? s.roomNodeId : null));
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
@@ -1141,8 +1150,13 @@ export function NodeCanvas() {
                 const [start, end] = [getPortPosition(sourceNodeId, sourcePortId), getPortPosition(targetNodeId, targetPortId)];
                 return start && end && id !== unplugged ? [{ id, start, end: endIn(sharedSockets, rope.key, end) }] : [];
             });
+            if (!ends.length) return [];
             const chosen = rope.wires.flatMap(({ id }) => (selectedConnectionIds.has(id) ? [id] : []));
-            return ends.length ? [{ key: rope.key, drawn: <CanvasCable rope={rope} ends={ends} way={ways.get(rope.key)} feeds={feedsOf(rope.wires)} chosen={chosen} onSelect={selectWires} onTake={pressRope} /> }] : [];
+            const way = ways.get(rope.key);
+            if (cullBounds && chosen.length === 0 && rope.key !== raised && into?.cable !== rope.key && !cableIntersectsBounds(ends, way, cullBounds)) {
+                return [];
+            }
+            return [{ key: rope.key, drawn: <CanvasCable rope={rope} ends={ends} way={way} feeds={feedsOf(rope.wires)} chosen={chosen} onSelect={selectWires} onTake={pressRope} /> }];
         });
         const top = raised === null ? -1 : all.findIndex(({ key }) => key === raised);
         if (top >= 0) all.push(...all.splice(top, 1));
@@ -1449,6 +1463,26 @@ export function NodeCanvas() {
         else announce(result.reason);
     }, [applyRovingTabStops, keyboardPorts, portModelOf, stopConnecting]);
 
+    const visibleNodes = useMemo(() => {
+        if (!cullBounds) return Array.from(nodes.values());
+        const pinned = new Set<string>();
+        if (pinnedSelection) for (const id of pinnedSelection) pinned.add(id);
+        if (pinnedOpen) pinned.add(pinnedOpen);
+        if (pinnedRoom) pinned.add(pinnedRoom);
+        if (into?.card) pinned.add(into.card);
+        if (connectingFrom) for (const src of connectingFrom) pinned.add(src.nodeId);
+        if (bundleInHand) {
+            for (const wireId of bundleInHand.wires) {
+                const wire = connections.get(wireId);
+                if (wire) {
+                    pinned.add(wire.sourceNodeId);
+                    pinned.add(wire.targetNodeId);
+                }
+            }
+        }
+        return cullCanvasNodes(nodes, cullBounds, pinned) ?? Array.from(nodes.values());
+    }, [cullBounds, nodes, pinnedSelection, pinnedOpen, pinnedRoom, into, connectingFrom, bundleInHand, connections]);
+
     // Merge canvas ref with scroll capture ref
     const mergedCanvasRef = useCallback((node: HTMLDivElement | null) => {
         // Update our internal ref
@@ -1505,7 +1539,7 @@ export function NodeCanvas() {
 
                     {/* Nodes Layer */}
                     <div className="nodes-layer" ref={nodesLayerRef} onKeyDown={handlePortKeyDown} onMouseDownCapture={pressSocket}>
-                        {Array.from(nodes.values()).map((node) => (
+                        {visibleNodes.map((node) => (
                             <CardInSight key={node.id} id={node.id}><NodeWrapper node={node} /></CardInSight>
                         ))}
                         {AddonAsks && <AddonAsks />}
