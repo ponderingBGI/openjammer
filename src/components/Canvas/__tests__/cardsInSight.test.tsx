@@ -64,3 +64,18 @@ it('has a card rest under the dock, as a tile, and while something else has the 
         expect(sight.seen).toBe(true);
     }
 });
+
+it('does not query the DOM during pan or zoom updates', () => {
+    const sight = show();
+    const querySpy = vi.spyOn(document, 'querySelector');
+    try {
+        act(() => { useCanvasStore.setState({ pan: { x: -3000, y: 0 } }); });
+        act(() => { useCanvasStore.setState({ pan: { x: -3500, y: -200 }, zoom: 0.75 }); });
+        later();
+        expect(sight.seen).toBe(false);
+        expect(querySpy).not.toHaveBeenCalled();
+    } finally {
+        querySpy.mockRestore();
+    }
+});
+

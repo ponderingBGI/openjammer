@@ -147,4 +147,29 @@ describe('the way of a cable', () => {
             expect(ways(touching, run(touching, 'a', 'b')).size).toBe(0);
         }
     });
+
+    it('routes many crossing and loop-back cables cleanly across a larger grid', () => {
+        const cards: Record<string, CardBox> = {};
+        const runs: CableRun[] = [];
+        for (let col = 0; col < 10; col++) {
+            for (let row = 0; row < 6; row++) {
+                cards[`c${col}_${row}`] = card(col * 330, row * 240 + (col % 2) * 30);
+            }
+        }
+        for (let col = 0; col < 8; col++) {
+            for (let row = 0; row < 6; row++) {
+                runs.push(run(cards, `c${col}_${row}`, `c${col + 2}_${(row + 1) % 6}`));
+            }
+        }
+        runs.push(run(cards, 'c5_2', 'c2_2'));
+        const routed = ways(cards, ...runs);
+        expect(routed.size).toBeGreaterThan(0);
+        for (const cable of runs) {
+            const way = routed.get(cable.key);
+            if (!way) continue;
+            expect(way.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)), cable.key).toBe(true);
+            expect(behind(cards, cable, way), cable.key).toEqual([]);
+        }
+    });
 });
+

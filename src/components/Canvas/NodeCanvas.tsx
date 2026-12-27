@@ -1320,7 +1320,8 @@ export function NodeCanvas() {
          * future nodes, and this is what makes it safe when one arrives.
          *
          * Self-retrigger stays impossible: our own write is `tabindex`, which is
-         * not in the filter.
+         * not in the filter. Keeping the observer attached across node data/move
+         * updates avoids rescanning every port on every knob turn or drag frame.
          */
         const observer = new MutationObserver(() => applyRovingTabStops());
         observer.observe(layer, {
@@ -1330,7 +1331,7 @@ export function NodeCanvas() {
             attributeFilter: ['aria-hidden', 'data-port-disabled'],
         });
         return () => observer.disconnect();
-    }, [applyRovingTabStops, nodes]);
+    }, [applyRovingTabStops]);
 
     /*
      * The ARMED socket, painted for the keyboard the same way the pointer path
@@ -1338,16 +1339,40 @@ export function NodeCanvas() {
      * for the same reason the tab stop is: it must reach every faceplate without
      * a prop drilled through all of them.
      */
+    const armedPortsRef = useRef<Set<HTMLElement>>(new Set());
     useEffect(() => {
-        const armed = new Set(
-            (isConnecting && connectingFrom ? connectingFrom : []).map((source) => `${source.nodeId}:${source.portId}`),
-        );
-        for (const el of keyboardPorts()) {
-            const key = `${el.dataset.nodeId}:${el.dataset.portId}`;
-            if (armed.has(key)) el.setAttribute('data-armed', '');
-            else el.removeAttribute('data-armed');
+        const prev = armedPortsRef.current;
+        const active = isConnecting && connectingFrom && connectingFrom.length > 0 ? connectingFrom : null;
+        if (!active) {
+            if (prev.size === 0) return;
+            for (const el of prev) el.removeAttribute('data-armed');
+            prev.clear();
+            return;
         }
-    }, [isConnecting, connectingFrom, keyboardPorts, nodes]);
+        const armed = new Set(active.map((source) => `${source.nodeId}:${source.portId}`));
+        const next = new Set<HTMLElement>();
+        const layer = nodesLayerRef.current;
+        if (layer) {
+            const seenNodes = new Set<string>();
+            for (const source of active) {
+                if (seenNodes.has(source.nodeId)) continue;
+                seenNodes.add(source.nodeId);
+                const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(source.nodeId) : source.nodeId;
+                for (const el of layer.querySelectorAll<HTMLElement>(`.oj-port[data-node-id="${escaped}"][data-port-id]`)) {
+                    if (el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('data-port-disabled')) continue;
+                    const key = `${el.dataset.nodeId}:${el.dataset.portId}`;
+                    if (armed.has(key)) {
+                        if (!el.hasAttribute('data-armed')) el.setAttribute('data-armed', '');
+                        next.add(el);
+                    }
+                }
+            }
+        }
+        for (const el of prev) {
+            if (!next.has(el)) el.removeAttribute('data-armed');
+        }
+        armedPortsRef.current = next;
+    }, [isConnecting, connectingFrom, nodes]);
 
     /** The graph port behind a socket element. */
     const portModelOf = useCallback((el: HTMLElement) => {
