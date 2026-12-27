@@ -162,14 +162,14 @@ export function diffScorecards(
         const a = afterMap.get(`${b.scenario}\0${b.metric}`);
         if (!a) continue;
         const delta = a.value - b.value;
-        const deltaPct = b.value === 0 ? (a.value === 0 ? 0 : null) : (delta / b.value) * 100;
+        const deltaPct = b.value === 0 ? (a.value === 0 ? 0 : null) : (delta / Math.abs(b.value)) * 100;
 
         let status: MetricDelta['status'] = 'unchanged';
         if (b.value === 0 && a.value !== 0) {
-            const worse = b.direction === 'lower-is-better' ? a.value > 0 : a.value < 0;
+            const worse = b.direction === 'lower-is-better' ? delta > 0 : delta < 0;
             status = worse ? 'regressed' : 'improved';
         } else if (deltaPct !== null && Math.abs(deltaPct) >= thresholdPct) {
-            const worse = b.direction === 'lower-is-better' ? deltaPct > 0 : deltaPct < 0;
+            const worse = b.direction === 'lower-is-better' ? delta > 0 : delta < 0;
             status = worse ? 'regressed' : 'improved';
         }
 
