@@ -178,17 +178,23 @@ export async function runLibraryBench(options: {
     semanticIters?: number;
 }): Promise<LibraryBenchReport> {
     ensureHeadlessStorage();
-    const [{ shelfRows, searched, tagChoices }, { Meanings }] = await Promise.all([
+    const [{ keyOf, shelfRows, searched, tagChoices }, { Meanings }] = await Promise.all([
         import('../../src/components/Library/shelf'),
         import('../../src/ai/meaning/words'),
     ]);
 
+    const normalizedQueries = LEXICAL_QUERIES.map((q) => ({
+        words: q.words,
+        tags: q.tags.map(keyOf),
+    }));
     const table = makeSyntheticMeaningTable();
     const searchIters = options.searchIters ?? 15;
     const scenarios: LibraryScenarioResult[] = [];
     const metrics: LibraryBenchReport['metrics'] = [];
 
     for (const count of options.sizes) {
+        // Reset module-scoped `stood` sort cache so every size measures a true cold build.
+        shelfRows([], [], {});
         const folders = makeSyntheticFolders(count);
         const tCold = performance.now();
         const rows = shelfRows([], folders, {});
@@ -201,7 +207,7 @@ export async function runLibraryBench(options: {
         const searchSamples: number[] = [];
         let lastHits = 0;
         for (let iter = 0; iter < searchIters; iter++) {
-            const q = LEXICAL_QUERIES[iter % LEXICAL_QUERIES.length]!;
+            const q = normalizedQueries[iter % normalizedQueries.length]!;
             const t0 = performance.now();
             const hits = searched(rows, q);
             searchSamples.push(performance.now() - t0);
@@ -297,6 +303,13 @@ export function parsePositiveIntList(raw: string, flag: string): number[] {
     return values;
 }
 
+export function parseRequiredPath(raw: string | undefined, flag: string): string {
+    if (!raw || raw.trim() === '' || raw.startsWith('-')) {
+        throw new Error(`${flag} requires a file path`);
+    }
+    return raw;
+}
+
 if (import.meta.main) {
     const argv = process.argv.slice(2);
     let sizes = [10_000, 50_000, 100_000];
@@ -305,7 +318,7 @@ if (import.meta.main) {
         const arg = argv[i]!;
         if (arg === '--quick') sizes = [2_000, 10_000];
         else if (arg === '--sizes') sizes = parsePositiveIntList(argv[++i] ?? '', '--sizes');
-        else if (arg === '--json') jsonOut = argv[++i] ?? null;
+        else if (arg === '--json') jsonOut = parseRequiredPath(argv[++i], '--json');
         else if (arg === '--help' || arg === '-h') {
             console.log('Usage: bun scripts/perf/library-search-bench.ts [--quick] [--sizes 10000,50000,100000] [--json out.json]');
             process.exit(0);

@@ -139,9 +139,9 @@ export interface AgentScenarioResult {
     printPatch_ms: number;
     printPatch_kb: number;
     printPatch_est_tokens: number;
-    printMusic_all_ms: number;
-    printMusic_all_kb: number;
-    printMusic_all_est_tokens: number;
+    printMusic_all_ms: number | null;
+    printMusic_all_kb: number | null;
+    printMusic_all_est_tokens: number | null;
     printMusic_4bars_ms: number;
     printMusic_4bars_kb: number;
     printMusic_4bars_est_tokens: number;
@@ -191,8 +191,8 @@ export async function runAgentBench(options: {
         const patchStr = printPatch({ patch: doc });
         const patchMs = performance.now() - tPatch;
 
-        let songAllMs = 0;
-        let songAllStr = '';
+        let songAllMs: number | null = null;
+        let songAllStr: string | null = null;
         const skipFull = options.skipFullPrintOverTracks !== undefined && trackCount > options.skipFullPrintOverTracks;
         if (!skipFull) {
             const tAll = performance.now();
@@ -241,9 +241,9 @@ export async function runAgentBench(options: {
             printPatch_ms: round2(patchMs),
             printPatch_kb: round2(patchStr.length / 1024),
             printPatch_est_tokens: Math.round(patchStr.length / 4),
-            printMusic_all_ms: round2(songAllMs),
-            printMusic_all_kb: round2(songAllStr.length / 1024),
-            printMusic_all_est_tokens: Math.round(songAllStr.length / 4),
+            printMusic_all_ms: songAllMs === null ? null : round2(songAllMs),
+            printMusic_all_kb: songAllStr === null ? null : round2(songAllStr.length / 1024),
+            printMusic_all_est_tokens: songAllStr === null ? null : Math.round(songAllStr.length / 4),
             printMusic_4bars_ms: round2(songSliceMs),
             printMusic_4bars_kb: round2(songSliceStr.length / 1024),
             printMusic_4bars_est_tokens: Math.round(songSliceStr.length / 4),
@@ -264,7 +264,7 @@ export async function runAgentBench(options: {
             { scenario: label, metric: 'planMusic_1line.ms', unit: 'ms', direction: 'lower-is-better', value: scenario.planMusic_1line_ms },
             { scenario: label, metric: 'whatIsWrong.ms', unit: 'ms', direction: 'lower-is-better', value: scenario.whatIsWrong_1track_ms },
         );
-        if (!skipFull) {
+        if (scenario.printMusic_all_ms !== null && scenario.printMusic_all_est_tokens !== null) {
             metrics.push(
                 { scenario: label, metric: 'printMusic_all.ms', unit: 'ms', direction: 'lower-is-better', value: scenario.printMusic_all_ms },
                 { scenario: label, metric: 'printMusic_all.tokens', unit: 'tok', direction: 'lower-is-better', value: scenario.printMusic_all_est_tokens },
@@ -287,8 +287,11 @@ export function formatAgentMarkdown(report: AgentBenchReport): string {
         '|---:|---:|---:|---:|---:|---:|---:|',
     ];
     for (const s of report.scenarios) {
+        const allCell = s.printMusic_all_ms === null || s.printMusic_all_est_tokens === null
+            ? 'skipped'
+            : `${s.printMusic_all_ms}ms / ${s.printMusic_all_est_tokens}`;
         lines.push(
-            `| ${s.tracks} | ${s.total_notes} | ${s.printPatch_ms}ms / ${s.printPatch_est_tokens} | ${s.printMusic_all_ms}ms / ${s.printMusic_all_est_tokens} | ${s.printMusic_4bars_ms}ms / ${s.printMusic_4bars_est_tokens} | ${s.planMusic_1line_ms}ms | ${s.whatIsWrong_1track_ms}ms |`,
+            `| ${s.tracks} | ${s.total_notes} | ${s.printPatch_ms}ms / ${s.printPatch_est_tokens} | ${allCell} | ${s.printMusic_4bars_ms}ms / ${s.printMusic_4bars_est_tokens} | ${s.planMusic_1line_ms}ms | ${s.whatIsWrong_1track_ms}ms |`,
         );
     }
     return `${lines.join('\n')}\n`;
@@ -308,6 +311,13 @@ export function parsePositiveIntList(raw: string, flag: string): number[] {
     return parts.map((part) => parsePositiveInt(part, flag));
 }
 
+export function parseRequiredPath(raw: string | undefined, flag: string): string {
+    if (!raw || raw.trim() === '' || raw.startsWith('-')) {
+        throw new Error(`${flag} requires a file path`);
+    }
+    return raw;
+}
+
 if (import.meta.main) {
     const argv = process.argv.slice(2);
     let tracks = [10, 100, 500];
@@ -323,7 +333,7 @@ if (import.meta.main) {
         } else if (arg === '--notes-per-track') {
             notesPerTrack = parsePositiveInt(argv[++i] ?? '', '--notes-per-track');
         } else if (arg === '--json') {
-            jsonOut = argv[++i] ?? null;
+            jsonOut = parseRequiredPath(argv[++i], '--json');
         } else if (arg === '--help' || arg === '-h') {
             console.log('Usage: bun scripts/perf/agent-song-bench.ts [--quick] [--tracks 10,100,500] [--notes-per-track 64] [--json out.json]');
             process.exit(0);

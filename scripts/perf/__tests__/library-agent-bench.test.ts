@@ -1,6 +1,20 @@
 import { describe, expect, test } from 'bun:test';
-import { formatAgentMarkdown, makeSyntheticHugeSong, parsePositiveInt, parsePositiveIntList as parseAgentInts, runAgentBench } from '../agent-song-bench';
-import { formatLibraryMarkdown, makeSyntheticFolders, makeSyntheticMeaningTable, parsePositiveIntList as parseLibraryInts, runLibraryBench } from '../library-search-bench';
+import {
+    formatAgentMarkdown,
+    makeSyntheticHugeSong,
+    parsePositiveInt,
+    parsePositiveIntList as parseAgentInts,
+    parseRequiredPath as parseAgentPath,
+    runAgentBench,
+} from '../agent-song-bench';
+import {
+    formatLibraryMarkdown,
+    makeSyntheticFolders,
+    makeSyntheticMeaningTable,
+    parsePositiveIntList as parseLibraryInts,
+    parseRequiredPath as parseLibraryPath,
+    runLibraryBench,
+} from '../library-search-bench';
 
 describe('library-search-bench', () => {
     test('generates deterministic folders and meaning table and produces valid scorecard', async () => {
@@ -13,7 +27,7 @@ describe('library-search-bench', () => {
         expect(table.dims).toBe(128);
         expect(table.pieces.size).toBeGreaterThan(100);
 
-        const report = await runLibraryBench({ sizes: [200], searchIters: 3, semanticIters: 2 });
+        const report = await runLibraryBench({ sizes: [200], searchIters: 5, semanticIters: 2 });
         expect(report.schema).toBe('openjammer.perf.library.v1');
         expect(report.scenarios).toHaveLength(1);
         expect(report.scenarios[0]!.items).toBe(200);
@@ -21,12 +35,15 @@ describe('library-search-bench', () => {
         expect(formatLibraryMarkdown(report)).toContain('| 200 |');
     });
 
-    test('rejects invalid CLI size lists', () => {
+    test('rejects invalid CLI size lists and bare --json flags', () => {
         expect(parseLibraryInts('100, 500', '--sizes')).toEqual([100, 500]);
         expect(() => parseLibraryInts('foo', '--sizes')).toThrow();
         expect(() => parseLibraryInts('0', '--sizes')).toThrow();
         expect(() => parseLibraryInts('-5', '--sizes')).toThrow();
         expect(() => parseLibraryInts('', '--sizes')).toThrow();
+        expect(parseLibraryPath('/tmp/out.json', '--json')).toBe('/tmp/out.json');
+        expect(() => parseLibraryPath(undefined, '--json')).toThrow();
+        expect(() => parseLibraryPath('--quick', '--json')).toThrow();
     });
 });
 
@@ -47,11 +64,24 @@ describe('agent-song-bench', () => {
         expect(formatAgentMarkdown(report)).toContain('| 8 |');
     });
 
-    test('rejects invalid CLI track counts and notes-per-track', () => {
+    test('represents skipped printMusic_all as null and renders skipped in Markdown', async () => {
+        const report = await runAgentBench({ tracks: [8], notesPerTrack: 16, skipFullPrintOverTracks: 4 });
+        const s = report.scenarios[0]!;
+        expect(s.printMusic_all_ms).toBeNull();
+        expect(s.printMusic_all_kb).toBeNull();
+        expect(s.printMusic_all_est_tokens).toBeNull();
+        expect(report.metrics.some((m) => m.metric.startsWith('printMusic_all'))).toBe(false);
+        expect(formatAgentMarkdown(report)).toContain('| skipped |');
+    });
+
+    test('rejects invalid CLI track counts, notes-per-track, and bare --json flags', () => {
         expect(parseAgentInts('10,100', '--tracks')).toEqual([10, 100]);
         expect(parsePositiveInt('64', '--notes-per-track')).toBe(64);
         expect(() => parseAgentInts('abc', '--tracks')).toThrow();
         expect(() => parsePositiveInt('0', '--notes-per-track')).toThrow();
         expect(() => parsePositiveInt('3.5', '--notes-per-track')).toThrow();
+        expect(parseAgentPath('/tmp/agent.json', '--json')).toBe('/tmp/agent.json');
+        expect(() => parseAgentPath(undefined, '--json')).toThrow();
+        expect(() => parseAgentPath('--quick', '--json')).toThrow();
     });
 });
