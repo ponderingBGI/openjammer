@@ -263,6 +263,12 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      # What the search by meaning reads: too large for the repository. Without it
+      # the search finds by name alone, so a host that is away stops no build.
+      - name: The table of the search by meaning
+        continue-on-error: true
+        run: bun run build:meaning
+
       - name: Stage the core (oj, plugin host, kinds built ahead of time)
         env:
           OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}

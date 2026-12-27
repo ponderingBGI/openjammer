@@ -81,6 +81,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/oj/release.ts stamp "$(bun scripts/oj/release.ts next-canari --repo "$GITHUB_REPOSITORY")"
 
+      # What the search by meaning reads: too large for the repository. Without it
+      # the search finds by name alone, so a host that is away stops no build.
+      - name: The table of the search by meaning
+        continue-on-error: true
+        run: bun run build:meaning
+
       # The app is built without knowing of the core beside it: only the
       # packaging below reads that, so the two need not wait for each other.
       - parallel:
