@@ -43,13 +43,157 @@ import { dialWords, isKey, leastWord, portWords } from './portWords';
 import { songCalled } from './coreLibrary';
 import { parseBlobRef } from './coreLive';
 import { PLAYER } from './playsAtOnce';
-import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
+import { backstage, isGroupNode, isSoundTrack, throughCables, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
-import { holdOf, jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
+import { jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
 import { hearLines } from './hearYourself';
-import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_MIC_UNHEARD_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_MIC_UNHEARD_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type MicTrack, type Sway } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
+
+interface KindValueInput {
+    readonly port: KindPort;
+    readonly mode: 'number' | 'text' | 'colour' | 'bytes';
+}
+
+interface KindPortMaps {
+    readonly inByName: ReadonlyMap<string, KindPort>;
+    readonly outByName: ReadonlyMap<string, KindPort>;
+    readonly inNames: ReadonlySet<string>;
+    readonly inPorts: readonly PortDefinition[];
+    readonly outPorts: readonly PortDefinition[];
+    readonly staticPorts: readonly PortDefinition[] | null;
+    readonly hasFromInputs: boolean;
+    readonly isGenerator: boolean;
+    readonly category: NodeCategory;
+    readonly cardTitle: string;
+    readonly title: string;
+    readonly valueInputs: readonly KindValueInput[];
+}
+
+const kindPortCache = new WeakMap<Kind, KindPortMaps>();
+
+/** O(1) lookup tables and static port definitions for a kind, cached by Kind identity. */
+function kindPorts(kind: Kind): KindPortMaps {
+    let cached = kindPortCache.get(kind);
+    if (!cached) {
+        const inByName = new Map<string, KindPort>();
+        const inNames = new Set<string>();
+        const valueInputs: KindValueInput[] = [];
+        let hasFromInputs = false;
+        for (const port of kind.in) {
+            inByName.set(port.name, port);
+            inNames.add(port.name);
+            if (port.from) hasFromInputs = true;
+            if (isNumberInput(port)) valueInputs.push({ port, mode: 'number' });
+            else if (isTextInput(port)) valueInputs.push({ port, mode: 'text' });
+            else if (isColourInput(port)) valueInputs.push({ port, mode: 'colour' });
+            else if (isBytesInput(port)) valueInputs.push({ port, mode: 'bytes' });
+        }
+        const outByName = new Map<string, KindPort>();
+        for (const port of kind.out) outByName.set(port.name, port);
+        const inPorts: PortDefinition[] = kind.in.map((port): PortDefinition => ({
+            id: port.name,
+            name: portWords(port.name),
+            type: connectionTypeOf(port),
+            direction: 'input',
+        }));
+        const outPorts: PortDefinition[] = kind.out.map((port): PortDefinition => ({
+            id: outputSocketId(port.name, inNames),
+            name: portWords(port.name),
+            type: connectionTypeOf(port),
+            direction: 'output',
+        }));
+        const isGenerator = Boolean(generatorOf(kind));
+        const staticPorts = !hasFromInputs && !isGenerator && kind.id !== TRACK_KIND ? [...inPorts, ...outPorts] : null;
+        cached = {
+            inByName,
+            outByName,
+            inNames,
+            inPorts,
+            outPorts,
+            staticPorts,
+            hasFromInputs,
+            isGenerator,
+            category: categoryOf(kind),
+            cardTitle: cardName(kind),
+            title: kindTitle(kind),
+            valueInputs,
+        };
+        kindPortCache.set(kind, cached);
+    }
+    return cached;
+}
+
+/** Precomputed single-pass indices shared across one `projectGraph` call. */
+interface ProjectionIndex {
+    readonly driven: Map<string, Record<string, string>>;
+    readonly readOutputs: Set<string>;
+    readonly uniqueByKind: Map<string, string | null>;
+    readonly joints: Map<string, string>;
+    readonly swayOutCount: Map<string, number>;
+    micTracks?: Map<string, MicTrack>;
+    unknownPorts?: Map<string, { ins: Set<string>; outs: Set<string> }>;
+}
+
+function buildProjectionIndex(model: CoreModel): ProjectionIndex {
+    const driven = new Map<string, Record<string, string>>();
+    const readOutputs = new Set<string>();
+    const swayOutCount = new Map<string, number>();
+    for (const [to, from] of model.patch.wires) {
+        readOutputs.add(from);
+        const [node, port] = splitRef(to);
+        let inputs = driven.get(node);
+        if (!inputs) driven.set(node, (inputs = {}));
+        inputs[port] = from;
+        const [fromNode] = splitRef(from);
+        if (model.patch.nodes.get(fromNode)?.kind === SWAY_KIND) {
+            swayOutCount.set(fromNode, (swayOutCount.get(fromNode) ?? 0) + 1);
+        }
+    }
+    const uniqueByKind = new Map<string, string | null>();
+    for (const [id, node] of model.patch.nodes) {
+        uniqueByKind.set(node.kind, uniqueByKind.has(node.kind) ? null : id);
+    }
+    return { driven, readOutputs, uniqueByKind, joints: jointsOf(model.patch), swayOutCount };
+}
+
+function micTracksOf(model: CoreModel, index: ProjectionIndex): ReadonlyMap<string, MicTrack> {
+    if (!index.micTracks) {
+        const tracks = new Map<string, MicTrack>();
+        for (const [to, from] of model.patch.wires) {
+            const [id, port] = splitRef(to);
+            if (port !== 'sound') continue;
+            const input = splitRef(from)[0];
+            if (tracks.has(input)) continue;
+            const track = model.patch.nodes.get(id);
+            if (track?.kind === TRACK_KIND && !isGroupNode(model.patch, id, index.joints)) {
+                tracks.set(input, { id, live: Number(track.sets.get('monitor') ?? 1) >= 0.5 });
+            }
+        }
+        index.micTracks = tracks;
+    }
+    return index.micTracks;
+}
+
+function unknownPortsOf(model: CoreModel, index: ProjectionIndex): ReadonlyMap<string, { ins: Set<string>; outs: Set<string> }> {
+    if (!index.unknownPorts) {
+        const byNode = new Map<string, { ins: Set<string>; outs: Set<string> }>();
+        const entry = (id: string) => {
+            let found = byNode.get(id);
+            if (!found) byNode.set(id, (found = { ins: new Set(), outs: new Set() }));
+            return found;
+        };
+        for (const [to, from] of model.patch.wires) {
+            const [toNode, toPort] = splitRef(to);
+            const [fromNode, fromPort] = splitRef(from);
+            entry(toNode).ins.add(toPort);
+            entry(fromNode).outs.add(fromPort);
+        }
+        index.unknownPorts = byNode;
+    }
+    return index.unknownPorts;
+}
 
 /** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
 export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
@@ -65,10 +209,12 @@ export function drivenByNode(model: CoreModel): Map<string, Record<string, strin
 
 /** What moves the dials of a node around where they are, by input, out of what is wired into it. */
 function swaysOf(model: CoreModel, overlay: CoreOverlay, kind: string, driven: Readonly<Record<string, string>>): Record<string, Sway> | null {
+    const spec = model.kinds.get(kind);
+    const inByName = spec ? kindPorts(spec).inByName : undefined;
     const sways = Object.entries(driven).flatMap(([port, from]) => {
         const [node] = splitRef(from);
         if (model.patch.nodes.get(node)?.kind !== SWAY_KIND) return [];
-        const { min = -Infinity, max = Infinity } = model.kinds.get(kind)?.in.find(({ name }) => name === port) ?? {};
+        const { min = -Infinity, max = Infinity } = inByName?.get(port) ?? {};
         return [[port, { node, depth: numberOf(model, overlay, node, 'depth'), rest: numberOf(model, overlay, node, 'rest'), min, max }] as const];
     });
     return sways.length ? Object.fromEntries(sways) : null;
@@ -169,13 +315,17 @@ export function triggerInputs(kind: Kind): KindPort[] {
  * none it is as an unwired input; with two or more it must be wired. Where the
  * name is an input of that node, what goes into it is followed.
  */
-function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
+function followedOutput(model: CoreModel, id: string, port: KindPort, uniqueByKind?: ReadonlyMap<string, string | null>): string | undefined {
     if (!port.from) return undefined;
     const node = model.patch.nodes.get(id);
     if (!node || node.sets.has(port.name) || model.patch.wires.has(`${id}.${port.name}`)) return undefined;
     const at = port.from.lastIndexOf('.');
     if (at <= 0) return undefined;
     const kind = port.from.slice(0, at);
+    if (uniqueByKind) {
+        const found = uniqueByKind.get(kind);
+        return found ? `${found}.${port.from.slice(at + 1)}` : undefined;
+    }
     let found: string | undefined;
     for (const [other, made] of model.patch.nodes) {
         if (made.kind !== kind) continue;
@@ -194,32 +344,60 @@ function outputSocketId(name: string, inputs: ReadonlySet<string>): string {
  * The ports of a node, with ids unique on the node (see {@link corePortName}).
  * A node whose kind is unknown gets the ports its wires name.
  */
-function portsOf(model: CoreModel, id: string): PortDefinition[] {
+function portsOf(model: CoreModel, id: string, index?: ProjectionIndex): PortDefinition[] {
     const node = model.patch.nodes.get(id);
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
-        const inputs = new Set(kind.in.map((port) => port.name));
+        const meta = kindPorts(kind);
+        if (meta.staticPorts) return meta.staticPorts as PortDefinition[];
         // The timeline keeps a track's time, and its header arms it and sets its mix.
-        if (kind.id === TRACK_KIND && isSoundTrack(model.patch, id)) {
-            return kind.out.filter(({ name }) => name === 'audio' || (name === 'start' || name === 'stop' || name === 'recording') && readsOutput(model, `${id}.${name}`))
-                .map((port): PortDefinition => ({ id: port.name, name: portWords(port.name), type: connectionTypeOf(port), direction: 'output' }));
+        if (kind.id === TRACK_KIND && isSoundTrack(model.patch, id, index?.readOutputs)) {
+            const out: PortDefinition[] = [];
+            for (let i = 0; i < kind.out.length; i++) {
+                const port = kind.out[i]!;
+                if (port.name === 'audio' || ((port.name === 'start' || port.name === 'stop' || port.name === 'recording') && readsOutput(model, `${id}.${port.name}`, index?.readOutputs))) {
+                    out.push({ id: port.name, name: portWords(port.name), type: connectionTypeOf(port), direction: 'output' });
+                }
+            }
+            return out;
         }
-        const outputs = kind.out
-            // The Picture card shows a job's busy and progress as its wash and pill: their sockets only once read.
-            .filter((port) => !JOB_OUTPUTS.has(port.name) || !generatorOf(kind) || readsOutput(model, `${id}.${port.name}`));
-        return [
-            ...kind.in.map((port): PortDefinition => {
-                const follows = followedOutput(model, id, port);
-                return { id: port.name, name: portWords(port.name), type: connectionTypeOf(port), direction: 'input', ...(follows ? { follows } : {}) };
-            }),
-            ...outputs.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: portWords(port.name), type: connectionTypeOf(port), direction: 'output' })),
-        ];
+        const result: PortDefinition[] = [];
+        for (let i = 0; i < kind.in.length; i++) {
+            const port = kind.in[i]!;
+            const base = meta.inPorts[i]!;
+            if (!port.from) {
+                result.push(base);
+            } else {
+                const follows = followedOutput(model, id, port, index?.uniqueByKind);
+                result.push(follows ? { ...base, follows } : base);
+            }
+        }
+        if (!meta.isGenerator) {
+            for (let i = 0; i < meta.outPorts.length; i++) result.push(meta.outPorts[i]!);
+        } else {
+            for (let i = 0; i < kind.out.length; i++) {
+                const port = kind.out[i]!;
+                // The Picture card shows a job's busy and progress as its wash and pill: their sockets only once read.
+                if (!JOB_OUTPUTS.has(port.name) || readsOutput(model, `${id}.${port.name}`, index?.readOutputs)) {
+                    result.push(meta.outPorts[i]!);
+                }
+            }
+        }
+        return result;
     }
-    const ins = new Set<string>();
-    const outs = new Set<string>();
-    for (const [to, from] of model.patch.wires) {
-        if (splitRef(to)[0] === id) ins.add(splitRef(to)[1]);
-        if (splitRef(from)[0] === id) outs.add(splitRef(from)[1]);
+    let ins: Set<string>;
+    let outs: Set<string>;
+    if (index) {
+        const found = unknownPortsOf(model, index).get(id);
+        ins = found?.ins ?? new Set<string>();
+        outs = found?.outs ?? new Set<string>();
+    } else {
+        ins = new Set<string>();
+        outs = new Set<string>();
+        for (const [to, from] of model.patch.wires) {
+            if (splitRef(to)[0] === id) ins.add(splitRef(to)[1]);
+            if (splitRef(from)[0] === id) outs.add(splitRef(from)[1]);
+        }
     }
     return [
         ...[...ins].map((name): PortDefinition => ({ id: name, name: portWords(name), type: 'universal', direction: 'input' })),
@@ -228,7 +406,8 @@ function portsOf(model: CoreModel, id: string): PortDefinition[] {
 }
 
 /** Whether a wire reads an output (`node.output`). */
-function readsOutput(model: CoreModel, ref: string): boolean {
+function readsOutput(model: CoreModel, ref: string, readOutputs?: ReadonlySet<string>): boolean {
+    if (readOutputs) return readOutputs.has(ref);
     for (const from of model.patch.wires.values()) if (from === ref) return true;
     return false;
 }
@@ -250,7 +429,8 @@ export function numberOf(model: CoreModel, overlay: CoreOverlay | undefined, id:
         }
     }
     const node = model.patch.nodes.get(id);
-    const spec = node ? model.kinds.get(node.kind)?.in.find((p) => p.name === port) : undefined;
+    const kind = node ? model.kinds.get(node.kind) : undefined;
+    const spec = kind ? kindPorts(kind).inByName.get(port) : undefined;
     return typeof spec?.default === 'number' ? spec.default : 0;
 }
 
@@ -542,7 +722,7 @@ const FOUR_DIALS = 366;
  * node, when it is in the patch (what is wired into it can add rows); who
  * asks for many nodes reads the wires once and passes them as `driven`.
  */
-export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?: ReadonlyMap<string, Record<string, string>>): { width: number; height: number } {
+export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?: ReadonlyMap<string, Record<string, string>>, readOutputs?: ReadonlySet<string>): { width: number; height: number } {
     const face = faceForKind(kindId);
     const kind = model.kinds.get(kindId);
     // A group is drawn as a container card.
@@ -557,7 +737,7 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
-    if (kindId === TRACK_KIND && id && isSoundTrack(model.patch, id)) return { ...SOUND_TRACK_CARD };
+    if (kindId === TRACK_KIND && id && isSoundTrack(model.patch, id, readOutputs)) return { ...SOUND_TRACK_CARD };
     const live = liveFaceOf(kind, kindId);
     const wiredInto = () => (id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : []);
     const node = id ? model.patch.nodes.get(id) : undefined;
@@ -599,13 +779,24 @@ const [TALL, BESIDE, UNDER] = [1000, 70, 32];
  * (`settle` in `canvas.js`). Mutates `auto`, and forgets nothing in it: a node
  * whose deletion or first move is undone is back where it was seen.
  */
-export function settle(model: CoreModel, auto: Map<string, Position>, hidden: ReadonlySet<string> = new Set()): void {
-    const ids = [...model.patch.nodes.keys()].filter((id) => !hidden.has(id));
-    const loose = ids.filter((id) => !hasPlace(model, id) && !auto.has(id));
+export function settle(
+    model: CoreModel,
+    auto: Map<string, Position>,
+    hidden: ReadonlySet<string> = new Set(),
+    drivenArg?: ReadonlyMap<string, Record<string, string>>,
+    readOutputs?: ReadonlySet<string>,
+): void {
+    const ids: string[] = [];
+    const loose: string[] = [];
+    for (const id of model.patch.nodes.keys()) {
+        if (hidden.has(id)) continue;
+        ids.push(id);
+        if (!hasPlace(model, id) && !auto.has(id)) loose.push(id);
+    }
     if (!loose.length) return;
     // The wires are read once for all the sizes, not once for each node.
-    const driven = drivenByNode(model);
-    const sizes = new Map(ids.map((id) => [id, nodeSize(model, model.patch.nodes.get(id)!.kind, id, driven)]));
+    const driven = drivenArg ?? drivenByNode(model);
+    const sizes = new Map(ids.map((id) => [id, nodeSize(model, model.patch.nodes.get(id)!.kind, id, driven, readOutputs)]));
     const unplaced = new Set(loose);
     const at = (id: string) => placeOf(model.layout, id) ?? auto.get(id) ?? { x: 0, y: 0 };
     const settled = ids.filter((id) => !unplaced.has(id));
@@ -659,57 +850,80 @@ function titleOf({ kind, sets }: { kind: string; sets: ReadonlyMap<string, strin
     return song ? songCalled(useLibraryStore.getState().items, song) : undefined;
 }
 
+/** The number a known port holds: its constant, or the port's default. */
+function numberOfPort(model: CoreModel, overlay: CoreOverlay, id: string, port: KindPort): number {
+    const written = constantOf(model, overlay, id, port.name);
+    if (written !== undefined) {
+        try {
+            const value = parseConst(written);
+            if (value.type === 'number') return value.value;
+        } catch {
+            // Fall through to the default.
+        }
+    }
+    return typeof port.default === 'number' ? port.default : 0;
+}
+
 /** One projected node. */
 function projectNode(
     model: CoreModel,
     overlay: CoreOverlay,
     id: string,
-    driven: ReadonlyMap<string, Record<string, string>> = drivenByNode(model),
+    index: ProjectionIndex,
 ): GraphNode | undefined {
     const node = model.patch.nodes.get(id);
     if (!node) return undefined;
     const kind = model.kinds.get(node.kind);
+    const meta = kind ? kindPorts(kind) : undefined;
     const face = faceForKind(node.kind);
-    const number = (port: string) => numberOf(model, overlay, id, port);
-    const wired = driven.get(id) ?? {};
+    const wired = index.driven.get(id) ?? {};
     const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: wired };
-    const sways = swaysOf(model, overlay, node.kind, wired);
+    const sways = index.swayOutCount.size > 0 ? swaysOf(model, overlay, node.kind, wired) : null;
     if (sways) {
         data[CORE_SWAYS_KEY] = sways;
         // What moves a dial leaves it to the cable that turns it, where there is one.
-        data[CORE_DRIVEN_KEY] = Object.fromEntries(Object.entries(wired).map(([port, from]) => [port, (port in sways && model.patch.wires.get(holdOf(model.patch, `${id}.${port}`))) || from]));
+        data[CORE_DRIVEN_KEY] = Object.fromEntries(Object.entries(wired).map(([port, from]) => {
+            if (!(port in sways)) return [port, from];
+            const swayId = sways[port]!.node;
+            const heldAt = index.swayOutCount.get(swayId) === 1 ? `${swayId}.at` : `${id}.${port}`;
+            return [port, model.patch.wires.get(heldAt) || from];
+        }));
     }
     let type: NodeType = 'effect';
     let pluginId: string | undefined;
-    let category: NodeCategory = categoryOf(kind);
+    let category: NodeCategory = meta ? meta.category : 'utility';
     if (face && kind) {
         type = face.type;
         category = getNodeDefinition(face.type).category;
-        Object.assign(data, faceData(face, number));
+        Object.assign(data, faceData(face, (port) => numberOf(model, overlay, id, port)));
     } else {
         // The generic face: AutoParamPanel over the kind's number inputs, read from `data[port]`.
         pluginId = `${CORE_PLUGIN_PREFIX}${node.kind}`;
-        for (const port of kind?.in ?? []) {
-            if (isNumberInput(port)) data[port.name] = number(port.name);
-            else if (isTextInput(port)) data[port.name] = textOf(model, overlay, id, port);
-            else if (isColourInput(port)) data[port.name] = colourOf(model, overlay, id, port);
-            // The constant as written; the face reads the hash and the name from it.
-            else if (isBytesInput(port)) data[port.name] = model.patch.nodes.get(id)?.sets.get(port.name) ?? '';
+        if (meta) {
+            for (let i = 0; i < meta.valueInputs.length; i++) {
+                const { port, mode } = meta.valueInputs[i]!;
+                if (mode === 'number') data[port.name] = numberOfPort(model, overlay, id, port);
+                else if (mode === 'text') data[port.name] = textOf(model, overlay, id, port);
+                else if (mode === 'colour') data[port.name] = colourOf(model, overlay, id, port);
+                // The constant as written; the face reads the hash and the name from it.
+                else data[port.name] = node.sets.get(port.name) ?? '';
+            }
         }
         // A kind the engine does not know shows the "missing plugin" badge.
         if (!kind) data.pluginLoadError = true;
     }
-    const track = node.kind === AUDIO_IN_KIND ? trackHearing(model.patch, id) : null;
+    const track = node.kind === AUDIO_IN_KIND ? (micTracksOf(model, index).get(id) ?? null) : null;
     if (track) data[CORE_MIC_TRACK_KEY] = track;
     else if (node.kind === AUDIO_IN_KIND && hearLines(model, new Set(), id)) data[CORE_MIC_UNHEARD_KEY] = true;
-    Object.assign(data, overlay.ui.get(id));
+    const ui = overlay.ui.get(id);
+    if (ui) Object.assign(data, ui);
     const projected: GraphNode = {
         id,
         type,
         category,
         position: positionOf(model, overlay, id),
         data,
-        ports: portsOf(model, id),
+        ports: portsOf(model, id, index),
         parentId: null,
         childIds: [],
         specialNodes: [],
@@ -718,7 +932,7 @@ function projectNode(
     const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
     // A voice or a player nobody named is called by what it plays, anything else by what it is, also a plugin that is not here;
     // a card of an older face, which draws several kinds, by its kind.
-    const itself = pluginId ? (kind ? cardName(kind) : kindLabel(node.kind)) : face && kind ? kindTitle(kind) : undefined;
+    const itself = pluginId ? (meta ? meta.cardTitle : kindLabel(node.kind)) : face && meta ? meta.title : undefined;
     const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : titleOf(node) ?? itself));
     if (name && (given || pluginId || name !== getNodeDefinition(type).name)) projected.name = name;
     if (given) projected.named = true;
@@ -727,13 +941,13 @@ function projectNode(
 
 /** The whole store slice for a patch and its layout, without what is shown elsewhere ({@link backstage}). */
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
-    const hidden = backstage(model.patch, model.layout, model.song);
-    settle(model, overlay.auto, hidden);
+    const index = buildProjectionIndex(model);
+    const hidden = backstage(model.patch, model.layout, model.song, index.joints);
+    settle(model, overlay.auto, hidden, index.driven, index.readOutputs);
     const nodes = new Map<string, GraphNode>();
-    const driven = drivenByNode(model);
     for (const id of model.patch.nodes.keys()) {
         if (hidden.has(id)) continue;
-        const node = projectNode(model, overlay, id, driven);
+        const node = projectNode(model, overlay, id, index);
         if (node) nodes.set(id, node);
     }
     const connections = new Map<string, Connection>();
@@ -742,20 +956,30 @@ export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice
         const [targetNodeId, targetPortId] = splitRef(to);
         if (hidden.has(sourceNodeId) || hidden.has(targetNodeId)) return;
         const sourceKind = model.kinds.get(model.patch.nodes.get(sourceNodeId)?.kind ?? '');
+        const sourcePorts = nodes.get(sourceNodeId)?.ports;
         // The cable starts at the output's socket, which may not be the core's name.
-        const sourceSocket = nodes.get(sourceNodeId)?.ports.find((p) => p.direction === 'output' && corePortName(p.id) === sourcePortId)?.id;
+        let sourceSocket: string | undefined;
+        if (sourcePorts) {
+            for (let i = 0; i < sourcePorts.length; i++) {
+                const p = sourcePorts[i]!;
+                if (p.direction === 'output' && corePortName(p.id) === sourcePortId) {
+                    sourceSocket = p.id;
+                    break;
+                }
+            }
+        }
         connections.set(id, {
             id,
             sourceNodeId,
             sourcePortId: sourceSocket ?? sourcePortId,
             targetNodeId,
             targetPortId,
-            type: connectionTypeOf(sourceKind?.out.find((p) => p.name === sourcePortId)),
+            type: connectionTypeOf(sourceKind ? kindPorts(sourceKind).outByName.get(sourcePortId) : undefined),
             ...(track ? { track } : {}),
         });
     };
     for (const [to, from] of model.patch.wires) cable(to, from, to);
-    for (const through of throughCables(model.patch, hidden)) cable(through.id, through.from, through.to, through.track);
+    for (const through of throughCables(model.patch, hidden, index.joints)) cable(through.id, through.from, through.to, through.track);
     return { nodes, connections, rootNodeIds: [...nodes.keys()] };
 }
 
@@ -763,11 +987,25 @@ export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice
 function sameValue(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true;
     if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-    if (Array.isArray(a) !== Array.isArray(b)) return false;
-    const ka = Object.keys(a);
-    const kb = Object.keys(b);
-    if (ka.length !== kb.length) return false;
-    return ka.every((key) => sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+    if (Array.isArray(a)) {
+        if (!Array.isArray(b) || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i])) return false;
+        return true;
+    }
+    if (Array.isArray(b)) return false;
+    const recA = a as Record<string, unknown>;
+    const recB = b as Record<string, unknown>;
+    let countA = 0;
+    for (const key in recA) {
+        if (!Object.prototype.hasOwnProperty.call(recA, key)) continue;
+        countA++;
+        if (!Object.prototype.hasOwnProperty.call(recB, key) || !sameValue(recA[key], recB[key])) return false;
+    }
+    let countB = 0;
+    for (const key in recB) {
+        if (Object.prototype.hasOwnProperty.call(recB, key)) countB++;
+    }
+    return countA === countB;
 }
 
 /**

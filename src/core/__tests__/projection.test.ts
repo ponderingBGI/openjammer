@@ -582,3 +582,67 @@ it('goes inside a kind made of a patch, but not inside a shipped one', () => {
     expect(genericDefinition(piano).canEnter).toBe(false);
     expect(genericDefinition({ ...piano, shipped: undefined }).canEnter).toBe(true);
 });
+
+describe('indexed projection equivalence', () => {
+    it('follows a unique node of a kind, and stops following when two exist', () => {
+        const one = projectGraph(model([
+            'node clock ctl.transport',
+            'node click audio.click',
+        ]), emptyOverlay());
+        expect(one.nodes.get('click')?.ports.find((p) => p.id === 'click')?.follows).toBe('clock.click');
+
+        const two = projectGraph(model([
+            'node clock ctl.transport',
+            'node clock2 ctl.transport',
+            'node click audio.click',
+        ]), emptyOverlay());
+        expect(two.nodes.get('click')?.ports.find((p) => p.id === 'click')?.follows).toBeUndefined();
+
+        const none = projectGraph(model(['node click audio.click']), emptyOverlay());
+        expect(none.nodes.get('click')?.ports.find((p) => p.id === 'click')?.follows).toBeUndefined();
+    });
+
+    it('projects sound tracks and unknown kinds with indexed wire lookups', () => {
+        const m = model([
+            'node t1 timeline.track',
+            'node out audio.out',
+            'node mystery unknown.kind',
+            'wire t1.audio -> out.audio',
+            'wire t1.start -> mystery.go',
+            'wire mystery.out -> out.mute',
+        ]);
+        const slice = projectGraph(m, emptyOverlay());
+        expect(slice.nodes.get('t1')?.ports.map((p) => p.id)).toEqual(['start', 'audio']);
+        expect(slice.nodes.get('mystery')?.ports).toEqual([
+            { id: 'go', name: 'Go', type: 'universal', direction: 'input' },
+            { id: 'out', name: 'Out', type: 'universal', direction: 'output' },
+        ]);
+        expect(slice.nodes.get('mystery')?.data.pluginLoadError).toBe(true);
+    });
+
+    it('preserves object identity for unchanged nodes and wires while updating changed ones', () => {
+        const lines: string[] = ['node out audio.out'];
+        const layoutLines: string[] = ['node out place x=1000 y=0'];
+        for (let i = 0; i < 40; i++) {
+            lines.push(`node s${i} audio.sine freq=${220 + i}`);
+            layoutLines.push(`node s${i} place x=${i * 100} y=0`);
+        }
+        lines.push('wire s0.audio -> out.audio');
+        const m = model(lines, layoutLines);
+        const overlay = emptyOverlay();
+        const first = projectGraph(m, overlay);
+        overlay.sets.set('s5.freq', '880');
+        const second = keepUnchanged(first, projectGraph(m, overlay));
+
+        expect(second.nodes).not.toBe(first.nodes);
+        expect(second.connections).toBe(first.connections);
+        expect(second.rootNodeIds).toBe(first.rootNodeIds);
+        expect(second.nodes.get('s5')).not.toBe(first.nodes.get('s5'));
+        expect(second.nodes.get('s5')?.data.frequency ?? second.nodes.get('s5')?.data.freq).toBe(880);
+        for (let i = 0; i < 40; i++) {
+            if (i === 5) continue;
+            expect(second.nodes.get(`s${i}`)).toBe(first.nodes.get(`s${i}`));
+        }
+    });
+});
+
