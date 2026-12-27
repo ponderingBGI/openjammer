@@ -7,9 +7,11 @@ export type Answer = { ask: number; meant: Meant[] };
 
 const port = globalThis as unknown as { onmessage: (event: MessageEvent<Ask>) => void; postMessage: (answer: Answer) => void };
 
-let ready: Promise<Meanings | null> = Promise.resolve(null);
-/** Latest catalog queued while the table is still loading, so startup indexes only once. */
-let pendingHold: readonly Thing[] | null = null;
+interface PendingHold {
+    things: readonly Thing[];
+    /** True once an `ask` was queued after this `hold`, so it cannot be skipped by a later `hold`. */
+    needed: boolean;
+}
 
 async function read(from: string): Promise<Meanings | null> {
     try {
@@ -29,17 +31,34 @@ async function read(from: string): Promise<Meanings | null> {
     }
 }
 
-port.onmessage = ({ data }) => {
-    if ('from' in data) ready = read(data.from);
-    else if ('hold' in data) {
-        const next = data.hold;
-        pendingHold = next;
-        ready = ready.then((all) => {
-            if (all && pendingHold === next) {
-                pendingHold = null;
-                all.hold(next);
-            }
-            return all;
-        });
-    } else void ready.then((all) => port.postMessage({ ask: data.ask, meant: all?.near(data.words) ?? [] }));
-};
+export function createWorkerHandler(
+    load: (from: string) => Promise<Meanings | null>,
+    reply: (answer: Answer) => void,
+): (data: Ask) => void {
+    let ready: Promise<Meanings | null> = Promise.resolve(null);
+    let latestHold: PendingHold | null = null;
+    return (data: Ask) => {
+        if ('from' in data) {
+            ready = load(data.from);
+        } else if ('hold' in data) {
+            const entry: PendingHold = { things: data.hold, needed: false };
+            latestHold = entry;
+            ready = ready.then((all) => {
+                if (all && (entry.needed || latestHold === entry)) {
+                    all.hold(entry.things);
+                }
+                return all;
+            });
+        } else {
+            if (latestHold) latestHold.needed = true;
+            const { ask, words } = data;
+            ready = ready.then((all) => {
+                reply({ ask, meant: all?.near(words) ?? [] });
+                return all;
+            });
+        }
+    };
+}
+
+const handle = createWorkerHandler(read, (answer) => port.postMessage(answer));
+port.onmessage = ({ data }) => handle(data);

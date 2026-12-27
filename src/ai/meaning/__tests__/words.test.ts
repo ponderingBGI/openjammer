@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createWorkerHandler, type Answer } from '../meaning.worker';
 import { meaningOf, Meanings, piecesOf, type Table } from '../words';
 
 /** Three directions: dark, bright, and a piece that goes on a word. */
@@ -99,5 +100,53 @@ describe('what words mean', () => {
         expect(all.near('dark')).toEqual([]);
         expect(all.near('sun').map(({ id }) => id)).toEqual(['second']);
         expect(piecesOf(table, 'cave,dark')).toEqual([0, 6, 1]);
+    });
+});
+
+describe('meaning worker queue', () => {
+    it('coalesces superseded hold calls when no ask arrived in between', async () => {
+        const meanings = new Meanings(table);
+        const holdSpy = vi.spyOn(meanings, 'hold');
+        let finishLoad!: (m: Meanings | null) => void;
+        const answers: Answer[] = [];
+        const handle = createWorkerHandler(
+            () => new Promise<Meanings | null>((resolve) => { finishLoad = resolve; }),
+            (answer) => answers.push(answer),
+        );
+        handle({ from: '/meaning/' });
+        handle({ hold: [{ id: 'a', says: ['cave'] }] });
+        handle({ hold: [{ id: 'b', says: ['sun'] }] });
+        handle({ ask: 1, words: 'sun' });
+        finishLoad(meanings);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(holdSpy).toHaveBeenCalledTimes(1);
+        expect(answers).toHaveLength(1);
+        expect(answers[0]!.ask).toBe(1);
+        expect(answers[0]!.meant.map(({ id }) => id)).toEqual(['b']);
+    });
+
+    it('preserves strict ordering for interleaved hold A, ask 1, hold B, ask 2 while loading', async () => {
+        const meanings = new Meanings(table);
+        const holdSpy = vi.spyOn(meanings, 'hold');
+        let finishLoad!: (m: Meanings | null) => void;
+        const answers: Answer[] = [];
+        const handle = createWorkerHandler(
+            () => new Promise<Meanings | null>((resolve) => { finishLoad = resolve; }),
+            (answer) => answers.push(answer),
+        );
+        handle({ from: '/meaning/' });
+        handle({ hold: [{ id: 'only-a', says: ['cave'] }] });
+        handle({ ask: 1, words: 'dark' });
+        handle({ hold: [{ id: 'only-b', says: ['sun'] }] });
+        handle({ ask: 2, words: 'dark' });
+        handle({ ask: 3, words: 'sun' });
+        finishLoad(meanings);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(holdSpy).toHaveBeenCalledTimes(2);
+        expect(answers.map(({ ask, meant }) => [ask, meant.map(({ id }) => id)])).toEqual([
+            [1, ['only-a']],
+            [2, []],
+            [3, ['only-b']],
+        ]);
     });
 });

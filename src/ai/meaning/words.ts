@@ -166,7 +166,7 @@ export class Meanings {
     /** Thing indices referenced by each unique phrase. */
     private phraseThings = new Int32Array(0);
     /** Reusable scratch score per held thing (cleared sparsely after each query). */
-    private thingScores = new Float32Array(0);
+    private thingScores = new Float64Array(0);
 
     constructor(table: Table) {
         this.table = table;
@@ -222,7 +222,7 @@ export class Meanings {
         const vecCount = uniqueVecs.length;
         this.ids = ids;
         this.vecCount = vecCount;
-        this.thingScores = new Float32Array(ids.length);
+        this.thingScores = new Float64Array(ids.length);
 
         // Pack CSR phrase -> things adjacency.
         const phraseOffsets = new Int32Array(vecCount + 1);
