@@ -98,7 +98,8 @@ pub fn part_hands<'k>(program: &mut Program, spec: impl Fn(&str) -> Option<&'k K
 /// The values of `program` that say where the strips of a keyboard are, or
 /// those of two that play one instrument, added up.
 fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) -> Vec<u32> {
-    let mut given: HashSet<u32> = HashSet::new();
+    let nvals = program.values.len();
+    let mut given = vec![false; nvals];
     let mut has_add = false;
     for step in program.all_steps() {
         let id = &program.kinds[step.kind as usize];
@@ -106,18 +107,26 @@ fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) ->
             has_add = true;
         }
         for slot in &step.outs {
-            if let Slot::Value(v) = slot {
-                given.insert(*v);
+            if let Slot::Value(v) = slot
+                && let Some(g) = given.get_mut(*v as usize)
+            {
+                *g = true;
             }
         }
     }
-    let parted: HashMap<u32, u32> = if has_add {
-        program.parted.iter().copied().collect()
+    let parted: Vec<Option<u32>> = if has_add {
+        let mut map = vec![None; nvals];
+        for &(own, wire) in &program.parted {
+            if let Some(entry) = map.get_mut(own as usize) {
+                *entry = Some(wire);
+            }
+        }
+        map
     } else {
-        HashMap::new()
+        Vec::new()
     };
     let mut found = Vec::new();
-    let mut found_set: HashSet<u32> = HashSet::new();
+    let mut found_set = vec![false; nvals];
     for step in program.all_steps() {
         let id = &program.kinds[step.kind as usize];
         if id == "ctl.add" {
@@ -125,10 +134,10 @@ fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) ->
             let mut all_found = true;
             for input in &step.ins {
                 if let Slot::Value(v) = input.slot {
-                    let wire = parted.get(&v).copied().unwrap_or(v);
-                    if given.contains(&wire) {
+                    let wire = parted.get(v as usize).and_then(|&w| w).unwrap_or(v);
+                    if given.get(wire as usize).copied().unwrap_or(false) {
                         wired_any = true;
-                        if !found_set.contains(&wire) {
+                        if !found_set.get(wire as usize).copied().unwrap_or(false) {
                             all_found = false;
                             break;
                         }
@@ -138,7 +147,9 @@ fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) ->
             if wired_any && all_found {
                 for v in step.outs.iter().filter_map(value) {
                     found.push(v);
-                    found_set.insert(v);
+                    if let Some(f) = found_set.get_mut(v as usize) {
+                        *f = true;
+                    }
                 }
             }
         } else if matches!(id.as_str(), "midi.in" | "keys.in") {
@@ -149,7 +160,9 @@ fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) ->
                     && let Some(v) = value(slot)
                 {
                     found.push(v);
-                    found_set.insert(v);
+                    if let Some(f) = found_set.get_mut(v as usize) {
+                        *f = true;
+                    }
                 }
             }
         }
@@ -361,21 +374,23 @@ struct Reached {
 /// every node it is inside of that the track is not in, for its inputs may be
 /// the ones that count. Uses pre-indexed `event_readers` and `note_outs` so
 /// preparing N tracks is O(N) instead of O(N^2).
+#[inline(never)]
 fn instruments(
     program: &Program,
     track: &Step,
-    event_readers: &HashMap<Slot, Vec<usize>>,
-    note_outs: &HashMap<u32, Vec<Slot>>,
+    event_readers: &[Vec<usize>],
+    note_outs: &[Vec<Slot>],
 ) -> Vec<String> {
     let name = &program.nodes[track.node as usize];
     let mut names: Vec<String> = Vec::new();
     let mut to_follow: Vec<Slot> = track.outs.first().copied().into_iter().collect();
     let mut seen: Vec<u32> = Vec::new();
     while let Some(slot) = to_follow.pop() {
-        if !matches!(slot, Slot::Event(e) if e != NO_EVENTS) {
+        let Slot::Event(e) = slot else { continue };
+        if e == NO_EVENTS {
             continue;
         }
-        let Some(readers) = event_readers.get(&slot) else {
+        let Some(readers) = event_readers.get(e as usize) else {
             continue;
         };
         for &step_idx in readers {
@@ -396,7 +411,7 @@ fn instruments(
                 names.push(holder.to_string());
                 node = holder;
             }
-            if let Some(outs) = note_outs.get(&step.node) {
+            if let Some(outs) = note_outs.get(step.node as usize) {
                 to_follow.extend(outs.iter().copied());
             }
         }
@@ -416,49 +431,73 @@ impl Aims {
     ) {
         // A hand that is on a knob while the patch changes stays on it.
         let held_aims = std::mem::take(&mut self.now).aims;
-        let held_by_slot: HashMap<Slot, Hand> = held_aims
-            .into_iter()
-            .filter_map(|a| Some((a.slot, a.hand?)))
-            .collect();
+        let mut held_by_val: Vec<Option<Hand>> = Vec::new();
+        for a in held_aims {
+            if let (Slot::Value(v), Some(hand)) = (a.slot, a.hand) {
+                let idx = v as usize;
+                if held_by_val.len() <= idx {
+                    held_by_val.resize(idx + 1, None);
+                }
+                held_by_val[idx] = Some(hand);
+            }
+        }
         let before = std::mem::replace(&mut self.movable, movable(program, &spec));
         self.nodes = program.nodes.len();
+        let nvals = program.values.len();
         let strips_vec = strips(program, &spec);
-        let strips_set: HashSet<u32> = strips_vec.into_iter().collect();
+        let mut strips_set = vec![false; nvals];
+        for v in strips_vec {
+            if let Some(entry) = strips_set.get_mut(v as usize) {
+                *entry = true;
+            }
+        }
         if !program.parted.is_empty() {
-            let mut movable_by_slot: HashMap<Slot, (&str, usize, Movable)> = HashMap::new();
+            let mut movable_by_val: Vec<Option<(&str, usize, Movable)>> = vec![None; nvals];
             for (name, to) in &self.movable {
                 for (at, &m) in to.iter().enumerate() {
-                    movable_by_slot.entry(m.1).or_insert((name.as_str(), at, m));
-                }
-            }
-            let mut read_values: HashSet<u32> = HashSet::new();
-            for step in program.all_steps() {
-                for input in &step.ins {
-                    if let Slot::Value(v) = input.slot {
-                        read_values.insert(v);
+                    if let Slot::Value(v) = m.1
+                        && let Some(entry) = movable_by_val.get_mut(v as usize)
+                        && entry.is_none()
+                    {
+                        *entry = Some((name.as_str(), at, m));
                     }
                 }
             }
-            let mut parted_counts: HashMap<u32, usize> = HashMap::new();
+            let mut read_values = vec![false; nvals];
+            for step in program.all_steps() {
+                for input in &step.ins {
+                    if let Slot::Value(v) = input.slot
+                        && let Some(r) = read_values.get_mut(v as usize)
+                    {
+                        *r = true;
+                    }
+                }
+            }
+            let mut parted_counts = vec![0u32; nvals];
             for &(_, wire) in &program.parted {
-                *parted_counts.entry(wire).or_insert(0) += 1;
+                if let Some(c) = parted_counts.get_mut(wire as usize) {
+                    *c = c.saturating_add(1);
+                }
             }
             for (own, wire) in &program.parted {
                 let Some(&(name, at, (node, slot, constant))) =
-                    movable_by_slot.get(&Slot::Value(*own))
+                    movable_by_val.get(*own as usize).and_then(|e| e.as_ref())
                 else {
                     continue;
                 };
-                let was = before
-                    .get(name)
-                    .and_then(|was| held_by_slot.get(&was.get(at)?.1).copied());
-                let is_strip = strips_set.contains(wire);
+                let was = before.get(name).and_then(|was| {
+                    let Slot::Value(v) = was.get(at)?.1 else {
+                        return None;
+                    };
+                    held_by_val.get(v as usize).copied().flatten()
+                });
+                let is_strip = strips_set.get(*wire as usize).copied().unwrap_or(false);
                 let hand = Hand {
                     wire: *wire,
                     strip: is_strip.then(|| was.and_then(|was| was.strip).unwrap_or(0.0)),
                     alone: !is_strip
-                        && !read_values.contains(wire)
-                        && parted_counts.get(wire).copied().unwrap_or(0) == 1,
+                        && !read_values.get(*wire as usize).copied().unwrap_or(false)
+                        && parted_counts.get(*wire as usize).copied().unwrap_or(0) == 1,
                     until: was.map_or(0, |was| was.until),
                     left: was.and_then(|was| was.left),
                 };
@@ -472,41 +511,46 @@ impl Aims {
                 });
             }
         }
-        let strip_wire_by_slot: HashMap<Slot, u32> = self
-            .now
-            .aims
-            .iter()
-            .filter_map(|a| {
-                let w = a.hand?.wire;
-                strips_set.contains(&w).then_some((a.slot, w))
-            })
-            .collect();
-        let has_strips = !strip_wire_by_slot.is_empty();
+        let mut strip_wire_by_val: Vec<Option<u32>> = vec![None; nvals];
+        let mut has_strips = false;
+        for a in &self.now.aims {
+            if let (Slot::Value(v), Some(hand)) = (a.slot, a.hand)
+                && strips_set.get(hand.wire as usize).copied().unwrap_or(false)
+                && let Some(entry) = strip_wire_by_val.get_mut(v as usize)
+            {
+                *entry = Some(hand.wire);
+                has_strips = true;
+            }
+        }
         // Pre-index event readers and note outputs once so finding each
         // track's reachable instruments is O(edges) instead of O(tracks * steps).
-        let mut event_readers: HashMap<Slot, Vec<usize>> = HashMap::new();
+        let mut event_readers: Vec<Vec<usize>> = vec![Vec::new(); program.events as usize];
         for (step_idx, step) in program.steps.iter().enumerate() {
             for input in &step.ins {
-                if matches!(input.slot, Slot::Event(e) if e != NO_EVENTS) {
-                    event_readers.entry(input.slot).or_default().push(step_idx);
+                if let Slot::Event(e) = input.slot
+                    && e != NO_EVENTS
+                    && let Some(list) = event_readers.get_mut(e as usize)
+                {
+                    list.push(step_idx);
                 }
             }
         }
-        let mut note_outs: HashMap<u32, Vec<Slot>> = HashMap::new();
+        let mut note_outs: Vec<Vec<Slot>> = vec![Vec::new(); self.nodes];
         for &(at, out) in &program.notes {
             let from = &program.steps[at as usize];
-            note_outs
-                .entry(from.node)
-                .or_default()
-                .push(from.outs[out as usize]);
+            if let Some(list) = note_outs.get_mut(from.node as usize) {
+                list.push(from.outs[out as usize]);
+            }
         }
         let wire = |node: &str, strip: &str| -> Option<u32> {
             if !has_strips {
                 return None;
             }
             let to = self.movable.get(&format!("{node}.{strip}"))?;
-            to.iter()
-                .find_map(|m| strip_wire_by_slot.get(&m.1).copied())
+            to.iter().find_map(|m| match m.1 {
+                Slot::Value(v) => strip_wire_by_val.get(v as usize).copied().flatten(),
+                _ => None,
+            })
         };
         let mut played = Vec::new();
         let mut played_by_track = HashMap::new();
@@ -579,39 +623,59 @@ impl Aims {
     /// Which inputs `lanes` move. An input whose lane is
     /// gone is given its constant back on its next run, and kept so until
     /// the program is compiled again.
+    #[inline(never)]
     fn aimed(&self, lanes: &[Lane]) -> Aimed {
         let mut aims: Vec<Aim> = (self.now.aims.iter())
             .map(|aim| Aim { lane: None, ..*aim })
             .collect();
-        let mut slot_index: HashMap<Slot, usize> = aims
-            .iter()
-            .enumerate()
-            .map(|(idx, aim)| (aim.slot, idx))
-            .collect();
+        let mut val_index: Vec<Option<usize>> = Vec::new();
+        for (idx, aim) in aims.iter().enumerate() {
+            if let Slot::Value(v) = aim.slot {
+                let at = v as usize;
+                if val_index.len() <= at {
+                    val_index.resize(at + 1, None);
+                }
+                val_index[at] = Some(idx);
+            }
+        }
+        let mut add = |node: u32, slot: Slot, constant: f32, i: usize, lifts: bool| {
+            let existing = match slot {
+                Slot::Value(v) => val_index.get(v as usize).copied().flatten(),
+                _ => aims.iter().position(|a| a.slot == slot),
+            };
+            match existing {
+                // The first lane of an input moves it.
+                Some(idx) if aims[idx].lane.is_some() => {}
+                Some(idx) => {
+                    aims[idx].lane = Some(i);
+                    aims[idx].lifts = lifts;
+                }
+                None => {
+                    let new_idx = aims.len();
+                    if let Slot::Value(v) = slot {
+                        let at = v as usize;
+                        if val_index.len() <= at {
+                            val_index.resize(at + 1, None);
+                        }
+                        val_index[at] = Some(new_idx);
+                    }
+                    aims.push(Aim {
+                        node,
+                        slot,
+                        constant,
+                        hand: None,
+                        lane: Some(i),
+                        lifts,
+                    });
+                }
+            }
+        };
         for (i, lane) in lanes.iter().enumerate() {
             match &lane.target {
                 Target::Input(target) => {
                     if let Some(to) = self.movable.get(target) {
                         for &(node, slot, constant) in to {
-                            match slot_index.get(&slot).copied() {
-                                // The first lane of an input moves it.
-                                Some(idx) if aims[idx].lane.is_some() => {}
-                                Some(idx) => {
-                                    aims[idx].lane = Some(i);
-                                    aims[idx].lifts = lane.lifts;
-                                }
-                                None => {
-                                    slot_index.insert(slot, aims.len());
-                                    aims.push(Aim {
-                                        node,
-                                        slot,
-                                        constant,
-                                        hand: None,
-                                        lane: Some(i),
-                                        lifts: lane.lifts,
-                                    });
-                                }
-                            }
+                            add(node, slot, constant, i, lane.lifts);
                         }
                     }
                 }
@@ -621,24 +685,7 @@ impl Aims {
                             let key = format!("{node_name}.{strip}");
                             if let Some(to) = self.movable.get(&key) {
                                 for &(node, slot, constant) in to {
-                                    match slot_index.get(&slot).copied() {
-                                        Some(idx) if aims[idx].lane.is_some() => {}
-                                        Some(idx) => {
-                                            aims[idx].lane = Some(i);
-                                            aims[idx].lifts = lane.lifts;
-                                        }
-                                        None => {
-                                            slot_index.insert(slot, aims.len());
-                                            aims.push(Aim {
-                                                node,
-                                                slot,
-                                                constant,
-                                                hand: None,
-                                                lane: Some(i),
-                                                lifts: lane.lifts,
-                                            });
-                                        }
-                                    }
+                                    add(node, slot, constant, i, lane.lifts);
                                 }
                             }
                         }

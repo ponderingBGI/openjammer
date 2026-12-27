@@ -47,7 +47,7 @@ use oj_core::Event;
 use oj_player::{Stretcher, Warp};
 use oj_transport::tempo::Map;
 use oj_transport::{Follower, Transport};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// The most notes one track holds on at once. A note past these is not
@@ -872,10 +872,11 @@ impl Conductor {
     /// The `timeline.track` nodes of the patch that runs, each with the
     /// transport it follows. A node that stays keeps what it was doing; a
     /// node that is gone is forgotten. Not called while a block runs.
+    #[inline(never)]
     pub fn prepare(&mut self, nodes: &[(String, Option<String>)]) {
         // A track that goes while it records ends its pass where it got to,
         // and what it recorded is still read.
-        let staying: HashSet<&str> = nodes.iter().map(|(node, _)| node.as_str()).collect();
+        let staying: BTreeSet<&str> = nodes.iter().map(|(node, _)| node.as_str()).collect();
         for player in &mut self.players {
             if staying.contains(player.node.as_str()) {
                 continue;
@@ -903,7 +904,7 @@ impl Conductor {
                 }
             }
         }
-        let followed: HashSet<&str> = self
+        let followed: BTreeSet<&str> = self
             .players
             .iter()
             .filter_map(|p| p.transport.as_deref())
@@ -945,7 +946,7 @@ impl Conductor {
     /// the lanes follow. One that stays keeps where it stood. Not called
     /// while a block runs.
     pub fn transports(&mut self, nodes: &[String]) {
-        let wanted: HashSet<&str> = nodes.iter().map(String::as_str).collect();
+        let wanted: BTreeSet<&str> = nodes.iter().map(String::as_str).collect();
         self.stands.retain(|s| wanted.contains(s.node.as_str()));
         self.stand_at.clear();
         for (i, stand) in self.stands.iter().enumerate() {
@@ -992,6 +993,7 @@ impl Conductor {
 
     /// Refresh cached track and gain/pan lane metadata on every player.
     /// Allocates nothing, so [`Conductor::comes`] may call it on the audio thread.
+    #[inline(never)]
     fn sync_song(&mut self) {
         for player in &mut self.players {
             match self.song.tracks.get(&player.node) {
@@ -1971,9 +1973,6 @@ impl Follower for Conductor {
         let player_indices = &self.transport_players[clock_idx];
         let players = &mut self.players;
         let tracks = &self.song.tracks;
-        let use_merge =
-            player_indices.len().saturating_mul(8) >= tracks.len() && !tracks.is_empty();
-        let mut track_iter = use_merge.then(|| tracks.iter().peekable());
         for &idx in player_indices {
             let player = &mut players[idx];
             // A playhead put elsewhere (a seek, a play, the end of a loop)
@@ -2007,25 +2006,9 @@ impl Follower for Conductor {
                 }
             }
             // Only look up `self.song.tracks` when this track actually has notes or audio.
-            let track = if player.has_notes || player.has_audio {
-                match &mut track_iter {
-                    Some(iter) => {
-                        while let Some(&(k, _)) = iter.peek() {
-                            if k.as_str() < player.node.as_str() {
-                                iter.next();
-                            } else {
-                                break;
-                            }
-                        }
-                        iter.peek()
-                            .filter(|&&(k, _)| k.as_str() == player.node.as_str())
-                            .map(|&(_, t)| t)
-                    }
-                    None => tracks.get(&player.node),
-                }
-            } else {
-                None
-            };
+            let track = (player.has_notes || player.has_audio)
+                .then(|| tracks.get(&player.node))
+                .flatten();
             let notes: &[Note] = track.map_or(&[], |t| t.notes.as_slice());
             let swells = track.map_or(&[][..], |t| t.swells.as_slice());
             if reset_cursors {
