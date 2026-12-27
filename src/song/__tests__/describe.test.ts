@@ -88,4 +88,59 @@ describe('describeArrangement', () => {
         expect(out).not.toContain(`{id n${DESCRIBE_NOTE_CAP},`);
         expect(out).toContain('+3 more');
     });
+
+    it('supports compact summary, pagination, and track/bar filtering on large arrangements', () => {
+        const ppq = 960;
+        const bar = ppq * 4;
+        const sources: Record<string, { id: string; kind: 'midi'; name: string; lengthTick: number; notes: Array<{ id: string; tick: number; durTick: number; pitch: number; vel: number }> }> = {};
+        const tracks = Array.from({ length: 60 }, (_, t) => {
+            const sid = `s-${t}`;
+            sources[sid] = {
+                id: sid,
+                kind: 'midi',
+                name: `Src ${t}`,
+                lengthTick: bar * 8,
+                notes: [
+                    { id: `n-${t}-0`, tick: 0, durTick: ppq, pitch: 60 + (t % 12), vel: 90 },
+                    { id: `n-${t}-1`, tick: bar * 4, durTick: ppq, pitch: 64 + (t % 12), vel: 95 },
+                ],
+            };
+            return {
+                id: `track-${t}`,
+                ref: `inst_${t}`,
+                name: t === 0 ? 'Lead' : t === 59 ? 'Bass' : `Inst ${t}`,
+                clips: [
+                    { id: `c-${t}-a`, sourceId: sid, startTick: 0, lengthTick: bar * 4 },
+                    { id: `c-${t}-b`, sourceId: sid, startTick: bar * 4, sourceStart: bar * 4, lengthTick: bar * 4 },
+                ],
+            };
+        });
+        const arr = normalizeArrangement({
+            name: 'Big Song',
+            tempoBpm: 120,
+            ppq,
+            graph: { nodes: [] },
+            sources,
+            tracks,
+        });
+
+        const sum1 = describeArrangement(arr, { summary: true, page: 1 });
+        expect(sum1).toContain('Tracks (1–40 of 60, page 1/2, summary):');
+        expect(sum1).toContain('1. "Lead"');
+        expect(sum1).not.toContain('41. "Inst 40"');
+        expect(sum1).not.toContain('• clip ');
+        expect(sum1).toContain('next page: read_song with page=2, summary=true');
+
+        const sum2 = describeArrangement(arr, { summary: true, page: 2 });
+        expect(sum2).toContain('Tracks (41–60 of 60, page 2/2, summary):');
+        expect(sum2).toContain('60. "Bass"');
+
+        const filtered = describeArrangement(arr, { tracks: ['lead', 'track-59'], fromBar: 5, toBar: 8 });
+        expect(filtered).toContain('1. "Lead"');
+        expect(filtered).toContain('60. "Bass"');
+        expect(filtered).not.toContain('2. "Inst 1"');
+        expect(filtered).toContain('clip c-0-b');
+        expect(filtered).not.toContain('clip c-0-a');
+        expect(filtered).toContain('{id n-0-1,');
+    });
 });
