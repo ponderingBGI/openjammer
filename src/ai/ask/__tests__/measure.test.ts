@@ -64,4 +64,15 @@ it('reports crest factor, stereo width, phase cancellation, L/R imbalance, and l
     expect(ispAnalysis.truePeakDb).toBeGreaterThanOrEqual(0.3);
     expect(ispAnalysis.truePeakDb).toBeLessThan(0.6);
     expect(ispAnalysis.notes.some((n) => n.includes('inter-sample peak'))).toBe(true);
+
+    // Outer-tap inter-sample peak where the two adjacent samples at the peak interval are both 0:
+    const scale = 0.95 / 0.99;
+    const outerIsp = Float32Array.from(
+        [0.59, -0.99, 0, -0.59, -0.59, 0.59, 0, 0, -0.99, 0, 0, 0.99, -0.59, -0.59, 0.99, -0.59],
+        (v) => v * scale,
+    );
+    const outerAnalysis = analyzeAudio([outerIsp], RATE);
+    expect(outerAnalysis.clippedSamples).toBe(0);
+    expect(outerAnalysis.truePeakDb).toBeGreaterThanOrEqual(0.9);
+    expect(outerAnalysis.notes.some((n) => n.includes('inter-sample peak'))).toBe(true);
 });

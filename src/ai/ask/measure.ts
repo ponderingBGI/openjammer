@@ -177,14 +177,12 @@ const TP_P3 = Float64Array.of(
 );
 const TP_PHASES = [TP_P1, TP_P2, TP_P3] as const;
 
-/** Estimate 4x inter-sample true peak using a band-limited 4x12 polyphase FIR filter near hot samples. */
+/** Estimate 4x inter-sample true peak using a band-limited 4x12 polyphase FIR filter across every sample. */
 function estimateTruePeak(sides: readonly Float32Array[], samplePeak: number): number {
     let tp = samplePeak;
-    const threshold = samplePeak * 0.6;
     for (const side of sides) {
         const n = side.length;
         for (let i = 0; i + 1 < n; i++) {
-            if (Math.abs(side[i]!) < threshold && Math.abs(side[i + 1]!) < threshold) continue;
             const base = i - 5;
             if (base >= 0 && base + 12 <= n) {
                 for (let p = 0; p < 3; p++) {
