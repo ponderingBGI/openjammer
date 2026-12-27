@@ -70,6 +70,35 @@ describe('core-diff', () => {
         expect(md).toContain('meanings.near_p50');
     });
 
+    test('preserves delta sign and classification for negative baseline metrics', () => {
+        const before = {
+            schema: 'openjammer.perf.soak.v1',
+            metrics: [
+                { scenario: 'soak_1000t', metric: 'rss_delta_mib', unit: 'MiB', direction: 'lower-is-better', value: -1 },
+                { scenario: 'soak_1000t', metric: 'headroom_db', unit: 'dB', direction: 'higher-is-better', value: -6 },
+            ],
+        };
+        const after = {
+            schema: 'openjammer.perf.soak.v1',
+            metrics: [
+                { scenario: 'soak_1000t', metric: 'rss_delta_mib', unit: 'MiB', direction: 'lower-is-better', value: 10 },
+                { scenario: 'soak_1000t', metric: 'headroom_db', unit: 'dB', direction: 'higher-is-better', value: -3 },
+            ],
+        };
+        const diff = diffScorecards(before, after, 5);
+        const byMetric = new Map(diff.deltas.map((d) => [d.metric, d]));
+
+        // -1 -> +10 is +11 (+1100%) on lower-is-better => regressed
+        expect(byMetric.get('rss_delta_mib')?.delta).toBe(11);
+        expect(byMetric.get('rss_delta_mib')?.deltaPct).toBe(1100);
+        expect(byMetric.get('rss_delta_mib')?.status).toBe('regressed');
+
+        // -6 -> -3 is +3 (+50%) on higher-is-better => improved
+        expect(byMetric.get('headroom_db')?.delta).toBe(3);
+        expect(byMetric.get('headroom_db')?.deltaPct).toBe(50);
+        expect(byMetric.get('headroom_db')?.status).toBe('improved');
+    });
+
     test('validates non-negative threshold arguments', () => {
         expect(parseNonNegativeNumber('0', '--threshold-pct')).toBe(0);
         expect(parseNonNegativeNumber('12.5', '--fail-regression-pct')).toBe(12.5);
