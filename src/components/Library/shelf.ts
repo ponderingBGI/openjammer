@@ -405,7 +405,8 @@ function compareNames(a: string, b: string): number {
     return ca < 32 || ca >= 127 ? names.compare(a, b) : 1;
 }
 
-const compareRowsByName = (a: ShelfRow, b: ShelfRow): number => compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1);
+/** Compare two non-missing rows in canonical shelf order (`compareNames` then `id`). */
+const compareRowsByName = (a: ShelfRow, b: ShelfRow): number => compareNames(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
  * Bucket-partitioned sort for large shelves: splits by printable-ASCII first-char rank
@@ -502,12 +503,174 @@ function sameFolders(prev: NonNullable<typeof lastShelf>, folders: readonly Fold
     return true;
 }
 
+/** Binary search insertion index for `target` in a sorted slice `[lo, hi)`. */
+function lowerBoundRow(rows: readonly ShelfRow[], lo: number, hi: number, target: ShelfRow): number {
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (compareRowsByName(rows[mid]!, target) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/** Merge two already-sorted `ShelfRow[]` slices into a new sorted array in O(A + B). */
+function mergeSortedRows(a: readonly ShelfRow[], b: readonly ShelfRow[]): ShelfRow[] {
+    const out = new Array<ShelfRow>(a.length + b.length);
+    let ia = 0;
+    let ib = 0;
+    let k = 0;
+    while (ia < a.length && ib < b.length) {
+        const ra = a[ia]!;
+        const rb = b[ib]!;
+        if (compareRowsByName(ra, rb) <= 0) {
+            out[k++] = ra;
+            ia++;
+        } else {
+            out[k++] = rb;
+            ib++;
+        }
+    }
+    while (ia < a.length) out[k++] = a[ia++]!;
+    while (ib < b.length) out[k++] = b[ib++]!;
+    return out;
+}
+
+/** Per-folder sorted `ShelfRow[]` cache for unsaid sounds, enabling O(N) k-way merge when only one folder changes. */
+const folderSortedCache = new WeakMap<readonly FolderSound[], { folderId: string; folderName: string; len: number; rows: readonly ShelfRow[] }>();
+
+function sortedFolderRows(folder: Folder): readonly ShelfRow[] {
+    const sounds = folder.sounds;
+    const cached = folderSortedCache.get(sounds);
+    if (cached && cached.folderId === folder.id && cached.folderName === folder.name && cached.len === sounds.length) {
+        return cached.rows;
+    }
+    const built = new Array<ShelfRow>(sounds.length);
+    for (let s = 0; s < sounds.length; s++) built[s] = rowOfSound(folder, sounds[s]!, undefined);
+    sortShelfRows(built);
+    folderSortedCache.set(sounds, { folderId: folder.id, folderName: folder.name, len: sounds.length, rows: built });
+    return built;
+}
+
+/** Max changed `said` keys handled via incremental O(K log N) patching before falling back to full rebuild. */
+const MAX_INCREMENTAL_SAID = 64;
+
+/** Try to patch `prevRows` incrementally when only `said` changed (1..64 renamed/tagged sounds). */
+function tryPatchSaid(
+    prevRows: readonly ShelfRow[],
+    folders: readonly Folder[],
+    prevSaid: Readonly<Record<string, Said>>,
+    nextSaid: Readonly<Record<string, Said>>,
+    hasMissing: boolean,
+): ShelfRow[] | null {
+    const changed: string[] = [];
+    for (const key in nextSaid) {
+        if (prevSaid[key] !== nextSaid[key]) {
+            changed.push(key);
+            if (changed.length > MAX_INCREMENTAL_SAID) return null;
+        }
+    }
+    for (const key in prevSaid) {
+        if (!(key in nextSaid)) {
+            changed.push(key);
+            if (changed.length > MAX_INCREMENTAL_SAID) return null;
+        }
+    }
+    if (changed.length === 0) return prevRows.slice();
+
+    const changedSet = new Set(changed);
+    const folderById = new Map<string, Folder>();
+    for (let i = 0; i < folders.length; i++) folderById.set(folders[i]!.id, folders[i]!);
+
+    // Find affected rows (stopping early once all changed ids are found when no missing rows exist).
+    const foundIdx = new Map<string, number>();
+    let missingEnd = 0;
+    for (let i = 0; i < prevRows.length; i++) {
+        const row = prevRows[i]!;
+        if (hasMissing && row.kept?.blob.where === 'missing') missingEnd = i + 1;
+        if (changedSet.has(row.id)) {
+            if (row.kept || !row.file) return null;
+            foundIdx.set(row.id, i);
+            if (!hasMissing && foundIdx.size === changedSet.size) break;
+        }
+    }
+    if (foundIdx.size === 0) return prevRows.slice();
+
+    const rows = prevRows.slice();
+    const renamed: ShelfRow[] = [];
+    const removeIndices: number[] = [];
+
+    for (const [id, idx] of foundIdx) {
+        const oldRow = rows[idx]!;
+        const folder = folderById.get(oldRow.file!.folder);
+        if (!folder) return null;
+        const newRow = rowOfSound(folder, oldRow.file!.sound, nextSaid[id]);
+        if (newRow.name === oldRow.name) {
+            // Tag-only edit: sort position is unchanged — replace in O(1)!
+            rows[idx] = newRow;
+        } else {
+            removeIndices.push(idx);
+            renamed.push(newRow);
+        }
+    }
+
+    if (renamed.length > 0) {
+        removeIndices.sort((a, b) => b - a);
+        for (let i = 0; i < removeIndices.length; i++) rows.splice(removeIndices[i]!, 1);
+        for (let i = 0; i < renamed.length; i++) {
+            const row = renamed[i]!;
+            const pos = lowerBoundRow(rows, missingEnd, rows.length, row);
+            rows.splice(pos, 0, row);
+        }
+    }
+    return rows;
+}
+
 /** Every sound of the project and of the folders, by name. What is missing comes first, since it wants a hand. */
 export function shelfRows(kept: readonly CoreLibraryRow[], folders: readonly Folder[], said: Readonly<Record<string, Said>>): ShelfRow[] {
     const emptySaid = isEmptyRecord(said);
-    if (lastShelf && (lastShelf.said === said || (lastShelf.emptySaid && emptySaid)) && sameArray(lastShelf.kept, kept) && sameFolders(lastShelf, folders)) {
-        return lastShelf.rows.slice();
+    const sameInputsWithoutSaid = lastShelf !== null && sameArray(lastShelf.kept, kept) && sameFolders(lastShelf, folders);
+    if (sameInputsWithoutSaid && (lastShelf!.said === said || (lastShelf!.emptySaid && emptySaid))) {
+        return lastShelf!.rows.slice();
     }
+    // Fast O(K log N) incremental patch when only `said` changed (renaming/tagging 1..64 sounds).
+    if (sameInputsWithoutSaid && lastShelf!.said !== said) {
+        const hasMissing = kept.length > 0 && lastShelf!.rows[0]?.kept?.blob.where === 'missing';
+        const patched = tryPatchSaid(lastShelf!.rows, folders, lastShelf!.said, said, hasMissing);
+        if (patched !== null) {
+            lastShelf = {
+                ...lastShelf!,
+                said,
+                emptySaid,
+                rows: patched.slice(),
+            };
+            return patched;
+        }
+    }
+    // Fast per-folder sorted cache + k-way merge when `kept` and `said` are empty.
+    if (kept.length === 0 && emptySaid && folders.length > 0) {
+        let merged: ShelfRow[];
+        if (folders.length === 1) {
+            merged = sortedFolderRows(folders[0]!).slice();
+        } else {
+            let acc = sortedFolderRows(folders[0]!);
+            for (let f = 1; f < folders.length; f++) {
+                acc = mergeSortedRows(acc, sortedFolderRows(folders[f]!));
+            }
+            merged = acc === sortedFolderRows(folders[0]!) ? acc.slice() : (acc as ShelfRow[]);
+        }
+        lastShelf = {
+            kept: [],
+            folders: folders.slice(),
+            folderSounds: folders.map((f) => f.sounds),
+            folderSoundLens: folders.map((f) => f.sounds.length),
+            folderNames: folders.map((f) => f.name),
+            said,
+            emptySaid,
+            rows: merged.slice(),
+        };
+        return merged;
+    }
+
     const byName = new Map<string, CoreLibraryRow[]>();
     for (let i = 0; i < kept.length; i++) {
         const row = kept[i]!;

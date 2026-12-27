@@ -269,4 +269,32 @@ it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoice
     const bucketRows = shelfRows([], [bucketFolder], {});
     const expectedBucket = [...bucketRows].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
     expect(bucketRows.map(({ id }) => id)).toEqual(expectedBucket.map(({ id }) => id));
+
+    // Incremental said patching: tag-only edit keeps position; rename binary-inserts in exact Collator order; undo restores cleanly.
+    const targetId = bucketRows[500]!.id;
+    const target2Id = bucketRows[900]!.id;
+    const tagged = shelfRows([], [bucketFolder], { [targetId]: { more: ['favorite'] } });
+    expect(tagged[500]!.id).toBe(targetId);
+    expect(tagged[500]!.tags).toContain('favorite');
+    const renamed = shelfRows([], [bucketFolder], {
+        [targetId]: { name: ' 000_very_first', more: ['favorite'] },
+        [target2Id]: { name: 'zzzz_very_last' },
+    });
+    const expectedRenamed = [...renamed].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(renamed.map(({ id }) => id)).toEqual(expectedRenamed.map(({ id }) => id));
+    expect(renamed[0]!.id).toBe(targetId);
+    expect(renamed.at(-1)!.id).toBe(target2Id);
+    // Removing said entries reverts to the exact original order.
+    const reverted = shelfRows([], [bucketFolder], {});
+    expect(reverted.map(({ id }) => id)).toEqual(bucketRows.map(({ id }) => id));
+
+    // Multi-folder k-way merge when one folder changes matches full Collator sort identically.
+    const fA: Folder = { id: 'fa', name: 'Alpha', place: { files: 'none' }, sounds: Array.from({ length: 300 }, (_, n) => sound(`A/snd_${n}.wav`)) };
+    const fB: Folder = { id: 'fb', name: 'Beta', place: { files: 'none' }, sounds: Array.from({ length: 300 }, (_, n) => sound(`B/beat_${n}.wav`)) };
+    const merged1 = shelfRows([], [fA, fB], {});
+    const fB2: Folder = { ...fB, sounds: [...fB.sounds, sound('B/00_new_drop.wav')] };
+    const merged2 = shelfRows([], [fA, fB2], {});
+    const expectedMerged2 = [...merged2].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(merged2.length).toBe(merged1.length + 1);
+    expect(merged2.map(({ id }) => id)).toEqual(expectedMerged2.map(({ id }) => id));
 });
