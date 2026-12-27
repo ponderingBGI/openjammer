@@ -556,14 +556,25 @@ pub fn scan_with(
                     let Some(&idx) = probe_indices.get(pos) else {
                         break;
                     };
-                    let Action::Probe { path, format, .. } = &plan[idx] else {
+                    let Action::Probe { path, .. } = &plan[idx] else {
                         continue;
                     };
-                    let res = probe_candidate_prefer_helper(path, *format);
-                    collected
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push((idx, res));
+                    // Never fall back to in-process probing inside a parallel worker:
+                    // if the OOP helper is unavailable, leave `None` so the serial loop
+                    // below runs under `mark_before_probe` / `clear_after_probe`.
+                    let res = match probe_via_helper(path) {
+                        Ok(found) => Some(Ok(found)),
+                        Err(ProbeHelperError::Failed(message)) => {
+                            Some(Err(HostError::Load { message }))
+                        }
+                        Err(ProbeHelperError::Unavailable) => None,
+                    };
+                    if let Some(outcome) = res {
+                        collected
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push((idx, outcome));
+                    }
                 });
             }
         });
