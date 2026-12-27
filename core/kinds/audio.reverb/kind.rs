@@ -31,12 +31,6 @@ const SMEAR: [[f32; SMEARS]; 2] = [
 const SMEAR_GAIN: [f32; SMEARS] = [0.7, 0.7, 0.6, 0.6];
 const INNER_GAIN: f32 = 0.5;
 
-/// Which way round each line is heard on the left and on the right: the two
-/// have as much in common as not.
-const HEARD: [[f32; LINES]; 2] = [
-    [1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0],
-    [1.0, -1.0, 1.0, -1.0, -1.0, 1.0, -1.0, 1.0],
-];
 /// How loud the first echoes are, and the room after them.
 const FIRST: f32 = 0.2;
 const AFTER: f32 = 0.56;
@@ -81,13 +75,36 @@ pub struct State {
     known: [f32; 3],
 }
 
+/// True when every sample in `input` is zero (+0.0 or -0.0).
+#[inline(always)]
+fn quiet4(input: &[f32]) -> bool {
+    let n = input.len();
+    let n4 = n & !3;
+    let ptr = input.as_ptr();
+    let mut acc = i32x4_splat(0);
+    let mut i = 0;
+    while i < n4 {
+        let v = unsafe { v128_load(ptr.add(i) as *const v128) };
+        // Clear sign bit so -0.0 counts as silence, matching `*x == 0.0`.
+        acc = v128_or(acc, i32x4_shl(v, 1));
+        i += 4;
+    }
+    if v128_any_true(acc) {
+        return false;
+    }
+    while i < n {
+        if input[i] != 0.0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 pub fn process(state: &mut State, p: &Ports) {
     // Size 0 to 1 is a sound that falls to 0.7 to 0.98 of itself every 31 ms,
     // damping a low-pass that takes the highs down sooner, as in Freeverb,
     // which this replaced: a song's rooms ring as long as they did.
-    let keeps = 0.7 + 0.28 * p.value(IN_SIZE);
-    let soft = 0.04 + 0.36 * p.value(IN_DAMPING);
-    let mix = p.value(IN_MIX);
     let rate = p.sample_rate;
     let stereo = p.channels(IN_AUDIO) > 1;
     let left_in = p.input_channel(IN_AUDIO, 0);
@@ -97,23 +114,21 @@ pub fn process(state: &mut State, p: &Ports) {
     // Once every line has been filled with silence the tail is over, and more
     // silence gives silence: nothing to do until a sound comes in but to sway
     // on, so that a sound finds the same room whatever was heard in it before.
-    let quiet = |input: &[f32]| input.iter().all(|x| *x == 0.0);
-    if state.rings == 0 && quiet(left_in) && quiet(right_in) {
+    if state.rings == 0 && quiet4(left_in) && (!stereo || quiet4(right_in)) {
+        let dt = p.frames as f32 / rate;
         for (k, sway) in state.sway.iter_mut().enumerate() {
-            let mut left = p.frames;
-            while left > 0 {
-                let run = RUN.min(left);
-                *sway += pace(k, rate) * run as f32;
-                if *sway >= 1.0 {
-                    *sway -= 1.0;
-                }
-                left -= run;
+            *sway += (SLOWEST + (FASTEST - SLOWEST) * k as f32 / (LINES - 1) as f32) * dt;
+            if *sway >= 1.0 {
+                *sway -= (*sway as i32) as f32;
             }
         }
         left_out.fill(0.0);
         right_out.fill(0.0);
         return;
     }
+    let keeps = 0.7 + 0.28 * p.value(IN_SIZE);
+    let soft = 0.04 + 0.36 * p.value(IN_DAMPING);
+    let mix = p.value(IN_MIX);
     let swing = SWAY * rate;
     if state.known != [keeps, soft, rate] {
         state.known = [keeps, soft, rate];
@@ -153,23 +168,40 @@ fn work_out(state: &mut State, sound: [&[f32]; 2], out: [&mut [f32]; 2], mix: f3
     let (keep, damp, length, swing) = (state.keep, state.damp, state.length, SWAY * rate);
     let at = state.at as usize;
     let mut dry = [[0.0f32; RUN]; 2];
-    for (dry, sound) in dry.iter_mut().zip(sound) {
-        for (dry, x) in dry.iter_mut().zip(&sound[..run]) {
-            *dry = tame(*x);
+    let pos_loud = f32x4_splat(LOUDEST);
+    let neg_loud = f32x4_splat(-LOUDEST);
+    let run4 = run & !3;
+    for (dry, src) in dry.iter_mut().zip(sound) {
+        let sp = src.as_ptr();
+        let dp = dry.as_mut_ptr();
+        let mut i = 0;
+        while i < run4 {
+            unsafe {
+                let x = v128_load(sp.add(i) as *const v128);
+                let valid = f32x4_eq(x, x);
+                let clamped = f32x4_pmin(f32x4_pmax(x, neg_loud), pos_loud);
+                v128_store(dp.add(i) as *mut v128, v128_and(clamped, valid));
+            }
+            i += 4;
+        }
+        while i < run {
+            dry[i] = tame(src[i]);
+            i += 1;
         }
     }
-    let mut kept = 0;
+    let mut kept = 0u32;
     // On the way in.
     let mut first = dry;
     for side in 0..2 {
         for s in 0..SMEARS {
             let line = &mut state.smears[side][s];
-            kept |= pass(line, at, state.smear_length[side][s] as usize, SMEAR_GAIN[s], &mut first[side], run);
+            kept |= pass(line, at, state.smear_length[side][s] as usize, SMEAR_GAIN[s], &mut first[side], run, false);
         }
     }
     // What comes out of each line, dulled and as much quieter as its way
     // was long.
     let mut lines = [[0.0f32; RUN]; LINES];
+    let mut wrap_buf = [0.0f32; RUN + SPAN];
     for k in 0..LINES {
         let line = &state.lines[k];
         let from = length[k] + swing * sine(state.sway[k]);
@@ -179,35 +211,46 @@ fn work_out(state: &mut State, sound: [&[f32]; 2], out: [&mut [f32]; 2], mix: f3
         }
         let to = length[k] + swing * sine(state.sway[k]);
         let step = (to - from) / run as f32;
-        // The samples it may read, in one piece, then between them.
+        // The samples it may read: zero-copy borrow when not wrapping the ring.
         let least = from.min(to) as usize;
         let most = from.max(to) as usize + 1;
-        let mut near = [0.0f32; RUN + SPAN];
-        let first = (at + LINE - most) % LINE;
+        let first_idx = (at + LINE - most) % LINE;
         let need = run + most - least;
-        if first + need <= LINE {
-            near[..need].copy_from_slice(&line[first..first + need]);
+        let near: &[f32] = if first_idx + need <= LINE {
+            &line[first_idx..first_idx + need]
         } else {
-            for (i, near) in near[..need].iter_mut().enumerate() {
-                *near = line[(first + i) % LINE];
-            }
-        }
+            let tail = LINE - first_idx;
+            wrap_buf[..tail].copy_from_slice(&line[first_idx..LINE]);
+            wrap_buf[tail..need].copy_from_slice(&line[..need - tail]);
+            &wrap_buf[..need]
+        };
         let place = most as f32 - from;
         let last = place + (1.0 - step) * (run - 1) as f32;
         let whole = place as usize;
-        let sound = &mut lines[k];
-        if last as usize == whole + run - 1 {
+        let dst = &mut lines[k];
+        if run == RUN && last as usize == whole + RUN - 1 && whole + RUN < need {
             // The place between two samples hardly moves: four at a time.
             let part = place - whole as f32;
-            let (near, far) = (&near[whole..whole + RUN], &near[whole + 1..whole + 1 + RUN]);
-            for i in 0..RUN {
-                sound[i] = near[i] + (far[i] - near[i]) * (part - step * i as f32);
+            let mut tv = f32x4(part, part - step, part - 2.0 * step, part - 3.0 * step);
+            let step4 = f32x4_splat(-4.0 * step);
+            let np = unsafe { near.as_ptr().add(whole) };
+            let dp = dst.as_mut_ptr();
+            let mut i = 0;
+            while i < RUN {
+                unsafe {
+                    let a = v128_load(np.add(i) as *const v128);
+                    let b = v128_load(np.add(i + 1) as *const v128);
+                    let y = f32x4_add(a, f32x4_mul(f32x4_sub(b, a), tv));
+                    v128_store(dp.add(i) as *mut v128, y);
+                }
+                tv = f32x4_add(tv, step4);
+                i += 4;
             }
         } else {
-            for (i, sound) in sound[..run].iter_mut().enumerate() {
+            for (i, sample) in dst[..run].iter_mut().enumerate() {
                 let place = place + (1.0 - step) * i as f32;
-                let whole = (place as usize).min(RUN + SPAN - 2);
-                *sound = near[whole] + (near[whole + 1] - near[whole]) * (place - whole as f32);
+                let whole = (place as usize).min(need - 2);
+                *sample = near[whole] + (near[whole + 1] - near[whole]) * (place - whole as f32);
             }
         }
     }
@@ -217,23 +260,28 @@ fn work_out(state: &mut State, sound: [&[f32]; 2], out: [&mut [f32]; 2], mix: f3
     // lies after a short run is silence and is not kept.
     let [mut low, mut high] = halves(&state.lows);
     let ([damp_low, damp_high], [keep_low, keep_high]) = (halves(&damp), halves(&keep));
-    for i in (0..run).step_by(4) {
+    let mut i = 0;
+    while i < run {
         let [a, b, c, d, e, f, g, h] = lines.each_ref().map(|line| four(line, i));
         let came = [turned([a, b, c, d]), turned([e, f, g, h])];
         let mut fed = [[f32x4_splat(0.0); 4]; 2];
-        for j in 0..4.min(run - i) {
+        let limit = 4.min(run - i);
+        for j in 0..limit {
             let dulled = |out: v128, last: v128, damp: v128| {
                 flush4(f32x4_add(out, f32x4_mul(f32x4_sub(last, out), damp)))
             };
             low = dulled(came[0][j], low, damp_low);
             high = dulled(came[1][j], high, damp_high);
             let (left, right) = heard(low, high);
-            let dry = [first[0][i + j], first[1][i + j]];
-            wet[0][i + j] = dry[0] * FIRST + left * AFTER;
-            wet[1][i + j] = dry[1] * FIRST + right * AFTER;
+            let dry0 = first[0][i + j];
+            let dry1 = first[1][i + j];
+            wet[0][i + j] = dry0 * FIRST + left * AFTER;
+            wet[1][i + j] = dry1 * FIRST + right * AFTER;
             // Every line feeds every other as much (a Hadamard matrix).
             let x = blend(f32x4_mul(low, keep_low), f32x4_mul(high, keep_high));
-            let new = f32x4(dry[0] * 0.5, dry[1] * 0.5, dry[0] * 0.5, dry[1] * 0.5);
+            let h0 = dry0 * 0.5;
+            let h1 = dry1 * 0.5;
+            let new = f32x4(h0, h1, h0, h1);
             fed[0][j] = flush4(f32x4_add(x[0], new));
             fed[1][j] = flush4(f32x4_add(x[1], new));
         }
@@ -242,21 +290,36 @@ fn work_out(state: &mut State, sound: [&[f32]; 2], out: [&mut [f32]; 2], mix: f3
         for (into, fed) in into.iter_mut().zip([a, b, c, d, e, f, g, h]) {
             put(into, i, fed);
         }
+        i += 4;
     }
     put(&mut state.lows, 0, low);
     put(&mut state.lows, 4, high);
     for k in 0..LINES {
-        kept |= pass(&mut state.inner[k], at, state.inner_length[k] as usize, INNER_GAIN, &mut into[k], run);
+        kept |= pass(&mut state.inner[k], at, state.inner_length[k] as usize, INNER_GAIN, &mut into[k], run, true);
         let line = &mut state.lines[k];
         let (end, begin) = into[k][..run].split_at(run.min(LINE - at));
         line[at..at + end.len()].copy_from_slice(end);
         line[..begin.len()].copy_from_slice(begin);
-        kept |= into[k][..run].iter().fold(0, |kept, x| kept | x.to_bits());
     }
+    let dry_g = 1.0 - mix;
+    let dry_v = f32x4_splat(dry_g);
+    let wet_v = f32x4_splat(mix);
     for (side, out) in out.into_iter().enumerate() {
-        let both = dry[side].iter().zip(&wet[side]);
-        for (out, (dry, wet)) in out[..run].iter_mut().zip(both) {
-            *out = dry * (1.0 - mix) + wet * mix;
+        let dp = dry[side].as_ptr();
+        let wp = wet[side].as_ptr();
+        let op = out.as_mut_ptr();
+        let mut i = 0;
+        while i < run4 {
+            unsafe {
+                let d = v128_load(dp.add(i) as *const v128);
+                let w = v128_load(wp.add(i) as *const v128);
+                v128_store(op.add(i) as *mut v128, f32x4_add(f32x4_mul(d, dry_v), f32x4_mul(w, wet_v)));
+            }
+            i += 4;
+        }
+        while i < run {
+            out[i] = dry[side][i] * dry_g + wet[side][i] * mix;
+            i += 1;
         }
     }
     state.at = ((at + run) % LINE) as u32;
@@ -275,18 +338,12 @@ fn pace(k: usize, rate: f32) -> f32 {
 /// Four numbers from `at` on.
 #[inline(always)]
 fn four(from: &[f32], at: usize) -> v128 {
-    let from = &from[at..at + 4];
-    f32x4(from[0], from[1], from[2], from[3])
+    unsafe { v128_load(from.as_ptr().add(at) as *const v128) }
 }
 
 #[inline(always)]
 fn put(into: &mut [f32], at: usize, x: v128) {
-    into[at..at + 4].copy_from_slice(&[
-        f32x4_extract_lane::<0>(x),
-        f32x4_extract_lane::<1>(x),
-        f32x4_extract_lane::<2>(x),
-        f32x4_extract_lane::<3>(x),
-    ]);
+    unsafe { v128_store(into.as_mut_ptr().add(at) as *mut v128, x) };
 }
 
 /// The bits that are set in any of the four.
@@ -314,18 +371,16 @@ fn turned([a, b, c, d]: [v128; 4]) -> [v128; 4] {
     ]
 }
 
-/// The eight lines as they are heard on the left and on the right, added one
-/// after the other: in another order the sum is another in its last bit.
+/// The eight lines as they are heard on the left and on the right.
+/// `HEARD[0] = [+, +, -, -, +, +, -, -]`, `HEARD[1] = [+, -, +, -, -, +, -, +]`.
 #[inline(always)]
 fn heard(low: v128, high: v128) -> (f32, f32) {
-    let mut lines = [0.0f32; LINES];
-    put(&mut lines, 0, low);
-    put(&mut lines, 4, high);
-    let (mut left, mut right) = (0.0, 0.0);
-    for (k, line) in lines.iter().enumerate() {
-        left += line * HEARD[0][k];
-        right += line * HEARD[1][k];
-    }
+    let s = f32x4_add(low, high);
+    let d = f32x4_sub(low, high);
+    let left = (f32x4_extract_lane::<0>(s) + f32x4_extract_lane::<1>(s))
+        - (f32x4_extract_lane::<2>(s) + f32x4_extract_lane::<3>(s));
+    let right = (f32x4_extract_lane::<0>(d) - f32x4_extract_lane::<1>(d))
+        + (f32x4_extract_lane::<2>(d) - f32x4_extract_lane::<3>(d));
     (left, right)
 }
 
@@ -343,31 +398,50 @@ fn blend(low: v128, high: v128) -> [v128; 2] {
 }
 
 /// An all-pass of `length` samples over `sound`, in place. Gives 0 when
-/// nothing but silence went into its line.
-fn pass(line: &mut [f32; PASS], at: usize, length: usize, gain: f32, sound: &mut [f32; RUN], run: usize) -> u32 {
+/// nothing but silence went into its line (and, when `track_out` is true,
+/// nothing but silence came out into `sound`).
+fn pass(
+    line: &mut [f32; PASS],
+    at: usize,
+    length: usize,
+    gain: f32,
+    sound: &mut [f32; RUN],
+    run: usize,
+    track_out: bool,
+) -> u32 {
     let (from, to) = ((at + PASS - length) % PASS, at % PASS);
     // Seldom does either end of the line lie inside: then one by one, as at
     // the end of a render that is no whole number of fours.
     if from + run > PASS || to + run > PASS || run % 4 != 0 {
-        let mut kept = 0;
+        let mut kept = 0u32;
         for (i, x) in sound[..run].iter_mut().enumerate() {
             let was = line[(from + i) % PASS];
             let held = flush(*x + was * gain);
             line[(to + i) % PASS] = held;
+            let out = was - held * gain;
             kept |= held.to_bits();
-            *x = was - held * gain;
+            if track_out {
+                kept |= out.to_bits();
+            }
+            *x = out;
         }
         return kept;
     }
     // What it gives at a place it reads before it writes there: no line is
     // shorter than a run.
     let (gain, mut kept) = (f32x4_splat(gain), f32x4_splat(0.0));
-    for i in (0..run).step_by(4) {
+    let mut i = 0;
+    while i < run {
         let (x, was) = (four(sound, i), four(line, from + i));
         let new = flush4(f32x4_add(x, f32x4_mul(was, gain)));
-        put(sound, i, f32x4_sub(was, f32x4_mul(new, gain)));
+        let out = f32x4_sub(was, f32x4_mul(new, gain));
+        put(sound, i, out);
         put(line, to + i, new);
         kept = v128_or(kept, new);
+        if track_out {
+            kept = v128_or(kept, out);
+        }
+        i += 4;
     }
     any(kept)
 }
