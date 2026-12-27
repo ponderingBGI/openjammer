@@ -24,6 +24,7 @@ class CardSight implements Sight {
     seen = true;
     size = LARGE;
     leaves: ReturnType<typeof setTimeout> | null = null;
+    observedEl: HTMLElement | null = null;
     readonly id: string;
     private readonly told = new Set<() => void>();
 
@@ -56,31 +57,106 @@ class CardSight implements Sight {
 }
 
 const cards = new Set<CardSight>();
+const cardByEl = new WeakMap<Element, CardSight>();
+let sizeObserver: ResizeObserver | null = null;
 
-function inSight(card: CardSight): boolean {
-    const { pan, zoom, flight, canvasRect, underDock } = useCanvasStore.getState();
-    const { surface } = useUiViewStore.getState();
-    // Among the songs this one is a sheet, and is seen.
-    if (document.hidden || (surface !== 'songs' && coversCanvas(surface))) return false;
-    // Before anything was measured nobody knows.
-    if (!canvasRect.width || !canvasRect.height) return true;
-    if (isFar(zoom) && !flight) return false;
-    const node = useGraphStore.getState().nodes.get(card.id);
-    if (!node) return true;
-    const [x, y] = [node.position.x * zoom + pan.x, node.position.y * zoom + pan.y];
-    const within = ({ width, height }: { width: number; height: number }) =>
-        x < canvasRect.width + BESIDE && y < canvasRect.height - underDock + BESIDE && x + width * zoom > -BESIDE && y + height * zoom > -BESIDE;
-    if (within(card.size)) return true;
-    // Before it is let go it is measured: it may have unfolded.
-    if (card.seen && card.leaves === null) {
-        const drawn = document.querySelector<HTMLElement>(`[data-canvas-node-root="${CSS.escape(card.id)}"] > *`);
-        if (drawn?.offsetWidth) card.size = { width: Math.max(LARGE.width, drawn.offsetWidth), height: Math.max(LARGE.height, drawn.offsetHeight) };
-        return within(card.size);
-    }
-    return false;
+function ensureSizeObserver(): ResizeObserver | null {
+    if (sizeObserver || typeof ResizeObserver === 'undefined') return sizeObserver;
+    sizeObserver = new ResizeObserver((entries) => {
+        for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i]!;
+            const card = cardByEl.get(entry.target);
+            if (!card) continue;
+            const box = entry.borderBoxSize?.[0];
+            const width = box ? box.inlineSize : entry.contentRect.width;
+            const height = box ? box.blockSize : entry.contentRect.height;
+            if (width > 0) {
+                card.size = { width: Math.max(LARGE.width, width), height: Math.max(LARGE.height, height) };
+            }
+        }
+    });
+    return sizeObserver;
 }
 
-const lookAtAll = () => { for (const card of cards) card.is(inSight(card)); };
+function observeCardSize(card: CardSight): void {
+    const observer = ensureSizeObserver();
+    if (!observer || card.observedEl || typeof document === 'undefined') return;
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(card.id) : card.id;
+    const drawn = document.querySelector<HTMLElement>(`[data-canvas-node-root="${escaped}"] > *`);
+    if (!drawn) return;
+    card.observedEl = drawn;
+    cardByEl.set(drawn, card);
+    observer.observe(drawn);
+}
+
+function unobserveCardSize(card: CardSight): void {
+    if (!card.observedEl) return;
+    sizeObserver?.unobserve(card.observedEl);
+    cardByEl.delete(card.observedEl);
+    card.observedEl = null;
+}
+
+interface ViewportSnapshot {
+    panX: number;
+    panY: number;
+    zoom: number;
+    maxX: number;
+    maxY: number;
+    allHidden: boolean;
+    allVisible: boolean;
+    nodes: ReturnType<typeof useGraphStore.getState>['nodes'];
+}
+
+function readViewport(): ViewportSnapshot {
+    const { pan, zoom, flight, canvasRect, underDock } = useCanvasStore.getState();
+    const { surface } = useUiViewStore.getState();
+    const nodes = useGraphStore.getState().nodes;
+    // Among the songs this one is a sheet, and is seen.
+    if (document.hidden || (surface !== 'songs' && coversCanvas(surface))) {
+        return { panX: pan.x, panY: pan.y, zoom, maxX: 0, maxY: 0, allHidden: true, allVisible: false, nodes };
+    }
+    // Before anything was measured nobody knows.
+    if (!canvasRect.width || !canvasRect.height) {
+        return { panX: pan.x, panY: pan.y, zoom, maxX: 0, maxY: 0, allHidden: false, allVisible: true, nodes };
+    }
+    if (isFar(zoom) && !flight) {
+        return { panX: pan.x, panY: pan.y, zoom, maxX: 0, maxY: 0, allHidden: true, allVisible: false, nodes };
+    }
+    return {
+        panX: pan.x,
+        panY: pan.y,
+        zoom,
+        maxX: canvasRect.width + BESIDE,
+        maxY: canvasRect.height - underDock + BESIDE,
+        allHidden: false,
+        allVisible: false,
+        nodes,
+    };
+}
+
+function cardInViewport(card: CardSight, view: ViewportSnapshot): boolean {
+    if (view.allHidden) return false;
+    if (view.allVisible) return true;
+    const node = view.nodes.get(card.id);
+    if (!node) return true;
+    const x = node.position.x * view.zoom + view.panX;
+    const y = node.position.y * view.zoom + view.panY;
+    return x < view.maxX && y < view.maxY && x + card.size.width * view.zoom > -BESIDE && y + card.size.height * view.zoom > -BESIDE;
+}
+
+const lookAtAll = () => {
+    if (cards.size === 0) return;
+    const view = readViewport();
+    if (view.allHidden) {
+        for (const card of cards) card.is(false);
+        return;
+    }
+    if (view.allVisible) {
+        for (const card of cards) card.is(true);
+        return;
+    }
+    for (const card of cards) card.is(cardInViewport(card, view));
+};
 
 let stop: (() => void) | null = null;
 function watch(): () => void {
@@ -104,15 +180,19 @@ export function CardInSight({ id, children }: { id: string; children: ReactNode 
     useLayoutEffect(() => {
         cards.add(sight);
         stop ??= watch();
+        observeCardSize(sight);
         // The effects of its face run after this one and find it as it is.
-        sight.seen = inSight(sight);
+        sight.seen = cardInViewport(sight, readViewport());
         return () => {
             cards.delete(sight);
+            unobserveCardSize(sight);
             if (sight.leaves !== null) clearTimeout(sight.leaves);
             sight.leaves = null;
             if (cards.size) return;
             stop?.();
             stop = null;
+            sizeObserver?.disconnect();
+            sizeObserver = null;
         };
     }, [sight]);
     return <SightContext value={sight}>{children}</SightContext>;
