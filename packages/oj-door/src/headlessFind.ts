@@ -5,7 +5,7 @@
  * musical keys, and timbre synonyms — with zero browser or DOM dependencies.
  */
 
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, extname, join, relative, resolve } from 'node:path';
 import type { Addon, Kind } from '../../../src/core/protocol';
 import { keyAsked } from '../../../src/core/songKeys';
@@ -115,9 +115,18 @@ export class SampleIndex {
 
     #scanDir(root: string): SampleEntry[] {
         const result: SampleEntry[] = [];
+        const visited = new Set<string>();
         const stack: string[] = [root];
         while (stack.length && result.length < MAX_SCAN_FILES) {
             const dir = stack.pop()!;
+            let realDir: string;
+            try {
+                realDir = realpathSync(dir);
+            } catch {
+                continue;
+            }
+            if (visited.has(realDir)) continue;
+            visited.add(realDir);
             let entries: string[];
             try {
                 entries = readdirSync(dir);

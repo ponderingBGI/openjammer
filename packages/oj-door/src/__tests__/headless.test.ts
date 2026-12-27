@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -192,6 +192,12 @@ describe('HeadlessPages on CoreSession', () => {
             writeFileSync(join(sampleRoot, 'Pads', 'Warm_Analog_Pad_124bpm_Am_Loop.wav'), '');
             writeFileSync(join(sampleRoot, 'Pads', 'Cold_Glass_Pad_90bpm_Dm_Loop.wav'), '');
             writeFileSync(join(sampleRoot, 'Drums', 'Punchy_Kick_OneShot.wav'), '');
+            // Circular symlink must terminate cleanly without hanging.
+            try {
+                symlinkSync(sampleRoot, join(sampleRoot, 'Pads', 'cycle'));
+            } catch {
+                // Ignore platforms without symlink permission.
+            }
 
             const engine = new FakeEngine(['node clock ctl.transport bpm=120 autoplay=0', 'node out audio.out']);
             engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
