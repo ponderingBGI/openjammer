@@ -50,6 +50,8 @@
     "test:e2e": "playwright test",
     "test:perf": "playwright test --config=playwright.perf.config.ts",
     "bench:web": "vitest bench --run --reporter=verbose --config vitest.bench.config.ts",
+    "perf:scale": "bun scripts/perf/scale-bench.ts",
+    "perf:compare": "bun scripts/perf/compare.ts",
     "tauri": "tauri"
   },
   "dependencies": {
