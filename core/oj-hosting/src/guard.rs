@@ -32,11 +32,33 @@ impl SanitizeReport {
     }
 }
 
+const FLOOR_BITS: u32 = DENORMAL_FLOOR.to_bits();
+const HEADROOM_BITS: u32 = HEADROOM.to_bits();
+const CLEAN_SPAN: u32 = HEADROOM_BITS - FLOOR_BITS;
+
 /// Flush every `NaN`, infinity and denormal in `buf` to `0.0` and clamp what
 /// lies past [`HEADROOM`], and say which of the three it did. Allocates
 /// nothing; safe on the audio thread.
 #[inline]
 pub fn sanitize(buf: &mut [f32]) -> SanitizeReport {
+    // Fast path: in IEEE-754, positive finite floats preserve monotonic order as
+    // `u32`. A sample is clean iff `abs == 0` or `FLOOR_BITS <= abs <= HEADROOM_BITS`
+    // (NaN/Inf have `abs >= 0x7f80_0000 > HEADROOM_BITS`; denormals have `0 < abs < FLOOR_BITS`).
+    // This single branchless scan auto-vectorizes cleanly for healthy blocks.
+    let mut dirty = false;
+    for &s in buf.iter() {
+        let abs = s.to_bits() & 0x7fff_ffff;
+        dirty |= (abs != 0) & (abs.wrapping_sub(FLOOR_BITS) > CLEAN_SPAN);
+    }
+    if !dirty {
+        return SanitizeReport::default();
+    }
+    sanitize_slow(buf)
+}
+
+#[cold]
+#[inline(never)]
+fn sanitize_slow(buf: &mut [f32]) -> SanitizeReport {
     let mut report = SanitizeReport::default();
     for s in buf.iter_mut() {
         if !s.is_finite() {
@@ -81,5 +103,51 @@ mod tests {
         let mut clean = [0.0, 0.5, -1.0, 4.0];
         assert!(sanitize(&mut clean).is_clean());
         assert_eq!(clean, [0.0, 0.5, -1.0, 4.0]);
+    }
+
+    #[test]
+    fn fast_path_matches_slow_path_on_ieee754_boundaries() {
+        let edges = [
+            0.0f32,
+            -0.0f32,
+            f32::from_bits(1),
+            f32::from_bits(0x8000_0001),
+            f32::from_bits(FLOOR_BITS - 1),
+            -f32::from_bits(FLOOR_BITS - 1),
+            DENORMAL_FLOOR,
+            -DENORMAL_FLOOR,
+            HEADROOM,
+            -HEADROOM,
+            f32::from_bits(HEADROOM_BITS + 1),
+            -f32::from_bits(HEADROOM_BITS + 1),
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            f32::from_bits(0x7fc0_1234),
+            f32::from_bits(0xffc0_1234),
+        ];
+        for sample in edges {
+            let mut a = [sample];
+            let mut b = [sample];
+            let ra = sanitize(&mut a);
+            let rb = sanitize_slow(&mut b);
+            assert_eq!(ra, rb, "report mismatch for bits {:08x}", sample.to_bits());
+            assert_eq!(
+                a[0].to_bits(),
+                b[0].to_bits(),
+                "output mismatch for bits {:08x}",
+                sample.to_bits()
+            );
+        }
+        // Clean block with -0.0 and exact boundaries must stay clean.
+        let mut clean = [
+            0.0,
+            -0.0,
+            DENORMAL_FLOOR,
+            -DENORMAL_FLOOR,
+            HEADROOM,
+            -HEADROOM,
+        ];
+        assert!(sanitize(&mut clean).is_clean());
     }
 }
