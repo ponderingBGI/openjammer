@@ -24,13 +24,16 @@ const spelt = (words: string) => words.trim().toLowerCase().replace(/[-\s]+/g, '
 const scope = (id: string, name: string, words: readonly string[], parts: readonly Scope[] = [], place = id): Scope => ({ id, name, words: [...new Set([name, ...words].map(spelt))], parts, place });
 const within = (where: string, families: readonly Family[]) => families.map(({ id, name, words }) => scope(id, name, words, [], `${where}/${id}`));
 
+/** What the shortcuts are called too. Not "keys": those are a piano's. */
+const SHORTCUTS = ['shortcut', 'keyboard shortcuts', 'keyboard shortcut', 'keybindings', 'hotkeys'];
+
 /** All there is, in the order it is offered. */
 export const SCOPES: readonly Scope[] = [
     scope('instruments', 'Instruments', ['instrument'], within('instruments', INSTRUMENTS)),
     scope('effects', 'Effects', ['effect', 'fx'], within('effects', EFFECTS)),
     scope('sounds', 'Sounds', ['samples', 'my sounds', 'my samples', 'recordings', 'my recordings']),
     scope('songs', 'Songs', ['projects', 'my songs', 'my projects']),
-    scope('settings', 'Settings', ['setting', 'preferences', 'options'], CATEGORIES.map(({ id, name }) => scope(id, name, [], [], `settings/${id}`))),
+    scope('settings', 'Settings', ['setting', 'preferences', 'options'], CATEGORIES.map(({ id, name }) => scope(id, name, id === 'keys' ? SHORTCUTS : [], [], `settings/${id}`))),
     scope('actions', 'Actions', ['action', 'commands']),
     scope('io', 'In and out', ['inputs', 'outputs', 'inputs and outputs']),
     scope('notes', 'Notes', ['note tools', 'midi effects']),
@@ -69,6 +72,10 @@ export function scopeSaid(text: string): Scoped | undefined {
         const part = first.rest ? taken(first.rest, first.scope.parts) : undefined;
         return { path: part ? [first.scope, part.scope] : [first.scope], rest: part ? part.rest : first.rest };
     }
+    // Nothing else is called so: "shortcuts", "undo shortcut".
+    const settings = SCOPES.find(({ id }) => id === 'settings')!;
+    const keys = taken(words, settings.parts.filter(({ id }) => id === 'keys'));
+    if (keys) return { path: [settings, keys.scope], rest: keys.rest };
     // The name of a family is enough where it is all that is said: "brass", "reverbs".
     for (const whole of SCOPES.slice(0, 2)) {
         const part = whole.parts.find((one) => one.words.includes(words));

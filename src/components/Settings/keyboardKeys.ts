@@ -67,6 +67,24 @@ export function comboOn(key: string, held: Layer): KeyCombo | null {
     return { key, ...(held.ctrl && { ctrl: true }), ...(held.alt && { alt: true }), ...(held.shift && { shift: true }) };
 }
 
+/** The key a shortcut is on, and what is held with it; none for one without a key. */
+export const pickedOf = (combo: KeyCombo | undefined): Picked | null =>
+    combo && combo.key !== UNBOUND_KEY ? { key: keyOf(combo), held: { ctrl: Boolean(combo.ctrl || combo.meta), alt: Boolean(combo.alt), shift: Boolean(combo.shift) } } : null;
+
+/** Where a shortcut is at hand, in the order the places are listed. */
+const PLACES = [
+    { place: 'global', label: 'Everywhere' },
+    { place: 'canvas', label: 'Canvas' },
+    { place: 'arrangement', label: 'Timeline' },
+    { place: 'pianoroll', label: 'Inside a clip' },
+] as const;
+
+const placeOf = (action: KeybindingAction) => (action.scope === 'global' ? 'global' : action.surface ?? 'canvas');
+
+/** These shortcuts under the places they are at hand. */
+export const byPlace = <One>(all: readonly One[], actionOf: (one: One) => KeybindingAction | undefined): { label: string; actions: One[] }[] =>
+    PLACES.map(({ place, label }) => ({ label, actions: all.filter((one) => { const action = actionOf(one); return action !== undefined && placeOf(action) === place; }) })).filter(({ actions }) => actions.length > 0);
+
 /** Everything a key does while these are held: the same key may do one thing on a card and another in a clip. */
 export const actionsOn = (key: string, held: Layer, bindingOf: (id: string) => KeyCombo | undefined): KeybindingAction[] =>
     keybindingActions.filter((action) => action.category !== PLAYED && isOn(bindingOf(action.id), key, held));

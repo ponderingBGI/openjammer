@@ -218,6 +218,10 @@
 .ask-scopes button[aria-pressed='true'] { color: var(--bg-node); background: var(--text-primary); }
 p.ask-field__none { padding: 0 16px 14px; margin: 0; font-size: var(--text-md); color: var(--text-muted); }
 
+/* ---- the shortcuts: their keyboard, over the list ---- */
+
+.ask-keys { padding: 2px 16px 14px; }
+
 /* ---- the settings: tiles that are flicked ---- */
 
 .ask-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 12px 12px; margin: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; scrollbar-width: none; }

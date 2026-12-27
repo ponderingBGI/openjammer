@@ -1,11 +1,12 @@
 /**
- * Settings, shortcuts: the computer's keyboard, drawn, with a field under it.
+ * Settings, shortcuts: the computer's keyboard, drawn, a field under it, and
+ * every shortcut there is, by where it is at hand.
  *
- * Point at a key and the field says what it does. Pull it onto another key and
- * the two swap what they do. Press it and its shortcuts stand below, each with
- * a keycap that can be given to other keys. The field finds any of them by what
- * it does, and one with no key at all. Without either there is only the
- * keyboard. The catalogue in `keybindingsStore` is the source of truth, so
+ * Point at a shortcut and its key goes down on the keyboard; point at a key and
+ * the field says what it does. Pull it onto another key and the two swap what
+ * they do. Press it and only its shortcuts stand below, each with a keycap that
+ * can be given to other keys. The field finds any of them by what it does, and
+ * one with no key at all. The catalogue in `keybindingsStore` is the source of truth, so
  * nothing about a shortcut is invisible.
  *
  * Nothing asks first: keys that were taken get other ones in return, it is seen
@@ -18,19 +19,17 @@
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { announce } from '../../a11y/announce';
 import {
     useKeybindingsStore,
     keybindingActions,
     keyComboToString,
-    matchesKeyCombo,
     type KeyCombo,
-    type KeybindingAction,
 } from '../../store/keybindingsStore';
 import { HINTS } from '../../hints';
 import { KeybindingsErrorBoundary } from './KeybindingsErrorBoundary';
 import { KeyboardPicture } from './KeyboardPicture';
-import { isOn, isPicked, keyOf, NONE_HELD, type Picked } from './keyboardKeys';
+import { byPlace, isOn, isPicked, pickedOf, type Picked } from './keyboardKeys';
+import { useShortcutSteps } from './shortcutSteps';
 import { Button, IconButton, Input, Kbd, List, ListRow } from '@openjammer/oj-ui';
 import './KeybindingsPanel.css';
 
@@ -38,16 +37,6 @@ interface EditingState {
     actionId: string;
     pressedKeys: KeyCombo | null;
 }
-
-/** Where a shortcut is at hand, in the order the places are listed. */
-const PLACES = [
-    { place: 'global', label: 'Everywhere' },
-    { place: 'canvas', label: 'Canvas' },
-    { place: 'arrangement', label: 'Timeline' },
-    { place: 'pianoroll', label: 'Inside a clip' },
-] as const;
-
-const placeOf = (action: KeybindingAction) => (action.scope === 'global' ? 'global' : action.surface ?? 'canvas');
 
 /** A revert glyph — a counter-clockwise arrow, drawn rather than typed. */
 function RevertGlyph() {
@@ -70,6 +59,8 @@ export function KeybindingsPanel() {
     const [editing, setEditing] = useState<EditingState | null>(null);
     const [query, setQuery] = useState('');
     const [picked, setPicked] = useState<Picked | null>(null);
+    /** The shortcut under the pointer: its key is shown. */
+    const [looked, setLooked] = useState<string | null>(null);
     /** What the key under the pointer does: said where the field asks what to look for. */
     const [pointed, setPointed] = useState<string | null>(null);
 
@@ -79,27 +70,10 @@ export function KeybindingsPanel() {
     const panelRef = useRef<HTMLDivElement>(null);
     const captureRef = useRef<HTMLSpanElement>(null);
 
-    /** What the shortcuts were before each change made here, the last one at the end. */
-    const steps = useRef<Record<string, KeyCombo>[]>([]);
-    const change = useCallback((make: () => void) => {
-        const before = useKeybindingsStore.getState().customBindings;
-        make();
-        const { customBindings: now, getBinding: binding } = useKeybindingsStore.getState();
-        const other = keybindingActions.filter(({ id }) => before[id] !== now[id]);
-        if (!other.length) return;
-        steps.current.push(before);
-        announce(other.length > 3 ? 'All shortcuts as they came' : other.map(({ id, label }) => `${label}: ${binding(id) ? keyComboToString(binding(id)!) : 'no key'}`).join('. '));
-    }, []);
-    /** Its keys are the song's once there is nothing more to take back here. */
-    const takeBack = (event: ReactKeyboardEvent) => {
-        const undo = getBinding('edit.undo');
-        if (editing || !undo || !matchesKeyCombo(event.nativeEvent, undo) || (event.target instanceof HTMLInputElement && event.target.value)) return;
-        const before = steps.current.pop();
-        if (!before) return;
-        event.preventDefault();
-        event.stopPropagation();
-        useKeybindingsStore.setState({ customBindings: before });
-        announce('Taken back');
+    const { change, takeBack } = useShortcutSteps();
+    /** Of what is written in the field its own keys take back. */
+    const onKeyDown = (event: ReactKeyboardEvent) => {
+        if (!editing && !(event.target instanceof HTMLInputElement && event.target.value)) takeBack(event.nativeEvent);
     };
 
     /** The keycap button for an action, by the marker the row stamps on it. */
@@ -116,16 +90,17 @@ export function KeybindingsPanel() {
         const shown = keybindingActions.filter((action) => {
             // `customBindings` is what `getBinding` reads: a new one is another list.
             const binding = customBindings[action.id] ?? getBinding(action.id);
-            if (!needle) return picked !== null && isOn(binding, picked.key, picked.held);
+            if (!needle) return picked === null || isOn(binding, picked.key, picked.held);
             return `${action.label} ${action.category} ${binding ? keyComboToString(binding) : ''}`.toLowerCase().includes(needle);
         });
-        return PLACES.map(({ place, label }) => ({ label, actions: shown.filter((action) => placeOf(action) === place) })).filter(({ actions }) => actions.length > 0);
+        return byPlace(shown, (action) => action);
     }, [getBinding, customBindings, query, picked]);
+
+    const among = useMemo(() => (query.trim() ? new Set(groups.flatMap(({ actions }) => actions.map(({ id }) => id))) : undefined), [groups, query]);
 
     /** A shortcut that went to other keys is still the one being looked at: the picture goes along. */
     const follow = useCallback((combo: KeyCombo | undefined) => {
-        if (!combo) return;
-        setPicked((now) => now && { key: keyOf(combo), held: { ...NONE_HELD, ctrl: Boolean(combo.ctrl || combo.meta), alt: Boolean(combo.alt), shift: Boolean(combo.shift) } });
+        setPicked((now) => now && (pickedOf(combo) ?? now));
     }, []);
 
     // Handle key capture when editing
@@ -221,9 +196,11 @@ export function KeybindingsPanel() {
     }, [editingId, keycapFor]);
 
     return (
-        <div className="keybindings-panel" ref={panelRef} tabIndex={-1} onKeyDown={takeBack}>
+        <div className="keybindings-panel" ref={panelRef} tabIndex={-1} onKeyDown={onKeyDown}>
+            <div className="keybindings-keyboard">
             <KeyboardPicture
-                picked={query.trim() ? null : picked}
+                picked={(looked ? pickedOf(getBinding(looked)) : null) ?? (query.trim() ? null : picked)}
+                among={among}
                 onPoint={setPointed}
                 onPick={(key, held) => {
                     setQuery('');
@@ -261,6 +238,7 @@ export function KeybindingsPanel() {
                     </Button>
                 )}
             </div>
+            </div>
 
             {groups.length === 0 && query.trim() !== '' && <p className="keybindings-none" role="status">Nothing by that name</p>}
 
@@ -274,7 +252,7 @@ export function KeybindingsPanel() {
                             const isCustomized = customBindings[action.id] !== undefined;
 
                             return (
-                                <div key={action.id} className="keybindings-entry">
+                                <div key={action.id} className="keybindings-entry" onPointerEnter={() => setLooked(action.id)} onPointerLeave={() => setLooked((now) => (now === action.id ? null : now))}>
                                     <ListRow
                                         className={`keybindings-row${isEditing ? ' is-capturing' : ''}`}
                                         actions={

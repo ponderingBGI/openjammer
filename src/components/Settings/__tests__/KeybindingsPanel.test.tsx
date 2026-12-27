@@ -40,10 +40,11 @@ describe('KeybindingsPanel', () => {
     });
 
     describe('rendering', () => {
-        it('is a keyboard and a field at first, with no list', () => {
+        it('is a keyboard, a field and every shortcut there is, by where it is at hand', () => {
             render(<KeybindingsPanel />);
             expect(screen.getByRole('group', { name: 'Keyboard' })).toBeInTheDocument();
-            expect(document.querySelectorAll('.keybindings-row')).toHaveLength(0);
+            expect(document.querySelectorAll('.keybindings-row')).toHaveLength(keybindingActions.length);
+            expect(screen.getAllByRole('heading').map(({ textContent }) => textContent)).toEqual(['Everywhere', 'Canvas', 'Timeline', 'Inside a clip']);
             expect(screen.queryByRole('button', { name: 'Reset shortcuts' })).toBeNull();
         });
 
@@ -267,12 +268,29 @@ describe('KeybindingsPanel', () => {
             expect(field).toHaveAttribute('placeholder', 'Find a shortcut');
         });
 
-        it('shows the shortcuts of a key that is pressed on it, and puts them away again', () => {
+        it('shows only the shortcuts of a key that is pressed on it, and all again', () => {
             render(<KeybindingsPanel />);
             fireEvent.click(key(/^Del: /));
             expect(screen.getByText('Delete Selected')).toBeInTheDocument();
+            expect(screen.queryByText('Undo')).toBeNull();
             fireEvent.click(key(/^Del: /));
-            expect(screen.queryByText('Delete Selected')).toBeNull();
+            expect(screen.getByText('Undo')).toBeInTheDocument();
+        });
+
+        it('has the key of the shortcut under the pointer down, with what is held for it', () => {
+            render(<KeybindingsPanel />);
+            const row = screen.getByText('Undo').closest('.keybindings-entry')!;
+            fireEvent.pointerEnter(row);
+            expect(key(/^Ctrl\+Z: Undo/)).toHaveClass('is-picked');
+            fireEvent.pointerLeave(row);
+            expect(screen.queryByRole('button', { name: /^Ctrl\+Z: Undo/ })).toBeNull();
+        });
+
+        it('stands up only where something that was looked for is', () => {
+            render(<KeybindingsPanel />);
+            look('Delete Selected');
+            expect(key(/^Del: /)).not.toHaveClass('is-beside');
+            expect(key(/^Tab: /)).toHaveClass('is-beside');
         });
 
         it('shows what other keys do while Ctrl is held, on it or on the real one', () => {
@@ -318,8 +336,8 @@ describe('KeybindingsPanel', () => {
                 expect(keys('edit.delete')).toEqual({ key: 'Tab' });
                 expect(keys(there.id)).toEqual({ key: 'Delete' });
                 expect(document.querySelector('.keyboard-picture__flying')).toBeNull();
-                // It was no press: the list does not open.
-                expect(screen.queryByText('Delete Selected')).toBeNull();
+                // It was no press: the list is still of all.
+                expect(screen.getByText('Undo')).toBeInTheDocument();
             });
 
             it('goes to keys that are held when it is let go', () => {
