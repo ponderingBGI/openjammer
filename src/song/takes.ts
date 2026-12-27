@@ -199,14 +199,45 @@ export function stackOf(track: ArrangementTrack, clip: ArrangementClip): Arrange
     return [...stack];
 }
 
+const clipTrackCache = new WeakMap<readonly ArrangementTrack[], { length: number; byClipId: Map<string, { track: ArrangementTrack; clip: ArrangementClip; trackIndex: number; clipIndex: number }> }>();
+
+function clipTrackIndex(tracks: readonly ArrangementTrack[]) {
+    let cached = clipTrackCache.get(tracks);
+    if (!cached || cached.length !== tracks.length) {
+        const byClipId = new Map<string, { track: ArrangementTrack; clip: ArrangementClip; trackIndex: number; clipIndex: number }>();
+        for (let ti = 0; ti < tracks.length; ti++) {
+            const track = tracks[ti]!;
+            const clips = track.clips;
+            for (let ci = 0; ci < clips.length; ci++) {
+                const clip = clips[ci]!;
+                if (clip.id !== undefined && !byClipId.has(clip.id)) byClipId.set(clip.id, { track, clip, trackIndex: ti, clipIndex: ci });
+            }
+        }
+        cached = { length: tracks.length, byClipId };
+        clipTrackCache.set(tracks, cached);
+    }
+    return cached.byClipId;
+}
+
 /** The clips `ids`, and with one whose takes were chosen from all of its takes: they are moved, copied, silenced and taken out as one. */
 export function withTakes(arr: Arrangement, ids: readonly string[]): string[] {
     const all = new Set(ids);
-    for (const track of arr.tracks) {
-        const mine = track.clips.filter((clip) => clip.id !== undefined && all.has(clip.id));
-        if (!mine.length) continue;
+    if (all.size === 0) return [];
+    const byClipId = clipTrackIndex(arr.tracks);
+    const byTrack = new Map<number, { track: ArrangementTrack; mine: { clip: ArrangementClip; clipIndex: number }[] }>();
+    for (const id of all) {
+        const found = byClipId.get(id);
+        if (!found) continue;
+        let entry = byTrack.get(found.trackIndex);
+        if (!entry) byTrack.set(found.trackIndex, (entry = { track: found.track, mine: [] }));
+        entry.mine.push({ clip: found.clip, clipIndex: found.clipIndex });
+    }
+    const trackOrder = [...byTrack.keys()].sort((a, b) => a - b);
+    for (const ti of trackOrder) {
+        const { track, mine } = byTrack.get(ti)!;
+        if (mine.length > 1) mine.sort((a, b) => a.clipIndex - b.clipIndex);
         const picks = picksOf(arr, track);
-        if (picks.size) for (const clip of mine) {
+        if (picks.size) for (const { clip } of mine) {
             const stack = stackOf(track, clip);
             if (stack.some((one) => picks.has(one))) for (const one of stack) all.add(one.id!);
         }
