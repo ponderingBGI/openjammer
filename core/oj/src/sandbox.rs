@@ -846,6 +846,8 @@ pub struct Sandbox {
     pub looker: Looker,
     /// The kinds that run on the engine's thread.
     wasm: Wasm,
+    /// Persistent worker pool for wave-parallel audio-clock WASM execution.
+    parallel: crate::parallel::Pool,
     /// The nodes whose pictures are made beside the engine, in a live
     /// sandbox.
     beside: crate::beside::Beside,
@@ -1063,6 +1065,7 @@ impl Sandbox {
         let watched = Watched::new()?;
         Ok(Sandbox {
             wasm: Wasm::new(&watched, max_block),
+            parallel: crate::parallel::Pool::new(max_block),
             beside: Default::default(),
             looker: Looker::new(watched.engine.clone()),
             watched,
@@ -1165,6 +1168,7 @@ impl Sandbox {
     /// state, or as the plugin it is, its window open.
     pub(crate) fn rename(&mut self, from: &str, to: &str) {
         self.wasm.rename(from, to);
+        self.parallel.rename(from, to);
         self.plugins.rename(from, to);
         self.pasts.rename(from, to);
         self.songs.rename(from, to);
@@ -1466,6 +1470,7 @@ impl Sandbox {
         let here: std::collections::HashSet<&str> =
             program.nodes.iter().map(String::as_str).collect();
         self.wasm.keep(&here);
+        self.parallel.keep(&here);
         self.seen.retain(|node, _| here.contains(node.as_str()));
         self.fallen.retain(|node, _| here.contains(node.as_str()));
         self.previews.retain(|node, _| here.contains(node.as_str()));
@@ -1667,7 +1672,22 @@ impl Sandbox {
         self.cues = cues.map(|step| step.node).collect();
         self.place_outs();
         self.set_beside(program);
+        let wasm_kind_of: Vec<Option<usize>> = self
+            .plan
+            .iter()
+            .map(|p| match p.target {
+                Target::Wasm(k) if !p.job && p.silent == SilentKind::None => Some(k),
+                _ => None,
+            })
+            .collect();
+        self.parallel
+            .prepare(program, &self.watched, &mut self.wasm, &wasm_kind_of)?;
         Ok(())
+    }
+
+    /// Enable or disable wave-parallel WASM execution across worker threads.
+    pub fn set_parallel(&mut self, enabled: bool) {
+        self.parallel.set_enabled(enabled, &mut self.wasm);
     }
 
     /// In a live sandbox, have the nodes that make or read pictures run
@@ -1895,6 +1915,42 @@ impl Runner for Sandbox {
         let since = self.costs.is_some().then(Instant::now);
         self.run_step(step, io);
         self.cost(step, since);
+    }
+
+    fn run_wave(&mut self, steps: &[Step], io: &mut Io<'_>) -> usize {
+        if !self.parallel.is_active() || io.frames == 0 {
+            return 0;
+        }
+        let n = self.parallel.wave_len(steps);
+        if n == 0 {
+            return 0;
+        }
+        let since = self.costs.is_some().then(Instant::now);
+        // Apply any song automation / hand aims before copying inputs to workers.
+        for step in &steps[..n] {
+            (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
+        }
+        let hurry = self.live && !self.fresh;
+        let (done, failures) = self
+            .parallel
+            .run_wave(&steps[..n], io, &mut self.wasm, hurry);
+        if let (Some(costs), Some(since)) = (&mut self.costs, since)
+            && done > 0
+        {
+            let per_step = since.elapsed() / done as u32;
+            for step in &steps[..done] {
+                costs.worked_duration(step.node, per_step);
+            }
+        }
+        if !failures.is_empty() {
+            let faults: Vec<(u32, String)> = failures.to_vec();
+            for (node, reason) in faults {
+                if let Some(step) = steps[..n].iter().find(|s| s.node == node) {
+                    self.fault(step, io, &reason);
+                }
+            }
+        }
+        done
     }
 }
 
@@ -4174,7 +4230,9 @@ impl Sandbox {
             return None;
         }
         if fallen.times > 1 {
-            self.wasm.forget(&self.node_ids[node as usize]);
+            let id = &self.node_ids[node as usize];
+            self.wasm.forget(id);
+            self.parallel.forget(id);
             self.plan[node as usize].silent_started = false;
         }
         self.plan[node as usize].target = fallen.target;

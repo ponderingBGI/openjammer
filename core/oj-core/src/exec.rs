@@ -34,6 +34,17 @@ pub trait Runner {
 
     /// Write the outputs of a node that was begun.
     fn finish(&mut self, _step: &Step, _io: &mut Io<'_>) {}
+
+    /// Optionally run a prefix of `steps` (at least 1, at most `steps.len()`)
+    /// in a single batch (for example across worker threads), returning how
+    /// many steps were completed. Returning `0` falls back to [`Runner::begin`]
+    /// for `steps[0]`.
+    ///
+    /// Called only when no `beside` steps are in flight and none of `steps`
+    /// has engine-side delays, taps, or held-note tracking.
+    fn run_wave(&mut self, _steps: &[Step], _io: &mut Io<'_>) -> usize {
+        0
+    }
 }
 
 /// The most events one output can carry in one block. More are dropped.
@@ -68,6 +79,35 @@ pub struct Io<'a> {
     events: &'a mut [Event],
     counts: &'a mut [u32],
     blobs: &'a mut [Blob],
+}
+
+impl<'a> Io<'a> {
+    /// Build a view over caller-owned buffers for running a sub-batch of steps
+    /// (for example on a worker thread in a parallel runner).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        frames: usize,
+        sample_rate: f32,
+        block: usize,
+        streams: &'a mut [f32],
+        dirty: &'a mut [bool],
+        values: &'a mut [f32],
+        events: &'a mut [Event],
+        counts: &'a mut [u32],
+        blobs: &'a mut [Blob],
+    ) -> Io<'a> {
+        Io {
+            frames,
+            sample_rate,
+            block,
+            streams,
+            dirty,
+            values,
+            events,
+            counts,
+            blobs,
+        }
+    }
 }
 
 impl Io<'_> {
@@ -206,6 +246,97 @@ impl Io<'_> {
         }
     }
 
+    /// Maximum frames per block this `Io` is backed for.
+    #[inline]
+    pub fn block_size(&self) -> usize {
+        self.block
+    }
+
+    /// Whether one channel of a stream buffer slot is guaranteed all-zero.
+    #[inline]
+    pub fn is_raw_stream_silent(&self, buffer: u32, channel: usize) -> bool {
+        if buffer == SILENCE {
+            true
+        } else {
+            !self
+                .dirty
+                .get(buffer as usize + channel)
+                .copied()
+                .unwrap_or(true)
+        }
+    }
+
+    /// Ensure one channel of a raw stream buffer slot is all-zero and mark it clean.
+    #[inline]
+    pub fn silence_raw_stream(&mut self, buffer: u32, channel: usize) {
+        if buffer != SILENCE {
+            let idx = buffer as usize + channel;
+            if self.dirty.get(idx).copied().unwrap_or(false) {
+                self.streams[idx * self.block..][..self.block].fill(0.0);
+                self.dirty[idx] = false;
+            }
+        }
+    }
+
+    /// Read one channel of a stream buffer slot (`buffer` is the base slot id).
+    #[inline]
+    pub fn raw_stream(&self, buffer: u32, channel: usize) -> &[f32] {
+        let frames = self.frames.min(self.block);
+        if buffer == SILENCE {
+            &self.streams[..frames]
+        } else {
+            &self.streams[(buffer as usize + channel) * self.block..][..frames]
+        }
+    }
+
+    /// Mutable slice of one channel of a stream buffer slot.
+    #[inline]
+    pub fn raw_stream_mut(&mut self, buffer: u32, channel: usize) -> &mut [f32] {
+        let frames = self.frames.min(self.block);
+        if buffer == SILENCE {
+            &mut []
+        } else {
+            let idx = buffer as usize + channel;
+            self.dirty[idx] = true;
+            &mut self.streams[idx * self.block..][..frames]
+        }
+    }
+
+    /// Raw colour held in a `Slot::Colour` slot.
+    #[inline]
+    pub fn raw_colour(&self, slot: Slot) -> [f32; 4] {
+        match slot {
+            Slot::Colour(c) => {
+                let c = c as usize;
+                [
+                    self.values[c],
+                    self.values[c + 1],
+                    self.values[c + 2],
+                    self.values[c + 3],
+                ]
+            }
+            _ => [0.0; 4],
+        }
+    }
+
+    /// Read all events currently in event list `list`.
+    #[inline]
+    pub fn raw_events(&self, list: u32) -> &[Event] {
+        let count = self.counts[list as usize] as usize;
+        &self.events[list as usize * EVENTS_PER_BLOCK..][..count]
+    }
+
+    /// Replace event list `list` with `src` (already sorted in frame order).
+    #[inline]
+    pub fn copy_events(&mut self, list: u32, src: &[Event]) {
+        if list == NO_EVENTS {
+            return;
+        }
+        let n = src.len().min(EVENTS_PER_BLOCK);
+        let dst = &mut self.events[list as usize * EVENTS_PER_BLOCK..][..n];
+        dst.copy_from_slice(&src[..n]);
+        self.counts[list as usize] = n as u32;
+    }
     /// Copy a stream input of a step to one of its stream outputs, as a node
     /// that lets its sound through untouched does. When the output has more
     /// channels than the input, the input's last channel fills the rest.
@@ -1482,6 +1613,25 @@ impl Engine {
         &self.program
     }
 
+    /// Exclusive upper bound of the hook-free step range starting at `index`.
+    #[inline]
+    fn next_wave_end(&self, index: usize) -> usize {
+        let mut end = self.program.steps.len();
+        if !self.delays.is_empty() {
+            let at = self.delays.partition_point(|d| d.step < index);
+            if let Some(d) = self.delays.get(at) {
+                end = end.min(d.step);
+            }
+        }
+        if let Some(tap) = self.taps.get(self.tapped) {
+            end = end.min(tap.step);
+        }
+        if let Some(src) = self.held.sources.get(self.held.next) {
+            end = end.min(src.step);
+        }
+        end
+    }
+
     /// Run every node of the audio clock once for `frames` frames. Never
     /// allocates.
     ///
@@ -1493,15 +1643,38 @@ impl Engine {
             "block of {frames} frames exceeds the engine's maximum"
         );
         self.next_block(frames);
-        let mut io;
-        for index in 0..self.program.steps.len() {
+        let len = self.program.steps.len();
+        let mut index = 0;
+        while index < len {
             if !self.beside.is_empty() {
                 self.finish(runner, Some(index), frames);
+            }
+            if self.beside.is_empty() {
+                let wave_end = self.next_wave_end(index);
+                if wave_end > index + 1 {
+                    let mut io = Io {
+                        frames,
+                        sample_rate: self.sample_rate,
+                        block: self.block,
+                        streams: &mut self.streams,
+                        dirty: &mut self.stream_dirty,
+                        values: &mut self.values,
+                        events: &mut self.events,
+                        counts: &mut self.counts,
+                        blobs: &mut self.blobs,
+                    };
+                    let done = runner.run_wave(&self.program.steps[index..wave_end], &mut io);
+                    if done > 0 {
+                        debug_assert!(done <= wave_end - index);
+                        index += done.min(wave_end - index);
+                        continue;
+                    }
+                }
             }
             if !self.delays.is_empty() {
                 self.fill(index, frames);
             }
-            io = Io {
+            let mut io = Io {
                 frames,
                 sample_rate: self.sample_rate,
                 block: self.block,
@@ -1516,6 +1689,7 @@ impl Engine {
                 self.beside.push(index);
             }
             self.tap(index + 1);
+            index += 1;
         }
         self.finish(runner, None, frames);
     }

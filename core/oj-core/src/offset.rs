@@ -47,6 +47,12 @@ impl Offset {
         }
     }
 
+    /// Return a copy of this offset reading from `slot`.
+    #[inline]
+    pub fn with_slot(self, slot: Slot) -> Offset {
+        Offset { slot, ..self }
+    }
+
     /// Where an input set to `own` is with this much of an offset.
     pub(crate) fn moves(&self, own: f32, by: f32) -> f32 {
         // At rest it is where it was set, to the last bit. A broken number

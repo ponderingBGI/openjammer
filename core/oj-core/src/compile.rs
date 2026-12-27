@@ -566,19 +566,29 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
         .map(|s| s.iter().flatten().count() as u32)
         .collect();
     let mut after = vec![0u32; n];
-    let mut ready: BinaryHeap<Reverse<(u32, u32)>> = (0..n as u32)
+    let mut depth = vec![0u32; n];
+    let key = |i: u32, a: u32, d: u32| -> (u32, u32, u32) {
+        if readers[i as usize].is_empty() && !specs[i as usize].beside {
+            (u32::MAX, u32::MAX, i)
+        } else {
+            (a, d, i)
+        }
+    };
+    let mut ready: BinaryHeap<Reverse<(u32, u32, u32)>> = (0..n as u32)
         .filter(|&i| waiting[i as usize] == 0)
-        .map(|i| Reverse((0, i)))
+        .map(|i| Reverse(key(i, 0, 0)))
         .collect();
     let mut order = Vec::with_capacity(n);
-    while let Some(Reverse((_, i))) = ready.pop() {
+    while let Some(Reverse((_, _, i))) = ready.pop() {
         order.push(i as usize);
-        let next = after[i as usize] + u32::from(specs[i as usize].beside);
+        let next_after = after[i as usize] + u32::from(specs[i as usize].beside);
+        let next_depth = depth[i as usize] + 1;
         for &r in &readers[i as usize] {
-            after[r as usize] = after[r as usize].max(next);
+            after[r as usize] = after[r as usize].max(next_after);
+            depth[r as usize] = depth[r as usize].max(next_depth);
             waiting[r as usize] -= 1;
             if waiting[r as usize] == 0 {
-                ready.push(Reverse((after[r as usize], r)));
+                ready.push(Reverse(key(r, after[r as usize], depth[r as usize])));
             }
         }
     }

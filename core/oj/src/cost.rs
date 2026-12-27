@@ -133,7 +133,11 @@ impl Costs {
 
     /// A node worked from `since` until now.
     pub fn worked(&mut self, node: u32, since: Instant) {
-        let took = since.elapsed();
+        self.worked_duration(node, since.elapsed());
+    }
+
+    /// Record a pre-measured duration `took` for `node` (used by parallel waves).
+    pub fn worked_duration(&mut self, node: u32, took: Duration) {
         // Between two blocks, or with no card, nothing waits for it.
         let (Some(_), Some(&at)) = (&self.block, self.of.get(node as usize)) else {
             return;
