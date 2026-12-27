@@ -26,16 +26,28 @@ export interface Drawn {
 
 /** This long after the last one moved they go back into the drawing. */
 const QUIET_MS = 1000;
-const BY_HAND = ':hover, .is-selected, .is-open, .is-temp, .is-parted *';
 
 const live = new Map<Drawn, CableLook>();
 let canvas: HTMLCanvasElement | null = null;
 let context: CanvasRenderingContext2D | null = null;
+let layerRoot: HTMLElement | null = null;
+let hoveredTarget: Element | null = null;
 let asked = false;
 let quiet: ReturnType<typeof setTimeout> | null = null;
 let movedAt = 0;
 /** Read once, and again when the theme or how far away the canvas is seen from is another. */
 let styles: { far: string | undefined; wider: number; colours: Record<Kind, string> } | null = null;
+
+function isByHand(root: Element | null | undefined): boolean {
+    if (!root) return false;
+    if (hoveredTarget !== null && (root === hoveredTarget || root.contains(hoveredTarget))) return true;
+    const cls = root.classList;
+    if (cls.contains('is-selected') || cls.contains('is-open') || cls.contains('is-temp')) return true;
+    for (let parent = root.parentElement; parent && parent !== layerRoot; parent = parent.parentElement) {
+        if (parent.classList.contains('is-parted')) return true;
+    }
+    return false;
+}
 
 /** Draw a cable as it looks now. `moves`: it is soon to look different. */
 export function drawAmongLive(cable: Drawn, look: CableLook, moves: boolean): void {
@@ -119,7 +131,7 @@ function paint(): void {
     for (const [{ handle, kind }, look] of live) {
         const cable = handle();
         if (!cable) continue;
-        if (cable.root?.matches(BY_HAND)) {
+        if (isByHand(cable.root)) {
             cable.draw(look);
             continue;
         }
@@ -169,12 +181,34 @@ export function attachLive(element: HTMLCanvasElement): () => void {
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
     // One that is pointed at goes into the drawing, also while none moves.
     const layer = element.parentElement;
-    layer?.addEventListener('pointerover', lookAgain);
+    layerRoot = layer;
+    const onOver = (event: Event) => {
+        hoveredTarget = event.target instanceof Element ? event.target : null;
+        lookAgain();
+    };
+    const onOut = (event: PointerEvent) => {
+        const next = event.relatedTarget instanceof Element && layer?.contains(event.relatedTarget) ? event.relatedTarget : null;
+        if (next !== hoveredTarget) {
+            hoveredTarget = next;
+            lookAgain();
+        }
+    };
+    const onLeave = () => {
+        if (hoveredTarget !== null) {
+            hoveredTarget = null;
+            lookAgain();
+        }
+    };
+    layer?.addEventListener('pointerover', onOver);
+    layer?.addEventListener('pointerout', onOut);
+    layer?.addEventListener('pointerleave', onLeave);
     return () => {
         putBack();
         stop();
         theme.disconnect();
-        layer?.removeEventListener('pointerover', lookAgain);
-        canvas = context = styles = null;
+        layer?.removeEventListener('pointerover', onOver);
+        layer?.removeEventListener('pointerout', onOut);
+        layer?.removeEventListener('pointerleave', onLeave);
+        canvas = context = styles = layerRoot = hoveredTarget = null;
     };
 }

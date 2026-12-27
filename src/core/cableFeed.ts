@@ -45,7 +45,23 @@ export function readCable(port: Pick<KindPort, 'flow' | 'type'>, said: string): 
     while (pos < len) {
         const next = said.indexOf(' ', pos);
         const end = next < 0 ? len : next;
-        wave.push(Number(said.slice(pos, end)) / 99);
+        let i = pos;
+        let sign = 1;
+        if (i < end && said.charCodeAt(i) === 45) {
+            sign = -1;
+            i++;
+        }
+        let val = 0;
+        let ok = i < end;
+        for (; i < end; i++) {
+            const d = said.charCodeAt(i) - 48;
+            if (d < 0 || d > 9) {
+                ok = false;
+                break;
+            }
+            val = val * 10 + d;
+        }
+        wave.push((ok ? sign * val : Number(said.slice(pos, end))) / 99);
         pos = end + 1;
     }
     return { carries: 'sound', peak, wave };

@@ -528,12 +528,18 @@ export function NodeCanvas() {
         }
     }, []);
 
+    const lastPinchRectAt = useRef(-Infinity);
+
     // Handle wheel for zoom and two-finger trackpad pan
     // Uses standardized scroll capture to prevent propagation and handle touchpad/mouse correctly
     const handleCanvasScroll = useCallback((data: ScrollData) => {
         // Pinch-to-zoom gesture (ctrlKey/metaKey set by browser for pinch gestures)
         if (data.isPinch) {
-            const liveRect = refreshCanvasRect();
+            const now = performance.now();
+            const cached = useCanvasStore.getState().canvasRect;
+            // Measure once at the start of a pinch gesture (or if unmeasured); ResizeObserver keeps canvasRect current between ticks without forcing 30 synchronous layouts per zoom burst.
+            const liveRect = now - lastPinchRectAt.current > 150 || !cached.width ? refreshCanvasRect() : cached;
+            lastPinchRectAt.current = now;
             // As much as the fingers moved; a notch of a wheel is one tenth.
             const factor = Math.exp(-Math.max(-10, Math.min(10, data.deltaY)) / 100);
             if (pinchThrough(factor, data.target)) return;
@@ -916,13 +922,23 @@ export function NodeCanvas() {
      */
     useLayoutEffect(() => {
         const content = contentRef.current!;
+        let prevFar: string | undefined;
+        let prevFlying: boolean | undefined;
         const put = ({ pan, zoom, flight }: { pan: Position; zoom: number; flight: Flight | null }) => {
             content.style.transform = css({ ...pan, k: zoom });
             // In flight the cables change only once, half way.
             const far = farness(!flight ? zoom : isFar(zoom) ? flight.far : flight.near);
-            if (far) content.dataset.far = `${far}`;
-            else delete content.dataset.far;
-            content.toggleAttribute('data-flying', flight !== null);
+            const nextFar = far ? `${far}` : '';
+            if (nextFar !== prevFar) {
+                prevFar = nextFar;
+                if (nextFar) content.dataset.far = nextFar;
+                else delete content.dataset.far;
+            }
+            const nextFlying = flight !== null;
+            if (nextFlying !== prevFlying) {
+                prevFlying = nextFlying;
+                content.toggleAttribute('data-flying', nextFlying);
+            }
         };
         put(useCanvasStore.getState());
         const off = useCanvasStore.subscribe((state, before) => {
