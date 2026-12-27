@@ -48,9 +48,12 @@ pub const LOST: u32 = 1;
 const INS_AT: usize = 8;
 const OUTS_AT: usize = 12;
 const BLOCK_AT: usize = 16;
-// Each word that one side waits on has a cache line of its own.
+// Each word that one side waits on has a cache line of its own, paired with a
+// waiter counter in the same cache line so fast blocks elide FUTEX_WAKE syscalls.
 const REQUEST_AT: usize = 64;
+const REQUEST_WAITERS_AT: usize = 68;
 const DONE_AT: usize = 128;
+const DONE_WAITERS_AT: usize = 132;
 const BEAT_AT: usize = 192;
 const LATENCY_AT: usize = 196;
 const FRAMES_AT: usize = 256;
@@ -246,10 +249,14 @@ impl Region {
     }
 
     /// Post block `seq`: what was written for it may now be read by the host.
+    /// Elides the `FUTEX_WAKE` syscall when the host is already spinning/awake.
     pub fn post(&self, seq: u32) {
         let word = self.word(REQUEST_AT);
         word.store(seq, Ordering::Release);
-        wake(word);
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if self.word(REQUEST_WAITERS_AT).load(Ordering::Relaxed) != 0 {
+            wake(word);
+        }
     }
 
     /// The block posted last.
@@ -258,10 +265,14 @@ impl Region {
     }
 
     /// Say that block `seq` is done: its outputs may now be read.
+    /// Elides the `FUTEX_WAKE` syscall when the engine is still in its spin window.
     pub fn finish(&self, seq: u32) {
         let word = self.word(DONE_AT);
         word.store(seq, Ordering::Release);
-        wake(word);
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if self.word(DONE_WAITERS_AT).load(Ordering::Relaxed) != 0 {
+            wake(word);
+        }
     }
 
     /// The block done last.
@@ -278,18 +289,33 @@ impl Region {
     /// Wait until a block other than `last` is posted, for at most `patience`.
     /// Returns its number.
     pub fn wait_request(&self, last: u32, patience: Duration) -> Option<u32> {
+        const SPIN: Duration = Duration::from_micros(20);
         let word = self.word(REQUEST_AT);
-        let until = Instant::now() + patience;
+        let waiters = self.word(REQUEST_WAITERS_AT);
+        let began = Instant::now();
+        let until = began + patience;
         loop {
             let now = word.load(Ordering::Acquire);
             if now != last {
                 return Some(now);
             }
-            let left = until.checked_duration_since(Instant::now())?;
+            let time = Instant::now();
+            let left = until.checked_duration_since(time)?;
             if left.is_zero() {
                 return None;
             }
-            wait_on(word, now, left);
+            if time.saturating_duration_since(began) < SPIN {
+                (0..16).for_each(|_| std::hint::spin_loop());
+                continue;
+            }
+            waiters.fetch_add(1, Ordering::SeqCst);
+            let recheck = word.load(Ordering::Acquire);
+            if recheck != last {
+                waiters.fetch_sub(1, Ordering::Relaxed);
+                return Some(recheck);
+            }
+            wait_on(word, recheck, left);
+            waiters.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
@@ -302,6 +328,7 @@ impl Region {
         const AT_FIRST: Duration = Duration::from_micros(30);
         const AT_LAST: Duration = Duration::from_micros(200);
         let word = self.word(DONE_AT);
+        let waiters = self.word(DONE_WAITERS_AT);
         let began = Instant::now();
         loop {
             // The time first, so that a block done by the deadline counts.
@@ -317,7 +344,14 @@ impl Region {
             if left <= AT_LAST || time - began < AT_FIRST {
                 (0..32).for_each(|_| std::hint::spin_loop());
             } else {
-                wait_on(word, now, left - AT_LAST);
+                waiters.fetch_add(1, Ordering::SeqCst);
+                let recheck = word.load(Ordering::Acquire);
+                if recheck == seq {
+                    waiters.fetch_sub(1, Ordering::Relaxed);
+                    return true;
+                }
+                wait_on(word, recheck, left - AT_LAST);
+                waiters.fetch_sub(1, Ordering::Relaxed);
             }
         }
     }
@@ -686,5 +720,45 @@ mod tests {
         assert!(Region::create(&path, too_wide).is_err());
         // Nothing is left behind by a refused shape.
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn rapid_and_delayed_blocks_never_lose_a_wakeup() {
+        let path = scratch("stress");
+        let shape = Shape {
+            ins: 2,
+            outs: 2,
+            max_block: 128,
+        };
+        let engine = Region::create(&path, shape).unwrap();
+        let host = Region::open(&path).unwrap();
+        let total = 2_000u32;
+        let worker = std::thread::spawn(move || {
+            let mut last = 0;
+            while last < total {
+                let Some(seq) = host.wait_request(last, Duration::from_secs(5)) else {
+                    panic!("lost request wakeup after block {last}");
+                };
+                // Periodically sleep past AT_FIRST (30 us) so the engine enters FUTEX_WAIT too.
+                if seq.is_multiple_of(200) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                host.finish(seq);
+                last = seq;
+            }
+        });
+        for seq in 1..=total {
+            // Periodically pause past SPIN (20 us) so the worker enters FUTEX_WAIT too.
+            if seq.is_multiple_of(250) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            engine.post(seq);
+            assert!(
+                engine.wait_done(seq, Instant::now() + Duration::from_secs(5)),
+                "lost done wakeup on block {seq}"
+            );
+        }
+        worker.join().unwrap();
+        std::fs::remove_file(&path).unwrap();
     }
 }
