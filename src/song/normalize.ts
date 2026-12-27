@@ -10,6 +10,8 @@ import type {
     Source,
 } from './types';
 
+const keyCollator = new Intl.Collator();
+
 class IdMint {
     private readonly seen = new Set<string>();
     private counter: number;
@@ -29,6 +31,17 @@ class IdMint {
         return id;
     }
 
+    takeIndexed(existing: string | undefined, prefix: string, index: number): string {
+        if (existing && existing.length > 0) {
+            if (!this.seen.has(existing)) {
+                this.seen.add(existing);
+                return existing;
+            }
+            return this.take(existing, existing);
+        }
+        return this.take(undefined, `${prefix}${index}`);
+    }
+
     midiSourceId(): string {
         let id: string;
         do id = `src:midi:m${this.counter++}`;
@@ -43,6 +56,14 @@ class IdMint {
 }
 
 function stableClips(clips: ArrangementClip[]): ArrangementClip[] {
+    let sorted = true;
+    for (let i = 1; i < clips.length; i++) {
+        if (clips[i]!.startTick < clips[i - 1]!.startTick) {
+            sorted = false;
+            break;
+        }
+    }
+    if (sorted) return clips;
     return clips
         .map((clip, index) => ({ clip, index }))
         .sort((a, b) => a.clip.startTick - b.clip.startTick || a.index - b.index)
@@ -50,25 +71,56 @@ function stableClips(clips: ArrangementClip[]): ArrangementClip[] {
 }
 
 function normalizeLane(lane: AutomationLane, mint: IdMint, trackId: string, index: number): AutomationLane {
-    const byTick = new Map<number, AutomationLane['points'][number]>();
-    for (const point of lane.points) byTick.set(Math.max(0, Math.round(point.tick)), { ...point, tick: Math.max(0, Math.round(point.tick)) });
+    let alreadyCanonical = true;
+    let prevTick = -1;
+    for (let i = 0; i < lane.points.length; i++) {
+        const tick = lane.points[i]!.tick;
+        if (tick < 0 || !Number.isInteger(tick) || tick <= prevTick) {
+            alreadyCanonical = false;
+            break;
+        }
+        prevTick = tick;
+    }
+    let points: AutomationLane['points'];
+    if (alreadyCanonical) {
+        points = lane.points.map((point) => ({ ...point }));
+    } else {
+        const byTick = new Map<number, AutomationLane['points'][number]>();
+        for (const point of lane.points) {
+            const tick = Math.max(0, Math.round(point.tick));
+            byTick.set(tick, { ...point, tick });
+        }
+        points = [...byTick.values()].sort((a, b) => a.tick - b.tick);
+    }
     const state = lane.state === 'Write' ? 'Off' : lane.state;
     const out: AutomationLane = {
         ...lane,
-        id: mint.take(lane.id, `${trackId}.a${index}`),
-        points: [...byTick.values()].sort((a, b) => a.tick - b.tick),
+        id: mint.takeIndexed(lane.id, `${trackId}.a`, index),
+        points,
     };
     if (state === undefined || state === 'Play') delete out.state;
     else out.state = state;
     return out;
 }
 
-function normalizeTrack(track: ArrangementTrack, mint: IdMint, index: number): ArrangementTrack {
-    const id = mint.take(track.id, `t${index}`);
-    const clips = stableClips(track.clips).map((clip, clipIndex) => ({
-        ...clip,
-        id: mint.take(clip.id, `${id}.c${clipIndex}`),
-    }));
+function normalizeTrack(
+    track: ArrangementTrack,
+    mint: IdMint,
+    index: number,
+    sourceAliases: ReadonlyMap<string, string>,
+): ArrangementTrack {
+    const id = mint.takeIndexed(track.id, 't', index);
+    const orderedClips = stableClips(track.clips);
+    const clipPrefix = `${id}.c`;
+    const clips = new Array<ArrangementClip>(orderedClips.length);
+    for (let clipIndex = 0; clipIndex < orderedClips.length; clipIndex++) {
+        const clip = orderedClips[clipIndex]!;
+        clips[clipIndex] = {
+            ...clip,
+            id: mint.takeIndexed(clip.id, clipPrefix, clipIndex),
+            sourceId: sourceAliases.get(clip.sourceId) ?? clip.sourceId,
+        };
+    }
     const out: ArrangementTrack = { ...track, id, clips };
     if (out.gainDb === 0) delete out.gainDb;
     if (out.pan === 0) delete out.pan;
@@ -78,11 +130,7 @@ function normalizeTrack(track: ArrangementTrack, mint: IdMint, index: number): A
 }
 
 function normalizeLocation(location: Location, mint: IdMint, index: number): Location {
-    return { ...location, id: mint.take(location.id, `l${index}`) };
-}
-
-function normalizeNote(note: ArrangementNote, mint: IdMint, sourceId: string, index: number): ArrangementNote {
-    return { ...note, id: mint.take(note.id, `${sourceId}.n${index}`) };
+    return { ...location, id: mint.takeIndexed(location.id, 'l', index) };
 }
 
 /** Stamp every entity id, position-sort clips, and persist the next source counter. */
@@ -90,33 +138,69 @@ export function normalizeArrangement(arr: Arrangement): Arrangement {
     const mint = new IdMint(arr.idCounter ?? 0);
     const sourceAliases = new Map<string, string>();
     const normalizedSources: Record<string, Source> = {};
-    for (const [key, source] of Object.entries(arr.sources ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
-        const audioContentId = source.kind === 'audio' ? `src:audio:${source.assetId.toLowerCase()}` : undefined;
-        if (audioContentId && normalizedSources[audioContentId]) {
-            sourceAliases.set(key, audioContentId);
-            sourceAliases.set(source.id, audioContentId);
-            continue;
+    const rawSources = arr.sources;
+    let sourceCount = 0;
+    let needsResort = false;
+    if (rawSources) {
+        const keys = Object.keys(rawSources);
+        let keysSorted = true;
+        for (let i = 1; i < keys.length; i++) {
+            if (keyCollator.compare(keys[i - 1]!, keys[i]!) > 0) {
+                keysSorted = false;
+                break;
+            }
         }
-        const preferred =
-            source.kind === 'audio'
-                ? audioContentId
-                : source.id || (key.length > 0 ? key : undefined);
-        const id = source.kind === 'midi' && !preferred ? mint.midiSourceId() : mint.take(preferred, `s${Object.keys(normalizedSources).length}`);
-        sourceAliases.set(key, id);
-        sourceAliases.set(source.id, id);
-        normalizedSources[id] =
-            source.kind === 'midi'
-                ? { ...source, id, notes: source.notes.map((note, i) => normalizeNote(note, mint, id, i)) }
-                : { ...source, id };
+        if (!keysSorted) keys.sort(keyCollator.compare);
+        for (let k = 0; k < keys.length; k++) {
+            const key = keys[k]!;
+            const source = rawSources[key]!;
+            const audioContentId = source.kind === 'audio' ? `src:audio:${source.assetId.toLowerCase()}` : undefined;
+            if (audioContentId && normalizedSources[audioContentId]) {
+                sourceAliases.set(key, audioContentId);
+                sourceAliases.set(source.id, audioContentId);
+                continue;
+            }
+            const preferred =
+                source.kind === 'audio'
+                    ? audioContentId
+                    : source.id || (key.length > 0 ? key : undefined);
+            const id = source.kind === 'midi' && !preferred
+                ? mint.midiSourceId()
+                : mint.takeIndexed(preferred, 's', sourceCount);
+            if (id !== key) needsResort = true;
+            sourceAliases.set(key, id);
+            sourceAliases.set(source.id, id);
+            if (source.kind === 'midi') {
+                const srcNotes = source.notes;
+                const notePrefix = `${id}.n`;
+                const notes = new Array<ArrangementNote>(srcNotes.length);
+                for (let i = 0; i < srcNotes.length; i++) {
+                    const note = srcNotes[i]!;
+                    notes[i] = { ...note, id: mint.takeIndexed(note.id, notePrefix, i) };
+                }
+                normalizedSources[id] = { ...source, id, notes };
+            } else {
+                normalizedSources[id] = { ...source, id };
+            }
+            sourceCount++;
+        }
     }
 
-    const tracks = arr.tracks.map((track, i) => normalizeTrack(track, mint, i)).map((track) => ({
-        ...track,
-        clips: track.clips.map((clip) => ({ ...clip, sourceId: sourceAliases.get(clip.sourceId) ?? clip.sourceId })),
-    }));
+    const tracks = new Array<ArrangementTrack>(arr.tracks.length);
+    for (let i = 0; i < arr.tracks.length; i++) {
+        tracks[i] = normalizeTrack(arr.tracks[i]!, mint, i, sourceAliases);
+    }
     const out: Arrangement = { ...arr, tracks, idCounter: mint.nextCounter };
-    if (Object.keys(normalizedSources).length > 0) {
-        out.sources = Object.fromEntries(Object.entries(normalizedSources).sort(([a], [b]) => a.localeCompare(b)));
+    if (sourceCount > 0) {
+        if (needsResort) {
+            const sorted: Record<string, Source> = {};
+            for (const key of Object.keys(normalizedSources).sort(keyCollator.compare)) {
+                sorted[key] = normalizedSources[key]!;
+            }
+            out.sources = sorted;
+        } else {
+            out.sources = normalizedSources;
+        }
     } else {
         delete out.sources;
     }
