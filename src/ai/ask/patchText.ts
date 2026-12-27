@@ -388,7 +388,8 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
 
     const hidden = backstage(after, model.layout, model.song);
     const added = [...names.values()].filter((id) => !hidden.has(id));
-    const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
+    const cablesAfter = cablesSeen(after);
+    const { placed, pushed } = tidy ? placeAll(model, after, place, cablesAfter) : placeNew(model, after, added, place, cablesAfter);
     // A name is kept with the place.
     lines.push(...placeLines(model, after, { placed, pushed }, place, given.size > 0 || keepPlaces));
     for (const [id, name] of given) lines.push(`layout set ${id}.text ${quoteText(name)}`);
@@ -407,12 +408,38 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     }
     const askedOff = (from: string, to: string, source: string, target: string) =>
         unwiredInputs.has(to) || unwiredPairs.has(`${from} ${to}`) || rekindedNodes.has(source) || rekindedNodes.has(target);
-    const still = new Set(wiresAsRead(after).map(({ from, to }) => `${from} ${to}`));
-    const gaveWay = wiresAsRead(model.patch).filter(({ from, to }) => {
-        const [[source], [target, port]] = [splitRef(from), splitRef(to)];
-        const kind = model.kinds.get(after.nodes.get(target)?.kind ?? '');
-        return !still.has(`${from} ${to}`) && after.nodes.has(source) && kind?.in.some((one) => one.name === port && isSound(one)) && !askedOff(from, to, source, target);
-    });
+    const changedFromBefore: Array<{ from: string; to: string }> = [];
+    for (const [to, from] of model.patch.wires) {
+        if (after.wires.get(to) !== from) changedFromBefore.push({ from, to });
+    }
+    const gaveWay = !changedFromBefore.length
+        ? []
+        : (() => {
+              const still = new Set(cablesAfter.map(({ from, to }) => `${from} ${to}`));
+              // Fast path: if no node in the patch before can trigger backstage hiding
+              // (see backstage.ts: tracks, joints, metronome clicks, transports, or sway/level),
+              // visible wires in model.patch equal model.patch.wires and only changedFromBefore can leave `still`.
+              let mayHaveBackstage = false;
+              for (const { kind } of model.patch.nodes.values()) {
+                  if (
+                      kind === 'timeline.track'
+                      || kind === 'audio.click'
+                      || kind === 'ctl.transport'
+                      || kind === 'ctl.sway'
+                      || kind === 'audio.level'
+                      || JOINT_KINDS.has(kind)
+                  ) {
+                      mayHaveBackstage = true;
+                      break;
+                  }
+              }
+              const candidates = mayHaveBackstage ? wiresAsRead(model.patch) : changedFromBefore;
+              return candidates.filter(({ from, to }) => {
+                  const [[source], [target, port]] = [splitRef(from), splitRef(to)];
+                  const kind = model.kinds.get(after.nodes.get(target)?.kind ?? '');
+                  return !still.has(`${from} ${to}`) && after.nodes.has(source) && kind?.in.some((one) => one.name === port && isSound(one)) && !askedOff(from, to, source, target);
+              });
+          })();
     return { lines, added, gaveWay, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
 }
 
@@ -420,6 +447,31 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
 function placeLines(model: CoreModel, after: CoreDoc, { placed, pushed }: Places, place: EditPlace, all = false): string[] {
     const lines = [...placed].map(([id, at]) => `layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
     if (!lines.length && !pushed.size && !all) return [];
+    let allPlaced = true;
+    for (const id of model.patch.nodes.keys()) {
+        if (!after.nodes.has(id)) continue;
+        if (model.layout.nodes.get(id)?.kind !== 'place') {
+            allPlaced = false;
+            break;
+        }
+    }
+    if (allPlaced) {
+        let pushedHasKeys = false;
+        for (const id of pushed.keys()) {
+            const node = model.patch.nodes.get(id);
+            if (node && after.nodes.has(id) && node.kind === 'keys.in') {
+                pushedHasKeys = true;
+                break;
+            }
+        }
+        if (!pushedHasKeys) {
+            for (const [id, at] of pushed) {
+                if (!model.patch.nodes.has(id) || !after.nodes.has(id)) continue;
+                lines.push(`layout set ${id}.x ${Math.round(at.x)}`, `layout set ${id}.y ${Math.round(at.y)}`);
+            }
+            return lines;
+        }
+    }
     const there = new Map([...model.patch.nodes].filter(([id]) => after.nodes.has(id)));
     const positions = new Map([...there.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
     return [...lines, ...moveLines({ ...model, patch: { ...model.patch, nodes: there } }, { ...emptyOverlay(), positions }, pushed)];
@@ -474,12 +526,24 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
  * they need, so that the sound still reads from left to right; and a node that
  * grew with its new kind or cables pushes away what it would lie on.
  */
-function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): Places {
+function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace, precomputedCables?: readonly { from: string; to: string }[]): Places {
     const boxes = new Map<string, CardBox>();
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
+    if (!added.length && !place.sizeOf) {
+        let anyRekinded = false;
+        for (const [id, { kind }] of after.nodes) {
+            const prev = model.patch.nodes.get(id);
+            if (prev && prev.kind !== kind) {
+                anyRekinded = true;
+                break;
+            }
+        }
+        if (!anyRekinded) return { placed, pushed };
+    }
+    const cables = precomputedCables ?? cablesSeen(after);
     const grown: string[] = [];
-    const sizeOf = sizesAfter(model, after, place);
+    const sizeOf = sizesAfter(model, after, place, cables);
     for (const [id, { kind }] of after.nodes) {
         const at = model.patch.nodes.has(id) ? place.placeOf(id) : undefined;
         if (!at) continue;
@@ -504,7 +568,8 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
             pushed.set(other, to);
         }
     }
-    const joins = joinsSeen(after);
+    if (!added.length) return { placed, pushed };
+    const joins = joinsFrom(cables);
     const joinsByFrom = new Map<string, string[]>();
     const joinsByTo = new Map<string, string[]>();
     for (const { from, to } of joins) {
@@ -521,8 +586,13 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         }
         into.push(from);
     }
-    const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
-    const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
+    let under = 0;
+    let minX = 40;
+    for (const box of boxes.values()) {
+        if (box.y + box.height + BELOW > under) under = box.y + box.height + BELOW;
+        if (box.x < minX) minX = box.x;
+    }
+    const start = place.at ?? { x: minX, y: boxes.size ? under : 40 };
     for (const group of groupsOf(added, joins)) {
         const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, sizeOf(id)])));
         // The place of the whole group that puts one of its nodes beside one that is there.
@@ -584,11 +654,12 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
  * together, sound going from left to right, as large as the window can show all
  * of it (`inBlocks`). What stood higher stays higher.
  */
-function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): Places {
+function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace, precomputedCables?: readonly { from: string; to: string }[]): Places {
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
     const hidden = backstage(after, model.layout, model.song);
-    const sizeOf = sizesAfter(model, after, place);
+    const cables = precomputedCables ?? cablesSeen(after);
+    const sizeOf = sizesAfter(model, after, place, cables);
     const spotOf = (id: string) => (model.patch.nodes.has(id) ? place.placeOf(id) : undefined) ?? { x: Infinity, y: Infinity };
     const byHeight = (a: string, b: string) => {
         const [one, other] = [spotOf(a), spotOf(b)];
@@ -598,7 +669,7 @@ function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): Places {
     const corner = ids.map(spotOf).filter(({ x }) => x !== Infinity);
     const left = corner.length ? Math.min(...corner.map(({ x }) => x)) : 40;
     const top = corner.length ? Math.min(...corner.map(({ y }) => y)) : 40;
-    for (const [id, spot] of inBlocks(ids, joinsSeen(after), sizeOf, place.lifeSize ?? { width: 1500, height: 800 })) {
+    for (const [id, spot] of inBlocks(ids, joinsFrom(cables), sizeOf, place.lifeSize ?? { width: 1500, height: 800 })) {
         (model.patch.nodes.has(id) ? pushed : placed).set(id, { ...spot, x: left + spot.x, y: top + spot.y });
     }
     return { placed, pushed };
@@ -614,49 +685,180 @@ export function placesAfter(model: CoreModel, after: CoreDoc, added: readonly st
     return { spots, room: around([...placed.values(), ...pushed.values()]) };
 }
 
+/** Index a patch's wires by incident node so restingSize/nodeSize only scans a node's own wires (O(degree) vs O(W)). */
+function wiresByIncidentNode(wires: ReadonlyMap<string, string>): Map<string, Map<string, string>> {
+    const map = new Map<string, Map<string, string>>();
+    const add = (node: string, to: string, from: string) => {
+        let m = map.get(node);
+        if (!m) {
+            m = new Map();
+            map.set(node, m);
+        }
+        m.set(to, from);
+    };
+    for (const [to, from] of wires) {
+        const toNode = splitRef(to)[0];
+        const fromNode = splitRef(from)[0];
+        add(toNode, to, from);
+        if (fromNode !== toNode) add(fromNode, to, from);
+    }
+    return map;
+}
+
+const EMPTY_WIRES = new Map<string, string>();
+
 /** How big each node will be drawn after an edit. */
-function sizesAfter(model: CoreModel, after: CoreDoc, place: EditPlace): (id: string) => CardSize {
-    const [before, then] = [socketsSeen(model, model.patch), socketsSeen(model, after)];
-    const rewired = new Set([...after.wires].flatMap(([to, from]) => (model.patch.wires.get(to) === from ? [] : [splitRef(to)[0], splitRef(from)[0]])));
+function sizesAfter(
+    model: CoreModel,
+    after: CoreDoc,
+    place: EditPlace,
+    cablesAfter?: readonly { from: string; to: string }[],
+): (id: string) => CardSize {
+    const then = socketsSeen(model, after, cablesAfter);
+    const afterByNode = wiresByIncidentNode(after.wires);
+    let before: ReturnType<typeof socketsSeen> | null = null;
+    let beforeByNode: Map<string, Map<string, string>> | null = null;
+    const rewired = new Set<string>();
+    for (const [to, from] of after.wires) {
+        if (model.patch.wires.get(to) !== from) {
+            rewired.add(splitRef(to)[0]);
+            rewired.add(splitRef(from)[0]);
+        }
+    }
+    const localModel = (base: CoreModel, doc: CoreDoc, byNode: Map<string, Map<string, string>>, id: string): CoreModel => ({
+        ...base,
+        patch: { nodes: doc.nodes, wires: byNode.get(id) ?? EMPTY_WIRES },
+    });
+    const sizeCache = new Map<string, CardSize>();
+    const cachedRestingSize = (
+        doc: CoreDoc,
+        byNode: Map<string, Map<string, string>>,
+        kind: string,
+        id: string,
+        shown: { in: ReadonlySet<string>; out: ReadonlySet<string> },
+    ): CardSize => {
+        // Tracks (`isSoundTrack`) and groups (`dialsOutside`) depend on extra topology; compute directly.
+        if (kind === 'timeline.track' || kind.startsWith('group.')) {
+            return restingSize(localModel(model, doc, byNode, id), kind, id, shown);
+        }
+        const node = doc.nodes.get(id);
+        let setsKey = '';
+        if (node && node.sets.size) {
+            const keys: string[] = [];
+            for (const [port, val] of node.sets) if (val) keys.push(port);
+            if (keys.length > 1) keys.sort();
+            setsKey = keys.join(',');
+        }
+        const localWires = byNode.get(id) ?? EMPTY_WIRES;
+        let inKey = '';
+        if (localWires.size) {
+            const ins: string[] = [];
+            for (const to of localWires.keys()) {
+                const [toNode, toPort] = splitRef(to);
+                if (toNode === id) ins.push(toPort);
+            }
+            if (ins.length > 1) ins.sort();
+            inKey = ins.join(',');
+        }
+        const shownIn = shown.in.size <= 1 ? [...shown.in][0] ?? '' : [...shown.in].sort().join(',');
+        const shownOut = shown.out.size <= 1 ? [...shown.out][0] ?? '' : [...shown.out].sort().join(',');
+        const cacheKey = `${kind}\0${setsKey}\0${inKey}\0${shownIn}\0${shownOut}`;
+        const hit = sizeCache.get(cacheKey);
+        if (hit) return hit;
+        const size = restingSize(localModel(model, doc, byNode, id), kind, id, shown);
+        sizeCache.set(cacheKey, size);
+        return size;
+    };
     return (id) => {
         const { kind } = after.nodes.get(id)!;
-        const reckoned = () => restingSize({ ...model, patch: after }, kind, id, then(id));
+        const reckoned = () => cachedRestingSize(after, afterByNode, kind, id, then(id));
         const was = model.patch.nodes.get(id)?.kind === kind ? place.sizeOf?.(id) : undefined;
         if (!was || !rewired.has(id)) return was ?? reckoned();
         // Drawn already: it grows by what its new cables add.
-        const [old, next] = [restingSize(model, kind, id, before(id)), reckoned()];
+        if (!before) before = socketsSeen(model, model.patch);
+        if (!beforeByNode) beforeByNode = wiresByIncidentNode(model.patch.wires);
+        const [old, next] = [cachedRestingSize(model.patch, beforeByNode, kind, id, before(id)), reckoned()];
         return { width: was.width + Math.max(0, next.width - old.width), height: was.height + Math.max(0, next.height - old.height) };
     };
 }
 
 /** The sockets each card of a patch shows until it is opened. */
-function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: ReadonlySet<string>; out: ReadonlySet<string> } {
+function socketsSeen(
+    model: CoreModel,
+    patch: CoreDoc,
+    precomputed?: readonly { from: string; to: string }[],
+): (id: string) => { in: ReadonlySet<string>; out: ReadonlySet<string> } {
     const ends = { in: new Map<string, Map<string, Set<string>>>(), out: new Map<string, Map<string, Set<string>>>() };
     const note = (side: 'in' | 'out', ref: string, other: string) => {
         const [id, port] = splitRef(ref);
-        const ports = ends[side].get(id) ?? new Map<string, Set<string>>();
-        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(side === 'out' ? placeOfCable(patch.nodes.get(id)?.kind, port, splitRef(other)[0]) : splitRef(other)[0])));
+        let ports = ends[side].get(id);
+        if (!ports) {
+            ports = new Map();
+            ends[side].set(id, ports);
+        }
+        let set = ports.get(port);
+        if (!set) {
+            set = new Set();
+            ports.set(port, set);
+        }
+        set.add(side === 'out' ? placeOfCable(patch.nodes.get(id)?.kind, port, splitRef(other)[0]) : splitRef(other)[0]);
     };
-    for (const { from, to } of cablesSeen(patch)) {
+    for (const { from, to } of precomputed ?? cablesSeen(patch)) {
         note('in', to, from);
         note('out', from, to);
     }
+    const emptyEnds = new Map<string, Set<string>>();
+    const kindPortListCache = new Map<string, { in: ReturnType<typeof sidePort>[]; out: ReturnType<typeof sidePort>[] }>();
+    const portsFor = (kind: Kind | undefined, side: 'in' | 'out') => {
+        if (!kind) return [];
+        let cached = kindPortListCache.get(kind.id);
+        if (!cached) {
+            cached = {
+                in: kind.in.map((port) => sidePort(port.name, port, false)),
+                out: kind.out.map((port) => sidePort(port.name, port, isAsideOutput(kind, port.name))),
+            };
+            kindPortListCache.set(kind.id, cached);
+        }
+        return cached[side];
+    };
+    // For 0 or 1 wired port on a side, restSockets depends solely on (kind, side, singlePortName).
+    const simpleSocketCache = new Map<string, ReadonlySet<string>>();
+    const shownSide = (kind: Kind | undefined, side: 'in' | 'out', sideEnds: Map<string, Set<string>>): ReadonlySet<string> => {
+        if (sideEnds.size <= 1) {
+            const onlyPort = sideEnds.size === 1 ? sideEnds.keys().next().value! : '';
+            const key = `${kind?.id ?? ''}\0${side}\0${onlyPort}`;
+            const hit = simpleSocketCache.get(key);
+            if (hit) return hit;
+            const res = restSockets(side, portsFor(kind, side), sideEnds).shown;
+            simpleSocketCache.set(key, res);
+            return res;
+        }
+        return restSockets(side, portsFor(kind, side), sideEnds).shown;
+    };
     return (id) => {
         const kind = model.kinds.get(patch.nodes.get(id)?.kind ?? '');
-        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map((port) => sidePort(port.name, port, side === 'out' && isAsideOutput(kind, port.name))), ends[side].get(id) ?? new Map()).shown;
-        return { in: shown('in'), out: shown('out') };
+        return {
+            in: shownSide(kind, 'in', ends.in.get(id) ?? emptyEnds),
+            out: shownSide(kind, 'out', ends.out.get(id) ?? emptyEnds),
+        };
     };
 }
 
 /** The cables as the person sees them: one through what is kept backstage goes from end to end. */
 function cablesSeen(after: CoreDoc): Array<{ from: string; to: string }> {
     const hidden = backstage(after);
-    const seen = [...[...after.wires].map(([to, from]) => ({ from, to })), ...throughCables(after, hidden)];
-    return seen.filter(({ from, to }) => !hidden.has(splitRef(from)[0]) && !hidden.has(splitRef(to)[0]));
+    const out: Array<{ from: string; to: string }> = [];
+    for (const [to, from] of after.wires) {
+        if (!hidden.has(splitRef(from)[0]) && !hidden.has(splitRef(to)[0])) out.push({ from, to });
+    }
+    for (const { from, to } of throughCables(after, hidden)) {
+        if (!hidden.has(splitRef(from)[0]) && !hidden.has(splitRef(to)[0])) out.push({ from, to });
+    }
+    return out;
 }
 
 /** Which node feeds which, as the person sees it. */
-const joinsSeen = (after: CoreDoc): Join[] => cablesSeen(after).map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] }));
+const joinsFrom = (cables: readonly { from: string; to: string }[]): Join[] => cables.map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] }));
 
 function around(boxes: readonly CardBox[]): CardBox | undefined {
     if (!boxes.length) return undefined;
