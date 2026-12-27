@@ -1120,10 +1120,114 @@ impl Session {
         Some(line)
     }
 
+    /// Try to apply `ops` (all `set`/`unset` on unwired constant number/colour
+    /// value inputs) directly to the patch and running engine in O(1), avoiding
+    /// a full patch clone, recompile, and stage swap. Returns `Some(undos)` on
+    /// success (one undo list per op, in op order), or `None` to fall back to
+    /// the full edit + compile path.
+    pub(crate) fn try_fast_set(&mut self, ops: &[Op]) -> Option<Vec<Vec<Op>>> {
+        if ops.is_empty()
+            || self.held
+            || self.changed
+            || !self.stage.running()
+            || self.stage.stale()
+            || !matches!(self.compiled, Some(Compiled::Fine(_)))
+        {
+            return None;
+        }
+        let mut planned = Vec::with_capacity(ops.len());
+        let mut seen: std::collections::HashSet<(&str, &str)> = if ops.len() > 1 {
+            std::collections::HashSet::with_capacity(ops.len())
+        } else {
+            std::collections::HashSet::new()
+        };
+        for op in ops {
+            let (port, maybe_val) = match op {
+                Op::Set { port, value } => (port, Some(value)),
+                Op::Unset { port } => (port, None),
+                _ => return None,
+            };
+            if ops.len() > 1 && !seen.insert((port.node.as_str(), port.port.as_str())) {
+                return None;
+            }
+            if port.port == oj_core::ON {
+                return None;
+            }
+            let node = self.main.patch.node(&port.node)?;
+            let spec = self.kinds.get(&node.kind)?;
+            if spec.patch.is_some() || spec.is_patch() || spec.job {
+                return None;
+            }
+            let (in_idx, port_spec) = spec
+                .ins
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.name == port.port)?;
+            if port_spec.flow != oj_core::Flow::Value || port_spec.shared.is_some() {
+                return None;
+            }
+            if spec.own_clock && in_idx == 0 {
+                return None;
+            }
+            let (fast_val, is_colour, given) = match maybe_val {
+                Some(value) => {
+                    if port_spec.ty != value.type_name() {
+                        return None;
+                    }
+                    match value {
+                        Const::Number(v)
+                            if v.is_finite() && *v >= port_spec.min && *v <= port_spec.max =>
+                        {
+                            (run::FastValue::Number(*v), false, true)
+                        }
+                        Const::Colour(c) if c.iter().all(|x| x.is_finite()) => {
+                            (run::FastValue::Colour(*c), true, true)
+                        }
+                        _ => return None,
+                    }
+                }
+                None => {
+                    if !node.sets.iter().any(|(k, _)| k == &port.port) {
+                        return None;
+                    }
+                    match &port_spec.default {
+                        Const::Number(v) => (run::FastValue::Number(*v), false, false),
+                        Const::Colour(c) => (run::FastValue::Colour(*c), true, false),
+                        _ => return None,
+                    }
+                }
+            };
+            let target = self.stage.plan_fast_set(&port.node, in_idx, is_colour)?;
+            planned.push((target, port.to_string(), fast_val, given));
+        }
+        let mut undos = Vec::with_capacity(ops.len());
+        for op in ops {
+            undos.push(
+                self.main
+                    .patch
+                    .apply(op)
+                    .expect("try_fast_set pre-validated every op"),
+            );
+        }
+        for (target, port_key, fast_val, given) in planned {
+            self.stage
+                .commit_fast_set(&target, &port_key, fast_val, given);
+        }
+        // Clear any stale cached Program while keeping the patch known-sound.
+        self.compiled = Some(Compiled::Fine(None));
+        Some(undos)
+    }
+
     fn op(&mut self, layout: bool, line: &str, now: u64) -> Answer {
         let op = Op::parse(line)
             .map_err(|e| vec![e.to_string()])?
             .ok_or_else(|| vec!["empty op".to_string()])?;
+        if !layout && let Some(mut undos) = self.try_fast_set(std::slice::from_ref(&op)) {
+            let undo = undos.pop().unwrap_or_default();
+            let mut lines: Vec<String> = undo.iter().map(|op| format!("undo {op}")).collect();
+            lines.extend(self.stamp(false, &op, now));
+            return Ok(lines);
+        }
         let sound = self.problems(layout).is_empty();
         // A swap drops what does not fit the new kind: the kinds are
         // looked at for that op alone.

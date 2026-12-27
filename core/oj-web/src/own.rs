@@ -200,6 +200,18 @@ impl Session {
     /// once and stamped one by one: `undo` lines, how many of them each op of
     /// the patch has, then each op as everyone is told it.
     pub(crate) fn edits(&mut self, ops: &[Op], layout_ops: &[Op], now: u64) -> Answer {
+        if layout_ops.is_empty()
+            && let Some(undos) = self.try_fast_set(ops)
+        {
+            let undo = undos.iter().rev().flatten();
+            let mut lines: Vec<String> = undo.map(|op| format!("undo {op}")).collect();
+            lines.extend(undos_line(undos.iter().map(Vec::len)));
+            for op in ops {
+                lines.push(format!("op {op}"));
+                lines.extend(self.stamp(false, op, now));
+            }
+            return Ok(lines);
+        }
         let (layout, layout_undo, still) =
             oj_group::layout_after(&self.layout.patch, layout_ops)
                 .map_err(|why| prefixed("the places cannot be kept", why))?;

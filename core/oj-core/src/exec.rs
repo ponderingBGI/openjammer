@@ -761,6 +761,90 @@ impl Engine {
         self.delays[at].wait(due, event)
     }
 
+    /// Update an unwired constant number input slot in place (both runtime
+    /// value and program constant) and record whether the patch explicitly set
+    /// it, avoiding a full recompile and engine swap on parameter edits.
+    pub fn set_value_in_place(
+        &mut self,
+        clock: u32,
+        step_index: usize,
+        input: usize,
+        slot: Slot,
+        value: f32,
+        given: bool,
+    ) -> bool {
+        let Slot::Value(v) = slot else {
+            return false;
+        };
+        let v = v as usize;
+        if v >= self.values.len() || v >= self.program.values.len() {
+            return false;
+        }
+        let step = match clock {
+            AUDIO => self.program.steps.get_mut(step_index),
+            MAIN => self.program.main.get_mut(step_index),
+            own => self
+                .program
+                .ticks
+                .get_mut(own as usize - 2)
+                .and_then(|c| c.steps.get_mut(step_index)),
+        };
+        let Some(step) = step else {
+            return false;
+        };
+        if step.ins.get(input).map(|i| i.slot) != Some(slot) {
+            return false;
+        }
+        self.values[v] = value;
+        self.program.values[v] = value;
+        if let Some(flag) = step.given.get_mut(input) {
+            *flag = given;
+        }
+        true
+    }
+
+    /// Update an unwired constant colour input slot in place (both runtime
+    /// value and program constant) and record whether the patch explicitly set
+    /// it.
+    pub fn set_colour_in_place(
+        &mut self,
+        clock: u32,
+        step_index: usize,
+        input: usize,
+        slot: Slot,
+        colour: [f32; 4],
+        given: bool,
+    ) -> bool {
+        let Slot::Colour(c) = slot else {
+            return false;
+        };
+        let c = c as usize;
+        if c + 4 > self.values.len() || c + 4 > self.program.values.len() {
+            return false;
+        }
+        let step = match clock {
+            AUDIO => self.program.steps.get_mut(step_index),
+            MAIN => self.program.main.get_mut(step_index),
+            own => self
+                .program
+                .ticks
+                .get_mut(own as usize - 2)
+                .and_then(|c| c.steps.get_mut(step_index)),
+        };
+        let Some(step) = step else {
+            return false;
+        };
+        if step.ins.get(input).map(|i| i.slot) != Some(slot) {
+            return false;
+        }
+        self.values[c..c + 4].copy_from_slice(&colour);
+        self.program.values[c..c + 4].copy_from_slice(&colour);
+        if let Some(flag) = step.given.get_mut(input) {
+            *flag = given;
+        }
+        true
+    }
+
     /// The delay the event input `input` of the step at `index` reads
     /// through, made now if it has none: it then reads a list of its own,
     /// filled from where it read before, as a delay of no frames does.

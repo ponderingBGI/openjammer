@@ -727,6 +727,30 @@ impl Aims {
             io.set_value(aim.slot, value);
         }
     }
+
+    /// Update the fallback constant for a movable number input when its patch
+    /// value changes in place without a full program recompile.
+    pub fn set_constant(&mut self, target: &str, node: u32, slot: Slot, value: f32) {
+        if let Some(to) = self.movable.get_mut(target) {
+            for m in to.iter_mut() {
+                if m.1 == slot {
+                    m.2 = value;
+                }
+            }
+        }
+        for aim in self.now.of(node) {
+            if aim.slot == slot {
+                aim.constant = value;
+            }
+        }
+        if let Some(coming) = &mut self.coming {
+            for aim in coming.of(node) {
+                if aim.slot == slot {
+                    aim.constant = value;
+                }
+            }
+        }
+    }
 }
 
 /// Write `mix` to a `timeline.track` node's `gain`, `pan`, `muted`, and `level` outputs.
