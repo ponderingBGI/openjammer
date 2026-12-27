@@ -25,7 +25,7 @@ export const TRACK_KIND = 'timeline.track';
 /** The kind that is a patch's clock of beats. */
 export const TRANSPORT_KIND = 'ctl.transport';
 
-export function backstage(patch: CoreDoc, layout?: CoreDoc, song?: CoreDoc): Set<string> {
+export function backstage(patch: CoreDoc, layout?: CoreDoc, song?: CoreDoc, joints: ReadonlyMap<string, string> = jointsOf(patch)): Set<string> {
     const plays = new Set<string>();
     const sounds = new Set<string>();
     const readers = new Map<string, string[]>();
@@ -42,10 +42,10 @@ export function backstage(patch: CoreDoc, layout?: CoreDoc, song?: CoreDoc): Set
         const strips = (readers.get(id) ?? []).filter((reader) => isStrip(patch, reader));
         return strips.length > 0 && strips.every((strip) => (readers.get(strip) ?? []).every((reader) => strips.includes(reader)));
     };
-    const hidden = new Set<string>(jointsOf(patch).keys());
+    const hidden = new Set<string>(joints.keys());
     for (const [id, node] of patch.nodes) {
         if (node.kind === TRACK_KIND ? plays.has(id) || patch.wires.has(`${id}.sound`) || (!sounds.has(id) && leadsNowhere(id)) || isShared(song, id) : isStrip(patch, id)) hidden.add(id);
-        if (node.kind === 'audio.click' && isMetronome(patch, id)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
+        if (node.kind === 'audio.click' && isMetronome(patch, id, readers)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
     }
     const keepsTime = (reader: string) => hidden.has(reader) || (sounds.has(reader) && patch.nodes.get(reader)?.kind === TRACK_KIND);
     for (const [id, node] of patch.nodes) {
@@ -61,11 +61,14 @@ export function backstage(patch: CoreDoc, layout?: CoreDoc, song?: CoreDoc): Set
 const isShared = (song: CoreDoc | undefined, id: string): boolean => Number(song?.nodes.get(id)?.sets.get('shared') ?? 0) >= 0.5;
 
 /** Whether the click `id` is the song's metronome or its count-in: it keeps the transport's time, into an output of its own that the page mutes (`clickLines`). */
-function isMetronome(patch: CoreDoc, id: string): boolean {
+function isMetronome(patch: CoreDoc, id: string, readers?: ReadonlyMap<string, readonly string[]>): boolean {
     const level = patch.wires.get(`${id}.level`);
     if (patch.wires.has(`${id}.click`) || (level && !(level.endsWith('.counting') && patch.nodes.get(splitRef(level)[0])?.kind === TRANSPORT_KIND))) return false;
-    const outs = [...patch.wires].filter(([, from]) => splitRef(from)[0] === id).map(([to]) => patch.nodes.get(splitRef(to)[0]));
-    return outs.length > 0 && outs.every((out) => out?.kind === 'audio.out' && out.sets.has('mute'));
+    const outIds = readers ? (readers.get(id) ?? []) : [...patch.wires].filter(([, from]) => splitRef(from)[0] === id).map(([to]) => splitRef(to)[0]);
+    return outIds.length > 0 && outIds.every((outId) => {
+        const out = patch.nodes.get(outId);
+        return out?.kind === 'audio.out' && out.sets.has('mute');
+    });
 }
 
 /** Whether `id` is a pan or a level that a track's mix turns. */
@@ -82,10 +85,10 @@ export const levelsOf = (patch: CoreDoc, track: string): string[] => [...patch.w
 });
 
 /** Whether `id` is a track other tracks go through: what comes into it has been through their mix, and maybe through effects behind it. A microphone's hears that alone. */
-export function isGroupNode(patch: CoreDoc, id: string): boolean {
+export function isGroupNode(patch: CoreDoc, id: string, joints: ReadonlyMap<string, string> = jointsOf(patch)): boolean {
     if (patch.nodes.get(id)?.kind !== TRACK_KIND) return false;
     const seen = new Set<string>();
-    const mixed = (to: string): boolean => wiresInto(patch, to).some(({ from }) => {
+    const mixed = (to: string): boolean => wiresInto(patch, to, joints).some(({ from }) => {
         const [node] = splitRef(from);
         if (isStrip(patch, node)) return true;
         if (seen.has(node) || patch.nodes.get(node)?.kind === TRACK_KIND) return false;
@@ -102,18 +105,18 @@ export function ledIntoGroup(patch: CoreDoc, to: string): boolean {
 }
 
 /** Whether `id` is a track whose sounds are heard and that plays no instrument, nor a microphone's. */
-export function isSoundTrack(patch: CoreDoc, id: string): boolean {
+export function isSoundTrack(patch: CoreDoc, id: string, readOutputs?: ReadonlySet<string>): boolean {
     if (patch.nodes.get(id)?.kind !== TRACK_KIND || patch.wires.has(`${id}.sound`)) return false;
-    const from = new Set(patch.wires.values());
+    const from = readOutputs ?? new Set(patch.wires.values());
     return from.has(`${id}.audio`) && !from.has(`${id}.notes`);
 }
 
 /** The track that what the microphone `input` hears goes through, if there is one. */
-export function trackHearing(patch: CoreDoc, input: string): MicTrack | null {
+export function trackHearing(patch: CoreDoc, input: string, joints?: ReadonlyMap<string, string>): MicTrack | null {
     for (const [to, from] of patch.wires) {
         const [id, port] = splitRef(to);
         const track = port === 'sound' && splitRef(from)[0] === input ? patch.nodes.get(id) : undefined;
-        if (track?.kind === TRACK_KIND && !isGroupNode(patch, id)) return { id, live: Number(track.sets.get('monitor') ?? 1) >= 0.5 };
+        if (track?.kind === TRACK_KIND && !isGroupNode(patch, id, joints)) return { id, live: Number(track.sets.get('monitor') ?? 1) >= 0.5 };
     }
     return null;
 }
@@ -133,10 +136,18 @@ interface ThroughCable {
  * comes out of the track's mix, and a microphone's, out of its track; and
  * each of those that add up in one input.
  */
-export function throughCables(patch: CoreDoc, hidden: ReadonlySet<string>): ThroughCable[] {
+export function throughCables(patch: CoreDoc, hidden: ReadonlySet<string>, joints: ReadonlyMap<string, string> = jointsOf(patch)): ThroughCable[] {
     const cables: ThroughCable[] = [];
     const drawn = new Set<string>();
-    const joints = jointsOf(patch);
+    const groupCache = new Map<string, boolean>();
+    const isGroup = (node: string): boolean => {
+        let cached = groupCache.get(node);
+        if (cached === undefined) {
+            cached = isGroupNode(patch, node, joints);
+            groupCache.set(node, cached);
+        }
+        return cached;
+    };
     /** The cables to `to` that end in the input `at` backstage; `id` is the wire that lets go of one alone there. */
     const follow = (at: string, to: string, id: string, track?: string): void => {
         for (const wire of wiresInto(patch, at, joints)) {
@@ -144,7 +155,7 @@ export function throughCables(patch: CoreDoc, hidden: ReadonlySet<string>): Thro
             const known = wire.to === at ? id : wire.to;
             if (!hidden.has(node)) cables.push({ id: known, from: wire.from, to, ...(track ? { track } : {}) });
             else if (isStrip(patch, node)) follow(`${node}.audio`, to, known, track);
-            else if (port === 'audio' && isGroupNode(patch, node)) follow(`${node}.sound`, to, `${node}.sound`, track);
+            else if (port === 'audio' && isGroup(node)) follow(`${node}.sound`, to, `${node}.sound`, track);
             else if (port === 'audio') follow(`${node}.sound`, to, known, node);
             else if (port === 'notes' && !drawn.has(node)) {
                 drawn.add(node);
