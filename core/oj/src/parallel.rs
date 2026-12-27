@@ -524,6 +524,7 @@ impl Pool {
             });
             if let Some((src, bytes)) = migrated
                 && let Some(main_k) = main_wasm.of(&src.kind)
+                && main_wasm.loaded[main_k].from.identity == src.identity
             {
                 let _ = main_wasm.write_state_bytes(&node, main_k, &bytes);
             }
@@ -560,6 +561,7 @@ impl Pool {
             });
             if let Some((src, bytes)) = migrated
                 && let Some(main_k) = main_wasm.of(&src.kind)
+                && main_wasm.loaded[main_k].from.identity == src.identity
                 && let Ok(at) = main_wasm.write_state_bytes(&node_name, main_k, &bytes)
             {
                 updated.push((node_id, at));
@@ -639,14 +641,17 @@ impl Pool {
         if shard == 0 {
             return Ok(());
         }
-        let bytes = self.workers.get(shard - 1).and_then(|worker| {
+        let migrated = self.workers.get(shard - 1).and_then(|worker| {
             let mut inner = worker.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let bytes = inner.wasm.read_state_bytes(node).map(|(_, b)| b);
+            let state = inner.wasm.read_state_bytes(node);
             inner.wasm.remove_state(node);
-            bytes
+            state
         });
-        if let Some(bytes) = bytes {
-            main_wasm.write_state_bytes(node, main_kind, &bytes)?;
+        if let Some((src, bytes)) = migrated {
+            let dest = &main_wasm.loaded[main_kind].from;
+            if src.kind == dest.kind && src.identity == dest.identity {
+                main_wasm.write_state_bytes(node, main_kind, &bytes)?;
+            }
         }
         self.owner.insert(node.to_string(), 0);
         Ok(())
@@ -1018,6 +1023,7 @@ fn build_shard_wave(
                 let state = if worker.read_state_bytes(node_name).is_none()
                     && let Some((src_from, bytes)) = main_wasm.read_state_bytes(node_name)
                     && src_from.kind == from.kind
+                    && src_from.identity == from.identity
                 {
                     let at = worker.write_state_bytes(node_name, wk, &bytes)?;
                     main_wasm.remove_state(node_name);
