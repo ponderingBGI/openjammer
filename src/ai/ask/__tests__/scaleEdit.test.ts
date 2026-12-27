@@ -288,4 +288,85 @@ describe('agent edit & validation scaling', () => {
             );
         }
     });
+
+    it('preserves exact isCalled _ vs - and first-track-wins shared precedence in splitMusic and planMusic', () => {
+        const song: Arrangement = {
+            name: 'Precedence',
+            tempoBpm: 120,
+            ppq: 960,
+            timeSignature: [4, 4],
+            graph: { nodes: [], connections: [] },
+            tracks: [
+                { id: 'rev', ref: 'rev', name: 'My Room', shared: true, hears: [], clips: [] },
+                { id: 'other', ref: 'other', name: 'my-room', clips: [] },
+                { id: 'bass_line', ref: 'bass_line', name: 'foo-bar', clips: [] },
+            ],
+        };
+        const players: Players = {
+            kindOf: () => 'audio.poly',
+            reach: () => undefined,
+            whyNot: () => null,
+            instruments: () => ['other', 'bass_line'],
+            taken: () => false,
+            whyNoLane: () => null,
+            shared: () => ({ voice: 'audio.reverb' }),
+            reaches: () => true,
+        };
+
+        // Shared track at index 0 matches "my-room" via sharedName("My Room"), beating later track at index 1 with name="my-room".
+        const splitFirst = splitMusic('set my-room.gain -3', song);
+        expect('ops' in splitFirst).toBe(true);
+        const plannedFirst = planMusic(song, 'ops' in splitFirst ? splitFirst.ops : [], players, (p) => p);
+        expect('refused' in plannedFirst).toBe(false);
+        if (!('refused' in plannedFirst)) {
+            expect(plannedFirst.verbs).toEqual([{ kind: 'setTrackGain', trackId: 'rev', gainDb: -3 }]);
+        }
+
+        // track.name="foo-bar" must NOT match query "foo_bar" (plain() only applies to songId(nameOf(track)), not track.name).
+        const splitNoUnderscoreName = splitMusic('set foo_bar.gain -3', song);
+        expect('ops' in splitNoUnderscoreName && splitNoUnderscoreName.ops).toHaveLength(0);
+
+        // Shared track with id="rev", name="My Room" must NOT match case-variant "REV" (sharedName only compares track.name).
+        const splitNoRevUpper = splitMusic('set REV.gain -3', song);
+        expect('ops' in splitNoRevUpper && splitNoRevUpper.ops).toHaveLength(0);
+
+        // Track with escaped songId "bass_5fline" must NOT match "bass-5fline".
+        const splitNoDashEscaped = splitMusic('set bass-5fline.gain -3', song);
+        expect('ops' in splitNoDashEscaped && splitNoDashEscaped.ops).toHaveLength(0);
+    });
+
+    it('keeps cross-alias wires targeting a tracked instrument and its track input together in planEdit', async () => {
+        const { planEdit } = await import('../patchText');
+        const kinds = new Map([
+            ['ctl.keys', { id: 'ctl.keys', dir: '', in: [], out: [{ name: 'notes', flow: 'event' as const, type: 'note' }] }],
+            ['timeline.track', { id: 'timeline.track', dir: '', in: [{ name: 'input', flow: 'event' as const, type: 'note' }], out: [{ name: 'notes', flow: 'event' as const, type: 'note' }] }],
+            ['audio.poly', { id: 'audio.poly', dir: '', in: [{ name: 'notes', flow: 'event' as const, type: 'note' }], out: [{ name: 'audio', flow: 'stream' as const, type: 'audio' }] }],
+            ['note.mix', { id: 'note.mix', dir: '', in: [{ name: 'a', flow: 'event' as const, type: 'note' }, { name: 'b', flow: 'event' as const, type: 'note' }], out: [{ name: 'notes', flow: 'event' as const, type: 'note' }] }],
+        ]);
+        const nodes = new Map([
+            ['k1', { kind: 'ctl.keys', sets: new Map<string, string>() }],
+            ['k2', { kind: 'ctl.keys', sets: new Map<string, string>() }],
+            ['t1', { kind: 'timeline.track', sets: new Map<string, string>() }],
+            ['synth', { kind: 'audio.poly', sets: new Map<string, string>() }],
+        ]);
+        const wires = new Map([['synth.notes', 't1.notes']]);
+        const model = {
+            patch: { nodes, wires },
+            kinds,
+            layout: { nodes: new Map(), wires: new Map() },
+            song: { nodes: new Map(), wires: new Map() },
+        };
+        const planned = planEdit(
+            model as unknown as Parameters<typeof planEdit>[0],
+            new Set(nodes.keys()),
+            'wire k1.notes -> synth.notes\nwire k2.notes -> t1.input',
+            { placeOf: () => undefined },
+        );
+        expect('refused' in planned).toBe(false);
+        if (!('refused' in planned)) {
+            const wireTargets = [...planned.after.wires.values()];
+            expect(wireTargets).toContain('k1.notes');
+            expect(wireTargets).toContain('k2.notes');
+        }
+    });
 });

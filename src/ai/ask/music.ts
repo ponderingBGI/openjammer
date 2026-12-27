@@ -160,16 +160,16 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     const songTrackIds = new Set<string>();
     const songTrackById = new Map<string, ArrangementTrack[]>();
     const songTrackByRef = new Map<string, ArrangementTrack[]>();
-    const songTrackCalled = new Set<string>();
-    const songSharedCalled = new Set<string>();
-    const songDelIds = new Set<string>();
+    const songSongIds = new Set<string>();
+    const songNames = new Set<string>();
+    const songSharedSongIds = new Set<string>();
+    const songSharedNames = new Set<string>();
+    const songSharedNorm = new Set<string>();
     for (const track of song?.tracks ?? []) {
         const ownId = track.id !== undefined ? songId(track.id) : undefined;
         const sid = songId(nameOf(track));
-        songDelIds.add(sid);
-        songTrackCalled.add(sid);
-        songTrackCalled.add(plain(sid));
-        if (track.name !== undefined) songTrackCalled.add(track.name);
+        songSongIds.add(sid);
+        if (track.name !== undefined) songNames.add(track.name);
         if (ownId !== undefined) {
             songTrackIds.add(ownId);
             const list = songTrackById.get(ownId);
@@ -180,13 +180,15 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
         if (byRef) byRef.push(track);
         else songTrackByRef.set(track.ref, [track]);
         if (track.shared) {
-            songSharedCalled.add(sharedName(track.name ?? ''));
-            songSharedCalled.add(sid);
-            if (track.name !== undefined) songSharedCalled.add(track.name);
+            songSharedSongIds.add(sid);
+            if (track.name !== undefined) songSharedNames.add(track.name);
+            songSharedNorm.add(sharedName(track.name ?? ''));
         }
     }
+    const matchesExistingShared = (id: string) =>
+        songSharedNorm.has(sharedName(id)) || songSharedSongIds.has(id) || songSharedSongIds.has(plain(id)) || songSharedNames.has(id);
     /** The lane of an effect that tracks share goes by the name of the effect, which is a node too. */
-    const isShared = (id: string) => newShared.has(id) || songSharedCalled.has(id) || songSharedCalled.has(sharedName(id));
+    const isShared = (id: string) => newShared.has(id) || matchesExistingShared(id);
     const names: { op: Extract<MusicOp, { op: 'name' }>; part: number }[] = [];
     let sections = barsOfSections(song);
     /** Which part of the edit a line is in: what is so at once, and one for each `at`. */
@@ -208,13 +210,17 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
         return !newNodes.has(to!) ? kind !== undefined && !kind.out.some((port) => isSound(port) || isNotes(port)) : !newNodes.has(from!) && !newTracks.has(from!);
     };
     // What `gain` and `pan` are said of: a node of that name has inputs of its own.
-    const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || songTrackIds.has(id) || (titleOf(id) === undefined && (newTracks.has(id) || songTrackCalled.has(id) || songTrackCalled.has(plain(id)))));
+    const isTrack = (id: string) =>
+        !newNodes.has(id)
+        && (isShared(id)
+            || songTrackIds.has(id)
+            || (titleOf(id) === undefined && (newTracks.has(id) || songSongIds.has(id) || songSongIds.has(plain(id)) || songNames.has(id))));
     const delTracks = new Set<string>();
     for (const [i, line] of lines.entries()) {
         if (/^\s*(#|$)/.test(line)) continue;
         const [word, id] = line.trim().split(/\s+/);
         // A track is a node of the patch too, but it is the song that holds it.
-        if (word === 'del' && id !== undefined && (songDelIds.has(id) || songSharedCalled.has(id) || songSharedCalled.has(sharedName(id)))) {
+        if (word === 'del' && id !== undefined && (songSongIds.has(id) || matchesExistingShared(id))) {
             ops.push({ op: 'del', track: id });
             delTracks.add(id);
         } else if ((word === 'set' || word === 'unset') && LEVEL.test(id ?? '') && isTrack(LEVEL.exec(id!)![1]!)) {
@@ -639,39 +645,47 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     /** A loop that is changed in one place only says each of its notes from then on. */
     const sayEach = (clips: readonly ArrangementClip[]) => { for (const clip of clips) put(...writtenOut(now, clip, mint)); };
     let indexedTracks: readonly ArrangementTrack[] | null = null;
-    let bySongId = new Map<string, ArrangementTrack>();
-    let byCalled = new Map<string, ArrangementTrack>();
-    let byShared = new Map<string, ArrangementTrack>();
+    type IndexedTrack = { track: ArrangementTrack; index: number };
+    let bySongId = new Map<string, IndexedTrack>();
+    let byTrackName = new Map<string, IndexedTrack>();
+    let bySharedName = new Map<string, IndexedTrack>();
     let byNameKey = new Map<string, ArrangementTrack>();
     let byRef = new Map<string, ArrangementTrack>();
     const ensureIndex = () => {
         if (indexedTracks === now.tracks) return;
         indexedTracks = now.tracks;
         bySongId = new Map();
-        byCalled = new Map();
-        byShared = new Map();
+        byTrackName = new Map();
+        bySharedName = new Map();
         byNameKey = new Map();
         byRef = new Map();
-        for (const track of now.tracks) {
+        for (let index = 0; index < now.tracks.length; index++) {
+            const track = now.tracks[index]!;
             const key = nameOf(track);
             const sid = songId(key);
             if (!byNameKey.has(key)) byNameKey.set(key, track);
-            if (!bySongId.has(sid)) bySongId.set(sid, track);
+            if (!bySongId.has(sid)) bySongId.set(sid, { track, index });
             if (!byRef.has(track.ref)) byRef.set(track.ref, track);
-            if (!byCalled.has(sid)) byCalled.set(sid, track);
-            const p = plain(sid);
-            if (!byCalled.has(p)) byCalled.set(p, track);
-            if (track.name !== undefined && !byCalled.has(track.name)) byCalled.set(track.name, track);
+            if (track.name !== undefined && !byTrackName.has(track.name)) byTrackName.set(track.name, { track, index });
             if (track.shared) {
                 const sn = sharedName(track.name ?? '');
-                if (!byShared.has(sn)) byShared.set(sn, track);
+                if (!bySharedName.has(sn)) bySharedName.set(sn, { track, index });
             }
         }
     };
     const find = (word: string) => {
         ensureIndex();
         const id = plan.tracks.get(word) ?? word;
-        return bySongId.get(id) ?? byCalled.get(id) ?? byCalled.get(plain(id)) ?? byShared.get(sharedName(id));
+        const exact = bySongId.get(id);
+        if (exact) return exact.track;
+        let best: IndexedTrack | undefined;
+        const consider = (hit: IndexedTrack | undefined) => {
+            if (hit && (!best || hit.index < best.index)) best = hit;
+        };
+        consider(bySongId.get(plain(id)));
+        consider(byTrackName.get(id));
+        consider(bySharedName.get(sharedName(id)));
+        return best?.track;
     };
     const trackByKey = (key: string) => {
         ensureIndex();

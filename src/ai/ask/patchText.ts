@@ -297,13 +297,19 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
         return id;
     };
     const wireOps = ops.filter((one): one is Extract<CoreOp, { op: 'wire' }> => one.op === 'wire');
-    const wiresByTo = new Map<string, Extract<CoreOp, { op: 'wire' }>[]>();
-    for (const w of wireOps) {
-        const key = named(w.to);
-        const list = wiresByTo.get(key);
-        if (list) list.push(w);
-        else wiresByTo.set(key, [w]);
-    }
+    let wiresByTarget: Map<string, Extract<CoreOp, { op: 'wire' }>[]> | null = null;
+    const wiresIntoTarget = (to: string) => {
+        if (!wiresByTarget) {
+            wiresByTarget = new Map();
+            for (const w of wireOps) {
+                const target = end(w.to);
+                const list = wiresByTarget.get(target);
+                if (list) list.push(w);
+                else wiresByTarget.set(target, [w]);
+            }
+        }
+        return wiresByTarget.get(to) ?? [];
+    };
     for (const [i, op] of ops.entries()) {
         switch (op.op) {
             case 'node': {
@@ -316,9 +322,8 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 const to = end(op.to);
                 const from = start(op.from);
                 // What the edit itself wires there stays beside it.
-                const sameTo = wiresByTo.get(named(op.to)) ?? wireOps;
                 const asked = new Set<string>();
-                for (const one of sameTo) if (end(one.to) === to) asked.add(start(one.from));
+                for (const one of wiresIntoTarget(to)) asked.add(start(one.from));
                 say(...wireLines(after, model.kinds, from, to, mint, (other) => asked.has(other)));
                 touch(to);
                 touch(from);
@@ -331,7 +336,10 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 // Past a group of tracks, which the text does not show, it is known by the wire the canvas would pull.
                 const wires = straight.length || !op.from ? straight : [...seenCables(after)].filter(([, cable]) => cable.from === named(op.from!) && cable.to === named(op.to)).map(([wire]) => wire);
                 for (const wire of wires) pull(`unwire ${wire}`);
-                if (wires.length) touch(to);
+                if (wires.length) {
+                    touch(to);
+                    wiresByTarget = null;
+                }
                 break;
             }
             case 'set': {
@@ -355,11 +363,13 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 }
                 pull(printOp({ ...op, id }));
                 touched.add(id);
+                wiresByTarget = null;
                 break;
             }
             case 'del':
                 if (!model.patch.nodes.has(op.id)) return { refused: `there is no node ${op.id}` };
                 pull(...deleteLines({ ...model, patch: after }, [op.id]));
+                wiresByTarget = null;
                 break;
         }
     }
