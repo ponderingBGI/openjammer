@@ -61,4 +61,33 @@ describe('normalizeArrangement canonical note range collision safety', () => {
         // Idempotent second pass produces identical output.
         expect(normalizeArrangement(out)).toEqual(out);
     });
+
+    it('clears stale sourceAliases when a later source retains an id previously remapped from another key', () => {
+        const raw: Arrangement = {
+            name: 'alias-overwrite',
+            tempoBpm: 120,
+            ppq: 960,
+            graph: { nodes: [], connections: [] },
+            sources: {
+                a: { id: 'b', kind: 'midi', name: 'first', lengthTick: 960, notes: [] },
+                c: { id: 'a', kind: 'midi', name: 'second', lengthTick: 960, notes: [] },
+            },
+            tracks: [
+                {
+                    id: 't0',
+                    ref: 't0',
+                    clips: [
+                        { id: 'c0', sourceId: 'a', startTick: 0, lengthTick: 960 },
+                        { id: 'c1', sourceId: 'b', startTick: 960, lengthTick: 960 },
+                        { id: 'c2', sourceId: 'c', startTick: 1920, lengthTick: 960 },
+                    ],
+                },
+            ],
+        };
+
+        const out = normalizeArrangement(raw);
+        expect(Object.keys(out.sources!)).toEqual(['a', 'b']);
+        // Clip referencing 'a' must keep pointing to source 'a' (second), not stale alias 'b'.
+        expect(out.tracks[0]!.clips.map((c) => c.sourceId)).toEqual(['a', 'b', 'a']);
+    });
 });

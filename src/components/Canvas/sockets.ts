@@ -147,6 +147,11 @@ export class Sockets {
         return { left: paper.left, top: paper.top, scale: paper.width / level.offsetWidth || 1 };
     }
 
+    /** Previously measured card boxes in memory (zero DOM reads; safe to consult during render). */
+    cachedBoxes(): ReadonlyMap<string, CardBox> {
+        return this.#boxes;
+    }
+
     /** What is seen of each card on the page, where it is drawn next. */
     boxes(cards: Cards): Map<string, CardBox> {
         const boxes = new Map<string, CardBox>();
@@ -239,5 +244,6 @@ export function useSockets(level: RefObject<HTMLElement | null>, cards: Cards, c
     }, [sockets, cards, turn]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- as `at`
     const boxes = useCallback(() => sockets.boxes(cards), [sockets, cards, turn]);
-    return { at, boxes, forget, again, syncMounted };
+    const cachedBoxes = useCallback(() => sockets.cachedBoxes(), [sockets]);
+    return { at, boxes, cachedBoxes, forget, again, syncMounted };
 }

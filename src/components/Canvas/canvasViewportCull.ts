@@ -10,7 +10,6 @@
 
 import type { CablePoint } from '@openjammer/oj-ui';
 import type { GraphNode, Position } from '../../engine/types';
-import type { CardBox } from '../../utils/spawnPlacement';
 
 /** Patches at or below this size mount every card and cable without culling. */
 export const CULL_NODE_THRESHOLD = 120;
@@ -61,6 +60,9 @@ export function visibleCanvasBounds(
     };
 }
 
+/** Always-open group boundary panels can grow arbitrarily tall and are at most two per level. */
+const ALWAYS_MOUNTED_TYPES: ReadonlySet<string> = new Set(['input-panel', 'output-panel']);
+
 /**
  * Filter a large patch's nodes down to those intersecting `bounds` plus `pinned`.
  * Returns `null` when culling is inactive (small patch or unmeasured viewport).
@@ -69,19 +71,19 @@ export function cullCanvasNodes(
     nodes: ReadonlyMap<string, GraphNode>,
     bounds: WorldBounds | null,
     pinned: ReadonlySet<string>,
-    boxes?: ReadonlyMap<string, CardBox>,
+    boxes?: ReadonlyMap<string, { readonly width: number; readonly height: number }>,
 ): GraphNode[] | null {
     if (!bounds || nodes.size <= CULL_NODE_THRESHOLD) return null;
     const { minX, maxX, minY, maxY } = bounds;
     const visible: GraphNode[] = [];
     for (const node of nodes.values()) {
-        if (pinned.has(node.id)) {
+        if (pinned.has(node.id) || ALWAYS_MOUNTED_TYPES.has(node.type)) {
             visible.push(node);
             continue;
         }
         const box = boxes?.get(node.id);
-        const x = box ? box.x : node.position.x;
-        const y = box ? box.y : node.position.y;
+        const x = node.position.x;
+        const y = node.position.y;
         const w = box && box.width > DEFAULT_CARD_SIZE ? box.width : DEFAULT_CARD_SIZE;
         const h = box && box.height > DEFAULT_CARD_SIZE ? box.height : DEFAULT_CARD_SIZE;
         if (x <= maxX && x + w >= minX && y <= maxY && y + h >= minY) {

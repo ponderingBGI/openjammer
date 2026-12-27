@@ -242,8 +242,11 @@ export function normalizeArrangement(arr: Arrangement): Arrangement {
             if (id !== key) {
                 needsResort = true;
                 sourceAliases.set(key, id);
+            } else if (sourceAliases.size > 0) {
+                sourceAliases.delete(key);
             }
             if (source.id !== id) sourceAliases.set(source.id, id);
+            else if (sourceAliases.size > 0) sourceAliases.delete(id);
             if (source.kind === 'midi') {
                 const srcNotes = source.notes;
                 const notes = new Array<ArrangementNote>(srcNotes.length);
