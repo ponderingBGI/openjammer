@@ -591,6 +591,155 @@ pub fn held_up() -> [i64; 3] {
     [0; 3]
 }
 
+/// The first word of a shared host wake door: "OJPD".
+pub const DOOR_MAGIC: u32 = 0x4f4a_5044;
+/// Maximum number of sharded audio worker lanes in a [`Door`].
+pub const MAX_DOOR_LANES: usize = 8;
+const DOOR_LANES_AT: usize = 8;
+const DOOR_FIRST_LANE_AT: usize = 64;
+const DOOR_LANE_STRIDE: usize = 64;
+const DOOR_BYTES: usize = DOOR_FIRST_LANE_AT + MAX_DOOR_LANES * DOOR_LANE_STRIDE;
+
+/// Shared-memory wake door for one plugin host process.
+///
+/// Instead of spawning one OS thread per plugin instance (causing severe
+/// oversubscription at 16–32+ instances), a host process runs a bounded pool of
+/// `lanes` worker threads, each pinned to `instance % lanes`. Each lane has its
+/// own cache line with a sequence word and waiter counter using the same
+/// lost-wakeup-free Dekker `SeqCst` futex protocol as [`Region`].
+pub struct Door {
+    map: MmapRaw,
+    lanes: usize,
+}
+
+impl Door {
+    /// Create a new wake door file for `lanes` worker shards (`1..=MAX_DOOR_LANES`).
+    pub fn create(path: &Path, lanes: usize) -> std::io::Result<Door> {
+        let lanes = lanes.clamp(1, MAX_DOOR_LANES);
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path)?;
+        file.set_len(DOOR_BYTES as u64)?;
+        let map = MmapRaw::map_raw(&file)?;
+        let door = Door { map, lanes };
+        door.word(4).store(VERSION, Ordering::Relaxed);
+        door.word(DOOR_LANES_AT)
+            .store(lanes as u32, Ordering::Relaxed);
+        door.word(0).store(DOOR_MAGIC, Ordering::Release);
+        Ok(door)
+    }
+
+    /// Map an existing wake door file created by the engine.
+    pub fn open(path: &Path) -> std::io::Result<Door> {
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        let bad = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_string());
+        if (file.metadata()?.len() as usize) < DOOR_BYTES {
+            return Err(bad("the wake door is too short"));
+        }
+        let map = MmapRaw::map_raw(&file)?;
+        if map.len() < DOOR_BYTES {
+            return Err(bad("the wake door is too short"));
+        }
+        let mut door = Door { map, lanes: 1 };
+        if door.word(0).load(Ordering::Acquire) != DOOR_MAGIC
+            || door.word(4).load(Ordering::Relaxed) != VERSION
+        {
+            return Err(bad("the wake door version does not match"));
+        }
+        let lanes = door.word(DOOR_LANES_AT).load(Ordering::Relaxed) as usize;
+        if !(1..=MAX_DOOR_LANES).contains(&lanes) {
+            return Err(bad("the wake door lane count is out of range"));
+        }
+        door.lanes = lanes;
+        Ok(door)
+    }
+
+    /// Number of sharded worker lanes in this door.
+    pub fn lanes(&self) -> usize {
+        self.lanes
+    }
+
+    /// Lane index assigned to plugin instance `instance`.
+    pub fn lane_for(&self, instance: u32) -> usize {
+        (instance as usize) % self.lanes
+    }
+
+    fn word(&self, at: usize) -> &AtomicU32 {
+        assert!(at.is_multiple_of(4) && at + 4 <= DOOR_BYTES);
+        // SAFETY: `self.map` is page-aligned and at least `DOOR_BYTES` long.
+        unsafe { &*(self.map.as_mut_ptr().add(at) as *const AtomicU32) }
+    }
+
+    fn lane_words(&self, lane: usize) -> (&AtomicU32, &AtomicU32) {
+        let base = DOOR_FIRST_LANE_AT + (lane % self.lanes) * DOOR_LANE_STRIDE;
+        (self.word(base), self.word(base + 4))
+    }
+
+    /// Notify the worker lane owning `instance` that work is ready, eliding
+    /// `FUTEX_WAKE` when that worker is already awake/spinning.
+    pub fn ring(&self, instance: u32) {
+        self.ring_lane(self.lane_for(instance));
+    }
+
+    /// Notify worker `lane` directly.
+    pub fn ring_lane(&self, lane: usize) {
+        let (seq, waiters) = self.lane_words(lane);
+        seq.fetch_add(1, Ordering::Release);
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if waiters.load(Ordering::Relaxed) != 0 {
+            wake(seq);
+        }
+    }
+
+    /// Wake every lane (used on clean shutdown).
+    pub fn ring_all(&self) {
+        for lane in 0..self.lanes {
+            let (seq, _) = self.lane_words(lane);
+            seq.fetch_add(1, Ordering::Release);
+            wake(seq);
+        }
+    }
+
+    /// Current sequence number of `lane`.
+    pub fn seq_lane(&self, lane: usize) -> u32 {
+        self.lane_words(lane).0.load(Ordering::Acquire)
+    }
+
+    /// Wait until `lane`'s sequence number advances past `last`, or `patience`
+    /// elapses. Uses a brief spin before parking via Dekker `SeqCst` futex wait.
+    pub fn wait_lane(&self, lane: usize, last: u32, patience: Duration) -> Option<u32> {
+        const SPIN: Duration = Duration::from_micros(20);
+        let (word, waiters) = self.lane_words(lane);
+        let began = Instant::now();
+        let until = began + patience;
+        loop {
+            let now = word.load(Ordering::Acquire);
+            if now != last {
+                return Some(now);
+            }
+            let time = Instant::now();
+            let left = until.checked_duration_since(time)?;
+            if left.is_zero() {
+                return None;
+            }
+            if time.saturating_duration_since(began) < SPIN {
+                (0..16).for_each(|_| std::hint::spin_loop());
+                continue;
+            }
+            waiters.fetch_add(1, Ordering::SeqCst);
+            let recheck = word.load(Ordering::SeqCst);
+            if recheck != last {
+                waiters.fetch_sub(1, Ordering::Relaxed);
+                return Some(recheck);
+            }
+            wait_on(word, recheck, left);
+            waiters.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
 /// Sleep until `word` may no longer hold `expected`, or `timeout` passes. It
 /// may also return early for no reason; callers look again.
 #[cfg(target_os = "linux")]
@@ -759,6 +908,41 @@ mod tests {
             );
         }
         worker.join().unwrap();
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn door_rings_and_wakes_sharded_lanes_without_lost_wakeups() {
+        let path = scratch("door");
+        let engine = Door::create(&path, 4).unwrap();
+        let host = std::sync::Arc::new(Door::open(&path).unwrap());
+        assert_eq!(host.lanes(), 4);
+        assert_eq!(engine.lane_for(7), 3);
+
+        let mut threads = Vec::new();
+        for lane in 0..4 {
+            let host = std::sync::Arc::clone(&host);
+            threads.push(std::thread::spawn(move || {
+                let mut seen = 0u32;
+                let mut wakes = 0u32;
+                while wakes < 250 {
+                    let Some(next) = host.wait_lane(lane, seen, Duration::from_secs(5)) else {
+                        panic!("lost wakeup on lane {lane} after {wakes}");
+                    };
+                    wakes += next.wrapping_sub(seen);
+                    seen = next;
+                }
+            }));
+        }
+        for i in 0..1_000u32 {
+            if i.is_multiple_of(200) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            engine.ring(i);
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
         std::fs::remove_file(&path).unwrap();
     }
 }

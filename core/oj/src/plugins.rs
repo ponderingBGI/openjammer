@@ -2093,6 +2093,8 @@ struct Process {
     /// The folder of its regions, which it may write when it is confined,
     /// beside the plugin's home. It goes when the process does.
     dir: PathBuf,
+    /// Shared multi-lane wake door for the host's bounded sharded worker pool.
+    door: Option<oj_wire::Door>,
     /// What is said to the host goes through here to a thread that writes
     /// it: a state can be megabytes, and the sound does not wait until the
     /// host has read them.
@@ -2123,6 +2125,10 @@ impl Process {
             STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let lanes = std::thread::available_parallelism()
+            .map_or(4, |n| n.get())
+            .clamp(1, oj_wire::MAX_DOOR_LANES);
+        let door = oj_wire::Door::create(&dir.join("door"), lanes).ok();
         let homes = crate::plughome::homes_dir();
         let looks = false;
         let lasting = homes.as_deref().map(|homes| Lasting { homes, looks });
@@ -2222,6 +2228,7 @@ impl Process {
             heard: Instant::now(),
             came: Vec::new(),
             dir,
+            door,
             said: Some(said),
             answers,
             told,
@@ -4153,10 +4160,15 @@ impl Hosts {
         n.seq = n.seq.wrapping_add(1);
         n.blocks += 1;
         let seq = n.seq;
+        let instance = n.instance;
         n.posted = Instant::now();
         region.post(seq);
+        let host = n.plugin.file.as_ref().and_then(|f| self.processes.get(f));
+        if let Some(door) = host.and_then(|p| p.door.as_ref()) {
+            door.ring(instance);
+        }
         if self.live {
-            n.bring_first(n.plugin.file.as_ref().and_then(|f| self.processes.get(f)));
+            n.bring_first(host);
         }
         Post::Works
     }
