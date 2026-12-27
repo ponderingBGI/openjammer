@@ -40,16 +40,20 @@ function asTool({ name, description, parameters, reads }: AskTool): Tool {
     return { name, description, inputSchema: parameters, annotations: { readOnlyHint: !!reads, destructiveHint: false, openWorldHint: false } } as Tool;
 }
 
+export type DoorTarget = Pick<Pages, 'port' | 'isIn' | 'isThere' | 'onTools' | 'letIn' | 'call'>;
+
 interface DoorServerOptions {
     version: string;
-    pages: Pages;
+    pages: DoorTarget;
     /** The agent has said its name. */
     met: (name: string) => void;
     /** Open Openjammer for the person, so that it finds this door. Answers with the address. */
     openPage: () => Promise<{ opened: boolean; url: string }>;
+    /** True when running headless (`--patch <file.oj>`), where no browser is needed. */
+    headless?: boolean;
 }
 
-export function doorServer({ version, pages, met, openPage }: DoorServerOptions): Server {
+export function doorServer({ version, pages, met, openPage, headless = false }: DoorServerOptions): Server {
     const server = new Server({ name: 'openjammer', title: 'Openjammer', version }, { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS });
     // What works only in the desktop app is listed once that has said it is there.
     let tools: readonly AskTool[] = ASK_TOOLS.filter((tool) => !tool.desktop);
@@ -75,6 +79,7 @@ export function doorServer({ version, pages, met, openPage }: DoorServerOptions)
     });
 
     async function open(signal: AbortSignal): Promise<Answer> {
+        if (headless) return pages.call('open', {}, signal);
         if (pages.isIn) return { ok: true, text: 'Openjammer is open, and you are let in.' };
         if (!pages.port) return { ok: false, text: 'Too many agents are connected to Openjammer on this computer. Ask the person to close one, and to start you again.' };
         if (!pages.isThere) {

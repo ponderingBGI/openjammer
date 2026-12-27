@@ -15,18 +15,20 @@ oj: run Openjammer patches
                                          --clocks lists the clock of each node,
                                          --formats what each wire carries and
                                          the converters put on wires
-  oj render <patch> [--seconds N | --song] [--tail N|auto] [--out FILE] [--rate HZ]
-           [--bits 16|24|32f] [--format wav|flac] [--values FILE.csv] [--pictures DIR]
-           [--input-file FILE.wav] [--takes DIR] [--only TRACK]
+  oj render <patch> [--seconds N | --song] [--from SEC] [--until BEATS] [--tail N|auto]
+           [--out FILE] [--rate HZ] [--bits 16|24|32f] [--format wav|flac]
+           [--values FILE.csv] [--pictures DIR] [--input-file FILE.wav]
+           [--takes DIR] [--only TRACK]
                                        run a patch on the offline clock; --song
                                          plays until the transport reaches the
-                                         end of the song's last clip, and --tail
-                                         keeps N seconds more (auto: until it is
-                                         quiet); --out writes a WAV of 32-bit
-                                         floats unless --bits and --format say
-                                         otherwise (16 bits are dithered);
-                                         --only plays one track of the song
-                                         alone, without the master;
+                                         end of the song's last clip (or --until
+                                         BEATS, keeping audio from --from SEC),
+                                         and --tail keeps N seconds more (auto:
+                                         until it is quiet); --out writes a WAV
+                                         of 32-bit floats unless --bits and
+                                         --format say otherwise (16 bits are
+                                         dithered); --only plays one track of
+                                         the song alone, without the master;
                                          --values writes what its ctl.probe
                                          nodes read; --input-file is what
                                          audio.in hears; --takes keeps what
@@ -342,6 +344,8 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or("--latency needs a number of milliseconds")?
             }
             "--song" => args.render.push(("length", "song".into())),
+            "--from" => args.render.push(("from", value("--from")?)),
+            "--until" => args.render.push(("until", value("--until")?)),
             "--tail" => args.render.push(("tail", value("--tail")?)),
             "--only" => args.render.push(("only", value("--only")?)),
             "--bits" => args.render.push(("bits", value("--bits")?)),

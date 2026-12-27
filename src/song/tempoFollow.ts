@@ -15,11 +15,23 @@ import type { SongTempo } from './types';
 
 const KEPT = 'openjammer.tempo-follows';
 
+const readKept = (): boolean => {
+    try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem(KEPT) === 'on';
+    } catch {
+        return false;
+    }
+};
+
 /** Whether the song goes along with the tempo of who plays. Off at first: most music keeps one. */
-export const useTempoFollows = create<{ on: boolean }>(() => ({ on: localStorage.getItem(KEPT) === 'on' }));
+export const useTempoFollows = create<{ on: boolean }>(() => ({ on: readKept() }));
 
 export function setTempoFollows(on: boolean): void {
-    localStorage.setItem(KEPT, on ? 'on' : 'off');
+    try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(KEPT, on ? 'on' : 'off');
+    } catch {
+        // Ignore unavailable storage in headless/private contexts.
+    }
     useTempoFollows.setState({ on });
 }
 

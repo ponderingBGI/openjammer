@@ -18,10 +18,22 @@ const QUICK = 0.5;
 /** Triplets are taken only where they fit this much better. */
 const CLEARLY = 0.6;
 
-export const useInTime = create<{ on: boolean }>(() => ({ on: localStorage.getItem(KEPT) === 'on' }));
+const readKept = (): boolean => {
+    try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem(KEPT) === 'on';
+    } catch {
+        return false;
+    }
+};
+
+export const useInTime = create<{ on: boolean }>(() => ({ on: readKept() }));
 
 export function setInTime(on: boolean): void {
-    localStorage.setItem(KEPT, on ? 'on' : 'off');
+    try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(KEPT, on ? 'on' : 'off');
+    } catch {
+        // Ignore unavailable storage in headless/private contexts.
+    }
     useInTime.setState({ on });
 }
 
