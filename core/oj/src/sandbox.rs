@@ -154,6 +154,8 @@ struct Plan {
     silent_started: bool,
     /// Last observed `gain` or `pan` bit pattern for settled-fader tracking.
     last_param: u32,
+    /// Last observed `glide` bit pattern for `audio.gain` settled-fader tracking.
+    last_glide: u32,
     /// Frames elapsed with unchanged parameter since the last parameter change.
     settled_frames: u32,
 }
@@ -1385,6 +1387,7 @@ impl Sandbox {
                 silent: SilentKind::None,
                 silent_started: false,
                 last_param: 0,
+                last_glide: 0,
                 settled_frames: 0,
             };
             program.nodes.len()
@@ -1455,6 +1458,7 @@ impl Sandbox {
                 silent,
                 silent_started: false,
                 last_param: 0,
+                last_glide: 0,
                 settled_frames: 0,
             };
             // Said each time the patch is prepared while it waits, so that
@@ -2215,14 +2219,17 @@ impl Sandbox {
                 let to = io.value(&step.ins[1]);
                 let glide = io.value(&step.ins[2]);
                 let bits = to.to_bits();
+                let glide_bits = glide.to_bits();
                 let needed = if glide <= 0.0 {
                     0
                 } else {
                     ((4.0 * glide * io.sample_rate).ceil() as u32).saturating_add(4)
                 };
-                if !plan.silent_started || plan.last_param != bits {
+                if !plan.silent_started || plan.last_param != bits || plan.last_glide != glide_bits
+                {
                     plan.silent_started = true;
                     plan.last_param = bits;
+                    plan.last_glide = glide_bits;
                     plan.settled_frames = if glide <= 0.0 {
                         u32::MAX
                     } else {
