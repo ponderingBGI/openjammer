@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4173;
+const PORT = Number(process.env.OJ_PERF_PORT ?? '4173');
 
 export default defineConfig({
     testDir: './e2e/perf',
@@ -28,7 +28,7 @@ export default defineConfig({
     webServer: {
         command: `bun run build && bun run preview --port ${PORT} --strictPort`,
         url: `http://localhost:${PORT}`,
-        reuseExistingServer: !process.env.CI,
+        reuseExistingServer: !process.env.CI && !process.env.OJ_PERF_PORT,
         timeout: 180_000,
     },
 });
