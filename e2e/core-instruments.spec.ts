@@ -74,7 +74,7 @@ test('instruments are tried one after the other by their pictures, each is heard
     await openCard(page, 'synth');
     const before = (await synth.boundingBox())!;
     await synth.getByRole('button', { name: /^synth plays Synth/ }).click();
-    await expect(pictures.getByRole('option')).toHaveCount(37);
+    await expect(pictures.getByRole('option')).toHaveCount(39);
     await still(page, 'synth');
 
     // They stand on the card, clear of the transport, with no keyboard on.

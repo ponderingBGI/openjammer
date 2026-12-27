@@ -167,6 +167,7 @@ test('the assistant\'s Rust node: after a no nothing is written; after a yes it 
 test('Settings: the Rust row follows the app, with one action at a time', async ({ page }, testInfo) => {
     await open(page, testInfo.outputPath('project'), { state: 'absent', confined: false });
     await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: /^App/ }).click();
     const row = page.locator('[data-rust-row]');
     await expect(row).toHaveAttribute('data-rust-row', 'absent');
     await expect(row.locator('[data-rust-state]')).toHaveText('None');
