@@ -2292,3 +2292,129 @@ fn a_bend_is_from_one_end_of_the_strip_to_the_other() {
         assert!(said.contains(why), "{said}");
     }
 }
+
+#[test]
+fn overlapping_audio_clips_with_shorter_followers_survive_cursor_advances_and_seeks() {
+    let hash_a = oj_core::hash::of(b"long-clip");
+    let hash_b = oj_core::hash::of(b"short-clip");
+    let hex_a = oj_core::hash::hex(&hash_a);
+    let hex_b = oj_core::hash::hex(&hash_b);
+    // Long clip spans beats 0..8 (constant 0.25); short clip spans beats 1..2 (constant 0.5).
+    // At beat 3, short clip has ended but long clip is still ringing: audio_cursor must not skip it.
+    let text = format!(
+        "node song song ppq=960\n\
+         node t track\n\
+         node sa audio sound=blob:{hex_a}\n\
+         node sb audio sound=blob:{hex_b}\n\
+         node c0 clip track=\"t\" source=\"sa\" at=0 len=7680\n\
+         node c1 clip track=\"t\" source=\"sb\" at=960 len=960\n\
+         node c2 clip track=\"t\" source=\"sb\" at=3840 len=960"
+    );
+    let mut run = Run::new(&text, settings(120.0));
+    run.conductor.give_sound(
+        hash_a,
+        Sound {
+            samples: vec![0.25; 250_000].into(),
+            channels: 1,
+            rate: RATE as f32,
+            attacks: Vec::new(),
+        },
+    );
+    run.conductor.give_sound(
+        hash_b,
+        Sound {
+            samples: vec![0.5; 48_000].into(),
+            channels: 1,
+            rate: RATE as f32,
+            attacks: Vec::new(),
+        },
+    );
+    // 1 beat = 24,000 frames at 120 BPM / 48 kHz. Play 5 beats forward (120,000 frames).
+    run.play(120_000, 64);
+    let sample_at = |run: &Run, frame: usize| run.sound[frame].0;
+    // Beat 0.5: only long clip (0.25).
+    assert!((sample_at(&run, 12_000) - 0.25).abs() < 1e-3);
+    // Beat 1.5: long + short (0.75).
+    assert!((sample_at(&run, 36_000) - 0.75).abs() < 1e-3);
+    // Beat 3.0: short ended, long still ringing (0.25).
+    assert!((sample_at(&run, 72_000) - 0.25).abs() < 1e-3);
+    // Beat 4.5: long + c2 (0.75).
+    assert!((sample_at(&run, 108_000) - 0.75).abs() < 1e-3);
+    // Seek back to beat 1.25 and verify long + short both play again.
+    let base = run.sound.len();
+    run.block(64, &[(0, Command::Seek(1.25))]);
+    run.play(6_400, 64);
+    assert!((run.sound[base + 3_200].0 - 0.75).abs() < 1e-3);
+    // Seek forward to beat 6.0 and verify only long clip rings.
+    let base2 = run.sound.len();
+    run.block(64, &[(0, Command::Seek(6.0))]);
+    run.play(6_400, 64);
+    assert!((run.sound[base2 + 3_200].0 - 0.25).abs() < 1e-3);
+}
+
+#[test]
+fn many_tracks_play_notes_and_mix_lanes_accurately() {
+    const TRACKS: usize = 256;
+    let mut text = String::from("node song song ppq=960\n");
+    let mut nodes = Vec::with_capacity(TRACKS);
+    for t in 0..TRACKS {
+        let id = format!("t{t:03}");
+        nodes.push((id.clone(), Some("clock".to_string())));
+        text.push_str(&format!(
+            "node {id} track gain=0.5\n\
+             node m{t} midi len=3840\n\
+             node n{t} note of=\"m{t}\" at=960 len=480 key={}\n\
+             node c{t} clip track=\"{id}\" source=\"m{t}\" at=0 len=3840\n\
+             node l{t} automation track=\"{id}\" target=\"pan\" interp=\"Linear\" points=\"0:-0.5 1920:0.5\"\n",
+            48 + (t % 24)
+        ));
+    }
+    let mut conductor = Conductor::new();
+    conductor.prepare(&nodes);
+    conductor.transports(&["clock".to_string()]);
+    conductor.set_song(Song::from_patch(&read("song", &text).unwrap()));
+    let mut transport = Transport::new(RATE);
+    let cfg = settings(120.0);
+    let mut ons = vec![0usize; TRACKS];
+    let mut offs = vec![0usize; TRACKS];
+    let mut start = 0u64;
+    // Run 2 beats = 48,000 frames in 64-frame blocks (750 blocks).
+    for _ in 0..750 {
+        conductor.begin_block(64);
+        let mut sink = Forward {
+            conductor: &mut conductor,
+            beats: Vec::new(),
+            start,
+        };
+        transport.block(cfg.clone(), &[], 64, &mut sink);
+        let playing = transport.motion() == oj_transport::Motion::Playing;
+        conductor.ended("clock", 64, playing);
+        conductor.stood("clock", transport.head().position, transport.position());
+        for (t, (id, _)) in nodes.iter().enumerate() {
+            conductor.play(id, true, &[], false, &mut |ev| {
+                let status = ev.data[0] >> 20 & 0xf;
+                let vel = ev.data[1] >> 16;
+                if status == 0x9 && vel > 0 {
+                    ons[t] += 1;
+                } else {
+                    offs[t] += 1;
+                }
+                true
+            });
+        }
+        start += 64;
+    }
+    assert!(
+        ons.iter().all(|&c| c == 1),
+        "each track should emit 1 note on"
+    );
+    assert!(
+        offs.iter().all(|&c| c == 1),
+        "each track should emit 1 note off"
+    );
+    // At beat 2.0 (tick 1920), pan lane reaches +0.5 on every track.
+    for (id, _) in &nodes {
+        let mix = conductor.mix(id);
+        assert!((mix.pan - 0.5).abs() < 1e-2, "{id}: pan={}", mix.pan);
+    }
+}
