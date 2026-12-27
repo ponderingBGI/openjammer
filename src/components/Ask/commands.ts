@@ -237,7 +237,8 @@ function withTaken(query: string, found: Fitting[], ctx: ActionCtx): Fitting[] {
     const is = ({ action }: Fitting) => (action.frecencyKey ?? action.id) === taken.key;
     const had = found.find(is);
     const action = had?.action ?? queryActions(ctx, { surface: 'palette' }).find((one) => (one.frecencyKey ?? one.id) === taken.key && !one.disabledReason && !one.away);
-    if (!action) return found;
+    // A plugin taken out by its name once is not what its name means after that.
+    if (!action || (namesOf(action).takesOut && !names(query, action) && !calledSo(query, action))) return found;
     const first = taken.times >= MEANT_FROM || !found[0]?.named;
     if (had && !first) return found;
     const others = found.filter((one) => one !== had);
