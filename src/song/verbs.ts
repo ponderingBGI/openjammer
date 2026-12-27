@@ -275,10 +275,14 @@ function mapTrack(
     return next;
 }
 function withOptional<T extends object, K extends keyof T>(object: T, key: K, value: T[K] | undefined, keep: (value: T[K]) => boolean = () => true): T {
-    const copy = { ...object };
-    if (value === undefined || !keep(value)) delete copy[key];
-    else copy[key] = value;
-    return copy;
+    if (value === undefined || !keep(value)) {
+        if (!(key in object)) return object;
+        const copy = { ...object };
+        delete copy[key];
+        return copy;
+    }
+    if (key in object && object[key] === value) return object;
+    return { ...object, [key]: value };
 }
 
 function locateTrack(arr: Arrangement, trackId: string, ctx?: BatchContext): { ti: number; track: ArrangementTrack } {
