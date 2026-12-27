@@ -51,10 +51,19 @@ export function paintClipCanvas(
     { above = 4, below, part = { left: 0, width } }: { above?: number; below?: number; part?: Part } = {},
 ) {
     const ratio = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.ceil(part.width * ratio));
-    canvas.height = Math.max(1, Math.ceil(height * ratio));
+    const targetW = Math.max(1, Math.ceil(part.width * ratio));
+    const targetH = Math.max(1, Math.ceil(height * ratio));
+    const resized = canvas.width !== targetW || canvas.height !== targetH;
+    if (resized) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+    }
     const context = canvas.getContext('2d');
     if (!context) return;
+    if (!resized) {
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.clearRect(0, 0, targetW, targetH);
+    }
     context.setTransform(ratio, 0, 0, ratio, -part.left * ratio, 0);
     if (source.kind === 'midi') {
         const { top, row } = pitchRows(range, height, { above, below });

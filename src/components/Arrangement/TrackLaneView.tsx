@@ -65,8 +65,7 @@ function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phr
     }, [sounds, phrase, track, tb, ppq, at]);
 }
 
-/** Rendered when something of its own changes, and not for each step of a scroll. */
-export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, takesHeight = 0, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1, anySolo, timebase: sharedTimebase }: {
+interface TrackLaneViewProps {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -97,7 +96,44 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
     anySolo?: boolean;
     /** Precomputed arrangement timebase shared across lanes. */
     timebase?: ReturnType<typeof timebase>;
-}) {
+}
+
+function sameTrackLaneProps(prev: TrackLaneViewProps, next: TrackLaneViewProps): boolean {
+    if (
+        prev.track !== next.track ||
+        prev.pxPerTick !== next.pxPerTick ||
+        prev.visibleStartTick !== next.visibleStartTick ||
+        prev.visibleEndTick !== next.visibleEndTick ||
+        prev.laneHeight !== next.laneHeight ||
+        prev.openHeight !== next.openHeight ||
+        prev.takesHeight !== next.takesHeight ||
+        prev.index !== next.index ||
+        prev.blank !== next.blank ||
+        prev.lane !== next.lane ||
+        prev.soundOver !== next.soundOver ||
+        prev.gap !== next.gap ||
+        prev.shown !== next.shown ||
+        prev.anySolo !== next.anySolo ||
+        prev.timebase !== next.timebase
+    ) return false;
+    if (prev.arrangement === next.arrangement) return true;
+    // Only skip when parent precomputed solo/timebase and this is an ungrouped, non-group lane whose own track & shared song data did not change.
+    if (prev.anySolo === undefined || next.anySolo === undefined) return false;
+    if (prev.track.into || next.track.into) return false;
+    if (
+        prev.arrangement.sources !== next.arrangement.sources ||
+        prev.arrangement.locations !== next.arrangement.locations ||
+        prev.arrangement.ppq !== next.arrangement.ppq ||
+        prev.arrangement.tempoBpm !== next.arrangement.tempoBpm ||
+        prev.arrangement.tempos !== next.arrangement.tempos ||
+        prev.arrangement.tracks.length !== next.arrangement.tracks.length
+    ) return false;
+    const trackId = next.track.id ?? next.track.ref;
+    return !isGroup(prev.arrangement.tracks, trackId) && !isGroup(next.arrangement.tracks, trackId);
+}
+
+/** Rendered when something of its own changes, and not for each step of a scroll. */
+export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, takesHeight = 0, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1, anySolo, timebase: sharedTimebase }: TrackLaneViewProps) {
     const trackId = track.id ?? track.ref;
     const trackClipIds = useMemo(() => {
         const set = new Set<string>();
@@ -251,7 +287,7 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
         return source?.kind === 'midi' ? source.notes : [];
     }) : EMPTY_NOTES), [openSource, arrangement.sources, track.clips]);
     const look = openSource?.kind === 'midi' ? fitPitches(open!.pitches ?? openingPitches(openSource.notes.length ? openSource.notes : fallbackOpenNotes, room, drums, track.name), room, drums) : range;
-    const pitches = betweenPitches(range, look, at);
+    const pitches = useMemo(() => betweenPitches(range, look, at), [range, look, at]);
     const below = 4 + (VELOCITY_HEIGHT - 4) * at;
     // The strip for a name stands above the notes where a clip has one to say; the open clip has its own.
     const named = laneHeight >= NAMED_LANE && (faulted || track.clips.some((clip) => clipName(clip, arrangement.sources?.[clip.sourceId], track.name ?? track.ref) !== undefined));
@@ -297,10 +333,11 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
                         if (primary && phase === 'press') {
                             context.setSelection('arrangement', { clipIds: current.includes(clip.id!) ? current.filter((id) => id !== clip.id) : [...current, clip.id!] });
                         } else if (extend && phase === 'press') {
-                            const selected = arrangement.tracks.flatMap((item) => item.clips).filter((item) => item.id !== undefined && current.includes(item.id));
+                            const live = useArrangementStore.getState().arrangement ?? arrangement;
+                            const selected = live.tracks.flatMap((item) => item.clips).filter((item) => item.id !== undefined && current.includes(item.id));
                             const from = selected.length ? Math.min(...selected.map((item) => item.startTick)) : clip.startTick;
                             const to = Math.max(clip.startTick + clip.lengthTick, ...(selected.map((item) => item.startTick + item.lengthTick)));
-                            const ids = arrangement.tracks.flatMap((item) => item.clips).filter((item) => item.startTick < to && item.startTick + item.lengthTick > Math.min(from, clip.startTick)).map((item) => item.id!);
+                            const ids = live.tracks.flatMap((item) => item.clips).filter((item) => item.startTick < to && item.startTick + item.lengthTick > Math.min(from, clip.startTick)).map((item) => item.id!);
                             context.setSelection('arrangement', { clipIds: [...new Set([...current, ...ids])] });
                         } else if (!primary && !extend && ((phase === 'press' && !current.includes(clip.id!)) || phase === 'release')) {
                             context.setSelection('arrangement', { clipIds: [clip.id!] });
@@ -315,7 +352,7 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
             </div>
             {takesHeight > 0 && <TakesView arrangement={arrangement} track={track} pxPerTick={pxPerTick} sight={sight} />}
             {visibleAutomation && <AutomationLaneView arrangement={arrangement} track={track} lane={visibleAutomation} pxPerTick={pxPerTick} />}
-            {!at && !blank && <div className="arrangement-lane__resize" role="separator" aria-orientation="horizontal" aria-label={`Resize ${track.name ?? track.ref} lane`} tabIndex={0} style={{ top: laneHeight - 7 }} onDoubleClick={() => useTrackLaneViewStore.getState().fitLane(trackId)} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); const startY = event.clientY; const before = laneHeight; const all = event.altKey; const ids = arrangement.tracks.map((item) => item.id ?? item.ref); const cleanup = ownPointerGesture(event.pointerId, { move(move) { const next = before + move.clientY - startY; const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, next); else view.setLaneHeight(trackId, next); }, commit() { cleanup(); }, abort() { const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, before); else view.setLaneHeight(trackId, before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />}
+            {!at && !blank && <div className="arrangement-lane__resize" role="separator" aria-orientation="horizontal" aria-label={`Resize ${track.name ?? track.ref} lane`} tabIndex={0} style={{ top: laneHeight - 7 }} onDoubleClick={() => useTrackLaneViewStore.getState().fitLane(trackId)} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); const startY = event.clientY; const before = laneHeight; const all = event.altKey; const ids = (useArrangementStore.getState().arrangement ?? arrangement).tracks.map((item) => item.id ?? item.ref); const cleanup = ownPointerGesture(event.pointerId, { move(move) { const next = before + move.clientY - startY; const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, next); else view.setLaneHeight(trackId, next); }, commit() { cleanup(); }, abort() { const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, before); else view.setLaneHeight(trackId, before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />}
         </div>
     );
-});
+}, sameTrackLaneProps);

@@ -27,6 +27,12 @@ interface Gesture {
     relativeOffset: number;
     /** The grid's step, in ticks. */
     step: number;
+    /** Original start tick of the primary clip at drag start. */
+    originTick: number;
+    /** Arrangement surface rect cached at pointerDown (avoids per-frame layout read). */
+    surfaceRect: { left: number; top: number } | null;
+    /** Cached timebase of previewBase. */
+    tb: ReturnType<typeof timebase>;
     candidates: number[];
     scroll: HTMLElement | null;
     /** The press was on the gain line. Pulled up or down it is the clip's level the hand has, pulled sideways the clip. */
@@ -144,7 +150,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         // What is inside a clip slides by ear: its keys are Ctrl and Shift, so Ctrl says nothing about the grid there.
         const snapInvert = !g.slip && (event.ctrlKey || event.metaKey);
         const snapRaw = relative ? grabbedRaw - g.relativeOffset : grabbedRaw;
-        const snappedResult = snapTimeline({ rawTick: snapRaw, ...gridAt(timebase(g.previewBase), context.gridUnit, snapRaw, pxPerTick), anchorTicks: g.candidates, pxPerTick, mode: g.slip ? 'off' : context.snapMode, invert: snapInvert, target: context.snapTarget });
+        const snappedResult = snapTimeline({ rawTick: snapRaw, ...gridAt(g.tb, context.gridUnit, snapRaw, pxPerTick), anchorTicks: g.candidates, pxPerTick, mode: g.slip ? 'off' : context.snapMode, invert: snapInvert, target: context.snapTarget });
         const snapped = snappedResult.tick;
         context.setSnapIndicatorTick(snappedResult.indicatorTick);
         rawDelta = (relative ? snapped + g.relativeOffset : snapped) - held;
@@ -185,20 +191,18 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
                 : finalVerbs);
         }
         if (!g.edge && !g.slip) {
-            const surface = document.querySelector<HTMLElement>('[data-surface-root="arrangement"]');
-            const surfaceRect = surface?.getBoundingClientRect();
             useEditingContextStore.getState().setClipDragPreview({
                 clipId: clip.id!,
                 sourceTrackId: trackId,
                 hoveredTrackId: hoveredTrackId && hoveredTrackId !== trackId ? hoveredTrackId : '',
                 below: fresh,
-                x: event.clientX - (surfaceRect?.left ?? 0),
-                y: event.clientY - (surfaceRect?.top ?? 0),
+                x: event.clientX - (g.surfaceRect?.left ?? 0),
+                y: event.clientY - (g.surfaceRect?.top ?? 0),
                 width,
                 height,
                 copy: g.copy,
                 tick: clip.startTick + rawDelta,
-                originTick: g.previewBase.tracks.flatMap((item) => item.clips).find((item) => item.id === clip.id)?.startTick ?? clip.startTick,
+                originTick: g.originTick,
                 locked: clip.locked === true,
             });
         }
@@ -327,12 +331,16 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
                 if (!useArrangementStore.getState().isPlaying) candidates.push(useArrangementStore.getState().playheadTick);
             }
             const held = clip.startTick + (edge === 'end' && !slip ? clip.lengthTick : 0);
-            const { gridUnitTicks, relativeOffsetTick } = gridAt(timebase(arrangement), context.gridUnit, held, pxPerTick);
+            const tb = timebase(arrangement);
+            const { gridUnitTicks, relativeOffsetTick } = gridAt(tb, context.gridUnit, held, pxPerTick);
             const step = gridUnitTicks ?? 1;
             const gridNearest = Math.round((held - relativeOffsetTick) / step) * step + relativeOffsetTick;
             const allCandidates = [gridNearest, ...candidates];
             const nearest = allCandidates.reduce((best, value) => Math.abs(value - held) < Math.abs(best - held) ? value : best);
             const scroll = event.currentTarget.closest('.arrangement-scroll') as HTMLElement | null;
+            const surface = document.querySelector<HTMLElement>('[data-surface-root="arrangement"]');
+            const surfaceBox = surface?.getBoundingClientRect();
+            const surfaceRect = surfaceBox ? { left: surfaceBox.left, top: surfaceBox.top } : null;
             // Alt+drag copies; Alt+Shift is the distinct relative-snap gesture.
             // Keeping those modes exclusive prevents a relative move from
             // silently becoming a duplicate with snapping inverted.
@@ -340,7 +348,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             const previewFrame = createRafPreview<PointerEvent>(preview);
             const onLine = !copy && !slip && !clip.locked && (event.target as Element).closest('.arrangement-clip__level');
             const level = onLine ? { from: clip.gain ?? 1, place: gainHeight(clip.gain), y: event.clientY, gain: clip.gain ?? 1 } : null;
-            gesture.current = { level, previewBase: arrangement, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originalScrollLeft: scroll?.scrollLeft ?? 0, copy, slip, edge: slip ? null : edge, axis: null, active: false, selectedIds, relativeOffset: held - nearest, step, candidates, scroll, pointerType: event.pointerType, previewFrame };
+            gesture.current = { level, previewBase: arrangement, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originalScrollLeft: scroll?.scrollLeft ?? 0, copy, slip, edge: slip ? null : edge, axis: null, active: false, selectedIds, relativeOffset: held - nearest, step, originTick: clip.startTick, surfaceRect, tb, candidates, scroll, pointerType: event.pointerType, previewFrame };
             useEditingContextStore.setState({ followPlayhead: false });
             const releasePointer = ownPointerGesture(event.pointerId, {
                 move: (nativeEvent) => gesture.current?.previewFrame.schedule(nativeEvent),
