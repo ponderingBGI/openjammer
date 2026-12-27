@@ -45,7 +45,10 @@ describe('perf/e2e-compare', () => {
                 keystrokes: [{ query: 'warm pad', totalMs: 1_500, p50Ms: 160, p95Ms: 400, maxMs: 400, resultRowsVisible: 26 }],
             },
             agentE2E: {
-                calls: [{ tool: 'read_song', args: {}, ok: true, durationMs: 150, chars: 24_037, estTokens: 6_010, truncated: true }],
+                calls: [
+                    { tool: 'read_song', args: {}, ok: true, durationMs: 150, chars: 24_037, estTokens: 6_010, truncated: true },
+                    { tool: 'find', args: { words: 'pad' }, ok: true, durationMs: 100, chars: 95, estTokens: 24, truncated: false },
+                ],
             },
         };
         const cand: E2eReportShape = {
@@ -57,21 +60,27 @@ describe('perf/e2e-compare', () => {
                 keystrokes: [{ query: 'warm pad', totalMs: 200, p50Ms: 20, p95Ms: 35, maxMs: 35, resultRowsVisible: 26 }],
             },
             agentE2E: {
-                calls: [{ tool: 'read_song', args: {}, ok: true, durationMs: 23, chars: 7_766, estTokens: 1_942, truncated: false }],
+                calls: [
+                    { tool: 'read_song', args: {}, ok: true, durationMs: 23, chars: 7_766, estTokens: 1_942, truncated: false },
+                    { tool: 'find', args: { words: 'pad' }, ok: true, durationMs: 250, chars: 95, estTokens: 24, truncated: false },
+                ],
             },
         };
 
         const diff = compareE2eReports(base, cand, 10);
-        expect(diff.improved).toBe(2); // canvas.pan + library warm pad
-        expect(diff.regressed).toBe(1); // canvas.zoom
-        expect(diff.agentCalls).toHaveLength(1);
+        expect(diff.improved).toBe(3); // canvas.pan + library warm pad + agent read_song
+        expect(diff.regressed).toBe(2); // canvas.zoom + agent find
+        expect(diff.agentCalls).toHaveLength(2);
+        expect(diff.agentCalls[0]!.status).toBe('improved');
         expect(diff.agentCalls[0]!.baseTruncated).toBe(true);
         expect(diff.agentCalls[0]!.candTruncated).toBe(false);
+        expect(diff.agentCalls[1]!.status).toBe('regressed');
 
         const md = formatE2eMarkdown(diff);
         expect(md).toContain('Chrome CDP Browser E2E Comparison');
         expect(md).toContain('canvas.pan');
         expect(md).toContain('Keystroke-to-Paint Latency');
         expect(md).toContain('In-Browser Agent Tool Calls');
+        expect(md).toContain('| `find` | 100→250 ms | +150.0% | 95→95 | false→false | REGRESSED |');
     });
 });
