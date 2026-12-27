@@ -1,0 +1,12 @@
+kind group.2
+in audio stream audio -> backing.audio
+in by stream audio -> duck.by
+in mix value number default=0 min=0 max=1 -> echo.mix
+in b stream audio -> mix12.b
+in mix14_b stream audio -> mix14.b
+in mix18_b stream audio -> mix18.b
+in a stream audio -> mix8.a
+in mix9_b stream audio -> mix9.b
+in swirl_mix value number default=0 min=0 max=1 -> swirl.mix
+in mix17_b stream audio -> bass_eq.audio
+out audio stream audio <- echo.audio

@@ -1,0 +1,6 @@
+kind group.3
+in audio stream audio -> body.audio
+in a value number default=0 -> hand.a
+in vibrato value number default=0.14 -> hand.b
+out audio stream audio <- body.audio
+out value value number <- hand.value

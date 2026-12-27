@@ -1,0 +1,250 @@
+# Night Train: a song of four and a half minutes with seventeen instruments, eighteen
+# sections, tempo changes and automation, for whoever wants a real one to try something on.
+# It is in night-train.oj.song, and its groups in kinds/. It needs no plugin and no sound file.
+# The keyboard plays the Rhodes over it: press 2, or play a MIDI keyboard.
+# It waits for Play. To render it, set song.autoplay to 1 first.
+
+node song ctl.transport loop_from=0 loop_to=496 loop=1 bpm=108 map="tempo 0 108 ->; tempo 80 105.78 ->; tempo 96 110 ->; tempo 112 114; tempo 140 114 ->; tempo 144 111; tempo 172 111 ->; tempo 176 112 ->; tempo 204 116 ->; tempo 207 106 ->; tempo 208 116; tempo 264 116 ->; tempo 268 106 ->; tempo 272 86 ->; tempo 296 91 ->; tempo 304 106 ->; tempo 320 112 ->; tempo 336 116 ->; tempo 364 119 ->; tempo 368 118; tempo 396 118 ->; tempo 400 120; tempo 456 120 ->; tempo 464 104 ->; tempo 480 95 ->; tempo 488 85 ->; tempo 496 71" autoplay=0
+node keys keys.in
+node click audio.click
+node click-out audio.out mute=1
+node count-in audio.click
+node count-in-out audio.out mute=0
+node out audio.out volume=0.3
+node pizzicato instrument.pizzicato level=0.4 attack=0 release=1 tone=-0.12
+node velvet instrument.synth-pad attack=0.16 release=0.85 tone=-0.4
+node cello instrument.strings transpose=-12 tone=-0.32 attack=0.04 release=0.7
+node kit instrument.brushes level=0.65 room=0.18 tone=-0.23
+node rhythm group.1
+node plucks timeline.track arm=1
+node plucks-pan audio.pan
+node plucks-gain audio.gain glide=0.01
+node harmony timeline.track arm=1
+node harmony-pan audio.pan
+node harmony-gain audio.gain glide=0.01
+node strings timeline.track arm=1
+node strings-pan audio.pan
+node strings-gain audio.gain glide=0.01
+node track-164 timeline.track arm=1
+node track-164-pan audio.pan
+node track-164-gain audio.gain glide=0.01
+node boom audio.drummachine kit=0 tune=0 decay=0.46 drive=0.28 level=0.57
+node mix11 audio.mix
+node kicks timeline.track
+node kicks-pan audio.pan
+node kicks-gain audio.gain glide=0.01
+node solo_cello instrument.cello transpose=-12 tone=-0.12 attack=0.025 release=1.23 room=0.2 level=0.65
+node track-2470 timeline.track
+node track-2470-pan audio.pan
+node track-2470-gain audio.gain glide=0.01
+node felt instrument.piano tone=-0.2 room=0.12 release=1.22 level=0.86
+node piano timeline.track
+node piano-pan audio.pan
+node piano-gain audio.gain glide=0.01
+node upright2 instrument.double-bass room=0.035 level=0.8 release=0.39
+node violins2 instrument.strings attack=0.06 release=1 tone=-0.09 level=0.55
+node contrabass-2 timeline.track
+node contrabass-2-pan audio.pan
+node contrabass-2-gain audio.gain glide=0.01
+node violinline-2 timeline.track
+node violinline-2-pan audio.pan
+node violinline-2-gain audio.gain glide=0.01
+node mix19 audio.mix
+node space group.2
+node touch group.3
+node fader group.4 a=0.4
+node reed instrument.clarinet tone=-0.18 room=0.17 attack=0.014 release=0.82 level=0.84
+node pocket instrument.bass release=0.56 room=0.02 tone=-0.35 level=0.79 attack=0.009
+node livekit instrument.drums room=0.2 tone=-0.04 level=0.78
+node tines instrument.electric-piano room=0.13 tone=0.12 release=0.61 level=0.83
+node horn instrument.french-horn room=0.23 attack=0.019 tone=0.02 level=0.81
+node guitar instrument.guitar room=0.1 tone=0.18 release=0.6 level=0.8
+node shimmer audio.delay time=0.388 feedback=0.31 mix=0.27
+node current audio.synth wave=2 unison=3 detune=9 spread=0.87 first=0.8 second=0.24 interval=12 cutoff=730 resonance=0.27 drive=0.19 sweep=2.45 filter_decay=0.125 filter_sustain=0.04 attack=0.006 decay=0.24 sustain=0.085 release=0.21 level=0.095
+node ripples audio.delay time=0.199 feedback=0.33 mix=0.32
+node mix20 audio.mix
+node mix21 audio.mix
+node mix22 audio.mix
+node mix23 audio.mix
+node mix24 audio.mix
+node mix25 audio.mix
+node mix26 audio.mix
+node theme timeline.track
+node theme-pan audio.pan
+node theme-gain audio.gain glide=0.01
+node drums timeline.track
+node drums-pan audio.pan
+node drums-gain audio.gain glide=0.01
+node bass timeline.track
+node bass-pan audio.pan
+node bass-gain audio.gain glide=0.01
+node rhodes timeline.track
+node rhodes-pan audio.pan
+node rhodes-gain audio.gain glide=0.01
+node horns timeline.track
+node horns-pan audio.pan
+node horns-gain audio.gain glide=0.01
+node electric timeline.track
+node electric-pan audio.pan
+node electric-gain audio.gain glide=0.01
+node pulse timeline.track
+node pulse-pan audio.pan
+node pulse-gain audio.gain glide=0.01
+node bass_cab audio.filter cutoff=1250 resonance=0.59
+node edge instrument.guitar room=0.025 release=0.54 tone=0.05 level=0.84
+node amp audio.distortion drive=0.47 level=0.19
+node cab audio.eq low=-5 low_freq=175 mid=-2 mid_freq=420 high=-7 high_freq=4200
+node hall audio.reverb mix=0.24 size=0.76 damping=0.58
+node mix27 audio.mix
+node power timeline.track
+node power-pan audio.pan
+node power-gain audio.gain glide=0.01
+
+wire click.audio -> click-out.audio
+wire song.counting -> count-in.level
+wire count-in.audio -> count-in-out.audio
+wire rhythm.notes -> kit.notes
+wire song.beat -> plucks.clock
+wire plucks.notes -> pizzicato.notes
+wire pizzicato.audio -> plucks-pan.audio
+wire plucks-pan.audio -> plucks-gain.audio
+wire plucks.pan -> plucks-pan.pan
+wire plucks.level -> plucks-gain.gain
+wire song.beat -> harmony.clock
+wire harmony.notes -> velvet.notes
+wire velvet.audio -> harmony-pan.audio
+wire harmony-pan.audio -> harmony-gain.audio
+wire harmony.pan -> harmony-pan.pan
+wire harmony.level -> harmony-gain.gain
+wire song.beat -> strings.clock
+wire strings.notes -> cello.notes
+wire cello.audio -> strings-pan.audio
+wire strings-pan.audio -> strings-gain.audio
+wire strings.pan -> strings-pan.pan
+wire strings.level -> strings-gain.gain
+wire song.beat -> track-164.clock
+wire track-164.notes -> rhythm.notes
+wire kit.audio -> track-164-pan.audio
+wire track-164-pan.audio -> track-164-gain.audio
+wire track-164.pan -> track-164-pan.pan
+wire track-164.level -> track-164-gain.gain
+wire song.beat -> kicks.clock
+wire kicks.notes -> boom.notes
+wire boom.audio -> kicks-pan.audio
+wire kicks-pan.audio -> kicks-gain.audio
+wire kicks.pan -> kicks-pan.pan
+wire kicks.level -> kicks-gain.gain
+wire kicks-gain.audio -> mix11.b
+wire song.beat -> track-2470.clock
+wire track-2470.notes -> solo_cello.notes
+wire track-2470-pan.audio -> track-2470-gain.audio
+wire track-2470.pan -> track-2470-pan.pan
+wire track-2470.level -> track-2470-gain.gain
+wire song.beat -> piano.clock
+wire piano.notes -> felt.notes
+wire felt.audio -> piano-pan.audio
+wire piano-pan.audio -> piano-gain.audio
+wire piano.pan -> piano-pan.pan
+wire piano.level -> piano-gain.gain
+wire song.beat -> contrabass-2.clock
+wire contrabass-2.notes -> upright2.notes
+wire upright2.audio -> contrabass-2-pan.audio
+wire contrabass-2-pan.audio -> contrabass-2-gain.audio
+wire contrabass-2.pan -> contrabass-2-pan.pan
+wire contrabass-2.level -> contrabass-2-gain.gain
+wire song.beat -> violinline-2.clock
+wire violinline-2.notes -> violins2.notes
+wire violins2.audio -> violinline-2-pan.audio
+wire violinline-2-pan.audio -> violinline-2-gain.audio
+wire violinline-2.pan -> violinline-2-pan.pan
+wire violinline-2.level -> violinline-2-gain.gain
+wire harmony-gain.audio -> mix19.a
+wire strings-gain.audio -> mix19.b
+wire mix19.audio -> space.audio
+wire kicks-gain.audio -> space.by
+wire track-2470-gain.audio -> space.b
+wire piano-gain.audio -> space.mix14_b
+wire violinline-2-gain.audio -> space.mix18_b
+wire track-164-gain.audio -> space.a
+wire plucks-gain.audio -> space.mix9_b
+wire solo_cello.audio -> touch.audio
+wire touch.audio -> track-2470-pan.audio
+wire touch.value -> solo_cello.wheel
+wire fader.value -> cello.level
+wire fader.softness_value -> velvet.level
+wire mix20.audio -> mix21.a
+wire mix21.audio -> mix22.a
+wire mix22.audio -> mix23.a
+wire mix23.audio -> mix24.a
+wire mix24.audio -> mix25.a
+wire shimmer.audio -> mix25.b
+wire mix25.audio -> mix26.a
+wire ripples.audio -> mix26.b
+wire song.beat -> theme.clock
+wire theme.notes -> reed.notes
+wire reed.audio -> theme-pan.audio
+wire theme-pan.audio -> theme-gain.audio
+wire theme.pan -> theme-pan.pan
+wire theme.level -> theme-gain.gain
+wire theme-gain.audio -> mix20.b
+wire song.beat -> drums.clock
+wire drums.notes -> livekit.notes
+wire livekit.audio -> drums-pan.audio
+wire drums-pan.audio -> drums-gain.audio
+wire drums.pan -> drums-pan.pan
+wire drums.level -> drums-gain.gain
+wire drums-gain.audio -> mix21.b
+wire song.beat -> bass.clock
+wire bass.notes -> pocket.notes
+wire bass-pan.audio -> bass-gain.audio
+wire bass.pan -> bass-pan.pan
+wire bass.level -> bass-gain.gain
+wire song.beat -> rhodes.clock
+wire rhodes.notes -> tines.notes
+wire tines.audio -> rhodes-pan.audio
+wire rhodes-pan.audio -> rhodes-gain.audio
+wire rhodes.pan -> rhodes-pan.pan
+wire rhodes.level -> rhodes-gain.gain
+wire rhodes-gain.audio -> mix23.b
+wire song.beat -> horns.clock
+wire horns.notes -> horn.notes
+wire horn.audio -> horns-pan.audio
+wire horns-pan.audio -> horns-gain.audio
+wire horns.pan -> horns-pan.pan
+wire horns.level -> horns-gain.gain
+wire horns-gain.audio -> mix24.b
+wire song.beat -> electric.clock
+wire electric.notes -> guitar.notes
+wire guitar.audio -> electric-pan.audio
+wire electric-pan.audio -> electric-gain.audio
+wire electric.pan -> electric-pan.pan
+wire electric.level -> electric-gain.gain
+wire electric-gain.audio -> shimmer.audio
+wire song.beat -> pulse.clock
+wire pulse.notes -> current.notes
+wire current.audio -> pulse-pan.audio
+wire pulse-pan.audio -> pulse-gain.audio
+wire pulse.pan -> pulse-pan.pan
+wire pulse.level -> pulse-gain.gain
+wire pulse-gain.audio -> ripples.audio
+wire amp.audio -> cab.audio
+wire cab.audio -> hall.audio
+wire mix26.audio -> mix27.a
+wire hall.audio -> mix27.b
+wire mix27.audio -> out.audio
+wire pocket.audio -> bass_cab.audio
+wire bass-gain.audio -> mix22.b
+wire bass_cab.audio -> bass-pan.audio
+wire song.beat -> power.clock
+wire power.notes -> edge.notes
+wire edge.audio -> power-pan.audio
+wire power-pan.audio -> power-gain.audio
+wire power.pan -> power-pan.pan
+wire power.level -> power-gain.gain
+wire power-gain.audio -> amp.audio
+wire mix11.audio -> mix20.a
+wire space.audio -> mix11.a
+wire keys.notes -> rhodes.input
+wire keys.bend -> tines.bend
+wire keys.wheel -> tines.wheel
+wire keys.sustain -> tines.pedal

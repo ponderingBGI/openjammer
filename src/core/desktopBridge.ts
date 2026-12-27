@@ -76,7 +76,7 @@ export function openRecentDesktopProject(patch: string, bridge: DesktopBridge | 
 }
 
 /** The starter sets the app makes a project of (`src-tauri/src/core_engine/starters.rs`). */
-export const DESKTOP_STARTERS: readonly string[] = ['beat', 'loop-station', 'lofi'];
+export const DESKTOP_STARTERS: readonly string[] = ['beat', 'loop-station', 'lofi', 'night-train'];
 
 /** Make a new project of a starter, or a plain one (`song`), in a folder of its own beside the default one. `serve` as in {@link askDesktopProject}. */
 export function newDesktopStarter(starter: string, serve: boolean, bridge: DesktopBridge | null = tauriBridge()): Promise<string> {
