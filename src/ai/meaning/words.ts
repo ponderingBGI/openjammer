@@ -387,12 +387,31 @@ export class Meanings {
         const ids: string[] = [];
         const phraseToIdx = new Map<string, number>();
 
-        // Evict stale cache entries up front (never mid-loop) so every slot allocated during this hold stays valid.
+        // Evict stale cache entries up front (never mid-loop) only when distinct uncached phrases
+        // would exceed PHRASE_CACHE_MAX, so repeated 100k holds with unchanged phrases stay warm.
         let phraseBudget = 0;
         for (let i = 0; i < things.length; i++) phraseBudget += things[i]!.says.length;
         if (this.knownSlot.size > 0 && this.knownSlot.size + phraseBudget > PHRASE_CACHE_MAX) {
-            this.knownSlot.clear();
-            this.cacheCount = 0;
+            const uncachedLimit = PHRASE_CACHE_MAX - this.knownSlot.size;
+            const uncached = new Set<string>();
+            let exceeds = false;
+            outer: for (let i = 0; i < things.length; i++) {
+                const says = things[i]!.says;
+                for (let j = 0; j < says.length; j++) {
+                    const phrase = says[j]!;
+                    if (!this.knownSlot.has(phrase)) {
+                        uncached.add(phrase);
+                        if (uncached.size > uncachedLimit) {
+                            exceeds = true;
+                            break outer;
+                        }
+                    }
+                }
+            }
+            if (exceeds) {
+                this.knownSlot.clear();
+                this.cacheCount = 0;
+            }
         }
 
         const estUnique = Math.min(Math.max(things.length, 64), Math.max(phraseBudget, 64));

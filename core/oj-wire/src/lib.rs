@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 /// The first word of every region: "OJPW".
 pub const MAGIC: u32 = 0x4f4a_5057;
 /// The layout of the region. A host built for another one refuses it.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 /// The most events one block carries to the plugin, and the most notes it
 /// carries back.
 pub const MAX_EVENTS: usize = 256;

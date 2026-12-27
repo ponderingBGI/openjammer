@@ -510,7 +510,7 @@ impl WorkerPool {
         let stop = Arc::new(AtomicBool::new(false));
         let count = door.lanes();
         let mut lanes = Vec::with_capacity(count);
-        let mut threads = Vec::with_capacity(count);
+        let mut threads: Vec<std::thread::JoinHandle<()>> = Vec::with_capacity(count);
         for lane in 0..count {
             let state = Arc::new(LaneState {
                 inbox: SlotQueue::new(),
@@ -518,10 +518,20 @@ impl WorkerPool {
                 active: AtomicUsize::new(0),
             });
             let (d, s, st) = (Arc::clone(&door), Arc::clone(&stop), Arc::clone(&state));
-            let handle = std::thread::Builder::new()
+            let handle = match std::thread::Builder::new()
                 .name("oj-plughost-audio".into())
                 .spawn(move || run_lane(lane, d, s, st))
-                .map_err(|e| e.to_string())?;
+            {
+                Ok(handle) => handle,
+                Err(e) => {
+                    stop.store(true, Ordering::Release);
+                    door.ring_all();
+                    for thread in threads {
+                        let _ = thread.join();
+                    }
+                    return Err(e.to_string());
+                }
+            };
             lanes.push(state);
             threads.push(handle);
         }
@@ -604,32 +614,39 @@ const STILL: Duration = Duration::from_millis(500);
 impl Instance {
     fn close(mut self) {
         self.stop.store(true, Ordering::Release);
-        match self.runner.take() {
+        let audio_stopped = match self.runner.take() {
             Some(RunnerHandle::Pooled {
                 door,
                 lane,
                 state,
                 stopped,
             }) => {
+                // Wait until the shard audio thread has called `stop_processing()`
+                // and retired the slot so CLAP audio-thread affinity is preserved
+                // and teardown never races an active audio block.
                 door.ring_lane(lane);
-                let deadline = Instant::now() + Duration::from_secs(5);
                 loop {
                     state.drain_retired();
-                    if stopped.load(Ordering::Acquire) || Instant::now() >= deadline {
+                    if stopped.load(Ordering::Acquire) {
                         break;
                     }
+                    door.ring_lane(lane);
                     std::thread::sleep(Duration::from_micros(100));
                 }
+                true
             }
             Some(RunnerHandle::Dedicated(thread)) => {
                 self.region.nudge();
                 let _ = thread.join();
+                false
             }
-            None => {}
-        }
+            None => false,
+        };
         self.main.editor_close();
         let mut plugin = self.plugin.lock().unwrap_or_else(|e| e.into_inner());
-        plugin.stop_processing();
+        if !audio_stopped {
+            plugin.stop_processing();
+        }
         plugin.deactivate();
     }
 }

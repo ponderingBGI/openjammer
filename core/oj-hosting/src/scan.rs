@@ -560,14 +560,16 @@ pub fn scan_with(
                         continue;
                     };
                     // Never fall back to in-process probing inside a parallel worker:
-                    // if the OOP helper is unavailable, leave `None` so the serial loop
-                    // below runs under `mark_before_probe` / `clear_after_probe`.
+                    // if the OOP helper is unavailable or fails to spawn (e.g. EMFILE/EAGAIN),
+                    // leave `None` so the serial loop retries cleanly without false quarantine.
                     let res = match probe_via_helper(path) {
                         Ok(found) => Some(Ok(found)),
                         Err(ProbeHelperError::Failed(message)) => {
                             Some(Err(HostError::Load { message }))
                         }
-                        Err(ProbeHelperError::Unavailable) => None,
+                        Err(ProbeHelperError::Unavailable | ProbeHelperError::SpawnFailed(_)) => {
+                            None
+                        }
                     };
                     if let Some(outcome) = res {
                         collected
@@ -667,13 +669,16 @@ fn probe_candidate_prefer_helper(
     match probe_via_helper(path) {
         Ok(found) => Ok(found),
         Err(ProbeHelperError::Unavailable) => backend::probe(path, format),
-        Err(ProbeHelperError::Failed(message)) => Err(HostError::Load { message }),
+        Err(ProbeHelperError::Failed(message) | ProbeHelperError::SpawnFailed(message)) => {
+            Err(HostError::Load { message })
+        }
     }
 }
 
 #[derive(Debug)]
 enum ProbeHelperError {
     Unavailable,
+    SpawnFailed(String),
     Failed(String),
 }
 
@@ -693,7 +698,7 @@ fn probe_via_helper(path: &Path) -> Result<Vec<PluginDescriptor>, ProbeHelperErr
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| ProbeHelperError::Failed(format!("failed to spawn scan helper: {e}")))?;
+        .map_err(|e| ProbeHelperError::SpawnFailed(format!("failed to spawn scan helper: {e}")))?;
 
     // Drain both pipes concurrently. Waiting for exit before reading deadlocks
     // when a legitimate descriptor set (for example 500 params) exceeds the OS

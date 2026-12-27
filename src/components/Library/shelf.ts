@@ -831,9 +831,11 @@ function isMonotonicSearchPrefix(prev: string, next: string): boolean {
     const prevTail = space >= 0 ? prev.slice(space + 1) : prev;
     const nextSpace = next.indexOf(' ', space + 1);
     const nextTail = nextSpace >= 0 ? next.slice(space + 1, nextSpace) : next.slice(space + 1);
-    const prevKind = parseTerm(prevTail).kind;
-    const nextKind = parseTerm(nextTail).kind;
-    return (prevKind === 'text' && nextKind === 'text') || (prevKind === 'tagPrefix' && nextKind === 'tagPrefix');
+    const prevParsed = parseTerm(prevTail);
+    const nextParsed = parseTerm(nextTail);
+    if (prevParsed.kind === 'text' && nextParsed.kind === 'text') return nextParsed.word.startsWith(prevParsed.word);
+    if (prevParsed.kind === 'tagPrefix' && nextParsed.kind === 'tagPrefix') return nextParsed.prefix.startsWith(prevParsed.prefix);
+    return false;
 }
 
 function directSearchRows(rows: readonly ShelfRow[], terms: readonly QueryTerm[], tags: readonly string[]): ShelfRow[] {
