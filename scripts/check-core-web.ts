@@ -44,7 +44,7 @@ try {
   fail(`index.json: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-const listed = [index.engine, index.files, index.addons, index.kinds, ...index.examples.flatMap((e) => [e.patch, e.layout, e.song, ...(e.blobs ?? [])]), ...index.sounds].filter((f) => f !== undefined);
+const listed = [index.engine, index.files, index.addons, index.kinds, ...index.examples.flatMap((e) => [e.patch, e.layout, e.song, e.groups, ...(e.blobs ?? [])]), ...index.sounds].filter((f) => f !== undefined);
 const named = new Set(listed.map((f) => f.file));
 
 // Every file listed is there, and its bytes are the ones listed.
