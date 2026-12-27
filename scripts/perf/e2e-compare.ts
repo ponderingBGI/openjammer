@@ -109,6 +109,7 @@ export interface AgentDelta {
     candChars: number;
     baseTruncated: boolean;
     candTruncated: boolean;
+    status: 'improved' | 'regressed' | 'unchanged';
 }
 
 export interface E2eComparison {
@@ -226,15 +227,21 @@ export function compareE2eReports(baseline: E2eReportShape, candidate: E2eReport
         for (const b of baseline.agentE2E.calls) {
             const c = cByKey.get(keyOf(b));
             if (!c) continue;
+            const msPct = pctChange(b.durationMs, c.durationMs);
+            const status = classifyLowerBetter(msPct, thresholdPct);
+            if (status === 'improved') improved++;
+            else if (status === 'regressed') regressed++;
+            else unchanged++;
             agentCalls.push({
                 tool: b.tool,
                 baseMs: round(b.durationMs),
                 candMs: round(c.durationMs),
-                msPctChange: pctChange(b.durationMs, c.durationMs),
+                msPctChange: msPct,
                 baseChars: b.chars,
                 candChars: c.chars,
                 baseTruncated: b.truncated,
                 candTruncated: c.truncated,
+                status,
             });
         }
     }
@@ -282,11 +289,13 @@ export function formatE2eMarkdown(diff: E2eComparison): string {
             '',
             '#### In-Browser Agent Tool Calls',
             '',
-            '| Tool | Latency (base→cand) | Δ ms | Chars (base→cand) | Truncated |',
-            '|---|---:|---:|---:|---|',
+            '| Tool | Latency (base→cand) | Δ ms | Chars (base→cand) | Truncated | Status |',
+            '|---|---:|---:|---:|---|---|',
         );
         for (const a of diff.agentCalls) {
-            lines.push(`| \`${a.tool}\` | ${a.baseMs}→${a.candMs} ms | ${fmtPct(a.msPctChange)} | ${a.baseChars}→${a.candChars} | ${a.baseTruncated}→${a.candTruncated} |`);
+            lines.push(
+                `| \`${a.tool}\` | ${a.baseMs}→${a.candMs} ms | ${fmtPct(a.msPctChange)} | ${a.baseChars}→${a.candChars} | ${a.baseTruncated}→${a.candTruncated} | ${a.status.toUpperCase()} |`,
+            );
         }
     }
 
