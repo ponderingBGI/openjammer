@@ -1017,10 +1017,13 @@ fn a_plugin_comes_first_and_one_that_runs_too_long_steps_down_and_lives() {
         return;
     }
     let host = hosts_of(served.child.id())[0];
+    // RealtimeKit takes so many requests of one user in 20 seconds, and the
+    // engines of the tests beside this one ask it too. The engine asks again
+    // a while after it was refused, the last time after 102 seconds.
     let comes = |first: bool| {
         let since = Instant::now();
         while sound_thread(host).0 != first {
-            assert!(since.elapsed().as_secs() < 20, "first is never {first}");
+            assert!(since.elapsed().as_secs() < 110, "first is never {first}");
             std::thread::sleep(Duration::from_millis(5));
         }
     };
