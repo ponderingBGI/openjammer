@@ -14,8 +14,14 @@ const OUT = join(import.meta.dir, '../public/meaning');
 const FROM = 'https://huggingface.co/hotchpotch/bekko-static-embedding-v1/resolve/c18167b8f244c1bc6de21ce9b710bac8a29c4615';
 const FILES = { table: ['onnx/model_int8_dim128.onnx', 'b848886b593c3b00e99815482ac1e963f93f194ed087390c2ee769d14206e1ab'], words: ['tokenizer.json', '308823060352e35bf9fff6b42ef343f31cc68fa800e284568cc44e9cc0f70a73'] } as const;
 
-async function fetched([file, hash]: readonly [string, string]): Promise<Uint8Array> {
-    const answer = await fetch(`${FROM}/${file}`);
+const TRIES = 3;
+async function fetched([file, hash]: readonly [string, string], tries = TRIES): Promise<Uint8Array> {
+    const answer = await fetch(`${FROM}/${file}`).catch((error: unknown) => (tries > 1 ? undefined : Promise.reject(error)));
+    if ((!answer || answer.status >= 500) && tries > 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        return fetched([file, hash], tries - 1);
+    }
+    if (!answer) throw new Error(`${file}: no answer`);
     if (!answer.ok) throw new Error(`${file}: ${answer.status}`);
     const bytes = new Uint8Array(await answer.arrayBuffer());
     const found = createHash('sha256').update(bytes).digest('hex');
