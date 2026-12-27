@@ -14,7 +14,7 @@ use oj_core::{compile, Patch};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const SAMPLE_RATE: u32 = 48_000;
 const GAIN_KIND: &str = "clap.org.openjammer.test.gain";
@@ -388,47 +388,69 @@ fn bench_crash_isolation(library: &Library, specs: &oj_core::Kinds) -> Value {
     );
     let patch = Patch::parse_with(&text, specs).expect("parse crash patch");
     let program = compile(&patch, specs).expect("compile crash patch");
-    let mut sandbox = Sandbox::new(BLOCK).expect("sandbox");
-    sandbox.live = true;
-    sandbox.plugins.live = true;
+    // Open and activate synchronously first so the crash plugin is guaranteed
+    // running before live deadline blocks begin.
+    let sandbox = Sandbox::new(BLOCK).expect("sandbox");
     let mut player = Player::with_sandbox(program, library, SAMPLE_RATE, sandbox).expect("player");
     player.prime();
-
-    // Let async plugin open settle before triggering crash
-    for _ in 0..8 {
-        player.advance(BLOCK, &mut |_, _| {});
-        player.sandbox.output.clear();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    player.sandbox.live = true;
+    player.sandbox.plugins.live = true;
 
     let mut max_spike_us = 0.0f64;
-    let mut post_crash_samples = Vec::new();
     let mut non_finite = 0u64;
-    let mut clean_survived = false;
+    let mut crash_block: Option<usize> = None;
 
-    for blk in 0..64 {
+    for blk in 0..256 {
         let b0 = Instant::now();
         player.advance(BLOCK, &mut |_, _| {});
         let us = b0.elapsed().as_secs_f64() * 1e6;
         for &s in &player.sandbox.output {
             if !s.is_finite() {
                 non_finite += 1;
-            } else if blk >= 20 && s.abs() > 0.05 {
-                clean_survived = true;
             }
         }
         player.sandbox.output.clear();
         max_spike_us = max_spike_us.max(us);
-        if blk >= 24 {
-            post_crash_samples.push(us);
+        let stopped = matches!(
+            player.sandbox.plugins.status("crashy"),
+            Some(oj::plugins::Status::Stopped(_))
+        ) || !player.sandbox.faults.is_empty();
+        if stopped {
+            crash_block = Some(blk);
+            break;
         }
     }
-    post_crash_samples.sort_by(f64::total_cmp);
+
+    let crash_observed = crash_block.is_some();
+    let mut post_crash_samples = Vec::new();
+    let mut clean_survived = false;
+
+    if crash_observed {
+        for _ in 0..64 {
+            let b0 = Instant::now();
+            player.advance(BLOCK, &mut |_, _| {});
+            let us = b0.elapsed().as_secs_f64() * 1e6;
+            for &s in &player.sandbox.output {
+                if !s.is_finite() {
+                    non_finite += 1;
+                } else if s.abs() > 0.05 {
+                    clean_survived = true;
+                }
+            }
+            player.sandbox.output.clear();
+            max_spike_us = max_spike_us.max(us);
+            post_crash_samples.push(us);
+        }
+        post_crash_samples.sort_by(f64::total_cmp);
+    }
+
     json!({
+        "crash_observed": crash_observed,
+        "crash_block": crash_block,
         "max_block_us": round2(max_spike_us),
-        "post_crash_p50_us": round2(percentile(&post_crash_samples, 0.50)),
-        "post_crash_p99_us": round2(percentile(&post_crash_samples, 0.99)),
-        "clean_audio_survived": clean_survived,
+        "post_crash_p50_us": crash_observed.then(|| round2(percentile(&post_crash_samples, 0.50))),
+        "post_crash_p99_us": crash_observed.then(|| round2(percentile(&post_crash_samples, 0.99))),
+        "clean_audio_survived": crash_observed.then_some(clean_survived),
         "non_finite_samples": non_finite,
     })
 }
@@ -570,7 +592,9 @@ fn main() {
         );
     }
     println!(
-        "\n## Crash Isolation\nmax_block_us={} post_crash_p50_us={} post_crash_p99_us={} clean_audio_survived={} non_finite={}",
+        "\n## Crash Isolation\ncrash_observed={} crash_block={} max_block_us={} post_crash_p50_us={} post_crash_p99_us={} clean_audio_survived={} non_finite={}",
+        crash["crash_observed"],
+        crash["crash_block"],
         crash["max_block_us"],
         crash["post_crash_p50_us"],
         crash["post_crash_p99_us"],
