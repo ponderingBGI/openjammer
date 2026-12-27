@@ -26,6 +26,7 @@ struct Config {
     scan_counts: Vec<usize>,
     instance_counts: Vec<usize>,
     blocks: usize,
+    live_mode: bool,
     json_out: Option<PathBuf>,
 }
 
@@ -35,6 +36,7 @@ impl Default for Config {
             scan_counts: vec![1, 5, 10],
             instance_counts: vec![1, 4, 8, 16, 32],
             blocks: 256,
+            live_mode: true,
             json_out: None,
         }
     }
@@ -75,12 +77,19 @@ fn parse_args() -> Config {
                     .parse()
                     .expect("invalid --blocks");
             }
+            "--mode" => {
+                cfg.live_mode = match args.next().expect("--mode requires live|offline").as_str() {
+                    "live" => true,
+                    "offline" => false,
+                    other => panic!("unknown --mode '{other}' (expected live|offline)"),
+                };
+            }
             "--json" => {
                 cfg.json_out = Some(PathBuf::from(args.next().expect("--json requires a path")));
             }
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: bench_plugins [--quick] [--scan-counts 1,5,10] \
+                    "Usage: bench_plugins [--quick] [--mode live|offline] [--scan-counts 1,5,10] \
                      [--instances 1,4,8,16,32] [--blocks 256] [--json out.json]"
                 );
                 std::process::exit(0);
@@ -294,6 +303,13 @@ fn bench_instances(
     player.prime();
     let open_activate_ms = t_open.elapsed().as_secs_f64() * 1e3;
 
+    // After synchronous plugin open/activate completes, switch to live deadline
+    // mode when requested so `Hosts::collect` exercises the realtime path.
+    if cfg.live_mode {
+        player.sandbox.live = true;
+        player.sandbox.plugins.live = true;
+    }
+
     // Warm up steady IPC rings
     for _ in 0..32 {
         player.advance(BLOCK, &mut |_, _| {});
@@ -499,8 +515,10 @@ fn main() {
         }
     }
 
+    let mode_label = if cfg.live_mode { "live" } else { "offline" };
     let report = json!({
         "schema": "openjammer.perf.plugins.v1",
+        "hosting_mode": mode_label,
         "sample_rate": SAMPLE_RATE,
         "engine_block_frames": BLOCK,
         "scan": scan_results,
@@ -532,7 +550,7 @@ fn main() {
             s["bundles"], s["cold_ms"], s["warm_ms"], s["cold_kinds"], s["cold_quarantined"]
         );
     }
-    println!("\n## Concurrent CLAP Hosting (`oj-plughost` + `oj-wire`)");
+    println!("\n## Concurrent CLAP Hosting (mode={mode_label}, `oj-plughost` + `oj-wire`)");
     println!("| Instances | Open/Activate (ms) | 128f p50 / p99 (us) | 128f us/plugin | 128f Budget % | Over Budget |");
     println!("|---:|---:|---:|---:|---:|---:|");
     for h in &host_results {
