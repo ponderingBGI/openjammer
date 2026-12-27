@@ -135,6 +135,14 @@ export function Knob({
     const rotation = knobRotation(value, min, max, log);
     const display = format ? format(value) : String(value);
 
+    /** Write the value a cable brings where it is read. */
+    const sayLive = useCallback(() => {
+        const v = liveValRef.current;
+        const text = latest.current.format ? latest.current.format(v) : String(v);
+        if (valueElRef.current && valueElRef.current.textContent !== text) valueElRef.current.textContent = text;
+        if (dialRef.current && dialRef.current.getAttribute('aria-valuetext') !== text) dialRef.current.setAttribute('aria-valuetext', text);
+    }, []);
+
     // Imperative updates for cable-driven dials: write rotation and aria-valuenow
     // directly to the DOM without React renders, and only mutate the hidden
     // caption text when hovered or focused.
@@ -142,17 +150,6 @@ export function Knob({
         if (!live) return;
         let lastRot = '';
         let lastNow = '';
-        let lastText = '';
-        const applyText = (v: number) => {
-            const el = dialRef.current;
-            const fmt = latest.current.format;
-            const text = fmt ? fmt(v) : String(v);
-            if (text !== lastText) {
-                lastText = text;
-                if (valueElRef.current) valueElRef.current.textContent = text;
-                el?.setAttribute('aria-valuetext', text);
-            }
-        };
         const apply = (v: number) => {
             if (!Number.isFinite(v)) return;
             liveValRef.current = v;
@@ -170,18 +167,10 @@ export function Knob({
                 lastNow = nowStr;
                 el.setAttribute('aria-valuenow', nowStr);
             }
-            if (showTextRef.current) applyText(v);
+            if (showTextRef.current) sayLive();
         };
         return live(apply);
-    }, [live]);
-
-    const syncLiveCaption = () => {
-        if (!live) return;
-        const v = liveValRef.current;
-        const text = latest.current.format ? latest.current.format(v) : String(v);
-        if (valueElRef.current && valueElRef.current.textContent !== text) valueElRef.current.textContent = text;
-        if (dialRef.current && dialRef.current.getAttribute('aria-valuetext') !== text) dialRef.current.setAttribute('aria-valuetext', text);
-    };
+    }, [live, sayLive]);
 
     const emit = useCallback((next: number) => {
         gesture.current.value = next;
@@ -424,8 +413,8 @@ export function Knob({
         <div
             className={classes}
             style={{ ...style, '--oj-knob-size': `${size}px` } as CSSProperties}
-            onPointerEnter={live ? () => { showTextRef.current = true; syncLiveCaption(); } : undefined}
-            onPointerLeave={live ? () => { showTextRef.current = false; } : undefined}
+            onPointerEnter={live ? () => { showTextRef.current = true; sayLive(); } : undefined}
+            onPointerLeave={live ? () => { showTextRef.current = document.activeElement === dialRef.current; } : undefined}
             {...wrapRest}
         >
             {swing && <SwingArc swing={swing} disabled={disabled} label={label} norm={(at) => knobNorm(at, min, max, log)} size={size} dragRange={dragRange} />}
@@ -446,9 +435,9 @@ export function Knob({
                 onPointerDown={handlePointerDown}
                 {...(driven ? { onPointerMove: pull, onPointerUp: letGo, onPointerCancel: letGo } : {})}
                 onKeyDown={handleKeyDown}
-                onFocus={live ? () => { showTextRef.current = true; syncLiveCaption(); } : undefined}
+                onFocus={live ? () => { showTextRef.current = true; sayLive(); } : undefined}
                 onBlur={() => {
-                    if (live) showTextRef.current = false;
+                    if (live) showTextRef.current = dialRef.current?.parentElement?.matches(':hover') ?? false;
                     flushQuietCommit();
                 }}
                 onDoubleClick={handleDoubleClick}

@@ -453,4 +453,49 @@ describe('a dial a cable turns', () => {
         fireEvent.pointerUp(dial(), { pointerId: 1 });
         expect(dial().style.translate).toBe('');
     });
+
+    it('turns imperatively through live without rewriting hidden readout until hovered or focused', () => {
+        let emit: ((v: number) => void) | null = null;
+        const live = (hear: (v: number) => void) => {
+            emit = hear;
+            hear(20);
+            return () => { emit = null; };
+        };
+        const { container } = render(
+            <Knob driven live={live} label="CUTOFF" min={0} max={100} value={50} format={(v) => `${v.toFixed(0)} Hz`} onChange={() => {}} />,
+        );
+        const el = dial();
+        const wrap = container.querySelector('.oj-knob-wrap')!;
+        const readout = container.querySelector('.oj-knob__value')!;
+        expect(now()).toBe(20);
+        expect(rot()).toContain('-81deg');
+        expect(readout.textContent).toBe('50 Hz');
+
+        emit!(80);
+        expect(now()).toBe(80);
+        expect(rot()).toContain('81deg');
+        expect(readout.textContent).toBe('50 Hz');
+
+        fireEvent.pointerEnter(wrap, { pointerType: 'mouse' });
+        expect(readout.textContent).toBe('80 Hz');
+        expect(el.getAttribute('aria-valuetext')).toBe('80 Hz');
+
+        emit!(100);
+        expect(readout.textContent).toBe('100 Hz');
+        expect(rot()).toContain('135deg');
+
+        // Back at what it read before it was left: it reads that, not what it was meanwhile.
+        fireEvent.pointerLeave(wrap, { pointerType: 'mouse' });
+        emit!(30);
+        fireEvent.pointerEnter(wrap, { pointerType: 'mouse' });
+        expect(readout.textContent).toBe('30 Hz');
+        emit!(100);
+        expect(readout.textContent).toBe('100 Hz');
+
+        // The keyboard is on it still when the pointer goes.
+        el.focus();
+        fireEvent.pointerLeave(wrap, { pointerType: 'mouse' });
+        emit!(40);
+        expect(readout.textContent).toBe('40 Hz');
+    });
 });
