@@ -43,14 +43,41 @@ export function levelBounds(counts: (y: number, height: number) => boolean = () 
     return { x: left, y: top, width: right - left, height: bottom - top, centerX: (left + right) / 2, centerY: (top + bottom) / 2 };
 }
 
+let cachedWholeZoom: {
+    nodes: ReturnType<typeof useGraphStore.getState>['nodes'];
+    level: string | null;
+    width: number;
+    height: number;
+    at: number;
+    zoom: number;
+} | null = null;
+
 /** The zoom at which the whole level is in view. */
 export function wholeZoom(): number {
+    const nodes = useGraphStore.getState().nodes;
+    const level = useCanvasNavigationStore.getState().currentViewNodeId;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const now = performance.now();
+    if (
+        cachedWholeZoom &&
+        cachedWholeZoom.nodes === nodes &&
+        cachedWholeZoom.level === level &&
+        cachedWholeZoom.width === width &&
+        cachedWholeZoom.height === height &&
+        now - cachedWholeZoom.at < 150
+    ) {
+        return cachedWholeZoom.zoom;
+    }
     const bounds = levelBounds();
-    return bounds ? wholeView(bounds, window.innerWidth, window.innerHeight).zoom : 1;
+    const zoom = bounds ? wholeView(bounds, width, height).zoom : 1;
+    cachedWholeZoom = { nodes, level, width, height, at: now, zoom };
+    return zoom;
 }
 
 /** Put the whole level in view, between the controls at the top and the dock. */
 export function fitLevel(): void {
+    cachedWholeZoom = null;
     const bounds = levelBounds();
     if (bounds) useCanvasStore.getState().fitToNodes(bounds, window.innerWidth, window.innerHeight);
 }

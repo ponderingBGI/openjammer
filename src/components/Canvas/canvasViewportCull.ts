@@ -42,30 +42,22 @@ export function visibleCanvasBounds(
     underDock: number,
 ): WorldBounds | null {
     if (!canvasRect.width || !canvasRect.height || !(zoom > 0)) return null;
-    const panX = Math.floor(pan.x / CULL_BUCKET_PX) * CULL_BUCKET_PX;
-    const panY = Math.floor(pan.y / CULL_BUCKET_PX) * CULL_BUCKET_PX;
-    const zoomLo = Math.max(0.05, Math.floor(zoom * 10) / 10);
-    const zoomHi = zoomLo + 0.1;
-    const pad = CULL_OVERSCAN_PX + CULL_BUCKET_PX;
-    const sxMin = -pad;
-    const sxMax = Math.ceil(canvasRect.width / CULL_BUCKET_PX) * CULL_BUCKET_PX + pad;
-    const syMin = -pad;
-    const syMax = Math.ceil(Math.max(0, canvasRect.height - underDock) / CULL_BUCKET_PX) * CULL_BUCKET_PX + pad;
-
-    const minX1 = (sxMin - panX) / zoomLo;
-    const minX2 = (sxMin - panX) / zoomHi;
-    const maxX1 = (sxMax - panX) / zoomLo;
-    const maxX2 = (sxMax - panX) / zoomHi;
-    const minY1 = (syMin - panY) / zoomLo;
-    const minY2 = (syMin - panY) / zoomHi;
-    const maxY1 = (syMax - panY) / zoomLo;
-    const maxY2 = (syMax - panY) / zoomHi;
+    const zoomLo = 2 ** Math.floor(Math.log2(zoom));
+    const worldStep = CULL_BUCKET_PX / zoomLo;
+    const visH = Math.max(0, canvasRect.height - underDock);
+    // Quantize in world-space around viewport center so zooming around a pointer stays in one bucket across an entire octave.
+    const cx = (canvasRect.width * 0.5 - pan.x) / zoom;
+    const cy = (visH * 0.5 - pan.y) / zoom;
+    const qcx = Math.round(cx / worldStep) * worldStep;
+    const qcy = Math.round(cy / worldStep) * worldStep;
+    const halfW = (canvasRect.width * 0.5 + CULL_OVERSCAN_PX) / zoomLo + worldStep;
+    const halfH = (visH * 0.5 + CULL_OVERSCAN_PX) / zoomLo + worldStep;
 
     return {
-        minX: minX1 < minX2 ? minX1 : minX2,
-        maxX: maxX1 > maxX2 ? maxX1 : maxX2,
-        minY: minY1 < minY2 ? minY1 : minY2,
-        maxY: maxY1 > maxY2 ? maxY1 : maxY2,
+        minX: qcx - halfW,
+        maxX: qcx + halfW,
+        minY: qcy - halfH,
+        maxY: qcy + halfH,
     };
 }
 

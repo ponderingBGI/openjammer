@@ -34,10 +34,17 @@ describe('canvasViewportCull', () => {
         expect(cullCanvasNodes(big, null, new Set())).toBeNull();
     });
 
-    it('quantizes pan/zoom buckets identically across small pan steps and culls far off-screen cards while keeping pinned cards', () => {
+    it('quantizes pan/zoom buckets identically across small pan steps and zooms within an octave while keeping pinned cards', () => {
         const b1 = visibleCanvasBounds({ x: -10, y: -20 }, 1, { width: 1280, height: 800 }, 0)!;
-        const b2 = visibleCanvasBounds({ x: -200, y: -250 }, 1, { width: 1280, height: 800 }, 0)!;
+        const b2 = visibleCanvasBounds({ x: -50, y: -60 }, 1, { width: 1280, height: 800 }, 0)!;
         expect(b1).toEqual(b2);
+
+        // Zooming around screen center (640, 400) from zoom=1.0 to 1.8 keeps the same world center and octave bucket -> 0 NodeCanvas re-renders.
+        const anchorWorldX = (640 - -100) / 1;
+        const anchorWorldY = (400 - -100) / 1;
+        const z1 = visibleCanvasBounds({ x: 640 - anchorWorldX * 1.0, y: 400 - anchorWorldY * 1.0 }, 1.0, { width: 1280, height: 800 }, 0)!;
+        const z2 = visibleCanvasBounds({ x: 640 - anchorWorldX * 1.8, y: 400 - anchorWorldY * 1.8 }, 1.8, { width: 1280, height: 800 }, 0)!;
+        expect(z1).toEqual(z2);
 
         const big = makeGridNodes(1000);
         const visible = cullCanvasNodes(big, b1, new Set(['n999']))!;
