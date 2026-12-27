@@ -66,11 +66,14 @@ interface Wires {
     from: Map<string, Array<[target: string, port: string]>>;
     /** By the node a wire comes from: its output's name, and the node and the input it goes into. */
     out: Map<string, Array<[output: string, target: string, port: string]>>;
+    /** By the node a wire enters: the source node and its output's name. */
+    into: Map<string, Array<[source: string, output: string]>>;
 }
 
 function readWires(patch: CoreDoc): Wires {
     const from = new Map<string, Array<[string, string]>>();
     const out = new Map<string, Array<[string, string, string]>>();
+    const into = new Map<string, Array<[string, string]>>();
     for (const [to, source] of patch.wires) {
         const [target, port] = splitRef(to);
         const [node, output] = splitRef(source);
@@ -80,8 +83,11 @@ function readWires(patch: CoreDoc): Wires {
         const all = out.get(node);
         if (all) all.push([output, target, port]);
         else out.set(node, [[output, target, port]]);
+        const incoming = into.get(target);
+        if (incoming) incoming.push([node, output]);
+        else into.set(target, [[node, output]]);
     }
-    return { from, out };
+    return { from, out, into };
 }
 
 /** The node an output `from` leads to through `input` (by name), when it is of `kind`. */
@@ -122,18 +128,20 @@ export function outputCarriesSound(patch: CoreDoc, source: string, port: string,
 }
 
 /** Every node a track's sound passes through, from where it starts, along wires that carry sound. */
-function soundPath(patch: CoreDoc, node: string, kinds?: ReadonlyMap<string, Kind>): Set<string> {
+function soundPath(patch: CoreDoc, node: string, kinds?: ReadonlyMap<string, Kind>, wires: Wires = readWires(patch)): Set<string> {
     const seen = new Set<string>();
-    const queue = soundStarts(patch, node);
-    while (queue.length) {
-        const at = queue.shift()!;
+    const queue = soundStarts(patch, node, wires);
+    for (let head = 0; head < queue.length; head++) {
+        const at = queue[head]!;
         if (seen.has(at)) continue;
         seen.add(at);
-        for (const [to, from] of patch.wires) {
-            if (splitRef(from)[0] !== at || !carriesSound(patch, from, kinds)) continue;
-            const target = splitRef(to)[0];
+        const edges = wires.out.get(at);
+        if (!edges) continue;
+        for (let i = 0; i < edges.length; i++) {
+            const [output, target] = edges[i]!;
+            if (!outputCarriesSound(patch, at, output, kinds)) continue;
             const kind = patch.nodes.get(target)?.kind;
-            if (kind && kind !== TRACK_KIND) queue.push(target);
+            if (kind && kind !== TRACK_KIND && !seen.has(target)) queue.push(target);
         }
     }
     return seen;
@@ -150,51 +158,78 @@ export function soundReaches(patch: CoreDoc, node: string, targets: ReadonlySet<
     return false;
 }
 
-/** Every node what a track node gives out reaches, along any wire, short of other track nodes. */
-function reach(patch: CoreDoc, node: string): Set<string> {
-    const seen = new Set<string>();
-    const queue = [node];
-    while (queue.length) {
-        const at = queue.shift()!;
-        if (seen.has(at)) continue;
-        seen.add(at);
-        for (const [to, from] of patch.wires) {
-            if (splitRef(from)[0] !== at) continue;
-            const target = splitRef(to)[0];
-            if (patch.nodes.get(target)?.kind !== TRACK_KIND) queue.push(target);
-        }
-    }
-    seen.delete(node);
-    return seen;
-}
-
 /** Whether another track plays `start`, where the track node `node`'s sound starts (an instrument both play, through a merge of notes or not). */
-function startShared(patch: CoreDoc, node: string, start: string): boolean {
+function startShared(patch: CoreDoc, node: string, start: string, wires: Wires = readWires(patch)): boolean {
     if (start === node) return false;
-    for (const [id, other] of patch.nodes) {
-        if (id === node || other.kind !== TRACK_KIND) continue;
-        if (reach(patch, id).has(start)) return true;
+    // Walk backwards from `start` to find any other track node that reaches it, avoiding O(tracks * wires).
+    const seen = new Set<string>([start]);
+    const queue = [start];
+    for (let head = 0; head < queue.length; head++) {
+        const at = queue[head]!;
+        const incoming = wires.into.get(at);
+        if (!incoming) continue;
+        for (let i = 0; i < incoming.length; i++) {
+            const source = incoming[i]![0];
+            if (seen.has(source)) continue;
+            const kind = patch.nodes.get(source)?.kind;
+            if (kind === TRACK_KIND) {
+                if (source !== node) return true;
+                continue;
+            }
+            seen.add(source);
+            queue.push(source);
+        }
     }
     return false;
 }
 
 /** The `audio.out` the sound from `starts` reaches first, following the wires that carry sound. Null when it reaches none. */
-export function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: ReadonlyMap<string, Kind>, wires: Wires = readWires(patch)): string | null {
+export function soundOutFrom(
+    patch: CoreDoc,
+    starts: readonly string[],
+    kinds?: ReadonlyMap<string, Kind>,
+    wires: Wires = readWires(patch),
+    singleMemo?: Map<string, string | null>,
+): string | null {
     const seen = new Set<string>();
     const queue = [...starts];
-    while (queue.length) {
-        const at = queue.shift()!;
+    const singleChain = singleMemo && starts.length === 1 ? [starts[0]!] : null;
+    let chainValid = singleChain !== null;
+    for (let head = 0; head < queue.length; head++) {
+        const at = queue[head]!;
         if (seen.has(at)) continue;
         seen.add(at);
-        for (const [output, target, port] of wires.out.get(at) ?? []) {
+        if (singleMemo && queue.length - head === 1 && singleMemo.has(at)) {
+            const hit = singleMemo.get(at)!;
+            if (chainValid && singleChain) for (let i = 0; i < singleChain.length; i++) singleMemo.set(singleChain[i]!, hit);
+            return hit;
+        }
+        const edges = wires.out.get(at);
+        if (!edges) continue;
+        let soundTargets = 0;
+        for (let i = 0; i < edges.length; i++) {
+            const [output, target, port] = edges[i]!;
             if (!outputCarriesSound(patch, at, output, kinds)) continue;
             const kind = patch.nodes.get(target)?.kind;
-            if (kind === STRIP_OUT_KIND && port === 'audio') return target;
+            if (kind === STRIP_OUT_KIND && port === 'audio') {
+                if (chainValid && singleChain && soundTargets === 0) {
+                    for (let j = 0; j < singleChain.length; j++) singleMemo!.set(singleChain[j]!, target);
+                }
+                return target;
+            }
             // What is only compared with is no part of the sound.
             if (kind === MASTER && port === BESIDE) continue;
-            if (kind && kind !== TRACK_KIND) queue.push(target);
+            if (kind && kind !== TRACK_KIND && !seen.has(target)) {
+                soundTargets++;
+                queue.push(target);
+                if (chainValid && singleChain) {
+                    if (soundTargets === 1 && queue.length === head + 2) singleChain.push(target);
+                    else chainValid = false;
+                }
+            }
         }
     }
+    if (chainValid && singleChain) for (let i = 0; i < singleChain.length; i++) singleMemo!.set(singleChain[i]!, null);
     return null;
 }
 
@@ -204,25 +239,29 @@ export function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: 
  * track's instrument into a mix, an oscillator), or another track plays the
  * same instrument. Then it is a bus, and the track's strip goes before it.
  */
-export function sharedOut(patch: CoreDoc, node: string, out: string, kinds?: ReadonlyMap<string, Kind>): boolean {
+export function sharedOut(patch: CoreDoc, node: string, out: string, kinds?: ReadonlyMap<string, Kind>, wires: Wires = readWires(patch)): boolean {
+    const startList = soundStarts(patch, node, wires);
     // Another track plays an instrument whose sound comes here.
-    if (soundStarts(patch, node).some((start) => startShared(patch, node, start) && soundOutFrom(patch, [start], kinds) === out)) return true;
-    const own = soundPath(patch, node, kinds);
-    const starts = new Set(soundStarts(patch, node));
+    if (startList.some((start) => startShared(patch, node, start, wires) && soundOutFrom(patch, [start], kinds, wires) === out)) return true;
+    const own = soundPath(patch, node, kinds, wires);
+    const starts = new Set(startList);
     // What feeds the output, back along the wires that carry sound.
     const seen = new Set<string>();
     const queue = [out];
-    while (queue.length) {
-        const at = queue.shift()!;
+    for (let head = 0; head < queue.length; head++) {
+        const at = queue[head]!;
         if (seen.has(at)) continue;
         seen.add(at);
         if (at !== out && !own.has(at)) return true;
         // Behind the master nothing is one track's.
         if (patch.nodes.get(at)?.kind === MASTER) return true;
         if (at !== out && starts.has(at)) continue;
-        for (const [to, from] of patch.wires) {
-            if (splitRef(to)[0] !== at || !carriesSound(patch, from, kinds)) continue;
-            queue.push(splitRef(from)[0]);
+        const incoming = wires.into.get(at);
+        if (!incoming) continue;
+        for (let i = 0; i < incoming.length; i++) {
+            const [source, output] = incoming[i]!;
+            if (!outputCarriesSound(patch, source, output, kinds)) continue;
+            if (!seen.has(source)) queue.push(source);
         }
     }
     return false;
@@ -258,18 +297,19 @@ interface StripEdit {
  */
 export function stripLines(patch: CoreDoc, node: string, taken: Set<string> = new Set(), kinds?: ReadonlyMap<string, Kind>): StripEdit {
     if (patch.nodes.get(node)?.kind !== TRACK_KIND) return { lines: [] };
+    const wires = readWires(patch);
     const lines: string[] = [];
     let carried: number | undefined;
     const done = new Set<string>();
     // Each place its sound starts on its own: an instrument into one output
     // and its recorded sound into another are two paths, and both follow it.
-    for (const start of soundStarts(patch, node)) {
-        if (startShared(patch, node, start) || busStripped(patch, node, start, kinds)) continue;
-        const out = soundOutFrom(patch, [start], kinds);
+    for (const start of soundStarts(patch, node, wires)) {
+        if (startShared(patch, node, start, wires) || busStripped(patch, node, start, kinds)) continue;
+        const out = soundOutFrom(patch, [start], kinds, wires);
         if (!out || done.has(out)) continue;
         const volume = holdOf(patch, `${out}.volume`);
         const mine = patch.wires.get(volume) === `${node}.gain`;
-        if (!mine && sharedOut(patch, node, out, kinds)) {
+        if (!mine && sharedOut(patch, node, out, kinds, wires)) {
             lines.push(...busLines(patch, node, start, taken, kinds));
             continue;
         }
@@ -409,11 +449,22 @@ function goesAlone(patch: CoreDoc, wires: Wires, node: string, kinds?: ReadonlyM
     const joined = new Set<string>();
     for (let at = node; !joined.has(at);) {
         joined.add(at);
-        const targets = [...new Set((wires.out.get(at) ?? []).map(([, target]) => target))];
-        const next = targets[0];
-        if (targets.length !== 1 || !next) return false;
-        const others = [...patch.wires].some(([to, from]) => splitRef(to)[0] === next && splitRef(from)[0] !== at && carriesSound(patch, from, kinds));
-        if (others) return false;
+        const edges = wires.out.get(at);
+        if (!edges || edges.length === 0) return false;
+        let next: string | undefined;
+        for (let i = 0; i < edges.length; i++) {
+            const target = edges[i]![1];
+            if (next === undefined) next = target;
+            else if (next !== target) return false;
+        }
+        if (!next) return false;
+        const incoming = wires.into.get(next);
+        if (incoming) {
+            for (let i = 0; i < incoming.length; i++) {
+                const [source, output] = incoming[i]!;
+                if (source !== at && outputCarriesSound(patch, source, output, kinds)) return false;
+            }
+        }
         if (patch.nodes.get(next)?.kind === STRIP_OUT_KIND) return true;
         at = next;
     }
@@ -431,18 +482,29 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
     const outs = new Map<string, string[]>();
     if (!arr?.tracks.length) return outs;
     const wires = readWires(patch);
-    for (const track of arr.tracks) {
+    const singleMemo = new Map<string, string | null>();
+    for (let i = 0; i < arr.tracks.length; i++) {
+        const track = arr.tracks[i]!;
         const id = track.id ?? track.ref;
         const node = songId(id, names);
         if (track.aside) {
-            for (const lane of [track.ref, id]) outs.set(lane, [`${node}.audio`]);
+            const ref = [`${node}.audio`];
+            outs.set(track.ref, ref);
+            outs.set(id, ref);
             continue;
         }
         const strips = stripOutputsIn(patch, wires, node);
-        const found = strips.length ? strips : [soundOutFrom(patch, soundStarts(patch, node, wires), undefined, wires)].filter((out): out is string => out !== null);
         // A strip before a bus has no output of its own to meter, and the bus is the others' too: its own end says what it gives.
         const stage = strips.length ? null : ledTo(patch, wires, `${node}.level`, 'gain', STRIP_GAIN_KIND);
-        if (stage && !goesAlone(patch, wires, stage, kinds)) found.splice(0, Infinity, `${stage}.audio`);
+        let found: string[];
+        if (strips.length) {
+            found = strips;
+        } else if (stage && !goesAlone(patch, wires, stage, kinds)) {
+            found = [`${stage}.audio`];
+        } else {
+            const out = soundOutFrom(patch, soundStarts(patch, node, wires), undefined, wires, singleMemo);
+            found = out !== null ? [out] : [];
+        }
         if (!found.length) continue;
         outs.set(track.ref, found);
         outs.set(id, found);
@@ -452,7 +514,23 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
 
 /** Every `audio.out` at the top of the patch. */
 function patchOutputs(patch: CoreDoc): string[] {
-    return [...patch.nodes].filter(([, n]) => n.kind === STRIP_OUT_KIND).map(([id]) => id);
+    const result: string[] = [];
+    for (const [id, n] of patch.nodes) {
+        if (n.kind === STRIP_OUT_KIND) result.push(id);
+    }
+    return result;
+}
+
+function sameTrackMeterKeys(a: readonly ArrangementTrack[] | undefined, b: readonly ArrangementTrack[] | undefined): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        const x = a[i]!;
+        const y = b[i]!;
+        if (x === y) continue;
+        if (x.id !== y.id || x.ref !== y.ref || x.aside !== y.aside) return false;
+    }
+    return true;
 }
 
 /**
@@ -466,21 +544,33 @@ function patchOutputs(patch: CoreDoc): string[] {
  */
 export function attachCoreMixerLevels(session: CoreSession): () => void {
     const source: TimelineLevelSource = (deliver) => {
-        let watched: Array<() => void> = [];
-        let outs: string[] = [];
+        const watched = new Map<string, () => void>();
+        let outEntries: Array<{ id: string; left: string; right: string }> = [];
         let streams: string[] = [];
         let byTrack = new Map<string, string[]>();
         let hub = useCoreRuntime.getState().hub;
         // A stream is said as its peak, and then its wave.
         const read = (ref: string) => parseFloat(hub?.get(ref) ?? '') || 0;
-        const peak = (out: string) => Math.max(read(`${out}.peak_left`), read(`${out}.peak_right`));
         const give = () => {
             const levels = new Map<string, number>();
-            for (const out of outs) {
-                levels.set(out, peak(out));
+            for (let i = 0; i < outEntries.length; i++) {
+                const entry = outEntries[i]!;
+                const l = read(entry.left);
+                const r = read(entry.right);
+                levels.set(entry.id, l > r ? l : r);
             }
-            for (const stream of streams) levels.set(stream, read(stream));
-            for (const [id, found] of byTrack) levels.set(id, Math.max(0, ...found.map((out) => levels.get(out) ?? 0)));
+            for (let i = 0; i < streams.length; i++) {
+                const stream = streams[i]!;
+                levels.set(stream, read(stream));
+            }
+            for (const [id, found] of byTrack) {
+                let peak = 0;
+                for (let i = 0; i < found.length; i++) {
+                    const v = levels.get(found[i]!) ?? 0;
+                    if (v > peak) peak = v;
+                }
+                levels.set(id, peak);
+            }
             deliver(levels);
         };
         // The levels are given once for all the peaks one flush of values
@@ -496,19 +586,41 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
                 if (!stopped) give();
             });
         };
+        const clearWatched = () => {
+            for (const off of watched.values()) off();
+            watched.clear();
+        };
         const watch = () => {
             hub = useCoreRuntime.getState().hub;
-            const next = patchOutputs(session.patch);
+            const nextOuts = patchOutputs(session.patch);
             byTrack = meterOutputs(session.patch, useArrangementStore.getState().arrangement, undefined, session.kinds);
-            const ends = [...new Set([...byTrack.values()].flat())].filter((ref) => ref.includes('.'));
-            if (next.join('\n') !== outs.join('\n') || ends.join('\n') !== streams.join('\n') || !watched.length) {
-                for (const off of watched) off();
-                watched = [];
-                outs = next;
-                streams = ends;
-                if (hub) {
-                    for (const out of outs) for (const side of ['left', 'right']) watched.push(hub.subscribe(`${out}.peak_${side}`, giveSoon));
-                    for (const stream of streams) watched.push(hub.subscribe(stream, giveSoon));
+            const streamSet = new Set<string>();
+            for (const found of byTrack.values()) {
+                for (let i = 0; i < found.length; i++) {
+                    const ref = found[i]!;
+                    if (ref.includes('.')) streamSet.add(ref);
+                }
+            }
+            outEntries = nextOuts.map((id) => ({ id, left: `${id}.peak_left`, right: `${id}.peak_right` }));
+            streams = [...streamSet];
+            if (!hub) {
+                clearWatched();
+            } else {
+                const wanted = new Set<string>();
+                for (let i = 0; i < outEntries.length; i++) {
+                    const entry = outEntries[i]!;
+                    wanted.add(entry.left);
+                    wanted.add(entry.right);
+                }
+                for (let i = 0; i < streams.length; i++) wanted.add(streams[i]!);
+                for (const [ref, off] of watched) {
+                    if (!wanted.has(ref)) {
+                        off();
+                        watched.delete(ref);
+                    }
+                }
+                for (const ref of wanted) {
+                    if (!watched.has(ref)) watched.set(ref, hub.subscribe(ref, giveSoon));
                 }
             }
             give();
@@ -526,21 +638,19 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
             session.on('loaded', watch),
             useCoreRuntime.subscribe((state, before) => {
                 if (state.hub !== before.hub) {
-                    for (const off of watched) off();
-                    watched = [];
+                    clearWatched();
                     watch();
                 }
             }),
             useArrangementStore.subscribe((state, before) => {
                 // The engine says a level only when it changes: a track new to the map hears what is there now.
-                if (state.arrangement?.tracks !== before.arrangement?.tracks) watch();
+                if (!sameTrackMeterKeys(before.arrangement?.tracks, state.arrangement?.tracks)) watch();
             }),
         ];
         return () => {
             stopped = true;
             for (const off of offs) off();
-            for (const off of watched) off();
-            watched = [];
+            clearWatched();
         };
     };
     setTimelineLevelSource(source);

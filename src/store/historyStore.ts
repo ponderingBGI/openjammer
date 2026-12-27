@@ -131,7 +131,22 @@ export function isApplyingHistory(): boolean {
     return applyingHistory;
 }
 
-interface OpenTransaction extends HistoryEntry { depth: number }
+interface OpenTransaction extends HistoryEntry {
+    depth: number;
+    inverseChunks: EditVerb[][];
+}
+
+function flattenInverse(chunks: readonly EditVerb[][]): EditVerb[] {
+    let total = 0;
+    for (let i = 0; i < chunks.length; i++) total += chunks[i]!.length;
+    const out = new Array<EditVerb>(total);
+    let at = 0;
+    for (let i = chunks.length - 1; i >= 0; i--) {
+        const chunk = chunks[i]!;
+        for (let j = 0; j < chunk.length; j++) out[at++] = chunk[j]!;
+    }
+    return out;
+}
 
 interface HistoryState {
     entries: HistoryEntry[];
@@ -180,12 +195,15 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     open: null,
     begin: (label, scope = 'mixed') => set((state) => state.open
         ? { open: { ...state.open, depth: state.open.depth + 1, scope: mergeScope(state.open.scope, scope) } }
-        : { open: { verbs: [], inverse: [], label, scope, depth: 1, chose: chosen(scope) } }),
+        : { open: { verbs: [], inverse: [], inverseChunks: [], label, scope, depth: 1, chose: chosen(scope) } }),
     record: (verbs, inverse, label = 'Edit', scope = 'mixed') => {
         if (!verbs.length) return;
         const open = get().open;
         if (open) {
-            set({ open: { ...open, verbs: [...open.verbs, ...verbs], inverse: [...inverse, ...open.inverse], scope: mergeScope(open.scope, scope) } });
+            for (let i = 0; i < verbs.length; i++) open.verbs.push(verbs[i]!);
+            if (inverse.length) open.inverseChunks.push(inverse);
+            const nextScope = mergeScope(open.scope, scope);
+            if (nextScope !== open.scope) set({ open: { ...open, scope: nextScope } });
             return;
         }
         const state = get();
@@ -203,7 +221,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         set({ open: null });
         if (!open.verbs.length) return;
         const state = get();
-        const entry: HistoryEntry = { verbs: open.verbs, inverse: open.inverse, label: open.label, scope: open.scope, chose: open.chose };
+        const entry: HistoryEntry = { verbs: open.verbs, inverse: flattenInverse(open.inverseChunks), label: open.label, scope: open.scope, chose: open.chose };
         set({ entries: [...state.entries.slice(0, state.cursor), entry], cursor: state.cursor + 1 });
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(open.scope));
     },
@@ -217,7 +235,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         const open = get().open;
         if (!open) return;
         set({ open: null });
-        if (open.inverse.length) dispatch(open.inverse);
+        if (open.inverseChunks.length) dispatch(flattenInverse(open.inverseChunks));
     },
     undo: () => {
         const state = get();
