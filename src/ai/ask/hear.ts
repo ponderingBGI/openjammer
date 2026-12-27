@@ -20,9 +20,10 @@ import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { asMusic, atRate } from '../voice/ear';
 import { SINK_KIND } from './listen';
-import { course, measured, mono, SILENT } from './measure';
+import { analyzeAudio, course, formatMeasured, mixDiagnostics, mono, SILENT } from './measure';
 import { isCalled } from './music';
 import type { Found } from './runTool';
+import { roundsOf } from '../../song/rounds';
 
 /** The longest at once: a whole song, for nearly all. */
 const LONGEST_S = 300;
@@ -38,6 +39,8 @@ const FOR_LONG = 16_000;
 const EACH_S = 8;
 const GAP_S = 0.5;
 const MOST_EACH = 24;
+/** Maximum track names listed in `In it:` before summarizing the rest. */
+const MOST_LISTED_TRACKS = 24;
 /** At most so many places are told by their second. */
 const MOST_MARKS = 16;
 /** What rings on after the last note is a part of how it ends. */
@@ -83,7 +86,12 @@ function playsIn(song: Arrangement, track: ArrangementTrack, from: number, to: n
             count += 1;
             continue;
         }
-        for (const note of source.notes) count += heardOf(note, clip).filter(({ tick }) => tick >= from && tick < to).length;
+        const rounds = roundsOf(clip);
+        for (const note of source.notes) {
+            for (const h of heardOf(note, clip, rounds)) {
+                if (h.tick >= from && h.tick < to) count++;
+            }
+        }
     }
     return count;
 }
@@ -99,17 +107,56 @@ function barsIn(song: Arrangement, from: number, to: number): number[] {
     }
 }
 
-/** Where a track plays the most: as many whole bars as {@link EACH_S} holds. */
+/** Where a track plays the most: as many whole bars as {@link EACH_S} holds, computed in a single pass over its clips. */
 function busiest(song: Arrangement, track: ArrangementTrack, from: number, to: number): { from: number; to: number } {
     const bars = barsIn(song, from, to);
+    if (!bars.length) return { from, to };
+    const n = bars.length;
+    const perBar = new Int32Array(n);
+    const barIndex = (tick: number): number => {
+        let lo = 0;
+        let hi = n - 1;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (bars[mid]! <= tick) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return hi;
+    };
+    for (const clip of track.clips) {
+        const clipEnd = clip.startTick + clip.lengthTick;
+        if (clip.mute || clip.startTick >= to || clipEnd <= from) continue;
+        const source = song.sources?.[clip.sourceId];
+        if (source?.kind !== 'midi') {
+            const firstIdx = Math.max(0, barIndex(Math.max(from, clip.startTick)));
+            const lastIdx = Math.min(n - 1, barIndex(Math.min(to, clipEnd) - 1));
+            for (let b = firstIdx; b <= lastIdx; b++) perBar[b]! += 1;
+            continue;
+        }
+        const rounds = roundsOf(clip);
+        for (const note of source.notes) {
+            for (const h of heardOf(note, clip, rounds)) {
+                if (h.tick < from || h.tick >= to) continue;
+                const b = barIndex(h.tick);
+                if (b >= 0 && b < n) perBar[b]! += 1;
+            }
+        }
+    }
+    const prefix = new Int32Array(n + 1);
+    for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i]! + perBar[i]!;
+    const barSecs = bars.map((t) => tickToSeconds(song, t));
+    const endSec = tickToSeconds(song, to);
+
     let best = { from, to: Math.min(to, bars[1] ?? to), count: -1 };
-    bars.forEach((start, at) => {
-        let last = at + 1;
-        while (last < bars.length && tickToSeconds(song, bars[last + 1] ?? to) - tickToSeconds(song, start) <= EACH_S) last++;
+    let last = 1;
+    for (let at = 0; at < n; at++) {
+        if (last < at + 1) last = at + 1;
+        const startSec = barSecs[at]!;
+        while (last < n && (last + 1 < n ? barSecs[last + 1]! : endSec) - startSec <= EACH_S) last++;
         const end = bars[last] ?? to;
-        const count = playsIn(song, track, start, end);
-        if (count > best.count) best = { from: start, to: end, count };
-    });
+        const count = prefix[Math.min(last, n)]! - prefix[at]!;
+        if (count > best.count) best = { from: bars[at]!, to: end, count };
+    }
     return best;
 }
 
@@ -183,6 +230,18 @@ async function sounds(binding: CoreGraphBinding, song: Arrangement, from: number
     return { sides: read.channels.map((side) => side.subarray(Math.max(0, side.length - frames))), rate: read.rate, notes };
 }
 
+/** Downmix interleaved tap samples (up to first 2 channels) to mono in a single pass. */
+function tapMono(samples: Float32Array, channels: number): Float32Array {
+    if (channels <= 1) return samples;
+    const frames = Math.floor(samples.length / channels);
+    const out = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+        const base = i * channels;
+        out[i] = (samples[base]! + samples[base + 1]!) * 0.5;
+    }
+    return out;
+}
+
 async function listenNow(binding: CoreGraphBinding, seconds: number): Promise<Heard> {
     const { patch } = binding.model();
     // As loud as each speaker lets it out.
@@ -203,22 +262,29 @@ async function listenNow(binding: CoreGraphBinding, seconds: number): Promise<He
             if (!piece) continue;
             rate = piece.rate;
             next.set(one, piece.frame + piece.samples.length / piece.channels);
-            pieces[at]!.push(mono(Array.from({ length: Math.min(2, piece.channels) }, (_, side) => piece.samples.filter((_, i) => i % piece.channels === side))));
+            pieces[at]!.push(tapMono(piece.samples, piece.channels));
         }
         await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
     }
     const heard = new Float32Array(Math.max(...pieces.map((some) => some.reduce((sum, { length }) => sum + length, 0))));
     for (const [n, some] of pieces.entries()) {
         let at = 0;
-        for (const piece of some) for (const sample of piece) heard[at++]! += sample * outs[n]!.loud;
+        const loud = outs[n]!.loud;
+        for (const piece of some) for (let i = 0; i < piece.length; i++) heard[at++]! += piece[i]! * loud;
     }
     if (!heard.length) return no('the engine gave no sound.');
-    const how = measured([heard], rate);
+    const analysis = analyzeAudio([heard], rate);
+    const how = formatMeasured(analysis);
     const all = heard.length / rate;
     const summary = `What came out just now, for ${all.toFixed(1)} s: ${how}.`;
     if (how === SILENT) return { ok: true, summary: `${summary} It is what plays at this moment: the song is heard with \`from\` and \`to\`, whether it plays or not.` };
     const starts = Array.from({ length: Math.ceil(all) }, (_, second) => second);
-    return { ok: true, summary: `${summary} How loud each second is, in dB: ${course([heard], rate, starts)}.`, sound: forEars(heard, rate) };
+    const diag = mixDiagnostics(analysis);
+    return {
+        ok: true,
+        summary: [summary, diag, `How loud each second is, in dB: ${course([heard], rate, starts)}.`].filter(Boolean).join('\n'),
+        sound: forEars(heard, rate),
+    };
 }
 
 /** Each of `tracks` by itself, one after the other in one sound. */
@@ -236,11 +302,13 @@ async function listenToEach(binding: CoreGraphBinding, song: Arrangement, tracks
         const got = await sounds(binding, song, from, to, GAP_S, [track]);
         if (typeof got === 'string') return no(got);
         rate = got.rate;
-        const how = measured(got.sides, rate);
+        const analysis = analyzeAudio(got.sides, rate);
+        const how = formatMeasured(analysis);
         const seconds = got.sides[0]!.length / rate;
         const bars = `${formatBarBeat(tb, from)} to ${formatBarBeat(tb, to)}`;
         const voice = binding.model().patch.nodes.get(track.ref)?.kind;
-        lines.push(`${called(track)}${voice && voice !== 'timeline.track' ? ` (${voice})` : ''}, ${bars}: ${how === SILENT ? 'silent, though it has notes there: its sound reaches no audio.out, or is turned off' : `from ${at.toFixed(1)} s, ${how}`}`);
+        const warn = analysis.notes.length ? ` [${analysis.notes.join('; ')}]` : '';
+        lines.push(`${called(track)}${voice && voice !== 'timeline.track' ? ` (${voice})` : ''}, ${bars}: ${how === SILENT ? 'silent, though it has notes there: its sound reaches no audio.out, or is turned off' : `from ${at.toFixed(1)} s, ${how}${warn}`}`);
         if (how === SILENT) continue;
         pieces.push(mono(got.sides));
         at += seconds;
@@ -282,7 +350,11 @@ export async function listenToSong(binding: CoreGraphBinding, args: Record<strin
     for (const name of names) {
         // By its own name, and else by the instrument it plays: an agent calls it by either.
         const track = song.tracks.find((one) => isCalled(one, name)) ?? there.find((one) => called(one).toLowerCase() === name.toLowerCase()) ?? there.find(({ ref }) => ref === name);
-        if (!track) return no(`there is no track ${name}: they are ${there.map(called).join(', ')}.`);
+        if (!track) {
+            const shown = there.slice(0, 12).map(called);
+            const more = there.length > shown.length ? `, and ${there.length - shown.length} more` : '';
+            return no(`there is no track ${name}: they are ${shown.join(', ')}${more}.`);
+        }
         only.push(track);
     }
     if (args.each === true) return listenToEach(binding, song, only.length ? only : there, { from, to }, first !== undefined || last !== undefined);
@@ -293,19 +365,23 @@ export async function listenToSong(binding: CoreGraphBinding, args: Record<strin
     const got = await sounds(binding, song, from, until, until === end ? TAIL_S : 0, only.length ? only : undefined);
     if (typeof got === 'string') return no(got);
     const { sides, rate } = got;
-    const how = measured(sides, rate);
+    const analysis = analyzeAudio(sides, rate);
+    const how = formatMeasured(analysis);
+    const diag = mixDiagnostics(analysis);
     const what = only.length ? `Only ${only.map(called).join(' and ')}, without the master` : until - from === end ? 'The whole song' : 'The song';
     const { said, starts, every } = clock(song, from, until);
     const plays = (only.length ? only : there).filter((track) => playsIn(song, track, from, until) > 0);
+    const playsListed = plays.slice(0, MOST_LISTED_TRACKS).map(called);
+    const playsMore = plays.length > playsListed.length ? `, and ${plays.length - playsListed.length} more` : '';
     // A microphone is silent here: what was sung is in the song.
     const told = got.notes.filter((note) => !note.startsWith('audio.in hears silence'));
     const summary = [
         `${what} from ${formatBarBeat(tb, from)} to ${formatBarBeat(tb, until)}, ${takes(until).toFixed(1)} s: ${how}.`,
-        ...(how === SILENT ? [] : [said, ...(starts.length > 1 ? [`How loud ${every > 1 ? `each ${every} bars are` : 'each bar is'}, in dB: ${course(sides, rate, starts)}.`] : [])]),
-        ...(only.length ? [] : [`In it: ${plays.map(called).join(', ') || 'no track'}.`]),
+        ...(how === SILENT ? [] : [diag, said, ...(starts.length > 1 ? [`How loud ${every > 1 ? `each ${every} bars are` : 'each bar is'}, in dB: ${course(sides, rate, starts)}.`] : [])]),
+        ...(only.length ? [] : [`In it: ${playsListed.join(', ') || 'no track'}${playsMore}.`]),
         ...(until < to ? [`There is more, up to ${formatBarBeat(tb, to)}: listen to that by its bars.`] : []),
         ...(told.length ? [`The engine said: ${told.join(' ')}`] : []),
-    ].join('\n');
+    ].filter(Boolean).join('\n');
     return { ok: true, summary, ...(how === SILENT ? {} : { sound: forEars(mono(sides), rate) }) };
 }
 
