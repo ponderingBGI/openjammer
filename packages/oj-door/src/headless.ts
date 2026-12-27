@@ -260,20 +260,17 @@ export class HeadlessPages {
         } as unknown as CoreModel;
     }
 
-    #syncArrangement(session: CoreSession): Arrangement | null {
-        const songDoc = session.song;
-        if (!songDoc.nodes.size) {
-            this.#arrangement = null;
-            return null;
-        }
+    #transportTiming(session: CoreSession, ppq: number): {
+        tempoBpm: number;
+        timeSignature: [number, number];
+        tempos?: Arrangement['tempos'];
+        meters?: Arrangement['meters'];
+    } {
         const tempoNode = [...session.patch.nodes.values()].find((n) => n.kind === 'ctl.transport');
         const bpm = Number(tempoNode?.sets.get('bpm') ?? 120);
         const perBar = Number(tempoNode?.sets.get('per_bar') ?? 4);
         const unit = Number(tempoNode?.sets.get('unit') ?? 4);
         const rawMap = tempoNode?.sets.get('map');
-        const songHeaderNode = [...songDoc.nodes.values()].find((n) => n.kind === 'song');
-        const ppqRaw = Number(songHeaderNode?.sets.get('ppq') ?? 960);
-        const ppq = Number.isFinite(ppqRaw) && ppqRaw > 0 ? ppqRaw : 960;
         const parsedMap = rawMap ? readMap(unquoteText(rawMap), ppq) : null;
         const firstMeter = parsedMap?.meters[0];
         const timeSignature: [number, number] = firstMeter
@@ -284,13 +281,46 @@ export class HeadlessPages {
               ];
         const tempos = parsedMap ? tidyTempos(parsedMap.tempos) : undefined;
         const meters = parsedMap ? tidyMeters(parsedMap.meters, ppq) : undefined;
+        return {
+            tempoBpm: parsedMap?.tempos[0]?.bpm ?? (Number.isFinite(bpm) && bpm > 0 ? bpm : 120),
+            timeSignature,
+            ...(tempos ? { tempos } : {}),
+            ...(meters ? { meters } : {}),
+        };
+    }
+
+    #syncTransportFromPatch(session: CoreSession): void {
+        if (session.song.nodes.size > 0) {
+            this.#syncArrangement(session);
+            return;
+        }
+        if (!this.#arrangement) return;
+        const ppq = this.#arrangement.ppq || 960;
+        const { tempoBpm, timeSignature, tempos, meters } = this.#transportTiming(session, ppq);
+        const { tempos: _t, meters: _m, ...rest } = this.#arrangement;
+        this.#arrangement = {
+            ...rest,
+            tempoBpm,
+            timeSignature,
+            ...(tempos ? { tempos } : {}),
+            ...(meters ? { meters } : {}),
+        };
+    }
+
+    #syncArrangement(session: CoreSession): Arrangement | null {
+        const songDoc = session.song;
+        if (!songDoc.nodes.size) {
+            this.#arrangement = null;
+            return null;
+        }
+        const songHeaderNode = [...songDoc.nodes.values()].find((n) => n.kind === 'song');
+        const ppqRaw = Number(songHeaderNode?.sets.get('ppq') ?? 960);
+        const ppq = Number.isFinite(ppqRaw) && ppqRaw > 0 ? ppqRaw : 960;
+        const timing = this.#transportTiming(session, ppq);
         const arr = arrangementFromSong(
             songDoc,
             {
-                tempoBpm: parsedMap?.tempos[0]?.bpm ?? (Number.isFinite(bpm) && bpm > 0 ? bpm : 120),
-                timeSignature,
-                ...(tempos ? { tempos } : {}),
-                ...(meters ? { meters } : {}),
+                ...timing,
                 patch: session.patch,
             },
             this.#names,
@@ -543,6 +573,7 @@ export class HeadlessPages {
                 const res = await session.edit(plan.lines, undefined, { together: true });
                 if (!res.ok) return { ok: false, text: `Nothing was changed: ${res.reasons.join('; ') || 'the engine refused it'}` };
                 stepUndo.patchUndo.unshift(...res.undo);
+                this.#syncTransportFromPatch(session);
             }
             if (renamed.size) {
                 notes.push(`Names that were taken: ${[...renamed].map(([a, g]) => `${a} -> ${g}`).join(', ')}.`);

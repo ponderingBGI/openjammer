@@ -528,6 +528,15 @@ describe('HeadlessPages on CoreSession', () => {
             expect(renderCmd).toContain('rate=44100');
             expect(renderCmd).toContain('bits=16');
             expect(renderCmd).toContain('format=wav');
+
+            // Direct patch transport edit (`set clock.bpm 90`) must sync into #arrangement and survive later music edits.
+            const bpmEdit = await headless.call('edit', { lines: 'set clock.bpm 90' });
+            expect(bpmEdit.ok, bpmEdit.text).toBe(true);
+            const moreNotes = await headless.call('edit', { lines: 'notes t1 2 E4:4' });
+            expect(moreNotes.ok, moreNotes.text).toBe(true);
+            expect(session.patch.nodes.get('clock')?.sets.get('bpm')).toBe('90');
+            const afterBpm = await headless.call('look', { what: 'song' });
+            expect(afterBpm.text).toContain('tempo 90');
         } finally {
             await headless.close();
         }
