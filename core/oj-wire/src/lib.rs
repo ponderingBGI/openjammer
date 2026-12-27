@@ -309,7 +309,7 @@ impl Region {
                 continue;
             }
             waiters.fetch_add(1, Ordering::SeqCst);
-            let recheck = word.load(Ordering::Acquire);
+            let recheck = word.load(Ordering::SeqCst);
             if recheck != last {
                 waiters.fetch_sub(1, Ordering::Relaxed);
                 return Some(recheck);
@@ -345,7 +345,7 @@ impl Region {
                 (0..32).for_each(|_| std::hint::spin_loop());
             } else {
                 waiters.fetch_add(1, Ordering::SeqCst);
-                let recheck = word.load(Ordering::Acquire);
+                let recheck = word.load(Ordering::SeqCst);
                 if recheck == seq {
                     waiters.fetch_sub(1, Ordering::Relaxed);
                     return true;
