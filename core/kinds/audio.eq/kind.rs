@@ -1,3 +1,5 @@
+use core::arch::wasm32::*;
+
 /// The loudest sample it takes; a louder one is held at this.
 const LOUDEST: f32 = 1.0e6;
 
@@ -24,14 +26,81 @@ struct Band {
     m: [f32; 3],
 }
 
+#[inline(always)]
+fn quiet4(input: &[f32]) -> bool {
+    let n = input.len();
+    let n4 = n & !3;
+    let ptr = input.as_ptr();
+    let mut acc = i32x4_splat(0);
+    let mut i = 0;
+    while i < n4 {
+        let v = unsafe { v128_load(ptr.add(i) as *const v128) };
+        acc = v128_or(acc, i32x4_shl(v, 1));
+        i += 4;
+    }
+    if v128_any_true(acc) {
+        return false;
+    }
+    while i < n {
+        if input[i] != 0.0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[inline(always)]
+fn memory_zero(memory: &[[[f32; 2]; 3]; 2], channels: usize) -> bool {
+    for ch in 0..channels {
+        for b in 0..3 {
+            if memory[ch][b][0] != 0.0 || memory[ch][b][1] != 0.0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub fn process(state: &mut State, p: &Ports) {
+    let channels = p.channels(IN_AUDIO).min(2);
     let to = DIALS.map(|dial| p.value(dial));
     if state.started == 0 {
         (state.at, state.started) = (to, 1);
         state.bands = bands(&to, p.sample_rate);
     }
+    if state.at == to {
+        if memory_zero(&state.memory, channels)
+            && (0..channels).all(|c| quiet4(p.input_channel(IN_AUDIO, c)))
+        {
+            for channel in 0..channels {
+                p.output_channel(OUT_AUDIO, channel).fill(0.0);
+            }
+            return;
+        }
+        let b = state.bands;
+        for channel in 0..channels {
+            let input = p.input_channel(IN_AUDIO, channel);
+            let output = p.output_channel(OUT_AUDIO, channel);
+            let mut memory = state.memory[channel];
+            for (out, &x) in output.iter_mut().zip(input) {
+                let mut x = if x.is_nan() { 0.0 } else { x.clamp(-LOUDEST, LOUDEST) };
+                for (band, held) in b.iter().zip(&mut memory) {
+                    let [a1, a2, a3] = band.a;
+                    let v3 = x - held[1];
+                    let v1 = a1 * held[0] + a2 * v3;
+                    let v2 = held[1] + a2 * held[0] + a3 * v3;
+                    held[0] = flush(2.0 * v1 - held[0]);
+                    held[1] = flush(2.0 * v2 - held[1]);
+                    x = band.m[0] * x + band.m[1] * v1 + band.m[2] * v2;
+                }
+                *out = x;
+            }
+            state.memory[channel] = memory;
+        }
+        return;
+    }
     let glide = smoothing(0.02, p.sample_rate / STEP as f32);
-    let channels = p.channels(IN_AUDIO).min(2);
     let mut from = 0;
     while from < p.frames {
         let until = (from + STEP).min(p.frames);
@@ -50,7 +119,7 @@ pub fn process(state: &mut State, p: &Ports) {
             let input = &p.input_channel(IN_AUDIO, channel)[from..until];
             let output = &mut p.output_channel(OUT_AUDIO, channel)[from..until];
             let mut memory = state.memory[channel];
-            for (out, x) in output.iter_mut().zip(input) {
+            for (out, &x) in output.iter_mut().zip(input) {
                 let mut x = if x.is_nan() { 0.0 } else { x.clamp(-LOUDEST, LOUDEST) };
                 for (band, held) in state.bands.iter().zip(&mut memory) {
                     let [a1, a2, a3] = band.a;
