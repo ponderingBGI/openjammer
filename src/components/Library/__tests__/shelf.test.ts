@@ -145,3 +145,58 @@ it('is quick with twenty thousand files', () => {
     expect(found.length).toBeGreaterThan(100);
     expect(performance.now() - since).toBeLessThan(2000);
 });
+
+it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoices on large indexed libraries', () => {
+    const keys = ['Am', 'Cm', 'Dm', 'Em', ''];
+    const big: Folder = {
+        id: 'big',
+        name: 'Vault',
+        place: { files: 'none' },
+        sounds: [
+            sound('Cafe/Cafe.wav'),
+            sound('Cafe/Cafe\u0301.wav'),
+            sound('Cafe/Café.wav'),
+            ...Array.from({ length: 600 }, (_, n) => sound(
+                `01 - ${n % 2 === 0 ? 'Deep House' : 'Techno'}/${n % 3 === 0 ? 'Pads' : n % 3 === 1 ? 'Kicks' : 'Leads'}/Track ${(n * 37) % 600}_${115 + (n % 25)}bpm.wav`,
+                { bpm: 115 + (n % 25), key: keys[n % keys.length] },
+            )),
+        ],
+    };
+    const rowsList = shelfRows([], [big], {});
+    // Verify ordering matches Intl.Collator exactly, including NFD/NFC combining marks.
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const expectedOrder = [...rowsList].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(rowsList.map(({ id }) => id)).toEqual(expectedOrder.map(({ id }) => id));
+
+    // Verify indexed searched() matches naive scan across all query forms (short/long text, BPM range, musical key, #prefix, pressed tags).
+    const naiveSearch = (list: typeof rowsList, words: string, tags: string[]) => {
+        const parts = words.split(/\s+/).filter(Boolean);
+        return list.filter((row) => tags.every((tag) => row.keys.has(tag)) && parts.every((raw) => {
+            if (raw === 'Am' || raw === 'Cm' || raw === 'Dm' || raw === 'Em') return row.key === raw;
+            const word = raw.toLowerCase();
+            if (word.startsWith('#')) return [...row.keys].some((t) => t.startsWith(word.slice(1)));
+            const [, lo, hi] = /^(\d{2,3})-(\d{2,3})$/.exec(word) ?? [];
+            return row.found.includes(word) || (Boolean(lo && row.bpm) && row.bpm! >= Number(lo) && row.bpm! <= Number(hi));
+        }));
+    };
+
+    for (const [words, tags] of [
+        ['track 12', []],
+        ['deep pad 120-128 Am', []],
+        ['#pa 125-135', ['deep-house']],
+        ['#tec', []],
+        ['#nonexistent', []],
+        ['cafe', []],
+        ['track 599', []],
+        ['130-135', ['techno']],
+    ] as [string, string[]][]) {
+        const got = searched(rowsList, { words, tags });
+        const expected = naiveSearch(rowsList, words, tags);
+        expect(got.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+    }
+
+    // Verify tagChoices preserves exact counts and ordering on indexed lists.
+    const top = tagChoices(rowsList, ['techno'], new Set(['vault']));
+    expect(top[0]).toEqual({ key: 'techno', name: 'techno', pressed: true });
+    expect(top.some(({ key, name }) => key === 'vault' && name === 'Vault')).toBe(true);
+});

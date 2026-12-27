@@ -50,8 +50,20 @@ export interface ShelfRow {
     licence?: Licence;
 }
 
+/** Bounded cache for normalized tag keys (same folder tags repeat thousands of times). */
+const KEY_CACHE_MAX = 8_192;
+const keyCache = new Map<string, string>();
+
 /** A tag as it is compared: however it is written, and with spaces or without. */
-export const keyOf = (tag: string): string => typed(tag).slice(1).toLowerCase();
+export const keyOf = (tag: string): string => {
+    let key = keyCache.get(tag);
+    if (key === undefined) {
+        if (keyCache.size >= KEY_CACHE_MAX) keyCache.clear();
+        key = typed(tag).slice(1).toLowerCase();
+        keyCache.set(tag, key);
+    }
+    return key;
+};
 
 /** What the sounds the project keeps are together, once there are others. */
 const PROJECT = 'project';
@@ -64,11 +76,51 @@ export function tagOfFolder(name: string): string | null {
     const tag = name.toLowerCase().replace(/^\d{1,2}\s*[._-]\s*|^0\d\s+/, '').replace(/[\s_]+/g, ' ').trim();
     return tag.length > TAG_MAX || !/\p{L}/u.test(tag) || SOUND_FILE.test(`.${tag}`) ? null : tag;
 }
-const tagsOfPath = (path: string) => [...new Set(path.split('/').slice(0, -1).flatMap((name) => tagOfFolder(name) ?? []))];
+
+const DIR_TAGS_MAX = 16_384;
+const dirTagsCache = new Map<string, readonly string[]>();
+
+const tagsOfPath = (path: string): readonly string[] => {
+    const slash = path.lastIndexOf('/');
+    if (slash <= 0) return EMPTY_TAGS;
+    const dir = path.slice(0, slash);
+    let tags = dirTagsCache.get(dir);
+    if (tags === undefined) {
+        if (dirTagsCache.size >= DIR_TAGS_MAX) dirTagsCache.clear();
+        const seen = new Set<string>();
+        const list: string[] = [];
+        for (const name of dir.split('/')) {
+            const tag = tagOfFolder(name);
+            if (tag !== null && !seen.has(tag)) {
+                seen.add(tag);
+                list.push(tag);
+            }
+        }
+        tags = list;
+        dirTagsCache.set(dir, tags);
+    }
+    return tags;
+};
+const EMPTY_TAGS: readonly string[] = [];
 
 /** The tags of a folder's sound: those of its path, without and with what the person said. */
-const soundTags = (path: string, said: Said | undefined): string[] =>
-    [...new Set([...tagsOfPath(path).filter((tag) => !said?.less?.includes(tag)), ...said?.more ?? []])];
+const soundTags = (path: string, said: Said | undefined): readonly string[] => {
+    const own = tagsOfPath(path);
+    if (!said || (!said.less?.length && !said.more?.length)) return own;
+    const less = said.less;
+    const more = said.more;
+    const out = less?.length ? own.filter((tag) => !less.includes(tag)) : [...own];
+    if (more?.length) {
+        const seen = new Set(out);
+        for (const tag of more) {
+            if (!seen.has(tag)) {
+                seen.add(tag);
+                out.push(tag);
+            }
+        }
+    }
+    return out;
+};
 
 /** What a file is called, without its ending. */
 const stemOf = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(SOUND_FILE, '');
@@ -78,25 +130,50 @@ const SONG_MIN = 60;
 
 /** The `Artist - Title` most songs without a tag are called by; null for a number in front, or for more than two parts. */
 function songOfStem({ path, seconds = 0 }: FolderSound): { artist: string; title: string } | null {
+    if (seconds < SONG_MIN) return null;
     const [artist = '', title, more] = stemOf(path).split(/\s+[-–]\s+/);
-    return seconds < SONG_MIN || !title || more !== undefined || !/\p{L}/u.test(artist) ? null : { artist, title };
+    return !title || more !== undefined || !/\p{L}/u.test(artist) ? null : { artist, title };
 }
 
-function rowOf(id: string, name: string, tags: readonly string[], groups: readonly string[], more: Partial<ShelfRow>, where = ''): ShelfRow {
+/** Shared `keys` Set for sounds sharing the exact same directory tags and folder group. */
+const sharedKeysCache = new WeakMap<readonly string[], Map<string, ReadonlySet<string>>>();
+function keysFor(tags: readonly string[], groups: readonly string[], shareable: boolean): ReadonlySet<string> {
+    if (shareable && groups.length === 1) {
+        const group = groups[0]!;
+        let byGroup = sharedKeysCache.get(tags);
+        if (!byGroup) {
+            byGroup = new Map();
+            sharedKeysCache.set(tags, byGroup);
+        }
+        let set = byGroup.get(group);
+        if (!set) {
+            set = new Set<string>([...tags.map(keyOf), keyOf(group)]);
+            byGroup.set(group, set);
+        }
+        return set;
+    }
+    const set = new Set<string>();
+    for (let i = 0; i < tags.length; i++) set.add(keyOf(tags[i]!));
+    for (let i = 0; i < groups.length; i++) set.add(keyOf(groups[i]!));
+    return set;
+}
+
+function rowOf(id: string, name: string, tags: readonly string[], groups: readonly string[], more: Partial<ShelfRow>, where = '', shareKeys = false): ShelfRow {
     const { artist = '', bpm } = more;
-    return { ...more, id, name, tags, groups, keys: new Set([...tags, ...groups].map(keyOf)), found: `${name} ${artist} ${tags.join(' ')} ${where} ${bpm ? `${Math.round(bpm)}bpm` : ''}`.toLowerCase() };
+    return { ...more, id, name, tags, groups, keys: keysFor(tags, groups, shareKeys), found: `${name} ${artist} ${tags.join(' ')} ${where} ${bpm ? `${Math.round(bpm)}bpm` : ''}`.toLowerCase() };
 }
 
 /** A sound of a folder as a row, made once: a folder has many. */
-const made = new WeakMap<FolderSound, { said: Said | undefined; row: ShelfRow }>();
+const made = new WeakMap<FolderSound, { folderName: string; said: Said | undefined; row: ShelfRow }>();
 function rowOfSound(folder: Folder, sound: FolderSound, said: Said | undefined): ShelfRow {
     const had = made.get(sound);
-    if (had && had.said === said) return had.row;
+    if (had && had.said === said && had.folderName === folder.name) return had.row;
     // A song says who made it and what it is, in its tags or in its name. Of any other file its name says more.
     const song = sound.title && sound.artist ? { title: sound.title, artist: sound.artist } : songOfStem(sound);
-    const row = rowOf(soundId(folder.id, sound.path), said?.name ?? song?.title ?? stemOf(sound.path), soundTags(sound.path, said), [folder.name],
-        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, key: sound.key || undefined, file: { folder: folder.id, sound }, licence: (sound.from && readLicence(sound.licence)) || undefined }, sound.path);
-    made.set(sound, { said, row });
+    const tags = soundTags(sound.path, said);
+    const row = rowOf(soundId(folder.id, sound.path), said?.name ?? song?.title ?? stemOf(sound.path), tags, [folder.name],
+        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, key: sound.key || undefined, file: { folder: folder.id, sound }, licence: (sound.from && readLicence(sound.licence)) || undefined }, sound.path, !said || (!said.less?.length && !said.more?.length));
+    made.set(sound, { folderName: folder.name, said, row });
     return row;
 }
 
@@ -149,25 +226,137 @@ const madeOf = (size: number, sound: FolderSound): boolean =>
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+/** Exact printable-ASCII base-sensitivity rank table derived once from `names`, avoiding slow UCA calls in hot sorts. */
+const ASCII_RANK = (() => {
+    const order = Array.from({ length: 128 }, (_, code) => code).sort((a, b) => names.compare(String.fromCharCode(a), String.fromCharCode(b)));
+    const table = new Uint8Array(128);
+    let rank = 0;
+    for (let i = 0; i < order.length; i++) {
+        if (i > 0 && names.compare(String.fromCharCode(order[i - 1]!), String.fromCharCode(order[i]!)) !== 0) rank++;
+        table[order[i]!] = rank;
+    }
+    return table;
+})();
+
+/** Natural case-insensitive comparison matching `names.compare` for printable ASCII, falling back to `names.compare` on non-ASCII or control chars. */
+function compareNames(a: string, b: string): number {
+    const al = a.length;
+    const bl = b.length;
+    let ia = 0;
+    let ib = 0;
+    while (ia < al && ib < bl) {
+        const ca = a.charCodeAt(ia);
+        const cb = b.charCodeAt(ib);
+        if (ca < 32 || ca >= 127 || cb < 32 || cb >= 127) return names.compare(a, b);
+        const da = ca >= 48 && ca <= 57;
+        const db = cb >= 48 && cb <= 57;
+        if (da && db) {
+            let za = ia;
+            while (za < al && a.charCodeAt(za) === 48) za++;
+            let zb = ib;
+            while (zb < bl && b.charCodeAt(zb) === 48) zb++;
+            let ea = za;
+            while (ea < al) {
+                const c = a.charCodeAt(ea);
+                if (c < 48 || c > 57) break;
+                ea++;
+            }
+            let eb = zb;
+            while (eb < bl) {
+                const c = b.charCodeAt(eb);
+                if (c < 48 || c > 57) break;
+                eb++;
+            }
+            const la = ea - za;
+            const lb = eb - zb;
+            if (la !== lb) return la - lb;
+            for (let k = 0; k < la; k++) {
+                const diff = a.charCodeAt(za + k) - b.charCodeAt(zb + k);
+                if (diff !== 0) return diff;
+            }
+            ia = ea;
+            ib = eb;
+            continue;
+        }
+        const ra = ASCII_RANK[ca]!;
+        const rb = ASCII_RANK[cb]!;
+        if (ra !== rb) return ra - rb;
+        ia++;
+        ib++;
+    }
+    if (ia === al && ib === bl) return 0;
+    // A trailing non-ASCII char (e.g. NFD combining mark like U+0301) can compare base-equal in UCA.
+    if (ia === al) {
+        const cb = b.charCodeAt(ib);
+        return cb < 32 || cb >= 127 ? names.compare(a, b) : -1;
+    }
+    const ca = a.charCodeAt(ia);
+    return ca < 32 || ca >= 127 ? names.compare(a, b) : 1;
+}
+
 /** What a row is heard as. */
 export const heardAs = ({ id, kept }: ShelfRow): string => kept?.blob.hash ?? id;
 
-/** Where each row stood when the list was sorted last. Names are slow to compare, and a list that is nearly in order takes few looks. */
-let stood: ReadonlyMap<string, number> = new Map();
+/** Last `shelfRows` inputs and sorted output, so repeated warm calls with unchanged inputs avoid re-sorting 100k rows. */
+let lastShelf: {
+    kept: readonly CoreLibraryRow[];
+    folders: readonly Folder[];
+    folderSounds: readonly (readonly FolderSound[])[];
+    folderSoundLens: readonly number[];
+    folderNames: readonly string[];
+    said: Readonly<Record<string, Said>>;
+    emptySaid: boolean;
+    rows: readonly ShelfRow[];
+} | null = null;
+
+function isEmptyRecord(record: Readonly<Record<string, unknown>>): boolean {
+    for (const _ in record) return false;
+    return true;
+}
+
+function sameArray<T>(a: readonly T[], b: readonly T[]): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+}
+
+function sameFolders(prev: NonNullable<typeof lastShelf>, folders: readonly Folder[]): boolean {
+    if (prev.folders.length !== folders.length) return false;
+    for (let i = 0; i < folders.length; i++) {
+        const folder = folders[i]!;
+        if (folder !== prev.folders[i] || folder.sounds !== prev.folderSounds[i] || folder.sounds.length !== prev.folderSoundLens[i] || folder.name !== prev.folderNames[i]) {
+            return false;
+        }
+    }
+    return true;
+}
 
 /** Every sound of the project and of the folders, by name. What is missing comes first, since it wants a hand. */
 export function shelfRows(kept: readonly CoreLibraryRow[], folders: readonly Folder[], said: Readonly<Record<string, Said>>): ShelfRow[] {
+    const emptySaid = isEmptyRecord(said);
+    if (lastShelf && (lastShelf.said === said || (lastShelf.emptySaid && emptySaid)) && sameArray(lastShelf.kept, kept) && sameFolders(lastShelf, folders)) {
+        return lastShelf.rows.slice();
+    }
     const byName = new Map<string, CoreLibraryRow[]>();
-    for (const row of kept) {
+    for (let i = 0; i < kept.length; i++) {
+        const row = kept[i]!;
         const name = blobName(fileOf(row.blob).replace(SOUND_FILE, '')).toLowerCase();
-        byName.set(name, [...byName.get(name) ?? [], row]);
+        const list = byName.get(name);
+        if (list) list.push(row);
+        else byName.set(name, [row]);
     }
     const both = new Set<CoreLibraryRow>();
     const rows: ShelfRow[] = [];
-    for (const folder of folders) {
-        for (const sound of folder.sounds) {
-            const row = rowOfSound(folder, sound, said[soundId(folder.id, sound.path)]);
-            const one = byName.size ? byName.get(blobName(stemOf(sound.path)).toLowerCase())?.find((other) => !both.has(other) && madeOf(other.blob.size, sound)) : undefined;
+    const hasKept = byName.size > 0;
+    for (let f = 0; f < folders.length; f++) {
+        const folder = folders[f]!;
+        const sounds = folder.sounds;
+        const prefix = `${folder.id}/`;
+        for (let s = 0; s < sounds.length; s++) {
+            const sound = sounds[s]!;
+            const row = rowOfSound(folder, sound, emptySaid ? undefined : said[prefix + sound.path]);
+            const one = hasKept ? byName.get(blobName(stemOf(sound.path)).toLowerCase())?.find((other) => !both.has(other) && madeOf(other.blob.size, sound)) : undefined;
             if (!one) {
                 rows.push(row);
                 continue;
@@ -176,15 +365,23 @@ export function shelfRows(kept: readonly CoreLibraryRow[], folders: readonly Fol
             rows.push(rowOf(row.id, row.name, [...new Set([...row.tags, ...tagsOf(one.item)])], [...row.groups, PROJECT], { ...row, kept: one }, sound.path));
         }
     }
-    for (const row of kept) {
+    for (let i = 0; i < kept.length; i++) {
+        const row = kept[i]!;
         if (both.has(row)) continue;
         rows.push(rowOf(row.item.id, shownName(row.item), tagsOf(row.item), [PROJECT], { kept: row, seconds: row.item.duration || undefined }, fileOf(row.blob)));
     }
     const missing = ({ kept: one }: ShelfRow) => (one?.blob.where === 'missing' ? 0 : 1);
-    const place = new Map(rows.map((row) => [row, stood.get(row.id) ?? Infinity]));
-    if (stood.size) rows.sort((a, b) => (place.get(a) === place.get(b) ? 0 : place.get(a)! - place.get(b)!));
-    rows.sort((a, b) => missing(a) - missing(b) || names.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
-    stood = new Map(rows.map(({ id }, n) => [id, n]));
+    rows.sort((a, b) => missing(a) - missing(b) || compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    lastShelf = {
+        kept: kept.slice(),
+        folders: folders.slice(),
+        folderSounds: folders.map((f) => f.sounds),
+        folderSoundLens: folders.map((f) => f.sounds.length),
+        folderNames: folders.map((f) => f.name),
+        said,
+        emptySaid,
+        rows: rows.slice(),
+    };
     return rows;
 }
 
@@ -206,25 +403,260 @@ export function searchOf(kept: string): Search {
     return { words: name, tags };
 }
 
-/** Whether a row holds one word: in its name, its tags or its path; `#dr` is the beginning of a tag, `120-126` a tempo between them, `Am` or `8A` a key. */
-function holds(row: ShelfRow, word: string): boolean {
-    const key = keyAsked(word);
-    if (key) return row.key === key;
-    word = word.toLowerCase();
-    if (word.startsWith('#')) return [...row.keys].some((tag) => tag.startsWith(word.slice(1)));
-    const [, low, high] = /^(\d{2,3})-(\d{2,3})$/.exec(word) ?? [];
-    return row.found.includes(word) || Boolean(low && row.bpm) && row.bpm! >= Number(low) && row.bpm! <= Number(high);
+const BPM_RANGE = /^(\d{2,3})-(\d{2,3})$/;
+
+type QueryTerm =
+    | { kind: 'key'; key: string }
+    | { kind: 'tagPrefix'; prefix: string }
+    | { kind: 'bpmOrText'; word: string; low: number; high: number }
+    | { kind: 'text'; word: string };
+
+function parseTerm(raw: string): QueryTerm {
+    const key = keyAsked(raw);
+    if (key) return { kind: 'key', key };
+    const word = raw.toLowerCase();
+    if (word.startsWith('#')) return { kind: 'tagPrefix', prefix: word.slice(1) };
+    const match = BPM_RANGE.exec(word);
+    if (match) return { kind: 'bpmOrText', word, low: Number(match[1]), high: Number(match[2]) };
+    return { kind: 'text', word };
+}
+
+function matchesTerm(row: ShelfRow, term: QueryTerm): boolean {
+    switch (term.kind) {
+        case 'key':
+            return row.key === term.key;
+        case 'tagPrefix':
+            for (const tag of row.keys) if (tag.startsWith(term.prefix)) return true;
+            return false;
+        case 'bpmOrText':
+            return row.found.includes(term.word) || (row.bpm !== undefined && row.bpm >= term.low && row.bpm <= term.high);
+        case 'text':
+            return row.found.includes(term.word);
+    }
+}
+
+/** 128-bit exact character-trigram signature for fast substring rejection with zero false negatives. */
+function trigramSignature(text: string): [w0: number, w1: number, w2: number, w3: number] {
+    let w0 = 0;
+    let w1 = 0;
+    let w2 = 0;
+    let w3 = 0;
+    const len = text.length - 2;
+    for (let i = 0; i < len; i++) {
+        const h = Math.imul((text.charCodeAt(i) * 131 + text.charCodeAt(i + 1)) * 131 + text.charCodeAt(i + 2), 0x9e3779b1) >>> 25;
+        if (h < 64) {
+            if (h < 32) w0 |= 1 << h;
+            else w1 |= 1 << (h - 32);
+        } else if (h < 96) {
+            w2 |= 1 << (h - 64);
+        } else {
+            w3 |= 1 << (h - 96);
+        }
+    }
+    return [w0, w1, w2, w3];
+}
+
+interface TrigramSigs {
+    s0: Uint32Array;
+    s1: Uint32Array;
+    s2: Uint32Array;
+    s3: Uint32Array;
+}
+
+interface ShelfIndex {
+    byTag: Map<string, Int32Array>;
+    byKey: Map<string, Int32Array>;
+    trigrams: TrigramSigs | null;
+}
+
+const INDEX_MIN = 256;
+const shelfIndexes = new WeakMap<readonly ShelfRow[], ShelfIndex>();
+
+function indexOfRows(rows: readonly ShelfRow[]): ShelfIndex {
+    let index = shelfIndexes.get(rows);
+    if (index) return index;
+    const n = rows.length;
+    const tagLists = new Map<string, number[]>();
+    const keyLists = new Map<string, number[]>();
+    const keysToTags = new Map<ReadonlySet<string>, string[]>();
+    for (let i = 0; i < n; i++) {
+        const row = rows[i]!;
+        let tags = keysToTags.get(row.keys);
+        if (!tags) {
+            tags = [...row.keys];
+            keysToTags.set(row.keys, tags);
+        }
+        for (let t = 0; t < tags.length; t++) {
+            const tag = tags[t]!;
+            let list = tagLists.get(tag);
+            if (!list) {
+                list = [];
+                tagLists.set(tag, list);
+            }
+            list.push(i);
+        }
+        if (row.key) {
+            let list = keyLists.get(row.key);
+            if (!list) {
+                list = [];
+                keyLists.set(row.key, list);
+            }
+            list.push(i);
+        }
+    }
+    const byTag = new Map<string, Int32Array>();
+    for (const [tag, list] of tagLists) byTag.set(tag, Int32Array.from(list));
+    const byKey = new Map<string, Int32Array>();
+    for (const [key, list] of keyLists) byKey.set(key, Int32Array.from(list));
+    index = { byTag, byKey, trigrams: null };
+    shelfIndexes.set(rows, index);
+    return index;
+}
+
+function trigramsOf(rows: readonly ShelfRow[], index: ShelfIndex): TrigramSigs {
+    if (index.trigrams) return index.trigrams;
+    const n = rows.length;
+    const s0 = new Uint32Array(n);
+    const s1 = new Uint32Array(n);
+    const s2 = new Uint32Array(n);
+    const s3 = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+        const text = rows[i]!.found;
+        let w0 = 0;
+        let w1 = 0;
+        let w2 = 0;
+        let w3 = 0;
+        const len = text.length - 2;
+        for (let c = 0; c < len; c++) {
+            const h = Math.imul((text.charCodeAt(c) * 131 + text.charCodeAt(c + 1)) * 131 + text.charCodeAt(c + 2), 0x9e3779b1) >>> 25;
+            if (h < 64) {
+                if (h < 32) w0 |= 1 << h;
+                else w1 |= 1 << (h - 32);
+            } else if (h < 96) {
+                w2 |= 1 << (h - 64);
+            } else {
+                w3 |= 1 << (h - 96);
+            }
+        }
+        s0[i] = w0 >>> 0;
+        s1[i] = w1 >>> 0;
+        s2[i] = w2 >>> 0;
+        s3[i] = w3 >>> 0;
+    }
+    index.trigrams = { s0, s1, s2, s3 };
+    return index.trigrams;
 }
 
 /** The words of a search that are looked for on the web, or null when it is about the person's own sounds: their tags, a tempo, a key. */
 export function webWords({ words, tags }: Search): string | null {
     const all = words.trim().split(/\s+/);
-    return tags.length || words.trim().length < 3 || all.some((word) => word.startsWith('#') || /^\d{2,3}-\d{2,3}$/.test(word) || keyAsked(word)) ? null : all.join(' ');
+    return tags.length || words.trim().length < 3 || all.some((word) => word.startsWith('#') || BPM_RANGE.test(word) || keyAsked(word)) ? null : all.join(' ');
 }
 
 export function searched(rows: readonly ShelfRow[], { words, tags }: Search): readonly ShelfRow[] {
-    const all = words.split(/\s+/).filter(Boolean);
-    return all.length || tags.length ? rows.filter((row) => tags.every((tag) => row.keys.has(tag)) && all.every((word) => holds(row, word))) : rows;
+    const rawWords = words.split(/\s+/).filter(Boolean);
+    if (!rawWords.length && !tags.length) return rows;
+    const terms = rawWords.map(parseTerm);
+
+    if (rows.length < INDEX_MIN) {
+        const out: ShelfRow[] = [];
+        outer: for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]!;
+            for (let t = 0; t < tags.length; t++) if (!row.keys.has(tags[t]!)) continue outer;
+            for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
+            out.push(row);
+        }
+        return out;
+    }
+
+    const index = indexOfRows(rows);
+    // Pick the smallest exact posting list across pressed tags and musical key filters.
+    let candidates: Int32Array | null = null;
+    for (let t = 0; t < tags.length; t++) {
+        const list = index.byTag.get(tags[t]!);
+        if (!list) return [];
+        if (candidates === null || list.length < candidates.length) candidates = list;
+    }
+    for (let w = 0; w < terms.length; w++) {
+        const term = terms[w]!;
+        if (term.kind === 'key') {
+            const list = index.byKey.get(term.key);
+            if (!list) return [];
+            if (candidates === null || list.length < candidates.length) candidates = list;
+        } else if (term.kind === 'tagPrefix') {
+            // If exactly one indexed tag starts with this prefix, use its exact posting list.
+            let matched: Int32Array | null = null;
+            let count = 0;
+            for (const [tag, list] of index.byTag) {
+                if (tag.startsWith(term.prefix)) {
+                    matched = list;
+                    count++;
+                    if (count > 1) break;
+                }
+            }
+            if (count === 0) return [];
+            if (count === 1 && matched && (candidates === null || matched.length < candidates.length)) candidates = matched;
+        }
+    }
+
+    // Build combined 128-bit trigram filter mask from all mandatory text terms of length >= 3.
+    let q0 = 0;
+    let q1 = 0;
+    let q2 = 0;
+    let q3 = 0;
+    for (let w = 0; w < terms.length; w++) {
+        const term = terms[w]!;
+        if (term.kind === 'text' && term.word.length >= 3) {
+            const [w0, w1, w2, w3] = trigramSignature(term.word);
+            q0 |= w0;
+            q1 |= w1;
+            q2 |= w2;
+            q3 |= w3;
+        }
+    }
+    const m0 = q0 >>> 0;
+    const m1 = q1 >>> 0;
+    const m2 = q2 >>> 0;
+    const m3 = q3 >>> 0;
+    const hasMask = (m0 | m1 | m2 | m3) !== 0;
+    const trigrams = hasMask ? trigramsOf(rows, index) : null;
+    const out: ShelfRow[] = [];
+
+    if (candidates !== null) {
+        if (trigrams) {
+            const { s0, s1, s2, s3 } = trigrams;
+            outer: for (let c = 0; c < candidates.length; c++) {
+                const i = candidates[c]!;
+                if ((s0[i]! & m0) !== m0 || (s1[i]! & m1) !== m1 || (s2[i]! & m2) !== m2 || (s3[i]! & m3) !== m3) continue;
+                const row = rows[i]!;
+                for (let t = 0; t < tags.length; t++) if (!row.keys.has(tags[t]!)) continue outer;
+                for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
+                out.push(row);
+            }
+        } else {
+            outer: for (let c = 0; c < candidates.length; c++) {
+                const row = rows[candidates[c]!]!;
+                for (let t = 0; t < tags.length; t++) if (!row.keys.has(tags[t]!)) continue outer;
+                for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
+                out.push(row);
+            }
+        }
+    } else if (trigrams) {
+        const { s0, s1, s2, s3 } = trigrams;
+        outer: for (let i = 0; i < rows.length; i++) {
+            if ((s0[i]! & m0) !== m0 || (s1[i]! & m1) !== m1 || (s2[i]! & m2) !== m2 || (s3[i]! & m3) !== m3) continue;
+            const row = rows[i]!;
+            for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
+            out.push(row);
+        }
+    } else {
+        outer: for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]!;
+            for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
+            out.push(row);
+        }
+    }
+    return out;
 }
 
 /** A tag to press. */
@@ -237,22 +669,57 @@ export interface TagChoice {
 /** The most tags that stand over the list. The field finds the others. */
 const TAGS_MAX = 10;
 
+const tagCountsCache = new WeakMap<readonly ShelfRow[], Map<string, { name: string; count: number }>>();
+
+function displayNameFor(row: ShelfRow, key: string): string {
+    for (let i = 0; i < row.groups.length; i++) {
+        const name = row.groups[i]!;
+        if (keyOf(name) === key) return name;
+    }
+    for (let i = 0; i < row.tags.length; i++) {
+        const name = row.tags[i]!;
+        if (keyOf(name) === key) return name;
+    }
+    return key;
+}
+
+function tagCountsOf(shown: readonly ShelfRow[]): Map<string, { name: string; count: number }> {
+    let counts = tagCountsCache.get(shown);
+    if (counts) return counts;
+    // Group rows by shared `keys` Set identity so 100k files in 500 directories iterate 500 Sets instead of 100k.
+    const byKeys = new Map<ReadonlySet<string>, { sample: ShelfRow; count: number }>();
+    for (let i = 0; i < shown.length; i++) {
+        const row = shown[i]!;
+        const entry = byKeys.get(row.keys);
+        if (entry) entry.count++;
+        else byKeys.set(row.keys, { sample: row, count: 1 });
+    }
+    counts = new Map<string, { name: string; count: number }>();
+    for (const [keys, { sample, count }] of byKeys) {
+        for (const key of keys) {
+            const had = counts.get(key);
+            if (had) had.count += count;
+            else counts.set(key, { name: displayNameFor(sample, key), count });
+        }
+    }
+    tagCountsCache.set(shown, counts);
+    return counts;
+}
+
 /**
  * The tags that make the shown list shorter, most used first, after those
  * pressed. One that all of them have would change nothing, and stands there
  * only when it is one of `always`: a folder, which is taken off the shelf there.
  */
 export function tagChoices(shown: readonly ShelfRow[], pressed: readonly string[], always: ReadonlySet<string>): TagChoice[] {
-    const found = new Map<string, { name: string; count: number }>();
-    for (const { tags, groups, keys } of shown) {
-        for (const key of keys) {
-            const had = found.get(key);
-            if (had) had.count++;
-            else found.set(key, { name: [...groups, ...tags].find((name) => keyOf(name) === key)!, count: 1 });
-        }
+    const found = tagCountsOf(shown);
+    const pressedSet = new Set(pressed);
+    const others: Array<[string, { name: string; count: number }]> = [];
+    for (const entry of found) {
+        const [key, { count }] = entry;
+        if (!pressedSet.has(key) && (count < shown.length || always.has(key))) others.push(entry);
     }
-    const others = [...found].filter(([key, { count }]) => !pressed.includes(key) && (count < shown.length || always.has(key)))
-        .sort(([, a], [, b]) => b.count - a.count || names.compare(a.name, b.name));
+    others.sort(([, a], [, b]) => b.count - a.count || compareNames(a.name, b.name));
     return [
         ...pressed.map((key) => ({ key, name: found.get(key)?.name ?? key, pressed: true })),
         ...others.slice(0, Math.max(0, TAGS_MAX - pressed.length)).map(([key, { name }]) => ({ key, name, pressed: false })),

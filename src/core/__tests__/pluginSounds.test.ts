@@ -66,4 +66,58 @@ describe('sounds said by what they are', () => {
         stop();
         expect(usePluginSounds.getState().sounds).toEqual([]);
     });
+
+    it('matches exact naive results when indexed over hundreds of presets', async () => {
+        const adj = ['Warm', 'Dark', 'Acid', 'Glass', 'Analog', 'Deep'];
+        const noun = ['Pad', 'Bass', 'Lead', 'Pluck', 'Brass'];
+        const kinds = ['surge', 'vital', 'gone'];
+        const many: PluginSound[] = Array.from({ length: 300 }, (_, i) => {
+            const a = adj[i % adj.length]!;
+            const n = noun[Math.floor(i / adj.length) % noun.length]!;
+            const kind = kinds[i % kinds.length]!;
+            return sound(kind, `${a} ${n} ${i}`, `${n}s ${a} Factory`);
+        });
+        window.history.replaceState(null, '', '/?core=1');
+        stop = attachPluginSounds({ status: 'live', on: () => () => {}, pluginSounds: async () => many } as unknown as CoreSession);
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const manyTitle = (kind: string) => ({ surge: 'Surge XT', vital: 'Vital Synth' })[kind];
+        const naiveSaid = (q: string, most: number, only: boolean) => {
+            const split = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+            const stopWords = new Set(['a', 'an', 'the', 'some', 'sound', 'sounds', 'preset', 'patch', 'please']);
+            const words = split(q).filter((w) => !stopWords.has(w));
+            if (words.join('').length < 3) return [];
+            const scored: Array<{ sound: PluginSound; whole: boolean; fits: number }> = [];
+            for (const item of many) {
+                const title = manyTitle(item.kind);
+                if (title === undefined) continue;
+                const of = split(title);
+                const named = split(item.name);
+                const about = split(item.words);
+                let fits = 0;
+                let whole = true;
+                for (const word of words) {
+                    const is = (own: string) => own === word || own === `${word}s` || own === `${word}es`;
+                    const begins = (own: string) => own.startsWith(word);
+                    const here = named.some(is) ? 4 : about.some(is) ? 3 : named.some(begins) ? 2 : about.some(begins) ? 1 : 0;
+                    if (!here && !of.some(begins)) { fits = 0; break; }
+                    whole &&= here ? here > 2 : of.some(is);
+                    fits += here;
+                }
+                if (fits && (whole || !only)) scored.push({ sound: item, whole, fits: fits - item.name.length / 1000 });
+            }
+            return scored.sort((a, b) => b.fits - a.fits).slice(0, most).map(({ sound: s, whole }) => ({ name: s.name, kind: s.kind, whole }));
+        };
+
+        for (const [q, whole] of [['warm pad', false], ['warm pad', true], ['surge bass', true], ['vital dark', false], ['aci pl', false], ['nonexistent', false], ['surge', false]] as [string, boolean][]) {
+            const got = soundsSaid(q, { most: 12, whole, titleOf: manyTitle }).map(({ sound: s, whole: w }) => ({ name: s.name, kind: s.kind, whole: w }));
+            expect(got).toEqual(naiveSaid(q, 12, whole));
+        }
+
+        // Verify indexed soundAfter steps cleanly within one plugin kind.
+        const firstSurge = many.find((s) => s.kind === 'surge')!;
+        const secondSurge = many.filter((s) => s.kind === 'surge')[1]!;
+        expect(soundAfter('n1', 'surge', firstSurge.name, 1)?.name).toBe(secondSurge.name);
+    });
 });
