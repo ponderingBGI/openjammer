@@ -10,7 +10,17 @@ export default defineConfig({
     timeout: 180_000,
     reporter: process.env.CI ? 'line' : 'list',
     outputDir: 'test-results/perf',
-    projects: [{ name: 'chromium-perf', use: { ...devices['Desktop Chrome'] } }],
+    projects: [
+        {
+            name: 'chromium-perf',
+            use: {
+                ...devices['Desktop Chrome'],
+                ...(process.env.OJ_PERF_CHROME_EXECUTABLE
+                    ? { launchOptions: { executablePath: process.env.OJ_PERF_CHROME_EXECUTABLE } }
+                    : {}),
+            },
+        },
+    ],
     use: {
         baseURL: `http://localhost:${PORT}`,
         trace: 'off', // J8 owns CDP tracing so its frame markers stay phase-scoped.
