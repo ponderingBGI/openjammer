@@ -64,6 +64,7 @@ use oj_hosting::{
     HostedEvent, HostedPlugin, MainSide, ParamGesture, Place, PluginDescriptor, Song,
 };
 use oj_wire::{first, kind, Door, Region};
+use std::cell::UnsafeCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -400,9 +401,77 @@ struct PoolSlot {
     lost: usize,
 }
 
+/// Fixed-capacity per-shard SPSC inbox capacity (power of two). With 4–8
+/// shards this covers 256–512 simultaneous pooled instances per host process;
+/// any overflow falls back to a dedicated thread on the main thread without
+/// locking or allocating on an audio lane.
+const LANE_CAP: usize = 64;
+const LANE_MASK: usize = LANE_CAP - 1;
+
+/// Lock-free, zero-allocation SPSC ring buffer transferring newly opened
+/// [`PoolSlot`]s from the single main thread to one sharded audio worker lane.
+struct SlotQueue<T> {
+    cells: Box<[UnsafeCell<Option<T>>; LANE_CAP]>,
+    head: AtomicUsize,
+    tail: AtomicUsize,
+}
+
+// SAFETY: `SlotQueue` is strictly single-producer (`WorkerPool::add` on the
+// main thread) and single-consumer (`run_lane` on its lane thread); each slot
+// index is exclusively owned by producer or consumer as synchronized by
+// Acquire/Release ordering on `head` and `tail`.
+unsafe impl<T: Send> Sync for SlotQueue<T> {}
+
+impl<T> SlotQueue<T> {
+    fn new() -> Self {
+        Self {
+            cells: Box::new(std::array::from_fn(|_| UnsafeCell::new(None))),
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+        }
+    }
+
+    /// Push one item from the single producer thread. Returns `Err(item)` if full.
+    fn try_push(&self, item: T) -> Result<(), T> {
+        let head = self.head.load(Ordering::Relaxed);
+        let tail = self.tail.load(Ordering::Acquire);
+        if head.wrapping_sub(tail) >= LANE_CAP {
+            return Err(item);
+        }
+        // SAFETY: `head - tail < LANE_CAP`, so this cell is not read by the
+        // consumer until `self.head` advances with `Ordering::Release`.
+        unsafe {
+            *self.cells[head & LANE_MASK].get() = Some(item);
+        }
+        self.head.store(head.wrapping_add(1), Ordering::Release);
+        Ok(())
+    }
+
+    /// Pop one item from the single consumer thread without locking or allocating.
+    fn try_pop(&self) -> Option<T> {
+        let tail = self.tail.load(Ordering::Relaxed);
+        let head = self.head.load(Ordering::Acquire);
+        if tail == head {
+            return None;
+        }
+        // SAFETY: `tail != head`, so the producer has finished writing this
+        // cell and will not touch it again until `self.tail` advances.
+        let item = unsafe { (*self.cells[tail & LANE_MASK].get()).take() };
+        self.tail.store(tail.wrapping_add(1), Ordering::Release);
+        item
+    }
+
+    /// True if at least one item is waiting to be popped.
+    fn has_pending(&self) -> bool {
+        self.tail.load(Ordering::Relaxed) != self.head.load(Ordering::Acquire)
+    }
+}
+
 struct LaneState {
-    pending: Mutex<Vec<PoolSlot>>,
-    pending_gen: AtomicU64,
+    inbox: SlotQueue<PoolSlot>,
+    /// Number of instances currently queued or live in this lane (capped at
+    /// `LANE_CAP` so the audio worker's pre-allocated `Vec` never reallocates).
+    active: AtomicUsize,
 }
 
 /// Bounded audio worker pool sharded by `instance % lanes`.
@@ -427,8 +496,8 @@ impl WorkerPool {
         let mut threads = Vec::with_capacity(count);
         for lane in 0..count {
             let state = Arc::new(LaneState {
-                pending: Mutex::new(Vec::new()),
-                pending_gen: AtomicU64::new(0),
+                inbox: SlotQueue::new(),
+                active: AtomicUsize::new(0),
             });
             let (d, s, st) = (Arc::clone(&door), Arc::clone(&stop), Arc::clone(&state));
             let handle = std::thread::Builder::new()
@@ -446,24 +515,28 @@ impl WorkerPool {
         })
     }
 
-    fn add(&self, instance: u32, slot: PoolSlot) -> RunnerHandle {
+    /// Hand `slot` to its shard lane without blocking the audio thread.
+    /// Returns `Err(slot)` if the lane is already at its fixed `LANE_CAP` so
+    /// the caller can fall back to a dedicated thread without allocating on
+    /// the audio worker.
+    fn try_add(&self, instance: u32, slot: PoolSlot) -> Result<RunnerHandle, PoolSlot> {
         let lane = self.door.lane_for(instance);
+        let state = &self.lanes[lane];
+        if state.active.load(Ordering::Acquire) >= LANE_CAP {
+            return Err(slot);
+        }
         let stopped = Arc::clone(&slot.stopped);
-        {
-            let state = &self.lanes[lane];
-            state
-                .pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(slot);
-            state.pending_gen.fetch_add(1, Ordering::Release);
+        state.active.fetch_add(1, Ordering::AcqRel);
+        if let Err(slot) = state.inbox.try_push(slot) {
+            state.active.fetch_sub(1, Ordering::AcqRel);
+            return Err(slot);
         }
         self.door.ring_lane(lane);
-        RunnerHandle::Pooled {
+        Ok(RunnerHandle::Pooled {
             door: Arc::clone(&self.door),
             lane,
             stopped,
-        }
+        })
     }
 
     fn shutdown(self) {
@@ -655,22 +728,19 @@ fn process_block(
 }
 
 /// Sharded worker thread: runs all instances assigned to `lane` with zero
-/// audio-thread allocations or pool locks on steady blocks.
+/// audio-thread allocations or pool locks (even when new instances join).
 fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc<LaneState>) {
     let mut gestures: Vec<ParamGesture> = Vec::with_capacity(256);
     let mut made: Vec<HostedEvent> = Vec::with_capacity(oj_wire::MAX_EVENTS);
     let mut notes: Vec<oj_wire::Event> = Vec::with_capacity(oj_wire::MAX_EVENTS);
     let mut guest = first::Guest::new(first::Carries::Blocks);
-    let mut slots: Vec<PoolSlot> = Vec::new();
-    let mut local_gen: u64 = 0;
+    // Pre-allocated to LANE_CAP; `WorkerPool::try_add` caps `active <= LANE_CAP`
+    // so `slots.push` never reallocates on this audio thread.
+    let mut slots: Vec<PoolSlot> = Vec::with_capacity(LANE_CAP);
 
     'outer: loop {
-        // Absorb newly opened instances for this lane (main-thread-rare path).
-        let pending_gen = state.pending_gen.load(Ordering::Acquire);
-        if pending_gen != local_gen {
-            local_gen = pending_gen;
-            let mut pending = state.pending.lock().unwrap_or_else(|e| e.into_inner());
-            slots.append(&mut pending);
+        while let Some(slot) = state.inbox.try_pop() {
+            slots.push(slot);
         }
 
         let mut did_work = false;
@@ -684,6 +754,7 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
                     .unwrap_or_else(|e| e.into_inner())
                     .stop_processing();
                 slot.stopped.store(true, Ordering::Release);
+                state.active.fetch_sub(1, Ordering::AcqRel);
                 did_work = true;
                 continue;
             }
@@ -710,15 +781,15 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
         if did_work {
             continue;
         }
-        if pool_stop.load(Ordering::Acquire) && slots.is_empty() {
+        if pool_stop.load(Ordering::Acquire) && slots.is_empty() && !state.inbox.has_pending() {
             break;
         }
         if let Some(first_slot) = slots.first() {
             first_slot.region.set_wants_first(guest.wants());
         }
-        // Read door sequence BEFORE rechecking slots/pending_gen so no wakeup can be lost.
+        // Read door sequence BEFORE rechecking inbox/slots so no wakeup can be lost.
         let seen = door.seq_lane(lane);
-        if state.pending_gen.load(Ordering::Acquire) != local_gen {
+        if state.inbox.has_pending() {
             continue;
         }
         for slot in &slots {
@@ -734,6 +805,7 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
             .unwrap_or_else(|e| e.into_inner())
             .stop_processing();
         slot.stopped.store(true, Ordering::Release);
+        state.active.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -1323,7 +1395,7 @@ fn open(
     {
         *pool = Some(created);
     }
-    let runner = if let Some(pool) = pool.as_ref() {
+    let pooled = if let Some(pool) = pool.as_ref() {
         let max_block = shape.max_block as usize;
         let slot = PoolSlot {
             region: Arc::clone(&region),
@@ -1336,7 +1408,12 @@ fn open(
             last: 0,
             lost: 0,
         };
-        pool.add(n, slot)
+        pool.try_add(n, slot).ok()
+    } else {
+        None
+    };
+    let runner = if let Some(handle) = pooled {
+        handle
     } else {
         let (region, plugin, stop, gestures) = (
             Arc::clone(&region),
@@ -1440,5 +1517,25 @@ mod tests {
         let mut tail = Vec::new();
         q.drain(|g| tail.push(g));
         assert_eq!(tail, vec![ParamGesture::End { id: 42 }]);
+    }
+
+    #[test]
+    fn slot_queue_roundtrips_wraps_and_rejects_overflow_lock_free() {
+        let q: SlotQueue<usize> = SlotQueue::new();
+        assert!(!q.has_pending());
+        assert_eq!(q.try_pop(), None);
+        for i in 0..LANE_CAP {
+            assert_eq!(q.try_push(i), Ok(()));
+        }
+        assert!(q.has_pending());
+        assert_eq!(q.try_push(999), Err(999));
+        for i in 0..LANE_CAP {
+            assert_eq!(q.try_pop(), Some(i));
+        }
+        assert!(!q.has_pending());
+        assert_eq!(q.try_pop(), None);
+        // Verify wrap-around after a full cycle.
+        assert_eq!(q.try_push(77), Ok(()));
+        assert_eq!(q.try_pop(), Some(77));
     }
 }
