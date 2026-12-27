@@ -66,41 +66,110 @@ function hangsBehind(start: CablePoint, end: CablePoint, cards: readonly CardBox
 
 /** The points between which a cable goes, level at each of them; null where there is no way through. */
 function shortest(start: CablePoint, end: CablePoint, cards: readonly CardBox[]): CablePoint[] | null {
-    const walls = cards.map((card) => ({ left: card.x - CLEAR, right: card.x + card.width + CLEAR, top: card.y - CLEAR, bottom: card.y + card.height + CLEAR }));
-    /** Whether all of this is free; right at the edge of a wall is. */
-    const free = (left: number, right: number, one: number, other: number) => !walls.some((wall) => wall.left < right && wall.right > left && wall.top < Math.max(one, other) - HAIR && wall.bottom > Math.min(one, other) + HAIR);
-    const cuts = [...new Set([start.x, end.x, ...walls.flatMap(({ left, right }) => [left, right]).filter((x) => x > start.x && x < end.x)])].sort((a, b) => a - b);
-    const heights = [...new Set([start.y, end.y, ...walls.flatMap(({ top, bottom }) => [top, bottom])])].sort((a, b) => a - b);
+    const wallCount = cards.length;
+    const wLeft = new Float64Array(wallCount);
+    const wRight = new Float64Array(wallCount);
+    const wTop = new Float64Array(wallCount);
+    const wBottom = new Float64Array(wallCount);
+    const cutSet = new Set<number>([start.x, end.x]);
+    const heightSet = new Set<number>([start.y, end.y]);
+    for (let i = 0; i < wallCount; i++) {
+        const card = cards[i]!;
+        const l = card.x - CLEAR;
+        const r = card.x + card.width + CLEAR;
+        const t = card.y - CLEAR;
+        const b = card.y + card.height + CLEAR;
+        wLeft[i] = l;
+        wRight[i] = r;
+        wTop[i] = t;
+        wBottom[i] = b;
+        if (l > start.x && l < end.x) cutSet.add(l);
+        if (r > start.x && r < end.x) cutSet.add(r);
+        heightSet.add(t);
+        heightSet.add(b);
+    }
+    const cuts = Array.from(cutSet).sort((a, b) => a - b);
+    const heights = Array.from(heightSet).sort((a, b) => a - b);
+    const H = heights.length;
     const last = cuts.length - 1;
     /** For each cut, by height: what the best way there costs, and at which height it was before. */
-    let costs = heights.map((y) => (y === start.y ? 0 : Infinity));
-    const back: number[][] = [];
+    let costs = new Float64Array(H);
+    costs.fill(Infinity);
+    const startH = heights.indexOf(start.y);
+    costs[startH] = 0;
+    const back: Int32Array[] = new Array(last);
+    const slabIdx = new Int32Array(wallCount);
     for (let i = 0; i < last; i++) {
-        const [left, right] = [cuts[i]!, cuts[i + 1]!];
+        const left = cuts[i]!;
+        const right = cuts[i + 1]!;
         const wide = right - left >= TURN;
-        const next = heights.map(() => Infinity);
-        const came = heights.map(() => -1);
-        costs.forEach((cost, from) => {
-            if (cost === Infinity) return;
-            for (const step of [1, -1]) {
-                // Further up or down as long as nothing stands there.
-                for (let to = step > 0 ? from : from - 1; to >= 0 && to < heights.length; to += step) {
-                    if ((to !== from && !wide) || !free(left, right, heights[from]!, heights[to]!)) break;
-                    const all = cost + (to === from ? 0 : BEND + Math.abs(heights[to]! - heights[from]!));
-                    if (all < next[to]!) [next[to], came[to]] = [all, from];
+        let slabCount = 0;
+        for (let w = 0; w < wallCount; w++) {
+            if (wLeft[w]! < right && wRight[w]! > left) slabIdx[slabCount++] = w;
+        }
+        const next = new Float64Array(H);
+        next.fill(Infinity);
+        const came = new Int32Array(H);
+        came.fill(-1);
+        for (let from = 0; from < H; from++) {
+            const cost = costs[from]!;
+            if (cost === Infinity) continue;
+            const hFrom = heights[from]!;
+            // Going up (to >= from): wall blocks iff wBottom > hFrom + HAIR && wTop < heights[to] - HAIR.
+            let ceiling = Infinity;
+            // Going down (to < from): wall blocks iff wTop < hFrom - HAIR && wBottom > heights[to] + HAIR.
+            let floor = -Infinity;
+            const fromPlus = hFrom + HAIR;
+            const fromMinus = hFrom - HAIR;
+            for (let s = 0; s < slabCount; s++) {
+                const w = slabIdx[s]!;
+                if (wBottom[w]! > fromPlus && wTop[w]! < ceiling) ceiling = wTop[w]!;
+                if (wTop[w]! < fromMinus && wBottom[w]! > floor) floor = wBottom[w]!;
+            }
+            // Check to === from and upward steps.
+            for (let to = from; to < H; to++) {
+                if (to !== from && !wide) break;
+                const hTo = heights[to]!;
+                if (ceiling < hTo - HAIR) break;
+                const all = cost + (to === from ? 0 : BEND + (hTo - hFrom));
+                if (all < next[to]!) {
+                    next[to] = all;
+                    came[to] = from;
                 }
             }
-        });
+            // Check downward steps (to < from).
+            if (wide) {
+                for (let to = from - 1; to >= 0; to--) {
+                    const hTo = heights[to]!;
+                    if (floor > hTo + HAIR) break;
+                    const all = cost + BEND + (hFrom - hTo);
+                    if (all < next[to]!) {
+                        next[to] = all;
+                        came[to] = from;
+                    }
+                }
+            }
+        }
         costs = next;
-        back.push(came);
+        back[i] = came;
     }
     let at = heights.indexOf(end.y);
     if (costs[at] === Infinity) return null;
-    const points = [{ x: cuts[last]!, y: heights[at]! }];
+    const points = new Array<CablePoint>(last + 1);
+    points[last] = { x: cuts[last]!, y: heights[at]! };
     for (let i = last - 1; i >= 0; i--) {
         at = back[i]![at]!;
-        points.unshift({ x: cuts[i]!, y: heights[at]! });
+        points[i] = { x: cuts[i]!, y: heights[at]! };
     }
+    /** Whether all of this is free; right at the edge of a wall is. */
+    const free = (left: number, right: number, one: number, other: number): boolean => {
+        const hi = (one > other ? one : other) - HAIR;
+        const lo = (one < other ? one : other) + HAIR;
+        for (let w = 0; w < wallCount; w++) {
+            if (wLeft[w]! < right && wRight[w]! > left && wTop[w]! < hi && wBottom[w]! > lo) return false;
+        }
+        return true;
+    };
     // As few turns as it can do with: from each point on as far as nothing stands between.
     const way = [points[0]!];
     for (let i = 0; i < last;) {
@@ -114,19 +183,48 @@ function shortest(start: CablePoint, end: CablePoint, cards: readonly CardBox[])
 
 /** Put the level parts that share a gap beside each other, in the order they come in, so that few of them cross. */
 function sideBySide(levels: Level[]): void {
+    const byGap = new Map<string, Level[][]>();
     const groups: Level[][] = [];
-    for (const level of levels) {
-        const same = groups.find((group) => group.some((one) => one.low === level.low && one.high === level.high && one.points[0].x < level.points[1].x + PAST && level.points[0].x < one.points[1].x + PAST));
-        if (same) same.push(level);
-        else groups.push([level]);
+    for (let i = 0; i < levels.length; i++) {
+        const level = levels[i]!;
+        const gapKey = `${level.low},${level.high}`;
+        let bucket = byGap.get(gapKey);
+        let same: Level[] | undefined;
+        if (bucket) {
+            outer: for (let g = 0; g < bucket.length; g++) {
+                const group = bucket[g]!;
+                for (let k = 0; k < group.length; k++) {
+                    const one = group[k]!;
+                    if (one.points[0].x < level.points[1].x + PAST && level.points[0].x < one.points[1].x + PAST) {
+                        same = group;
+                        break outer;
+                    }
+                }
+            }
+        } else {
+            bucket = [];
+            byGap.set(gapKey, bucket);
+        }
+        if (same) {
+            same.push(level);
+        } else {
+            const created = [level];
+            bucket.push(created);
+            groups.push(created);
+        }
     }
-    for (const group of groups) {
+    for (let g = 0; g < groups.length; g++) {
+        const group = groups[g]!;
         const { low, high, points: [{ y }] } = group[0]!;
         group.sort((a, b) => a.from - b.from || a.to - b.to);
         const apart = Math.min(APART, (high - low) / group.length);
         const wide = apart * (group.length - 1);
         const first = high - low < NARROW ? (low + high - wide) / 2 : y - low < high - y ? low + PAST - CLEAR : high - PAST + CLEAR - wide;
-        group.forEach(({ points }, i) => { for (const point of points) point.y = first + i * apart; });
+        for (let i = 0; i < group.length; i++) {
+            const { points } = group[i]!;
+            const nextY = first + i * apart;
+            for (let p = 0; p < points.length; p++) points[p]!.y = nextY;
+        }
     }
 }
 
@@ -157,11 +255,80 @@ function loopBack(start: CablePoint, end: CablePoint, own: readonly [CardBox, Ca
     return best;
 }
 
+interface IndexedCard {
+    readonly id: string;
+    readonly card: CardBox;
+    readonly left: number;
+    readonly right: number;
+    readonly origIndex: number;
+}
+
+interface CardXIndex {
+    readonly items: IndexedCard[];
+    readonly prefixMaxRight: Float64Array;
+    readonly maxWidth: number;
+}
+
+function buildCardXIndex(cards: ReadonlyMap<string, CardBox>, inHand: ReadonlySet<string>): CardXIndex {
+    const items: IndexedCard[] = [];
+    let maxWidth = 0;
+    let origIndex = 0;
+    for (const [id, card] of cards) {
+        const idx = origIndex++;
+        if (inHand.has(id)) continue;
+        if (card.width > maxWidth) maxWidth = card.width;
+        items.push({ id, card, left: card.x - CLEAR, right: card.x + card.width + CLEAR, origIndex: idx });
+    }
+    items.sort((a, b) => a.left - b.left || a.origIndex - b.origIndex);
+    const prefixMaxRight = new Float64Array(items.length);
+    let maxRight = -Infinity;
+    for (let i = 0; i < items.length; i++) {
+        const r = items[i]!.right;
+        if (r > maxRight) maxRight = r;
+        prefixMaxRight[i] = maxRight;
+    }
+    return { items, prefixMaxRight, maxWidth };
+}
+
+function queryBeside(
+    xIndex: CardXIndex,
+    from: string,
+    to: string,
+    left: number,
+    right: number,
+    back: boolean,
+): CardBox[] {
+    const { items, prefixMaxRight, maxWidth } = xIndex;
+    const n = items.length;
+    if (n === 0) return [];
+    const maxLeft = right + (back ? maxWidth : 0);
+    const minRight = left - (back ? maxWidth : 0);
+    // Upper bound: first index with items[i].left >= maxLeft.
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (items[mid]!.left < maxLeft) lo = mid + 1;
+        else hi = mid;
+    }
+    const matched: IndexedCard[] = [];
+    for (let i = lo - 1; i >= 0 && prefixMaxRight[i]! > minRight; i--) {
+        const item = items[i]!;
+        if (item.id === from || item.id === to) continue;
+        const pad = back ? item.card.width : 0;
+        if (item.left < right + pad && item.right > left - pad) matched.push(item);
+    }
+    if (matched.length > 1) matched.sort((a, b) => a.origIndex - b.origIndex);
+    const result = new Array<CardBox>(matched.length);
+    for (let i = 0; i < matched.length; i++) result[i] = matched[i]!.card;
+    return result;
+}
+
 /** The cards that count for one cable and its way around them; null where it needs none or finds none. */
-function wayOf({ start, end, from, to }: CableRun, cards: ReadonlyMap<string, CardBox>, inHand: ReadonlySet<string>): { near: readonly CardBox[]; way: CablePoint[]; back: boolean } | null {
+function wayOf({ start, end, from, to }: CableRun, cards: ReadonlyMap<string, CardBox>, xIndex: CardXIndex): { near: readonly CardBox[]; way: CablePoint[]; back: boolean } | null {
     const back = end.x - start.x < LEAST;
     const [left, right] = back ? [end.x, start.x] : [start.x, end.x];
-    const beside = [...cards].flatMap(([id, card]) => (id !== from && id !== to && !inHand.has(id) && card.x - CLEAR < right + (back ? card.width : 0) && card.x + card.width + CLEAR > left - (back ? card.width : 0) ? [card] : []));
+    const beside = queryBeside(xIndex, from, to, left, right, back);
     const [low, high] = [Math.min(start.y, end.y), Math.max(start.y, end.y)];
     const far = (card: CardBox) => Math.max(0, card.y - high, low - card.y - card.height);
     const nearest = () => (beside.length > MOST ? beside.sort((a, b) => far(a) - far(b)).slice(0, MOST) : beside);
@@ -191,15 +358,26 @@ export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string,
     const ways = new Map<string, CableWay>();
     const levels: Level[] = [];
     const placed = (id: string) => { const card = cards.get(id); return card ? `${id} ${card.x} ${card.y} ${card.width} ${card.height}` : id; };
-    const stand = [...cards.keys()].filter((id) => !inHand.has(id)).map(placed).join();
+    const standParts: string[] = [];
+    for (const [id, card] of cards) {
+        if (!inHand.has(id)) standParts.push(`${id} ${card.x} ${card.y} ${card.width} ${card.height}`);
+    }
+    const stand = standParts.join(',');
     const known = stand === last.cards ? last.of : new Map<string, never>();
     last.cards = stand;
     last.of = new Map();
+    let xIndex: CardXIndex | null = null;
     for (const run of runs) {
         const { key, start, end } = run;
         const ends = `${placed(run.from)} ${start.x} ${start.y} ${placed(run.to)} ${end.x} ${end.y}`;
         const before = known.get(key);
-        const found = before?.ends === ends ? before.found : wayOf(run, cards, inHand);
+        let found: ReturnType<typeof wayOf>;
+        if (before?.ends === ends) {
+            found = before.found;
+        } else {
+            xIndex ??= buildCardXIndex(cards, inHand);
+            found = wayOf(run, cards, xIndex);
+        }
         last.of.set(key, { ends, found });
         if (!found) continue;
         const { near } = found;
@@ -209,9 +387,18 @@ export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string,
             const [a, b] = [way[i - 1]!, way[i]!];
             // Its sockets stand where they are.
             if (a.y !== b.y || i === 1 || i === way.length - 1) continue;
-            const over = near.filter((card) => card.x - CLEAR < Math.max(a.x, b.x) && card.x + card.width + CLEAR > Math.min(a.x, b.x));
-            const low = Math.max(-Infinity, ...over.map((card) => card.y + card.height + CLEAR).filter((bottom) => bottom <= a.y + HAIR));
-            const high = Math.min(Infinity, ...over.map((card) => card.y - CLEAR).filter((top) => top >= a.y - HAIR));
+            const minX = Math.min(a.x, b.x);
+            const maxX = Math.max(a.x, b.x);
+            let low = -Infinity;
+            let high = Infinity;
+            for (let n = 0; n < near.length; n++) {
+                const card = near[n]!;
+                if (card.x - CLEAR >= maxX || card.x + card.width + CLEAR <= minX) continue;
+                const bottom = card.y + card.height + CLEAR;
+                if (bottom <= a.y + HAIR && bottom > low) low = bottom;
+                const top = card.y - CLEAR;
+                if (top >= a.y - HAIR && top < high) high = top;
+            }
             // With nothing on either side there is no gap to share.
             if (low === -Infinity && high === Infinity) continue;
             levels.push({ key, points: found.back ? [b, a] : [a, b], from: way[found.back ? i + 1 : i - 2]!.y, to: way[found.back ? i - 2 : i + 1]!.y, low, high });

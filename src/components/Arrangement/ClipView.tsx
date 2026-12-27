@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { Hint, IconFolder } from '@openjammer/oj-ui';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -29,27 +29,7 @@ const ROLL_ROOM_PX = 20;
 const EFFECTS_ROOM_PX = 56;
 const TAKE_PX = 52;
 
-export function ClipView({
-    clip,
-    source,
-    trackName,
-    range,
-    pxPerTick,
-    laneHeight,
-    selected,
-    faulted = false,
-    take,
-    onSelect,
-    trackId,
-    onEnter,
-    beside = false,
-    above,
-    below,
-    timebase,
-    sight,
-    until,
-    share,
-}: {
+interface ClipViewProps {
     clip: ArrangementClip;
     source: Source;
     trackName: string;
@@ -77,7 +57,56 @@ export function ClipView({
     until: number;
     /** Its part of the lane's height, where other sounds are heard with it. */
     share?: Share;
-}) {
+}
+
+function sameClipViewProps(prev: ClipViewProps, next: ClipViewProps): boolean {
+    return (
+        prev.clip === next.clip &&
+        prev.source === next.source &&
+        prev.trackName === next.trackName &&
+        prev.range.lo === next.range.lo &&
+        prev.range.hi === next.range.hi &&
+        prev.pxPerTick === next.pxPerTick &&
+        prev.laneHeight === next.laneHeight &&
+        prev.selected === next.selected &&
+        prev.faulted === next.faulted &&
+        prev.trackId === next.trackId &&
+        prev.beside === next.beside &&
+        prev.above === next.above &&
+        prev.below === next.below &&
+        prev.timebase === next.timebase &&
+        prev.sight.left === next.sight.left &&
+        prev.sight.width === next.sight.width &&
+        prev.until === next.until &&
+        prev.take?.at === next.take?.at &&
+        prev.take?.of === next.take?.of &&
+        prev.share?.row === next.share?.row &&
+        prev.share?.of === next.share?.of &&
+        Boolean(prev.onEnter) === Boolean(next.onEnter)
+    );
+}
+
+export const ClipView = memo(function ClipView({
+    clip,
+    source,
+    trackName,
+    range,
+    pxPerTick,
+    laneHeight,
+    selected,
+    faulted = false,
+    take,
+    onSelect,
+    trackId,
+    onEnter,
+    beside = false,
+    above,
+    below,
+    timebase,
+    sight,
+    until,
+    share,
+}: ClipViewProps) {
     const [pulling, setPulling] = useState(false);
     const takesOpen = useTrackLaneViewStore((state) => state.takesByTrack[trackId] === true);
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
@@ -171,4 +200,4 @@ export function ClipView({
         {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} y={top} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}
         </>
     );
-}
+}, sameClipViewProps);

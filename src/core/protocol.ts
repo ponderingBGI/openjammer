@@ -324,25 +324,30 @@ export function cloneDoc(doc: CoreDoc): CoreDoc {
  */
 export function words(line: string): string[] {
     const out: string[] = [];
-    let word = '';
+    const len = line.length;
+    let start = -1;
     let quoted = false;
-    for (let i = 0; i < line.length; i++) {
-        const c = line[i]!;
+    for (let i = 0; i < len; i++) {
+        const c = line.charCodeAt(i);
         if (quoted) {
-            word += c;
-            if (c === '\\') word += line[++i] ?? '';
-            else if (c === '"') quoted = false;
-        } else if (c === '"') {
+            if (c === 92) { // '\\'
+                i++;
+            } else if (c === 34) { // '"'
+                quoted = false;
+            }
+        } else if (c === 34) { // '"'
+            if (start < 0) start = i;
             quoted = true;
-            word += c;
-        } else if (c === ' ' || c === '\t') {
-            if (word) out.push(word);
-            word = '';
-        } else {
-            word += c;
+        } else if (c === 32 || c === 9) { // ' ' or '\t'
+            if (start >= 0) {
+                out.push(line.slice(start, i));
+                start = -1;
+            }
+        } else if (start < 0) {
+            start = i;
         }
     }
-    if (word) out.push(word);
+    if (start >= 0) out.push(line.slice(start));
     return out;
 }
 
@@ -451,7 +456,8 @@ export function parseOp(line: string): CoreOp | null {
         case 'node': {
             if (w.length < 3) throw bad();
             const sets: Array<[string, string]> = [];
-            for (const word of w.slice(3)) {
+            for (let i = 3; i < w.length; i++) {
+                const word = w[i]!;
                 const at = word.indexOf('=');
                 if (at <= 0) throw bad();
                 sets.push([word.slice(0, at), word.slice(at + 1)]);
@@ -469,7 +475,7 @@ export function parseOp(line: string): CoreOp | null {
             return { op: 'unwire', to: w[1]! };
         case 'set':
             if (w.length < 3) throw bad();
-            return { op: 'set', ref: w[1]!, value: w.slice(2).join(' ') };
+            return { op: 'set', ref: w[1]!, value: w.length === 3 ? w[2]! : w.slice(2).join(' ') };
         case 'unset':
             if (w.length !== 2) throw bad();
             return { op: 'unset', ref: w[1]! };
@@ -510,7 +516,7 @@ export function applyOp(doc: CoreDoc, op: CoreOp): void {
             break;
         case 'del':
             doc.nodes.delete(op.id);
-            for (const [to, from] of [...doc.wires]) {
+            for (const [to, from] of doc.wires) {
                 if (splitRef(to)[0] === op.id || splitRef(from)[0] === op.id) doc.wires.delete(to);
             }
             break;

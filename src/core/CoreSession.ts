@@ -466,6 +466,36 @@ export class CoreSession {
     private snapshots = 0;
     private socket: SocketLike | null = null;
     private waiting: Waiting[] = [];
+    private waitingHead = 0;
+
+    private peekWaiting(): Waiting | undefined {
+        return this.waiting[this.waitingHead];
+    }
+
+    private shiftWaiting(): Waiting | undefined {
+        if (this.waitingHead >= this.waiting.length) return undefined;
+        const item = this.waiting[this.waitingHead]!;
+        this.waiting[this.waitingHead++] = undefined as unknown as Waiting;
+        if (this.waitingHead >= this.waiting.length) {
+            this.waiting.length = 0;
+            this.waitingHead = 0;
+        } else if (this.waitingHead >= 64 && this.waitingHead * 2 >= this.waiting.length) {
+            this.waiting = this.waiting.slice(this.waitingHead);
+            this.waitingHead = 0;
+        }
+        return item;
+    }
+
+    private failWaiting(): void {
+        const list = this.waiting;
+        const start = this.waitingHead;
+        this.waiting = [];
+        this.waitingHead = 0;
+        for (let i = start; i < list.length; i++) {
+            const request = list[i]!;
+            request.done({ ok: false, lines: request.lines, reasons: [], gone: true });
+        }
+    }
     private greeting: ((ok: boolean, line: string) => void) | null = null;
     /** The node whose plugin's state the next op names by itself. */
     private naming = '';
@@ -660,15 +690,24 @@ export class CoreSession {
             socket.send(`hello oj ${PROTOCOL_VERSION} ${this.word}`);
         };
         socket.onmessage = (message) => {
-            for (const line of String(message.data).split('\n')) this.hear(line.replace(/\r$/, ''));
+            const text = typeof message.data === 'string' ? message.data : String(message.data);
+            const len = text.length;
+            let start = 0;
+            while (start <= len) {
+                const nl = text.indexOf('\n', start);
+                const end = nl < 0 ? len : nl;
+                const trimmedEnd = end > start && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+                if (trimmedEnd > start) this.hear(start === 0 && trimmedEnd === len ? text : text.slice(start, trimmedEnd));
+                if (nl < 0) break;
+                start = nl + 1;
+            }
         };
         socket.onerror = () => {
             // `onclose` follows and decides what to do.
         };
         socket.onclose = () => {
             if (this.socket === socket) this.socket = null;
-            for (const request of this.waiting) request.done({ ok: false, lines: request.lines, reasons: [], gone: true });
-            this.waiting = [];
+            this.failWaiting();
             this.greeting = null;
             if (turnedAway || this.closedByUs) {
                 if (this.closedByUs) this.setStatus('closed');
@@ -719,8 +758,7 @@ export class CoreSession {
                 // Already gone.
             }
         }
-        for (const request of this.waiting) request.done({ ok: false, lines: request.lines, reasons: [], gone: true });
-        this.waiting = [];
+        this.failWaiting();
         this.greeting = null;
         this.url = target.url ?? this.url;
         this.word = target.word;
@@ -757,7 +795,7 @@ export class CoreSession {
         switch (head) {
             case 'ok':
             case 'refused': {
-                const request = this.waiting.shift();
+                const request = this.shiftWaiting();
                 if (!request) return;
                 const reasons = request.lines.filter((l) => l.head === 'why').map((l) => l.rest);
                 const answer = { ok: head === 'ok', lines: request.lines, reasons };
@@ -803,7 +841,7 @@ export class CoreSession {
             case 'value': {
                 const { ref, value } = parseValueLine(rest);
                 this.values.set(ref, value);
-                if (this.waiting[0]?.line.startsWith('watch ')) this.waiting[0].lines.push(said);
+                if (this.peekWaiting()?.line.startsWith('watch ')) this.peekWaiting()!.lines.push(said);
                 this.emit('value', ref, value);
                 return;
             }
@@ -869,7 +907,7 @@ export class CoreSession {
                 // and `audio off` answer a request.
                 if (rest === 'muted' || rest === 'unmuted') this.emit('muted', rest === 'muted');
                 else if (rest === 'changed') this.emit('audioChanged');
-                else this.waiting[0]?.lines.push(said);
+                else this.peekWaiting()?.lines.push(said);
                 return;
             case 'addons':
                 if (rest === 'changed') this.emit('addonsChanged');
@@ -877,7 +915,7 @@ export class CoreSession {
             case 'videos':
                 // `videos away <why>` answers a request; `videos changed` is said to everyone.
                 if (rest === 'changed') this.emit('videosChanged');
-                else this.waiting[0]?.lines.push(said);
+                else this.peekWaiting()?.lines.push(said);
                 return;
             case 'underrun': {
                 const [times, ms] = rest.split(/\s+/).map(Number);
@@ -893,7 +931,7 @@ export class CoreSession {
                 // `midi here|opened <n> "<name>"` and `midi closed "<name>"` are news; `midi <n> "<name>"` answers `notes`.
                 const news = /^(here|opened|closed) (?:\d+ )?(.*)$/.exec(rest);
                 if (news) this.emit('midi', news[1] as 'here' | 'opened' | 'closed', unquoteText(news[2]!));
-                else this.waiting[0]?.lines.push(said);
+                else this.peekWaiting()?.lines.push(said);
                 return;
             }
             case 'heard': {
@@ -902,7 +940,7 @@ export class CoreSession {
                 return;
             }
             case 'missing': {
-                const first = this.waiting[0];
+                const first = this.peekWaiting();
                 if (first && /^(missing|sync)$/.test(first.line)) first.lines.push(said);
                 this.emit('missing', rest);
                 return;
@@ -923,7 +961,7 @@ export class CoreSession {
             }
             case 'record': {
                 // Also the answer to a `record` request: kept for it.
-                if (this.waiting[0]?.line.startsWith('record')) this.waiting[0].lines.push(said);
+                if (this.peekWaiting()?.line.startsWith('record')) this.peekWaiting()!.lines.push(said);
                 const [state, punch] = rest.split(' ');
                 const range = /^punch=([0-9.e+-]+)-([0-9.e+-]+)$/.exec(punch ?? '');
                 if (state === 'on' || state === 'off') this.emit('record', state === 'on', range ? [Number(range[1]), Number(range[2])] : null);
@@ -969,24 +1007,24 @@ export class CoreSession {
                 // seeks or changes tempo. Either way it is the truth of that
                 // moment, so it is told to listeners too; it belongs to no
                 // other request's answer.
-                if (this.waiting[0]?.line.startsWith('transport')) this.waiting[0].lines.push(said);
+                if (this.peekWaiting()?.line.startsWith('transport')) this.peekWaiting()!.lines.push(said);
                 const gap = rest.indexOf(' ');
                 if (gap > 0) this.emit('transport', rest.slice(0, gap), rest);
                 return;
             }
             case 'next':
                 // What plays after this patch, said to everyone when it changes; also the answer to `next` alone.
-                if (this.waiting[0]?.line === 'next') this.waiting[0].lines.push(said);
+                if (this.peekWaiting()?.line === 'next') this.peekWaiting()!.lines.push(said);
                 this.emit('next', rest);
                 return;
             case 'cue':
-                if (this.waiting[0]?.line === 'cue') this.waiting[0].lines.push(said);
+                if (this.peekWaiting()?.line === 'cue') this.peekWaiting()!.lines.push(said);
                 this.emit('cue', rest);
                 return;
             case 'link':
             case 'clock':
                 // Also the answer to such a request: kept for it.
-                if (this.waiting[0]?.line.startsWith(head)) this.waiting[0].lines.push(said);
+                if (this.peekWaiting()?.line.startsWith(head)) this.peekWaiting()!.lines.push(said);
                 this.emit(head, rest);
                 return;
             case 'left-out': {
@@ -1035,7 +1073,7 @@ export class CoreSession {
                 return;
             case 'kept':
                 // Answers a `keep` whose bytes are there already, and is said to everyone once sent ones are.
-                if (rest && this.waiting[0]?.line.startsWith(`keep ${rest} `)) this.waiting[0].lines.push(said);
+                if (rest && this.peekWaiting()?.line.startsWith(`keep ${rest} `)) this.peekWaiting()!.lines.push(said);
                 if (rest) {
                     const [hash, from] = rest.split(' ');
                     this.emit('kept', hash, from);
@@ -1043,7 +1081,7 @@ export class CoreSession {
                 return;
             case 'here': {
                 // Said to everyone else when a client shows itself, and in answer to `who`.
-                if (this.waiting[0]?.line === 'who') this.waiting[0].lines.push(said);
+                if (this.peekWaiting()?.line === 'who') this.peekWaiting()!.lines.push(said);
                 const gap = rest.indexOf(' ');
                 if (gap > 0) this.emit('here', rest.slice(0, gap), rest.slice(gap + 1));
                 return;
@@ -1054,8 +1092,8 @@ export class CoreSession {
             case 'live': {
                 // The answer to `live <node> on|off`, and `jobs` lists each latched node (`live <node>`);
                 // said to every client too when a latch changes.
-                const first = this.waiting[0]?.line;
-                if (first === 'jobs' || first?.startsWith('live ')) this.waiting[0]!.lines.push(said);
+                const first = this.peekWaiting()?.line;
+                if (first === 'jobs' || first?.startsWith('live ')) this.peekWaiting()!.lines.push(said);
                 const [node, state] = rest.split(' ');
                 if (node && (state === 'on' || state === 'off')) this.emit('live', node, state === 'on');
                 return;
@@ -1072,14 +1110,14 @@ export class CoreSession {
                 return;
             }
             default:
-                if (ANSWER_HEADS.has(head)) this.waiting[0]?.lines.push(said);
+                if (ANSWER_HEADS.has(head)) this.peekWaiting()?.lines.push(said);
                 // Anything else is a line this client does not know yet: ignored,
                 // as the canvas does, so a newer engine does not break it.
         }
     }
 
     private attachToSync(said: ServerLine): void {
-        const first = this.waiting[0];
+        const first = this.peekWaiting();
         if (first && /^(layout )?sync$/.test(first.line)) first.lines.push(said);
     }
 
@@ -1431,7 +1469,7 @@ export class CoreSession {
         const at = this.toldAt.get(what) ?? { total: 0, own: 0 };
         at.total++;
         this.toldAt.set(what, at);
-        const next = this.waiting[0];
+        const next = this.peekWaiting();
         if (next) (next.told ??= []).push({ what, text });
     }
 
@@ -1497,7 +1535,7 @@ export class CoreSession {
      */
     readUpTo(what: string): Told | undefined {
         if (what.startsWith('inside ')) {
-            const open = this.waiting[0]?.told?.some((t) => t.what === what);
+            const open = this.peekWaiting()?.told?.some((t) => t.what === what);
             return this.insides.has(what.slice('inside '.length)) && !open ? this.toldOf(what) : undefined;
         }
         const heard = this.kindsHeard;

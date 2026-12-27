@@ -80,20 +80,38 @@ export const meeting = (a: Pick<Sound, 'lengthTick'>, b: Pick<Sound, 'lengthTick
 export function sharesOf(sounds: readonly Sound[], ppq: number): ReadonlyMap<string, Share> {
     const beside = new Map<Sound, Sound[]>();
     const sorted = [...sounds].sort((a, b) => a.startTick - b.startTick);
-    sorted.forEach((one, index) => {
+    const addEdge = (from: Sound, to: Sound) => {
+        let list = beside.get(from);
+        if (!list) beside.set(from, (list = []));
+        list.push(to);
+    };
+    for (let index = 0; index < sorted.length; index++) {
+        const one = sorted[index]!;
         const end = one.startTick + one.lengthTick;
         for (let next = index + 1; next < sorted.length && sorted[next]!.startTick < end; next++) {
             const other = sorted[next]!;
             const both = Math.min(end, other.startTick + other.lengthTick) - other.startTick;
             if ((one.layerIndex ?? 0) !== (other.layerIndex ?? 0) || both <= meeting(one, other, ppq)) continue;
-            for (const [from, to] of [[one, other], [other, one]] as const) beside.set(from, [...(beside.get(from) ?? []), to]);
+            addEdge(one, other);
+            addEdge(other, one);
         }
-    });
+    }
     const rows = new Map<Sound, number>();
-    for (const sound of sounds) {
-        const taken = (beside.get(sound) ?? []).map((other) => rows.get(other));
+    const taken = new Set<number>();
+    for (let i = 0; i < sounds.length; i++) {
+        const sound = sounds[i]!;
+        const peers = beside.get(sound);
+        if (!peers) {
+            rows.set(sound, 0);
+            continue;
+        }
+        taken.clear();
+        for (let j = 0; j < peers.length; j++) {
+            const assigned = rows.get(peers[j]!);
+            if (assigned !== undefined) taken.add(assigned);
+        }
         let row = 0;
-        while (taken.includes(row)) row++;
+        while (taken.has(row)) row++;
         rows.set(sound, row);
     }
     const shares = new Map<string, Share>();
@@ -102,9 +120,23 @@ export function sharesOf(sounds: readonly Sound[], ppq: number): ReadonlyMap<str
         if (seen.has(sound)) continue;
         const together = [sound];
         seen.add(sound);
-        for (const one of together) for (const other of beside.get(one)!) if (!seen.has(other)) { seen.add(other); together.push(other); }
-        const of = Math.max(...together.map((one) => rows.get(one)!)) + 1;
-        for (const one of together) if (one.id !== undefined) shares.set(one.id, { row: rows.get(one)!, of });
+        let maxRow = rows.get(sound)!;
+        for (let i = 0; i < together.length; i++) {
+            const peers = beside.get(together[i]!)!;
+            for (let j = 0; j < peers.length; j++) {
+                const other = peers[j]!;
+                if (seen.has(other)) continue;
+                seen.add(other);
+                together.push(other);
+                const r = rows.get(other)!;
+                if (r > maxRow) maxRow = r;
+            }
+        }
+        const of = maxRow + 1;
+        for (let i = 0; i < together.length; i++) {
+            const one = together[i]!;
+            if (one.id !== undefined) shares.set(one.id, { row: rows.get(one)!, of });
+        }
     }
     return shares;
 }
@@ -155,20 +187,41 @@ export function virtualizationWindow(
     pxPerTick: number,
     headerWidth: number,
     rulerHeight: number,
+    precomputedOffsets?: number[],
 ): VirtualizationWindow {
-    const offsets = new Array<number>(heights.length + 1);
-    offsets[0] = 0;
-    for (let index = 0; index < heights.length; index++) {
-        offsets[index + 1] = offsets[index]! + heights[index]!;
+    let offsets: number[];
+    if (precomputedOffsets && precomputedOffsets.length === heights.length + 1) {
+        offsets = precomputedOffsets;
+    } else {
+        offsets = new Array<number>(heights.length + 1);
+        offsets[0] = 0;
+        for (let index = 0; index < heights.length; index++) {
+            offsets[index + 1] = offsets[index]! + heights[index]!;
+        }
     }
+    const n = heights.length;
     const laneTop = Math.max(0, view.top - rulerHeight);
     const laneBottom = Math.max(laneTop, laneTop + Math.max(0, view.height - rulerHeight));
-    let firstVisible = 0;
-    while (firstVisible < heights.length && offsets[firstVisible + 1]! <= laneTop) firstVisible += 1;
-    let lastVisible = firstVisible;
-    while (lastVisible < heights.length && offsets[lastVisible]! < laneBottom) lastVisible += 1;
-    const firstLane = heights.length === 0 ? 0 : Math.max(0, firstVisible - 1);
-    const lastLane = Math.min(heights.length, Math.max(lastVisible + 1, view.height <= rulerHeight ? firstLane + 3 : firstLane + 1));
+    // First index where offsets[i + 1] > laneTop (monotonic because heights >= 0).
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (offsets[mid + 1]! <= laneTop) lo = mid + 1;
+        else hi = mid;
+    }
+    const firstVisible = lo;
+    // First index >= firstVisible where offsets[i] >= laneBottom.
+    lo = firstVisible;
+    hi = n;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (offsets[mid]! < laneBottom) lo = mid + 1;
+        else hi = mid;
+    }
+    const lastVisible = lo;
+    const firstLane = n === 0 ? 0 : Math.max(0, firstVisible - 1);
+    const lastLane = Math.min(n, Math.max(lastVisible + 1, view.height <= rulerHeight ? firstLane + 3 : firstLane + 1));
     const fieldViewportWidth = Math.max(1, view.width - headerWidth);
     return {
         offsets,

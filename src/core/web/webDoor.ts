@@ -124,21 +124,34 @@ export const STEPS = /^steps(\s|$)/;
 /** The page opens its sound input itself (`webInputs.ts`): which one, as `quoteDevice` wrote it. */
 export const INPUT = /^audio\s+input\s+(.+)$/;
 
+const MISSING_PATTERNS = {
+    blob: /^missing blob:([0-9a-f]{64})/,
+    sound: /^missing sound:([0-9a-f]{64})/,
+    wave: /^missing wave:([0-9a-f]{64})/,
+    take: /^missing take:([0-9a-f]{64})/,
+} as const;
+
 /** The hashes of the `missing blob:` (or `missing sound:`, `missing wave:`, `missing take:`) lines of an answer. */
-function missingIn(answer: string, what: 'blob' | 'sound' | 'wave' | 'take'): string[] {
+function missingIn(lines: readonly string[], what: keyof typeof MISSING_PATTERNS): string[] {
+    const head = MISSING_PATTERNS[what];
+    let seen: Set<string> | null = null;
     const hashes: string[] = [];
-    const head = new RegExp(`^missing ${what}:([0-9a-f]{64})`);
-    for (const line of answer.split('\n')) {
-        const found = head.exec(line);
-        if (found && !hashes.includes(found[1]!)) hashes.push(found[1]!);
+    for (let i = 0; i < lines.length; i++) {
+        const found = head.exec(lines[i]!);
+        if (!found) continue;
+        const hash = found[1]!;
+        if (!seen) seen = new Set();
+        if (seen.has(hash)) continue;
+        seen.add(hash);
+        hashes.push(hash);
     }
     return hashes;
 }
 
 /** What the engine lacks (`missing`): the bytes the patch names, the sounds the song plays, and the songs its players play. */
 export function lackingOf(engine: Engine): { lacking: string[]; sounds: string[]; songs: string[] } {
-    const missing = engine.say('missing');
-    return { lacking: missingIn(missing, 'blob'), sounds: missingIn(missing, 'sound'), songs: missingIn(missing, 'wave') };
+    const lines = engine.say('missing').split('\n');
+    return { lacking: missingIn(lines, 'blob'), sounds: missingIn(lines, 'sound'), songs: missingIn(lines, 'wave') };
 }
 
 /** The patch, its layout, its song and the project's own kinds as text the engine loads: its `is`, `at` and `own` lines with their word taken off. */
@@ -283,8 +296,13 @@ export class WebHub {
     /** Tell every client the news in an answer of the engine. */
     private passOn(answer: string): void {
         const { lines, ok } = body(answer);
-        if (!ok) return;
-        for (const line of lines) if (NEWS.test(line)) this.tellAll(line);
+        if (!ok || lines.length === 0) return;
+        const batch: string[] = [];
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i]!;
+            if (NEWS.test(line)) batch.push(line);
+        }
+        if (batch.length) this.tellAll(batch.length === 1 ? batch[0]! : batch.join('\n'));
     }
 
     /**
@@ -321,7 +339,7 @@ export class WebHub {
 
     /** What the nodes said that the page's other engine runs, for every client. */
     said(lines: readonly string[]): void {
-        for (const line of lines) this.tellAll(line);
+        if (lines.length) this.tellAll(lines.length === 1 ? lines[0]! : lines.join('\n'));
     }
 
     private tellAll(line: string): void {
@@ -582,7 +600,12 @@ export class WebHub {
         if (this.options.readOnly) return refusal(READ_ONLY);
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
-        for (const said of lines) if (!isStamp(said) && GROUPED.test(said)) this.tellAll(said);
+        const batch: string[] = [];
+        for (let i = 0; i < lines.length; i++) {
+            const said = lines[i]!;
+            if (!isStamp(said) && GROUPED.test(said)) batch.push(said);
+        }
+        if (batch.length) this.tellAll(batch.length === 1 ? batch[0]! : batch.join('\n'));
         this.took(lines);
         this.lookForLacking();
         return [...lines.filter((l) => l.startsWith('undo ')), 'ok'].join('\n');
@@ -671,9 +694,10 @@ export class WebHub {
      */
     private missing(): string {
         return this.engine.say('missing').split('\n').flatMap((line) => {
-            const [played] = [...missingIn(line, 'wave'), ...missingIn(line, 'sound')];
+            const played = MISSING_PATTERNS.wave.exec(line)?.[1] ?? MISSING_PATTERNS.sound.exec(line)?.[1];
             if (played) return this.lost.has(played) ? line.replace(/^missing (wave|sound):/, 'missing blob:') : [];
-            return missingIn(line, 'blob').some((hash) => this.options.shipped?.has(hash)) ? [] : line;
+            const blob = MISSING_PATTERNS.blob.exec(line)?.[1];
+            return blob && this.options.shipped?.has(blob) ? [] : line;
         }).join('\n');
     }
 
@@ -799,15 +823,25 @@ export class WebHub {
     }
 
     private readWatches(): void {
-        const now = new Map<string, string>();
+        if (this.clients.size === 0) return;
+        const now = this.clients.size > 1 ? new Map<string, string>() : null;
         for (const client of this.clients) {
+            if (client.watches.size === 0) continue;
             const changed: string[] = [];
             for (const [ref, last] of client.watches) {
-                let line = now.get(ref);
+                let line = now?.get(ref);
                 if (line === undefined) {
                     const { lines, ok } = body(this.engine.say(`watch ${ref}`));
-                    line = ok ? (lines.find((l) => l.startsWith('value ')) ?? '') : '';
-                    now.set(ref, line);
+                    line = '';
+                    if (ok) {
+                        for (let i = 0; i < lines.length; i++) {
+                            if (lines[i]!.startsWith('value ')) {
+                                line = lines[i]!;
+                                break;
+                            }
+                        }
+                    }
+                    now?.set(ref, line);
                 }
                 if (line && line !== last) {
                     client.watches.set(ref, line);
@@ -815,26 +849,30 @@ export class WebHub {
                 }
             }
             // One message for all: a hundred meters are some four hundred lines, thirty times a second.
-            if (changed.length) client.send(changed.join('\n'));
+            if (changed.length) client.send(changed.length === 1 ? changed[0]! : changed.join('\n'));
         }
     }
 
     private passOnTold(): void {
         const { lines, ok } = body(this.engine.say('told'));
-        if (!ok) return;
-        for (const line of lines) if (/^(print|failed|problem) /.test(line)) this.tellAll(line);
-        const said = lines.join('\n');
+        if (!ok || lines.length === 0) return;
+        const batch: string[] = [];
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i]!;
+            if (/^(print|failed|problem) /.test(line)) batch.push(line);
+        }
+        if (batch.length) this.tellAll(batch.length === 1 ? batch[0]! : batch.join('\n'));
         // Bytes the patch came to lack with an edit that does not name them: an instrument put in, whose sound is named inside it.
         // Asked of the engine again: they may have come since it said so.
-        if (missingIn(said, 'blob').length) this.lookForLacking();
+        if (missingIn(lines, 'blob').length) this.lookForLacking();
         // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
-        const sounds = missingIn(said, 'sound');
-        for (const hash of sounds) this.lost.delete(hash);
+        const sounds = missingIn(lines, 'sound');
+        for (let i = 0; i < sounds.length; i++) this.lost.delete(sounds[i]!);
         if (sounds.length) this.options.sounds?.(sounds);
-        const songs = missingIn(said, 'wave');
+        const songs = missingIn(lines, 'wave');
         if (songs.length) this.options.songs?.(songs);
         // A take of a recorder that something reads now.
-        const takes = missingIn(said, 'take');
+        const takes = missingIn(lines, 'take');
         if (takes.length) this.options.lacking?.(takes);
     }
 

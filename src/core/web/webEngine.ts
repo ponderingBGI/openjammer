@@ -242,7 +242,9 @@ export class WebEngine {
     }
 
     private answerOf(length: number): string {
-        return decodeUtf8(this.at(this.wasm.oj_answer(), length).slice());
+        const view = this.at(this.wasm.oj_answer(), length);
+        // TextDecoder rejects SharedArrayBuffer views; regular ArrayBuffer views need no copy.
+        return decodeUtf8(typeof SharedArrayBuffer !== 'undefined' && view.buffer instanceof SharedArrayBuffer ? view.slice() : view);
     }
 
     /**

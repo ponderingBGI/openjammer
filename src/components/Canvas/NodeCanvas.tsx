@@ -4,9 +4,11 @@
 
 import { Fragment, useCallback, useReducer, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
+import { useShallow } from 'zustand/react/shallow';
 import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore, type Flight } from '../../store/canvasStore';
+import { CULL_NODE_THRESHOLD, cableIntersectsBounds, cullCanvasNodes, visibleCanvasBounds } from './canvasViewportCull';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
@@ -173,6 +175,13 @@ export function NodeCanvas() {
     const stopConnecting = useCanvasStore((s) => s.stopConnecting);
     const ghostMode = useCanvasStore((s) => s.ghostMode);
     const tiled = useCanvasStore((s) => s.tiled);
+    const largePatch = nodes.size > CULL_NODE_THRESHOLD;
+    const cullBounds = useCanvasStore(useShallow((s) =>
+        largePatch ? visibleCanvasBounds(s.pan, s.zoom, s.canvasRect, s.underDock) : null,
+    ));
+    const pinnedSelection = useGraphStore((s) => (largePatch ? s.selectedNodeIds : null));
+    const pinnedOpen = useCanvasStore((s) => (largePatch ? s.openNodeId : null));
+    const pinnedRoom = useCanvasStore((s) => (largePatch ? s.roomNodeId : null));
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
@@ -519,12 +528,18 @@ export function NodeCanvas() {
         }
     }, []);
 
+    const lastPinchRectAt = useRef(-Infinity);
+
     // Handle wheel for zoom and two-finger trackpad pan
     // Uses standardized scroll capture to prevent propagation and handle touchpad/mouse correctly
     const handleCanvasScroll = useCallback((data: ScrollData) => {
         // Pinch-to-zoom gesture (ctrlKey/metaKey set by browser for pinch gestures)
         if (data.isPinch) {
-            const liveRect = refreshCanvasRect();
+            const now = performance.now();
+            const cached = useCanvasStore.getState().canvasRect;
+            // Measure once at the start of a pinch gesture (or if unmeasured); ResizeObserver keeps canvasRect current between ticks without forcing 30 synchronous layouts per zoom burst.
+            const liveRect = now - lastPinchRectAt.current > 150 || !cached.width ? refreshCanvasRect() : cached;
+            lastPinchRectAt.current = now;
             // As much as the fingers moved; a notch of a wheel is one tenth.
             const factor = Math.exp(-Math.max(-10, Math.min(10, data.deltaY)) / 100);
             if (pinchThrough(factor, data.target)) return;
@@ -898,7 +913,7 @@ export function NodeCanvas() {
     }, [collabActive, publishSelection]);
 
     /** Where the sockets are, for the cables that end in them. */
-    const { at: getPortPosition, boxes: cardBoxes, forget: forgetSockets, again: drawAgain } = useSockets(contentRef, nodes, connections.size);
+    const { at: getPortPosition, boxes: cardBoxes, cachedBoxes, forget: forgetSockets, again: drawAgain, syncMounted } = useSockets(contentRef, nodes, connections.size);
 
     /*
      * The canvas moves under the hand without this component: nothing is drawn
@@ -907,13 +922,23 @@ export function NodeCanvas() {
      */
     useLayoutEffect(() => {
         const content = contentRef.current!;
+        let prevFar: string | undefined;
+        let prevFlying: boolean | undefined;
         const put = ({ pan, zoom, flight }: { pan: Position; zoom: number; flight: Flight | null }) => {
             content.style.transform = css({ ...pan, k: zoom });
             // In flight the cables change only once, half way.
             const far = farness(!flight ? zoom : isFar(zoom) ? flight.far : flight.near);
-            if (far) content.dataset.far = `${far}`;
-            else delete content.dataset.far;
-            content.toggleAttribute('data-flying', flight !== null);
+            const nextFar = far ? `${far}` : '';
+            if (nextFar !== prevFar) {
+                prevFar = nextFar;
+                if (nextFar) content.dataset.far = nextFar;
+                else delete content.dataset.far;
+            }
+            const nextFlying = flight !== null;
+            if (nextFlying !== prevFlying) {
+                prevFlying = nextFlying;
+                content.toggleAttribute('data-flying', nextFlying);
+            }
         };
         put(useCanvasStore.getState());
         const off = useCanvasStore.subscribe((state, before) => {
@@ -1141,8 +1166,13 @@ export function NodeCanvas() {
                 const [start, end] = [getPortPosition(sourceNodeId, sourcePortId), getPortPosition(targetNodeId, targetPortId)];
                 return start && end && id !== unplugged ? [{ id, start, end: endIn(sharedSockets, rope.key, end) }] : [];
             });
+            if (!ends.length) return [];
             const chosen = rope.wires.flatMap(({ id }) => (selectedConnectionIds.has(id) ? [id] : []));
-            return ends.length ? [{ key: rope.key, drawn: <CanvasCable rope={rope} ends={ends} way={ways.get(rope.key)} feeds={feedsOf(rope.wires)} chosen={chosen} onSelect={selectWires} onTake={pressRope} /> }] : [];
+            const way = ways.get(rope.key);
+            if (cullBounds && chosen.length === 0 && rope.key !== raised && into?.cable !== rope.key && !cableIntersectsBounds(ends, way, cullBounds)) {
+                return [];
+            }
+            return [{ key: rope.key, drawn: <CanvasCable rope={rope} ends={ends} way={way} feeds={feedsOf(rope.wires)} chosen={chosen} onSelect={selectWires} onTake={pressRope} /> }];
         });
         const top = raised === null ? -1 : all.findIndex(({ key }) => key === raised);
         if (top >= 0) all.push(...all.splice(top, 1));
@@ -1320,7 +1350,8 @@ export function NodeCanvas() {
          * future nodes, and this is what makes it safe when one arrives.
          *
          * Self-retrigger stays impossible: our own write is `tabindex`, which is
-         * not in the filter.
+         * not in the filter. Keeping the observer attached across node data/move
+         * updates avoids rescanning every port on every knob turn or drag frame.
          */
         const observer = new MutationObserver(() => applyRovingTabStops());
         observer.observe(layer, {
@@ -1330,7 +1361,7 @@ export function NodeCanvas() {
             attributeFilter: ['aria-hidden', 'data-port-disabled'],
         });
         return () => observer.disconnect();
-    }, [applyRovingTabStops, nodes]);
+    }, [applyRovingTabStops]);
 
     /*
      * The ARMED socket, painted for the keyboard the same way the pointer path
@@ -1338,16 +1369,40 @@ export function NodeCanvas() {
      * for the same reason the tab stop is: it must reach every faceplate without
      * a prop drilled through all of them.
      */
+    const armedPortsRef = useRef<Set<HTMLElement>>(new Set());
     useEffect(() => {
-        const armed = new Set(
-            (isConnecting && connectingFrom ? connectingFrom : []).map((source) => `${source.nodeId}:${source.portId}`),
-        );
-        for (const el of keyboardPorts()) {
-            const key = `${el.dataset.nodeId}:${el.dataset.portId}`;
-            if (armed.has(key)) el.setAttribute('data-armed', '');
-            else el.removeAttribute('data-armed');
+        const prev = armedPortsRef.current;
+        const active = isConnecting && connectingFrom && connectingFrom.length > 0 ? connectingFrom : null;
+        if (!active) {
+            if (prev.size === 0) return;
+            for (const el of prev) el.removeAttribute('data-armed');
+            prev.clear();
+            return;
         }
-    }, [isConnecting, connectingFrom, keyboardPorts, nodes]);
+        const armed = new Set(active.map((source) => `${source.nodeId}:${source.portId}`));
+        const next = new Set<HTMLElement>();
+        const layer = nodesLayerRef.current;
+        if (layer) {
+            const seenNodes = new Set<string>();
+            for (const source of active) {
+                if (seenNodes.has(source.nodeId)) continue;
+                seenNodes.add(source.nodeId);
+                const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(source.nodeId) : source.nodeId;
+                for (const el of layer.querySelectorAll<HTMLElement>(`.oj-port[data-node-id="${escaped}"][data-port-id]`)) {
+                    if (el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('data-port-disabled')) continue;
+                    const key = `${el.dataset.nodeId}:${el.dataset.portId}`;
+                    if (armed.has(key)) {
+                        if (!el.hasAttribute('data-armed')) el.setAttribute('data-armed', '');
+                        next.add(el);
+                    }
+                }
+            }
+        }
+        for (const el of prev) {
+            if (!next.has(el)) el.removeAttribute('data-armed');
+        }
+        armedPortsRef.current = next;
+    }, [isConnecting, connectingFrom, nodes]);
 
     /** The graph port behind a socket element. */
     const portModelOf = useCallback((el: HTMLElement) => {
@@ -1424,6 +1479,40 @@ export function NodeCanvas() {
         else announce(result.reason);
     }, [applyRovingTabStops, keyboardPorts, portModelOf, stopConnecting]);
 
+    const visibleNodes = useMemo(() => {
+        if (!cullBounds) return Array.from(nodes.values());
+        const pinned = new Set<string>();
+        if (pinnedSelection) for (const id of pinnedSelection) pinned.add(id);
+        if (pinnedOpen) pinned.add(pinnedOpen);
+        if (pinnedRoom) pinned.add(pinnedRoom);
+        if (into?.card) pinned.add(into.card);
+        if (connectingFrom) for (const src of connectingFrom) pinned.add(src.nodeId);
+        if (bundleInHand) {
+            for (const wireId of bundleInHand.wires) {
+                const wire = connections.get(wireId);
+                if (wire) {
+                    pinned.add(wire.sourceNodeId);
+                    pinned.add(wire.targetNodeId);
+                }
+            }
+        }
+        return cullCanvasNodes(nodes, cullBounds, pinned, cachedBoxes()) ?? Array.from(nodes.values());
+    }, [cullBounds, nodes, pinnedSelection, pinnedOpen, pinnedRoom, into, connectingFrom, bundleInHand, connections, cachedBoxes]);
+
+    // When viewport culling mounts previously off-screen cards without changing `nodes`,
+    // refresh Sockets.#roots (and ResizeObserver) + card zoom styling immediately.
+    const mountedReady = useRef(false);
+    useLayoutEffect(() => {
+        if (!mountedReady.current) {
+            mountedReady.current = true;
+            return;
+        }
+        if (largePatch) {
+            syncMounted();
+            turning.current?.meet();
+        }
+    }, [visibleNodes, largePatch, syncMounted]);
+
     // Merge canvas ref with scroll capture ref
     const mergedCanvasRef = useCallback((node: HTMLDivElement | null) => {
         // Update our internal ref
@@ -1480,7 +1569,7 @@ export function NodeCanvas() {
 
                     {/* Nodes Layer */}
                     <div className="nodes-layer" ref={nodesLayerRef} onKeyDown={handlePortKeyDown} onMouseDownCapture={pressSocket}>
-                        {Array.from(nodes.values()).map((node) => (
+                        {visibleNodes.map((node) => (
                             <CardInSight key={node.id} id={node.id}><NodeWrapper node={node} /></CardInSight>
                         ))}
                         {AddonAsks && <AddonAsks />}

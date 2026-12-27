@@ -48,6 +48,7 @@
 .node-canvas-content {
     position: absolute;
     transform-origin: 0 0;
+    will-change: transform;
     /* Explicit large size to ensure SVG connections render properly */
     width: 10000px;
     height: 10000px;
