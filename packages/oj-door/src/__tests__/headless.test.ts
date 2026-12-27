@@ -449,6 +449,50 @@ describe('HeadlessPages on CoreSession', () => {
             await headless.close();
         }
     });
+
+    it('refreshes #arrangement when another client edits the shared session and rejects edit_song with unsupported ops upfront', async () => {
+        const engine = new FakeEngine(['node clock ctl.transport bpm=120 autoplay=0', 'node out audio.out']);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        const headless = new HeadlessPages('/tmp/fake-sync.oj', {
+            engine: { patchPath: '/tmp/fake-sync.oj', session, owned: false, close: async () => session.close() },
+        });
+        try {
+            const init = await headless.call('edit', {
+                lines: ['tempo 110', 'node keys audio.poly', 'wire keys.audio -> out.audio', 'track pad -> keys', 'notes pad 1 C4:4'].join('\n'),
+            });
+            expect(init.ok, init.text).toBe(true);
+
+            // Reject edit_song containing both verbs and unsupported ops BEFORE applying any verbs.
+            const mixed = await headless.call('edit_song', {
+                verbs: [{ kind: 'setTempo', bpm: 145 }],
+                ops: [{ kind: 'addNote', clipId: 'c1', pitch: 60, startTick: 0, durationTick: 480 }],
+            });
+            expect(mixed.ok).toBe(false);
+            expect(mixed.text).toContain('ops');
+            const still110 = await headless.call('look', { what: 'song' });
+            expect(still110.text).toContain('tempo 110');
+
+            // Connect a real second client to the same engine and mutate tempo externally (mirroring song doc in FakeEngine):
+            session.song.nodes.set('song', { kind: 'song', sets: new Map([['name', '"shared"'], ['ppq', '960']]) });
+            session.song.nodes.set('track-ext', { kind: 'track', sets: new Map([['ref', '"keys"'], ['name', '"External"']]) });
+            const other = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+            try {
+                await other.connect();
+                await other.edit(['set clock.bpm 135'], undefined, { together: true });
+                // Allow microtask broadcast delivery to the first session.
+                await new Promise((r) => setTimeout(r, 10));
+            } finally {
+                other.close();
+            }
+            const refreshed = await headless.call('look', { what: 'song' });
+            expect(refreshed.ok, refreshed.text).toBe(true);
+            expect(refreshed.text).toContain('tempo 135');
+            expect(refreshed.text).toContain('External');
+        } finally {
+            await headless.close();
+        }
+    });
 });
 
 const REAL_OJ = process.env.OJ_BIN && existsSync(process.env.OJ_BIN) ? process.env.OJ_BIN : undefined;

@@ -10,7 +10,7 @@
  */
 
 import './storageShim';
-import { copyFileSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import type { CoreSession } from '../../../src/core/CoreSession';
 import { renderName, renderSong, type RenderAsk, type RenderOutcome } from '../../../src/core/coreRender';
@@ -118,6 +118,9 @@ export class HeadlessPages {
     #undoStack: UndoStep[] = [];
     #mintSeq = 0;
     readonly #usedIds = new Set<string>();
+    #songDirty = false;
+    #needSongReload = false;
+    #subscribedSession: CoreSession | null = null;
 
     constructor(patchPath: string, opts: HeadlessOptions = {}) {
         this.#patchPath = resolve(patchPath);
@@ -201,6 +204,7 @@ export class HeadlessPages {
             const dead = this.#engine;
             this.#engine = null;
             this.#ready = null;
+            this.#subscribedSession = null;
             if (!this.#opts.engine) {
                 await dead.close().catch(() => {});
             }
@@ -211,6 +215,21 @@ export class HeadlessPages {
             this.#engine = engine;
             const { session } = engine;
             if (session.status !== 'live') await session.connect();
+            if (this.#subscribedSession !== session) {
+                this.#subscribedSession = session;
+                session.on('song', (_op, _line, echoOfEdit) => {
+                    if (!echoOfEdit) this.#songDirty = true;
+                });
+                session.on('op', (_op, _line, echoOfEdit) => {
+                    if (!echoOfEdit) this.#songDirty = true;
+                });
+                session.on('status', (s) => {
+                    if (s === 'live') {
+                        this.#songDirty = true;
+                        this.#needSongReload = true;
+                    }
+                });
+            }
             await session.loadSong();
             for (const node of session.patch.nodes.values()) {
                 if (isGroupKind(session.kinds.get(node.kind)) && !session.insides.has(node.kind)) {
@@ -218,6 +237,8 @@ export class HeadlessPages {
                 }
             }
             this.#syncArrangement(session);
+            this.#songDirty = false;
+            this.#needSongReload = false;
             return engine;
         })();
         try {
@@ -310,6 +331,14 @@ export class HeadlessPages {
     }
 
     async #run(session: CoreSession, tool: string, args: Record<string, unknown>): Promise<Answer> {
+        if (this.#needSongReload) {
+            await session.loadSong();
+            this.#needSongReload = false;
+        }
+        if (this.#songDirty) {
+            this.#syncArrangement(session);
+            this.#songDirty = false;
+        }
         switch (tool) {
             case 'look':
                 return this.#look(session, String(args.what ?? ''), typeof args.of === 'string' ? args.of.trim() : '');
@@ -824,24 +853,16 @@ export class HeadlessPages {
             return { error: why };
         }
         const rawPath = outcome.rendered.path;
-        try {
-            const bytes = readFileSync(rawPath);
-            const decoded = decodeWav(bytes);
-            let savedTo: string | undefined;
-            if (process.env.OPENJAMMER_LISTEN_OUT) {
-                mkdirSync(process.env.OPENJAMMER_LISTEN_OUT, { recursive: true });
-                const dest = join(process.env.OPENJAMMER_LISTEN_OUT, `listen-${Date.now()}.wav`);
-                copyFileSync(rawPath, dest);
-                savedTo = dest;
-            }
-            return { sides: decoded.channels.slice(0, 2), rate: decoded.rate, notes: outcome.notes, savedTo };
-        } finally {
-            try {
-                unlinkSync(rawPath);
-            } catch {
-                // Best-effort cleanup of temp render file.
-            }
+        const bytes = readFileSync(rawPath);
+        const decoded = decodeWav(bytes);
+        let savedTo: string | undefined;
+        if (process.env.OPENJAMMER_LISTEN_OUT) {
+            mkdirSync(process.env.OPENJAMMER_LISTEN_OUT, { recursive: true });
+            const dest = join(process.env.OPENJAMMER_LISTEN_OUT, `listen-${Date.now()}.wav`);
+            copyFileSync(rawPath, dest);
+            savedTo = dest;
         }
+        return { sides: decoded.channels.slice(0, 2), rate: decoded.rate, notes: outcome.notes, savedTo };
     }
 
     // ---- export_song ---------------------------------------------------------
@@ -862,11 +883,6 @@ export class HeadlessPages {
         const dest = join(dirname(this.#patchPath), `${stem}.${format}`);
         if (resolve(outcome.rendered.path) !== resolve(dest)) {
             copyFileSync(outcome.rendered.path, dest);
-            try {
-                unlinkSync(outcome.rendered.path);
-            } catch {
-                // Ignore temp cleanup failure.
-            }
         }
         let analysis = '';
         if (format === 'wav') {
@@ -907,6 +923,12 @@ export class HeadlessPages {
     }
 
     async #editSong(session: CoreSession, args: Record<string, unknown>): Promise<Answer> {
+        if (Array.isArray(args.ops) && args.ops.length > 0) {
+            return {
+                ok: false,
+                text: 'edit_song: piano-note `ops` are not supported in headless mode; use `edit` with `notes`/`chords`/`drums` lines instead.',
+            };
+        }
         const verbs = Array.isArray(args.verbs) ? (args.verbs as Verb[]) : [];
         if (!verbs.length) return { ok: false, text: 'edit_song: pass non-empty `verbs` in headless mode.' };
         const base = this.#arrangement ?? { ...EMPTY_SONG, name: basename(this.#patchPath, extname(this.#patchPath)) };
