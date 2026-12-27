@@ -22,6 +22,7 @@ import { profilePhase, type PhaseProfile } from './tracing';
 
 const RESULTS_DIR = process.env.OJ_PERF_RESULTS_DIR ?? 'perf-results';
 const STATS_PATH = join(RESULTS_DIR, 'e2e-large-stats.json');
+const RUN_ID = process.env.OJ_PERF_RUN_ID ?? `${process.ppid}`;
 const LARGE_TRACKS = Number(process.env.OJ_PERF_LARGE_TRACKS ?? '500');
 const LARGE_VOICES = Number(process.env.OJ_PERF_LARGE_VOICES ?? '80'); // 80 * 4 + 1 = 321 nodes
 const LARGE_LIBRARY = Number(process.env.OJ_PERF_LARGE_LIBRARY ?? '50000');
@@ -49,6 +50,7 @@ interface KeystrokeSample {
 }
 
 interface E2eLargeReport {
+    runId: string;
     generatedAt: string;
     engineMode: 'page-core' | 'ws-server';
     timeline?: {
@@ -90,13 +92,15 @@ function percentile(values: readonly number[], fraction: number): number {
 
 async function mergeReport(patch: Partial<E2eLargeReport>): Promise<void> {
     const engineMode: E2eLargeReport['engineMode'] = HAS_PAGE_CORE ? 'page-core' : 'ws-server';
-    let existing: E2eLargeReport = { generatedAt: new Date().toISOString(), engineMode };
+    const fresh: E2eLargeReport = { runId: RUN_ID, generatedAt: new Date().toISOString(), engineMode };
+    let existing = fresh;
     try {
-        existing = JSON.parse(await readFile(STATS_PATH, 'utf8')) as E2eLargeReport;
+        const parsed = JSON.parse(await readFile(STATS_PATH, 'utf8')) as Partial<E2eLargeReport>;
+        if (parsed.runId === RUN_ID) existing = { ...fresh, ...parsed };
     } catch {
-        // First test creates the file.
+        // First test in this invocation creates the file.
     }
-    const next: E2eLargeReport = { ...existing, ...patch, engineMode, generatedAt: new Date().toISOString() };
+    const next: E2eLargeReport = { ...existing, ...patch, runId: RUN_ID, engineMode, generatedAt: new Date().toISOString() };
     await mkdir(dirname(STATS_PATH), { recursive: true });
     await writeFile(STATS_PATH, `${JSON.stringify(next, null, 2)}\n`);
 }

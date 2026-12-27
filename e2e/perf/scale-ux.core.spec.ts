@@ -28,6 +28,7 @@ import { profilePhase, type PhaseProfile } from './tracing';
 
 const RESULTS_DIR = process.env.OJ_PERF_RESULTS_DIR ?? 'perf-results';
 const STATS_PATH = join(RESULTS_DIR, 'e2e-ux-stats.json');
+const RUN_ID = process.env.OJ_PERF_RUN_ID ?? `${process.ppid}`;
 const LIBRARY_COUNT = Number(process.env.OJ_PERF_LIBRARY_COUNT ?? '10000');
 const CANVAS_VOICES = Number(process.env.OJ_PERF_CANVAS_VOICES ?? '50'); // 50 * 4 + 1 = 201 nodes
 
@@ -64,6 +65,7 @@ interface AgentToolSample {
 }
 
 interface E2eUxReport {
+    runId: string;
     generatedAt: string;
     engineMode: 'page-core' | 'ws-server';
     libraryCount: number;
@@ -113,13 +115,20 @@ function percentile(values: readonly number[], fraction: number): number {
 
 async function mergeReport(patch: Partial<E2eUxReport>): Promise<void> {
     const engineMode: E2eUxReport['engineMode'] = HAS_PAGE_CORE ? 'page-core' : 'ws-server';
-    let existing: E2eUxReport = { generatedAt: new Date().toISOString(), engineMode, libraryCount: LIBRARY_COUNT };
+    const fresh: E2eUxReport = {
+        runId: RUN_ID,
+        generatedAt: new Date().toISOString(),
+        engineMode,
+        libraryCount: LIBRARY_COUNT,
+    };
+    let existing = fresh;
     try {
-        existing = JSON.parse(await readFile(STATS_PATH, 'utf8')) as E2eUxReport;
+        const parsed = JSON.parse(await readFile(STATS_PATH, 'utf8')) as Partial<E2eUxReport>;
+        if (parsed.runId === RUN_ID) existing = { ...fresh, ...parsed };
     } catch {
-        // First test creates the file.
+        // First test in this invocation creates the file.
     }
-    const next: E2eUxReport = { ...existing, ...patch, engineMode, generatedAt: new Date().toISOString() };
+    const next: E2eUxReport = { ...existing, ...patch, runId: RUN_ID, engineMode, generatedAt: new Date().toISOString() };
     await mkdir(dirname(STATS_PATH), { recursive: true });
     await writeFile(STATS_PATH, `${JSON.stringify(next, null, 2)}\n`);
 }
