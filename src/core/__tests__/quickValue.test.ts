@@ -36,6 +36,7 @@ function makeKinds(): Map<string, Kind> {
             dir: '',
             in: [
                 { name: 'low', flow: 'value', type: 'colour', default: [0, 0, 0, 1] },
+                { name: 'tint', flow: 'value', type: 'colour' },
                 { name: 'speed', flow: 'value', type: 'number', default: 1, min: 0, max: 10 },
             ],
             out: [{ name: 'out', flow: 'stream', type: 'picture' }],

@@ -86,7 +86,7 @@ function colourOf(model: CoreModel, overlay: CoreOverlay, id: string, port: Kind
             // Fall through to the default.
         }
     }
-    return Array.isArray(port.default) ? port.default : [1, 1, 1, 1];
+    return Array.isArray(port.default) && port.default.length === 4 ? [...port.default] as [number, number, number, number] : [0, 0, 0, 1];
 }
 
 /**
