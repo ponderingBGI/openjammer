@@ -16,6 +16,7 @@ import type { CoreSession } from '../../../src/core/CoreSession';
 import { renderName, renderSong, type RenderAsk, type RenderOutcome } from '../../../src/core/coreRender';
 import {
     arrangementFromSong,
+    instrumentLines,
     songFromArrangement,
     songHeader,
     songOps,
@@ -121,6 +122,7 @@ export class HeadlessPages {
     #songDirty = false;
     #needSongReload = false;
     #subscribedSession: CoreSession | null = null;
+    #queue: Promise<void> = Promise.resolve();
 
     constructor(patchPath: string, opts: HeadlessOptions = {}) {
         this.#patchPath = resolve(patchPath);
@@ -314,20 +316,25 @@ export class HeadlessPages {
         if (!ASK_TOOLS.some((t) => t.name === tool)) {
             return { ok: false, text: `There is no tool ${tool}.` };
         }
-        let engine: HeadlessEngine;
-        try {
-            engine = await this.#ensureConnected();
-        } catch (error) {
-            return { ok: false, text: error instanceof Error ? error.message : String(error) };
-        }
-        try {
-            const answer = await this.#run(engine.session, tool, args);
-            return answer.text.length > MOST_TEXT
-                ? { ...answer, text: `${answer.text.slice(0, MOST_TEXT)}\n(the rest is left out: ask for less)` }
-                : answer;
-        } catch (error) {
-            return { ok: false, text: `${tool}: ${error instanceof Error ? error.message : String(error)}` };
-        }
+        const exec = async (): Promise<Answer> => {
+            let engine: HeadlessEngine;
+            try {
+                engine = await this.#ensureConnected();
+            } catch (error) {
+                return { ok: false, text: error instanceof Error ? error.message : String(error) };
+            }
+            try {
+                const answer = await this.#run(engine.session, tool, args);
+                return answer.text.length > MOST_TEXT
+                    ? { ...answer, text: `${answer.text.slice(0, MOST_TEXT)}\n(the rest is left out: ask for less)` }
+                    : answer;
+            } catch (error) {
+                return { ok: false, text: `${tool}: ${error instanceof Error ? error.message : String(error)}` };
+            }
+        };
+        const run = this.#queue.then(exec, exec);
+        this.#queue = run.then(() => undefined, () => undefined);
+        return run;
     }
 
     async #run(session: CoreSession, tool: string, args: Record<string, unknown>): Promise<Answer> {
@@ -649,10 +656,23 @@ export class HeadlessPages {
             this.#names,
         );
 
-        // 1. Add timeline.track nodes & audio strips for any new tracks (empty `asked` = let trackPatchLines inspect session.patch).
-        const { lines: trackLines } = trackPatchLines(after, session.patch, new Set(), names, session.kinds);
-        if (trackLines.length) {
-            const res = await session.edit(trackLines, undefined, { together: true });
+        // 1. Add timeline.track nodes, audio strips, and voiced instruments/shared effects for any new tracks.
+        const { lines: trackLines, tracks: madeTracks } = trackPatchLines(after, session.patch, new Set(), names, session.kinds);
+        const voiced = after.tracks.flatMap((track) => {
+            const node = songId(track.id ?? track.ref, names);
+            if (!track.voice || !madeTracks.includes(node)) return [];
+            return [{
+                node,
+                name: track.name ?? '',
+                voice: track.voice,
+                ...(track.shared ? { hears: (track.hears ?? []).map((id) => songId(id, names)) } : {}),
+            }];
+        });
+        const allTrackLines = voiced.length
+            ? [...trackLines, ...instrumentLines(patchAfter(session.patch, trackLines), session.layout, voiced, session.kinds)]
+            : trackLines;
+        if (allTrackLines.length) {
+            const res = await session.edit(allTrackLines, undefined, { together: true });
             if (!res.ok) return { ok: false, text: `Engine refused track setup: ${res.reasons.join('; ')}`, tracks: new Map() };
             stepUndo.patchUndo.unshift(...res.undo);
         }
@@ -872,8 +892,11 @@ export class HeadlessPages {
         const end = song ? arrangementLengthTicks(song) : 0;
         if (!song || !end) return { ok: false, text: 'export_song: there is no music on the timeline yet.' };
         const format = args.format === 'flac' ? 'flac' : 'wav';
-        const bits = args.bits === '16' || args.bits === '24' || args.bits === '32f' ? args.bits : format === 'flac' ? '24' : '24';
-        const rate = typeof args.rate === 'number' && args.rate >= 44_100 && args.rate <= 96_000 ? Math.round(args.rate) : 48_000;
+        const rawBits = args.bitDepth ?? args.bits;
+        const bitsStr = rawBits !== undefined ? String(rawBits) : '';
+        const bits = bitsStr === '16' || bitsStr === '24' || bitsStr === '32f' ? bitsStr : '24';
+        const rawRate = Number(args.sampleRate ?? args.rate);
+        const rate = Number.isFinite(rawRate) && rawRate >= 44_100 && rawRate <= 96_000 ? Math.round(rawRate) : 48_000;
         const stem = renderName(typeof args.name === 'string' && args.name.trim() ? args.name : basename(this.#patchPath, extname(this.#patchPath)));
         const outcome = await renderSong(session, { length: 'song', tail: 'auto', rate, bits, format, name: stem });
         if (outcome.status !== 'rendered') {

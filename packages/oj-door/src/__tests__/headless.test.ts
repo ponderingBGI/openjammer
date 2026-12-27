@@ -273,6 +273,8 @@ describe('HeadlessPages on CoreSession', () => {
                 ].join('\n'),
             });
             expect(edited.ok, edited.text).toBe(true);
+            // Shared effect voice (`audio.reverb`) must actually be instantiated in the patch before sends wire to it.
+            expect([...session.patch.nodes.values()].some((n) => n.kind === 'audio.reverb')).toBe(true);
             // Both sends must be wired into a mixer feeding room (no collision on room's input).
             const songText = await headless.call('look', { what: 'song' });
             expect(songText.ok).toBe(true);
@@ -489,6 +491,43 @@ describe('HeadlessPages on CoreSession', () => {
             expect(refreshed.ok, refreshed.text).toBe(true);
             expect(refreshed.text).toContain('tempo 135');
             expect(refreshed.text).toContain('External');
+        } finally {
+            await headless.close();
+        }
+    });
+
+    it('serializes concurrent edits without losing either mutation and honors canonical export_song bitDepth/sampleRate', async () => {
+        const engine = new FakeEngine(['node clock ctl.transport bpm=120 autoplay=0', 'node out audio.out']);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        const headless = new HeadlessPages('/tmp/fake-serial.oj', {
+            engine: { patchPath: '/tmp/fake-serial.oj', session, owned: false, close: async () => session.close() },
+        });
+        try {
+            const [r1, r2] = await Promise.all([
+                headless.call('edit', { lines: 'node k1 audio.poly\nwire k1.audio -> out.audio\ntrack t1 -> k1\nnotes t1 1 C4:4' }),
+                headless.call('edit', { lines: 'node k2 audio.pluck\nwire k2.audio -> out.audio\ntrack t2 -> k2\nnotes t2 1 G4:4' }),
+            ]);
+            expect(r1.ok, r1.text).toBe(true);
+            expect(r2.ok, r2.text).toBe(true);
+            const looked = await headless.call('look', { what: 'song' });
+            expect(looked.text).toContain('track t1 -> k1');
+            expect(looked.text).toContain('track t2 -> k2');
+
+            // Verify canonical bitDepth & sampleRate fields are forwarded to the engine render request.
+            const origRequest = session.request.bind(session);
+            let renderCmd = '';
+            session.request = async (line: string) => {
+                if (line.startsWith('render ')) {
+                    renderCmd = line;
+                    return { ok: false, lines: [], reasons: ['stopped in test'] };
+                }
+                return origRequest(line);
+            };
+            await headless.call('export_song', { format: 'wav', bitDepth: '16', sampleRate: 44_100 });
+            expect(renderCmd).toContain('rate=44100');
+            expect(renderCmd).toContain('bits=16');
+            expect(renderCmd).toContain('format=wav');
         } finally {
             await headless.close();
         }
