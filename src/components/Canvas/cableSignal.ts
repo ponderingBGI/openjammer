@@ -151,11 +151,14 @@ export class CableSignal {
 
     private waveAlong(along: number, now: number): number {
         const part = Math.min(1, (now - this.waveAt) / BLEND);
-        const at = (wave: readonly number[]) => {
-            const place = along * (wave.length - 1);
-            const i = Math.floor(place);
-            return (wave[i] ?? 0) + ((wave[i + 1] ?? wave[i] ?? 0) - (wave[i] ?? 0)) * (place - i);
-        };
-        return at(this.wave) * part + (part < 1 ? at(this.waveBefore) * (1 - part) : 0);
+        return waveAt(this.wave, along) * part + (part < 1 ? waveAt(this.waveBefore, along) * (1 - part) : 0);
     }
+}
+
+/** Asked for every point of every cable that sounds, for each frame. */
+function waveAt(wave: readonly number[], along: number): number {
+    const place = along * (wave.length - 1);
+    const i = Math.floor(place);
+    const from = wave[i] ?? 0;
+    return from + ((wave[i + 1] ?? from) - from) * (place - i);
 }

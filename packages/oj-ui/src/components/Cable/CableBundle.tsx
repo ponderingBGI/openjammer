@@ -80,22 +80,28 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
         ...wires.map((w) => strandPath(w.end, ropeEnd, hang.b)),
     ]);
     const strands = useRef<SVGGElement>(null);
+    /** The strands as they were drawn last: while the rope hangs still only what is in it moves. */
+    const last = useRef<{ wires: readonly CableBundleWire[]; hang: CableHang; paths: string[] } | null>(null);
+    const strandsNow = (hang: CableHang) => {
+        if (last.current?.hang !== hang || last.current.wires !== wires) last.current = { wires, hang, paths: strandsOf(hang) };
+        return last.current.paths;
+    };
     const putPill = (middle: CablePoint) => {
         if (!temp) pill.current?.setAttribute('transform', `translate(${middle.x} ${middle.y})`);
     };
     useImperativeHandle(ref, () => ({
         draw(look) {
             drawCable(look, live.current, hit.current, glow.current, body.current);
-            strandsOf(look.hang).forEach((d, i) => strands.current?.children[i]?.setAttribute('d', d));
+            strandsNow(look.hang).forEach((d, i) => strands.current?.children[i]?.setAttribute('d', d));
             putPill(look.middle);
         },
         lend(look, far) {
             lendCable(look, live.current, hit.current);
             putPill(look.middle);
             return [
-                ...strandsOf(look.hang).map((d) => strokeOf('strand', d, look.signal)),
-                strokeOf('glow', look.wire, look.signal),
-                strokeOf(one ? 'wire' : 'bundled', look.wire, look.signal, far),
+                ...strandsNow(look.hang).map((d) => strokeOf('strand', d, look.signal)),
+                strokeOf('glow', look.curve, look.signal),
+                strokeOf(one ? 'wire' : 'bundled', look.curve, look.signal, far),
             ];
         },
         get root() { return root.current; },

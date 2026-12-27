@@ -157,9 +157,8 @@ export function NodeCanvas() {
         // eslint-disable-next-line react-hooks/exhaustive-deps -- allConnections is the reactivity trigger: getConnectionsAtLevel reads the store via get(), so this memo must recompute when the connections Map identity changes
     }, [currentViewNodeId, getConnectionsAtLevel, allConnections]);
     const selectedConnectionIds = useGraphStore((s) => s.selectedConnectionIds);
-    // Read high, because the canvas EDIT VERBS below need it and the collab
-    // presence effect further down needs the same subscription.
-    const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
+    // Only while cards are moved, whose cables find no way meanwhile: choosing cards draws the cards, not the canvas.
+    const cardsInHand = useGraphStore((s) => (isDraggingCards ? s.selectedNodeIds : undefined));
     const clearSelection = useGraphStore((s) => s.clearSelection);
 
     // Canvas store
@@ -891,8 +890,12 @@ export function NodeCanvas() {
 
     useEffect(() => {
         if (!collabActive) return;
-        publishSelection(Array.from(selectedNodeIds));
-    }, [collabActive, selectedNodeIds, publishSelection]);
+        const publish = () => publishSelection(Array.from(useGraphStore.getState().selectedNodeIds));
+        publish();
+        return useGraphStore.subscribe((now, before) => {
+            if (now.selectedNodeIds !== before.selectedNodeIds) publish();
+        });
+    }, [collabActive, publishSelection]);
 
     /** Where the sockets are, for the cables that end in them. */
     const { at: getPortPosition, boxes: cardBoxes, forget: forgetSockets, again: drawAgain } = useSockets(contentRef, nodes, connections.size);
@@ -1003,8 +1006,8 @@ export function NodeCanvas() {
             const { ropeStart, ropeEnd } = bundleGeometry(ends);
             return [{ key, start: ropeStart, end: ropeEnd, from: wires[0]!.sourceNodeId, to: wires[0]!.targetNodeId }];
         });
-        return waysAround(runs, cardBoxes(), waysFound, isDraggingCards ? selectedNodeIds : undefined);
-    }, [ropes, getPortPosition, cardBoxes, isDraggingCards, selectedNodeIds, waysFound]);
+        return waysAround(runs, cardBoxes(), waysFound, cardsInHand);
+    }, [ropes, getPortPosition, cardBoxes, cardsInHand, waysFound]);
 
     // Cables that share a socket lie side by side in it, but for the one that is out of it.
     const sharedSockets = useMemo(() => {

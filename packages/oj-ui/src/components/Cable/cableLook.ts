@@ -1,11 +1,20 @@
 import type { CableHang, CablePoint } from './cablePath';
 
+/** A cable's line in numbers, for a canvas, which then has no text to read for each frame. */
+export type CableCurve =
+    /** As `cablePath` draws one that hangs. */
+    | { start: CablePoint; end: CablePoint; a: CablePoint; b: CablePoint }
+    /** As `smoothPath` draws a line through points: x and y of each, one after the other. */
+    | Float64Array;
+
 /** How a cable looks this moment. */
 export interface CableLook {
     /** The rope itself: what is pressed, and where its count sits. */
     line: string;
     /** The rope with what travels in it. The same as `line` when nothing does. */
     wire: string;
+    /** `wire` for a canvas. */
+    curve: CableCurve;
     /** How much it carries, 0..1: it thickens, brightens and glows with it. */
     signal: number;
     /** Where the rope swings now: a bundle's strands run into it from there. */
@@ -34,7 +43,8 @@ export interface CableHandle {
 
 /** One line of a cable as it is painted: round at its ends and corners, in the colour of its kind. */
 export interface CableStroke {
-    d: string;
+    /** Text as in an SVG path, or a curve. */
+    line: string | CableCurve;
     width: number;
     opacity: number;
 }
@@ -49,10 +59,10 @@ export const CABLE_LINES = {
 
 const held = (signal: number) => Math.max(0, Math.min(1, signal));
 
-export function strokeOf(line: keyof typeof CABLE_LINES, d: string, signal: number, far = 1): CableStroke {
-    const { width, opacity } = CABLE_LINES[line];
+export function strokeOf(as: keyof typeof CABLE_LINES, line: CableStroke['line'], signal: number, far = 1): CableStroke {
+    const { width, opacity } = CABLE_LINES[as];
     const now = held(signal);
-    return { d, width: (width[0] + width[1] * now) * far, opacity: opacity[0] + opacity[1] * now };
+    return { line, width: (width[0] + width[1] * now) * far, opacity: opacity[0] + opacity[1] * now };
 }
 
 /** Write a look onto the parts of a cable. */

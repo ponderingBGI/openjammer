@@ -7,7 +7,7 @@
  * the sound that comes out, as loud as that is.
  */
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { readCable, readPeak } from '../../../core/cableFeed';
 import { heldBy, turnedBy } from '../../../core/coreDevices';
@@ -53,7 +53,7 @@ interface SvgCache {
     beads: readonly (SVGGElement | null)[];
 }
 
-export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) {
+export const SoundPicture = memo(function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) {
     const drawing = DRAWINGS[kind]!;
     const data = node.data as Record<string, unknown>;
     const binding = useCoreRuntime((state) => state.binding);
@@ -296,7 +296,7 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
         {drawing.beads.map((_, i) => <g key={i} data-bead={i} className={`sound-picture__bead${near === i ? ' is-near' : ''}${loose(i) ? '' : ' is-driven'}`}><circle r="5.5" /></g>)}
         {near !== null && <text ref={readsRef} className="sound-picture__reads" {...clearOf(drawing.beads[near]!.at(drawing.pose(shownValues)))}>{drawing.beads[near]!.reads(shownValues)}</text>}
     </svg>;
-}
+});
 
 /** Follow what moves the inputs of a picture around where they are (`away`), with no React in between. */
 function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: RefObject<readonly number[]>, pose: Pose): void {

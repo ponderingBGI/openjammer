@@ -424,7 +424,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     ]);
 
     /** What makes a socket the canvas's: what it carries, whether a cable is in it, and the gestures. */
-    function socketProps(port: GraphNode['ports'][number], side: 'input' | 'output') {
+    const socketProps = useCallback((port: GraphNode['ports'][number], side: 'input' | 'output') => {
         // A port of no known type renders violet; audio is teal, everything else grey.
         const portKind = port.type === 'audio' ? 'audio' : port.type === 'universal' ? 'universal' : 'control';
         /*
@@ -452,24 +452,60 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             onMouseEnter: () => handlePortMouseEnter(port.id),
             onMouseLeave: handlePortMouseLeave,
         } as const;
-    }
+    }, [hasConnection, node.id, forNobody, handlePortMouseDown, handlePortMouseUp, handlePortMouseEnter, handlePortMouseLeave]);
 
     // A written node shows its source in place of its face (E; Q leaves).
     const sourceShown = sourceOpen && coreKind?.written === true;
     // A plugin's sockets are those of the parameters on its face, and its sound
     // and notes; the plumbing (`state`, `ramp`, `more`) only once it is wired.
     const faceParams = faceParamsOf(node, coreKind);
+    const faceParamsKey = faceParams ? [...faceParams].join(',') : '';
     const groupFace = useMemo(
         () => (node.type === 'container' && coreKind && coreBinding ? groupDials(coreKind, coreBinding.session, ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>) : null),
         [node, coreKind, coreBinding],
     );
     // What the face draws a control for has its socket there, not in the list above it.
-    const drawn = coreKind && !sourceShown && !generatorOf(coreKind) && coreKind.id !== PHOTO_KIND ? groupFace ?? faceInputs(coreKind, faceParams) : NONE;
+    const drawn = useMemo(
+        () => (coreKind && !sourceShown && !generatorOf(coreKind) && coreKind.id !== PHOTO_KIND ? groupFace ?? faceInputs(coreKind, faceParams) : NONE),
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- faceParams is another set each time; faceParamsKey says what is in it
+        [coreKind, sourceShown, groupFace, faceParamsKey],
+    );
     /** The socket of an input its control draws beside itself (`sockets.ts`). */
-    const socketAt = (portId: string): ReactNode => {
+    const socketAt = useCallback((portId: string): ReactNode => {
         const port = drawn.has(portId) && node.ports.find((one) => one.direction === 'input' && one.id === portId);
         return port ? <Jack {...socketProps(port, 'input')} name={port.name} /> : null;
-    };
+    }, [drawn, node.ports, socketProps]);
+
+    // What the parts of a card are given stays the same thing while it says the same: choosing a card draws its frame, not what is on it.
+    const coreOutputs = useMemo(
+        () => (coreKind ? coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name) && !panelShows(coreKind.id, port.name)) : []),
+        [coreKind],
+    );
+    const dynamicPlugin = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
+    const dynamicManifest = useMemo(
+        () => (dynamicPlugin && node.pluginId ? manifestForDynamic(node.pluginId, dynamicPlugin) : undefined),
+        [dynamicPlugin, node.pluginId],
+    );
+    /** What makes a Picture card's reference slot the socket of its input: a wire lands on it (`CorePictureRefs.tsx`). */
+    const slotSocket = useCallback((portId: string) => {
+        const port = node.ports.find((p) => p.id === portId);
+        return {
+            'data-node-id': node.id,
+            'data-port-id': portId,
+            'data-port-type': port?.type,
+            'data-port-connected': hasConnection(portId) || undefined,
+            'data-port-aimed': rest.aimed(portId) || undefined,
+            onMouseUp: (e: React.MouseEvent) => handlePortMouseUp(portId, e),
+            onMouseEnter: () => handlePortMouseEnter(portId),
+            onMouseLeave: handlePortMouseLeave,
+        };
+    }, [node.id, node.ports, hasConnection, rest, handlePortMouseUp, handlePortMouseEnter, handlePortMouseLeave]);
+    /** What makes a control of a device the socket of its output: its cable starts there (`DeviceFace.tsx`). */
+    const controlSocket = useCallback((portId: string) => ({
+        ...slotSocket(portId),
+        'data-port-connected': hasConnection(portId) || undefined,
+        onMouseDown: (e: React.MouseEvent) => handlePortMouseDown(portId, e),
+    }), [slotSocket, hasConnection, handlePortMouseDown]);
 
     // For schematic nodes, render the component directly without wrapper
     if (isSchematic) {
@@ -599,12 +635,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs, CorePictureCard } = core;
         // A device's outputs are drawn lit on its controls, not listed again.
         // What a live panel shows itself (a recorder's clock, a microphone's meter) is not read out again.
-        const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name) && !panelShows(coreKind.id, port.name));
         // A core kind with no face of its own: the generic core face.
-        const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
+        const dynamic = dynamicPlugin;
+        const outputs = coreOutputs;
         // A kind that makes pictures from words: the Picture card, with the inputs a wire drives under it.
         const generator = generatorOf(coreKind);
-        if (dynamic && node.pluginId && generator) {
+        if (dynamic && dynamicManifest && generator) {
             const shownOutputs = outputs.filter((port) => port.name !== generator.made.name && port.name !== generator.said?.name && !JOB_OUTPUTS.has(port.name));
             const sockets = node.ports.filter((port) => port.direction === 'output' && onPictureRow(port.id)).map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
             const fieldSocket = (name: string | undefined) => {
@@ -614,7 +650,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             const fileSockets = new Map(generator.files.map((port) => [port.name, fieldSocket(port.name)]));
             // What the card shows itself is not listed again: its references, as slots, and its words, in the field.
             const own = new Set([...[...generator.images, ...generator.files].map((port) => port.name), generator.prompt?.name ?? '']);
-            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} promptSocket={fieldSocket(generator.prompt?.name)} fileSockets={fileSockets} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={own} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
+            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={dynamicManifest} sockets={sockets} promptSocket={fieldSocket(generator.prompt?.name)} fileSockets={fileSockets} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={own} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
         }
         // On a Photo and on live video one socket stands at rest, the picture's, centred on the frame. What the engine
         // said of it is its hint; that socket shows once a wire takes it, and while the card is pointed at or
@@ -635,8 +671,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (dynamic && node.pluginId && sourceShown) {
             return <core.CoreWrittenSource node={node} kind={coreKind} />;
         }
-        if (dynamic && node.pluginId) {
-            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} socket={controlSocket} sockets={video ? frameSockets() : undefined} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
+        if (dynamic && dynamicManifest) {
+            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} socket={controlSocket} sockets={video ? frameSockets() : undefined} /><CoreFace node={node} manifest={dynamicManifest} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
         }
         return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} skip={drawn} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
     };
@@ -670,28 +706,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             }
         }
     };
-
-    /** What makes a Picture card's reference slot the socket of its input: a wire lands on it (`CorePictureRefs.tsx`). */
-    const slotSocket = (portId: string) => {
-        const port = node.ports.find((p) => p.id === portId);
-        return {
-            'data-node-id': node.id,
-            'data-port-id': portId,
-            'data-port-type': port?.type,
-            'data-port-connected': hasConnection(portId) || undefined,
-            'data-port-aimed': rest.aimed(portId) || undefined,
-            onMouseUp: (e: React.MouseEvent) => handlePortMouseUp(portId, e),
-            onMouseEnter: () => handlePortMouseEnter(portId),
-            onMouseLeave: handlePortMouseLeave,
-        };
-    };
-
-    /** What makes a control of a device the socket of its output: its cable starts there (`DeviceFace.tsx`). */
-    const controlSocket = (portId: string) => ({
-        ...slotSocket(portId),
-        'data-port-connected': hasConnection(portId) || undefined,
-        onMouseDown: (e: React.MouseEvent) => handlePortMouseDown(portId, e),
-    });
 
     const renderPort = (port: GraphNode['ports'][number], side: 'input' | 'output') => {
         // GATED port (declared but not engine-wired yet): render it visibly inert

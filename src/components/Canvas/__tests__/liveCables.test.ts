@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { attachLive, drawAmongLive, leaveLive, type Drawn } from '../liveCables';
 
-const look = (wire: string, signal = 0.5): CableLook => ({ line: 'M 0 0 L 9 0', wire, signal, hang: { a: { x: 0, y: 0 }, b: { x: 9, y: 0 } }, middle: { x: 4, y: 0 } });
+const look = (wire: string, signal = 0.5): CableLook => ({ line: 'M 0 0 L 9 0', wire, signal, curve: new Float64Array(4), hang: { a: { x: 0, y: 0 }, b: { x: 9, y: 0 } }, middle: { x: 4, y: 0 } });
 
 let strokes: Array<{ d: string; width: number; alpha: number; zoom: number }> = [];
 let clears = 0;
+let context: { globalAlpha: number; lineWidth: number };
 let detach = () => {};
 const canvas = () => document.querySelector('canvas')!;
 
@@ -27,7 +28,7 @@ beforeEach(() => {
     strokes = [];
     clears = 0;
     let zoom = 1;
-    const context = { globalAlpha: 1, lineWidth: 1, clearRect: () => { clears++; strokes = []; }, setTransform: (k: number) => { zoom = k; }, stroke: ({ d }: { d: string }) => strokes.push({ d, width: context.lineWidth, alpha: context.globalAlpha, zoom }) };
+    context = Object.assign({ globalAlpha: 1, lineWidth: 1 }, { clearRect: () => { clears++; strokes = []; }, setTransform: (k: number) => { zoom = k; }, stroke: (path?: { d: string }) => strokes.push({ d: path?.d ?? '', width: context.lineWidth, alpha: context.globalAlpha, zoom }) });
     vi.stubGlobal('Path2D', class { d: string; constructor(d: string) { this.d = d; } });
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
     document.body.innerHTML = '<div><canvas hidden></canvas></div>';
@@ -101,6 +102,23 @@ describe('the cables that move', () => {
         vi.advanceTimersByTime(2000);
         expect(drawn).toEqual([]);
         expect(canvas().hidden).toBe(true);
+    });
+
+    it('lay their line once for the glow and the cable, as the drawing has it', async () => {
+        const laid: string[] = [];
+        const say = (what: string) => (...at: number[]) => { laid.push(`${what} ${at.join(' ')}`); };
+        Object.assign(context, { beginPath: say('begin'), moveTo: say('M'), bezierCurveTo: say('C'), quadraticCurveTo: say('Q') });
+        const { one } = cable();
+        const lent = (curve: CableLook['curve']) => ({ ...one, handle: () => ({ ...one.handle(), lend: (_: CableLook, far: number) => [strokeOf('glow', curve, 0.5), strokeOf('wire', curve, 0.5, far)] }) });
+        drawAmongLive(lent({ start: { x: 0, y: 0 }, a: { x: 40, y: 20 }, b: { x: 60, y: 20 }, end: { x: 100, y: 0 } }), look(''), true);
+        await Promise.resolve();
+        expect(laid).toEqual(['begin ', 'M 0 0', 'C 40 20 60 20 100 0']);
+        expect(strokes.length).toBe(2);
+        laid.length = 0;
+        // Through points: `smoothPath` of the same ones is M 0 0 Q 10 10 15 5 Q 20 0 30 0.
+        drawAmongLive(lent(Float64Array.of(0, 0, 10, 10, 20, 0, 30, 0)), look(''), true);
+        await Promise.resolve();
+        expect(laid.slice(-4)).toEqual(['begin ', 'M 0 0', 'Q 10 10 15 5', 'Q 20 0 30 0']);
     });
 
     it('are as wide and as bright as the style sheet has the others', () => {
