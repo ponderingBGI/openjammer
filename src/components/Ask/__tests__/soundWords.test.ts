@@ -26,5 +26,15 @@ describe('what a sound is asked to be', () => {
         expect(names('')).toEqual(['Loops: loops', 'Single hits: single hits', 'Song’s tempo: 120 bpm', 'Song’s key: in am']);
         expect(names('loops', all.slice(0, 2))).toEqual(['*Loops: loops', 'Song’s tempo: 120 bpm', 'Song’s key: in am']);
         expect(names('', all.slice(2, 3))).toEqual([]);
+        // Underscore boundaries match "loop"/"loops" without matching substrings like "blooper" or "loop1".
+        const edgeRows = [
+            row('my_loop_01'),
+            row('loops_pack'),
+            row('blooper'),
+            row('loop1'),
+        ];
+        expect(edgeRows.filter((r) => soundAsked('loops').asks!(r)).map(({ name }) => name)).toEqual(['my_loop_01', 'loops_pack']);
+        // Out-of-range tempo (1 digit) is not offered, matching soundAsked().
+        expect(soundWords(all, '', { tempo: 5 }).map(({ says }) => says)).toEqual(['loops', 'single hits']);
     });
 });
