@@ -25,7 +25,8 @@ import { toast } from 'sonner';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll, type ActionCtx } from '../store/commandRegistry';
 import { planEdit, type PlannedEdit } from '../ai/ask/patchText';
-import type { NodeType, Position } from '../engine/types';
+import type { GraphNode, NodeType, Position } from '../engine/types';
+import { canQuickSetRef, reprojectNodeValues } from './quickValue';
 import { useLibraryStore } from '../store/libraryStore';
 import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -212,6 +213,8 @@ interface Item {
     /** Overlay entries this item shows ahead of the engine. */
     positions?: string[];
     sets?: string[];
+    /** True when this item only sets top-level constant values without structural or morph side effects. */
+    quickSet?: boolean;
     label: string;
     started?: boolean;
     /** Called once the engine has answered the item. */
@@ -518,20 +521,48 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let echoed: ReturnType<typeof setTimeout> | null = null;
     /** The nodes there were before an edit under way whose cards are to be in the hand (see `chooseNew`). */
     let choosing: ReadonlySet<string> | null = null;
-    /** What is to be drawn again: the top's cards that are only elsewhere, by their ids, or everything. */
-    let stale: Set<string> | null = null;
-    const isStale = (moved?: Iterable<string>) => {
-        if (!moved) stale = null;
-        else for (const id of moved) stale?.add(id);
+    interface QuickStale {
+        moves: Set<string>;
+        sets: Set<string>;
+    }
+    interface QuickHint {
+        moves?: Iterable<string>;
+        sets?: Iterable<string>;
+    }
+    /** What is to be drawn again: top-level cards that only moved or changed scalar values, or everything (`null`). */
+    let stale: QuickStale | null = null;
+    const isStale = (hint?: QuickHint) => {
+        if (!hint) {
+            stale = null;
+            return;
+        }
+        if (!stale) return;
+        if (hint.moves) for (const id of hint.moves) stale.moves.add(id);
+        if (hint.sets) for (const id of hint.sets) stale.sets.add(id);
     };
-    /** The cards as they are drawn, with these where they are now. A hand that carries one works out none of the others again. */
-    const elsewhere = (drawn: GraphSlice, moved: ReadonlySet<string>): GraphSlice => {
-        const cards = [...moved].flatMap((id) => {
-            const [card, position] = [drawn.nodes.get(id), positionOf(model(), overlay, id)];
-            return card && (card.position.x !== position.x || card.position.y !== position.y) ? [[id, { ...card, position }] as const] : [];
-        });
+    /** Update only cards that moved or changed scalar values; returns `null` if any card requires full reprojection. */
+    const patchQuick = (drawn: GraphSlice, dirty: QuickStale): GraphSlice | null => {
+        if (dirty.moves.size === 0 && dirty.sets.size === 0) return drawn;
+        const m = model();
+        const touched = dirty.moves.size === 0 ? dirty.sets : dirty.sets.size === 0 ? dirty.moves : new Set([...dirty.moves, ...dirty.sets]);
+        const updates: Array<readonly [string, GraphNode]> = [];
+        for (const id of touched) {
+            const existing = drawn.nodes.get(id);
+            let card = existing;
+            if (dirty.sets.has(id)) {
+                if (!card) return null;
+                const updated = reprojectNodeValues(m, overlay, card, id);
+                if (!updated) return null;
+                card = updated;
+            }
+            if (dirty.moves.has(id) && card) {
+                const position = positionOf(m, overlay, id);
+                if (card.position.x !== position.x || card.position.y !== position.y) card = { ...card, position };
+            }
+            if (card && card !== existing) updates.push([id, card]);
+        }
         const { nodes, connections, rootNodeIds } = drawn;
-        return { nodes: cards.length ? new Map([...nodes, ...cards]) : nodes, connections, rootNodeIds };
+        return { nodes: updates.length ? new Map([...nodes, ...updates]) : nodes, connections, rootNodeIds };
     };
     /** The number keys follow the keyboards, inside groups too (`keysModes.ts`). */
     const followKeyboards = (slice: GraphSlice) => {
@@ -561,10 +592,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (looked && waited) keepToday(keepUnchanged({ ...state, ...graphToday() }, projectAll(model(), view)));
         else if (looked && graphToday() === state) keepToday({ nodes: state.nodes, connections: state.connections });
         // Another moment is only looked at: it is drawn, and nothing goes by it.
+        const quick = !looked && stale ? patchQuick(state, stale) : null;
         const slice = looked ? keepUnchanged(state, projectAll({ kinds: session.kinds, ...looked.state }, { insides: looked.state.insides, overlay: () => emptyOverlay(), panels }))
-            : stale ? elsewhere(state, stale) : keepUnchanged(state, projectAll(model(), view));
-        if (!stale && !looked) followKeyboards(slice);
-        stale = looked ? null : new Set();
+            : quick ?? keepUnchanged(state, projectAll(model(), view));
+        if (!quick && !looked) followKeyboards(slice);
+        stale = looked ? null : { moves: new Set(), sets: new Set() };
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const come = choosing ? [...slice.nodes.keys()].filter((id) => splitStoreId(id).holder === null && !choosing!.has(id)) : [];
@@ -595,9 +627,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             for (const done of waiters) done();
         }
     };
-    /** Draw what the engine and the edits on their way say, all of it, or where the cards `moved` are. */
-    const schedule = (moved?: Iterable<string>) => {
-        isStale(moved);
+    /** Draw what the engine and the edits on their way say, all of it, or only cards that moved/changed values. */
+    const schedule = (hint?: QuickHint) => {
+        isStale(hint);
         if (scheduled || detached) return;
         scheduled = true;
         queueMicrotask(() => reproject());
@@ -610,8 +642,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * proportion to the square of its size. A long edit is still drawn at
      * least every {@link ECHOES_DRAWN_EVERY_MS}.
      */
-    const echo = (moved?: Iterable<string>) => {
-        isStale(moved);
+    const echo = (hint?: QuickHint) => {
+        isStale(hint);
         if (echoed !== null || detached) return;
         echoed = setTimeout(drawEchoes, ECHOES_DRAWN_EVERY_MS);
     };
@@ -619,12 +651,28 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (echoed === null) return;
         clearTimeout(echoed);
         echoed = null;
-        schedule([]);
+        schedule({});
     };
-    /** The cards an edit only moved, where that is all it does and they are at the top. */
-    const onlyMoves = ({ positions, sets }: Item): string[] | undefined => {
-        const moved = !sets?.length && positions?.map(fromEntry);
-        return moved && moved.every(([level]) => level === '') ? moved.map(([, id]) => id) : undefined;
+    /** Incremental hint when an edit only moves top-level cards or sets safe scalar values on top-level cards. */
+    const quickHintOf = ({ positions, sets, quickSet }: Item): QuickHint | undefined => {
+        if (!sets?.length && positions?.length) {
+            const moved = positions.map(fromEntry);
+            return moved.every(([level]) => level === '') ? { moves: moved.map(([, id]) => id) } : undefined;
+        }
+        if (quickSet && !positions?.length && sets?.length) {
+            const m = model();
+            const drawnNodes = store.getState().nodes;
+            const ids: string[] = [];
+            for (let i = 0; i < sets.length; i++) {
+                const [level, ref] = fromEntry(sets[i]!);
+                if (level !== '') return undefined;
+                const id = canQuickSetRef(m, drawnNodes, ref);
+                if (!id) return undefined;
+                ids.push(id);
+            }
+            return { sets: ids };
+        }
+        return undefined;
     };
 
     /** Whether a kind is on by itself or by its add-on. */
@@ -894,8 +942,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }),
         session.on('op', (op, _line, echoOfEdit) => {
             if (op.op === 'node' || op.op === 'kind') readGroups();
-            if (echoOfEdit) echo();
-            else schedule();
+            const quickSetId = (op.op === 'set' || op.op === 'unset') ? canQuickSetRef(model(), store.getState().nodes, op.ref) : null;
+            const hint = quickSetId ? { sets: [quickSetId] } : undefined;
+            if (echoOfEdit) echo(hint);
+            else schedule(hint);
         }),
         session.on('settled', drawEchoes),
         // A track's card is called what the song calls it.
@@ -917,7 +967,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }),
         session.on('layout', (op, _line, echoOfEdit) => {
             const [, moved] = (op.op === 'set' && op.ref.match(/^([^.]+)\.[xy]$/)) || [];
-            (echoOfEdit ? echo : schedule)(moved === undefined ? undefined : [moved]);
+            (echoOfEdit ? echo : schedule)(moved === undefined ? undefined : { moves: [moved] });
         }),
         // A node inside a group is named as it is on the canvas (`g/gen`), as the engine says it.
         session.on('failed', (text) => notice({ level: 'failed', text, node: text.split(/[\s:']/).find((word) => word !== '' && isNodeHere(word)) })),
@@ -1114,11 +1164,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     if (!queue.some((q) => q.sets?.includes(key))) overlayOf(level).sets.delete(ref);
                 }
                 moveHistoryWhenRecorded();
-                schedule(onlyMoves(item));
+                schedule(quickHintOf(item));
             }
         } finally {
             running = false;
-            schedule([]);
+            schedule({});
         }
     };
 
@@ -1207,11 +1257,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             last.build = item.build;
             last.positions = item.positions;
             last.sets = item.sets;
+            last.quickSet = Boolean(last.quickSet && item.quickSet);
         } else {
             if (owner) owner.pending++;
             queue.push({ ...item, batch: owner });
         }
-        schedule(onlyMoves({ ...item, batch: owner }));
+        schedule(quickHintOf({ ...item, batch: owner }));
         void pump();
     };
 
@@ -1722,6 +1773,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 record: options?.record !== false,
                 ...(swap ? {} : { key: `set:${key}:${local}:${sets.sort().join(',')}` }),
                 sets,
+                quickSet: !swap && !ear && key === '' && asked.lines.every((line) => line.startsWith('set ')),
                 together: ear !== null,
                 label: swap ? 'Change node' : 'Set value',
             });
