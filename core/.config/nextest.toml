@@ -12,6 +12,7 @@ filter = '''
 binary(next) & (
     test(=a_held_key_rings_on_into_the_next_patch_and_new_keys_play_there)
     | test(=a_note_for_a_patch_that_waits_is_refused_and_one_just_after_the_change_is_on_time)
+    | test(=an_instrument_that_is_tried_has_the_keys_and_leaves_the_patch_as_it_was)
     | test(=stopping_the_patch_that_rings_out_leaves_no_hole)
     | test(=the_next_song_starts_on_the_beat_it_is_due_at)
 )
