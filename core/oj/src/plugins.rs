@@ -2988,6 +2988,14 @@ impl Hosts {
         process.say(format!("sound\t{instance}\t{file}\t{key}\n").as_bytes())
     }
 
+    /// Let go of what the plugins said and nobody takes: of one that is only
+    /// tried nothing is kept.
+    pub fn unheard(&self) {
+        for process in self.processes.values() {
+            while process.told.try_recv().is_ok() {}
+        }
+    }
+
     /// How often a node's plugin was given a state: one it said before the
     /// last of them is not what it holds.
     pub fn gives(&self, node: &str) -> u64 {

@@ -19,6 +19,8 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { keyComboToString, matchesKeyCombo, useKeybindingsStore } from '../../store/keybindingsStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { keepLooking } from '../../store/folderStore';
+import { listenToFolders } from '../../folders/waves';
 import { AskField, type FieldPlace } from './AskField';
 import { AskLines, type AskLine } from './AskLines';
 import { AskAgent } from './AskAgent';
@@ -129,6 +131,11 @@ export function AskHost() {
     const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words' || state.surface === 'songs');
 
     useEffect(drawUnknownDevices, []);
+    // Their own sounds are known before the search or the library is opened.
+    useEffect(() => {
+        const leave = [listenToFolders(), keepLooking()];
+        return () => leave.forEach((end) => end());
+    }, []);
 
     /** Open the field about a place on the screen; with no place, in the middle. */
     const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer' | 'ownTrack'>> & { from?: Box } = {}) => {
@@ -304,19 +311,24 @@ export function AskHost() {
     if (open?.pointing) lines.push({ node: open.pointing, from: () => null, mood: 'about' });
     if (pulledOver) lines.push({ node: pulledOver.node, from: () => pulledOver, mood: 'about' });
 
+    const atPebbleOf = (ask: (typeof asks)[number]) => made.get(ask.id)?.atPebble ?? (ask.spoken || !waiting ? true : waiting.atPebble ?? false);
+    /** At the pebble one is seen at a time, the last that was asked: another that is still at work is seen once that is read. */
+    const lastAtPebble = asks.map((ask) => !(talk && ask.id > talk.since) && atPebbleOf(ask)).lastIndexOf(true);
+    /** It is one with the pebble, where nothing else has that place. */
+    const joined = lastAtPebble >= 0 && !under && !talkShown && !agent && !asked && !open?.byPebble;
     const placed = new Map<string, number>();
     /** The slips of the asks: those made on the canvas, or those made at the pebble, which go where it goes. */
-    const traces = (here: boolean) => asks.map((ask) => {
+    const traces = (here: boolean) => asks.map((ask, n) => {
         if (talk && ask.id > talk.since) return null;
         // What was said and not typed was said to the pebble.
         const { spot, from, atPebble = false } = made.get(ask.id) ?? (ask.spoken ? undefined : waiting) ?? { spot: { x: 0, y: 0 }, from: rest, atPebble: true };
-        if (atPebble !== here) return null;
+        if (atPebble !== here || (atPebble && n !== lastAtPebble)) return null;
         // Asked at one place, one after another: they hang one under the other.
         const near = atPebble ? 'pebble' : `${Math.round(spot.x / 80)}:${Math.round(spot.y / 80)}`;
         const before = placed.get(near) ?? (atPebble && (agent || asked) ? 1 : 0);
         placed.set(near, before + 1);
         const pebble = atPebble ? rest : undefined;
-        return <AskTrace key={ask.id} ask={ask} spot={spot} pebble={pebble} below={before * SLIP} from={pebble ?? from} strand={strandOf} />;
+        return <AskTrace key={ask.id} ask={ask} spot={spot} pebble={pebble} joined={atPebble && joined} below={before * SLIP} from={pebble ?? from} strand={strandOf} />;
     });
 
     return (
@@ -339,6 +351,7 @@ export function AskHost() {
                 <AskTalk pebble={rest} under={under} pad={pad} strand={talkStrand} onTall={setTalkTall} onShown={setTalkShown} />
                 <AskPebble
                     open={(open?.byPebble ?? false) || talkShown}
+                    joined={joined}
                     keys={combo && keyComboToString(combo)}
                     pad={pad}
                     onNear={readyToTalk}

@@ -41,6 +41,6 @@ export function soundCommands(said: string, ctx: ActionCtx, alone: boolean, most
             targets: ['global'],
             run: (ctx) => void playSound(binding, sound, ctx),
         };
-        return { action, named: whole };
+        return { action, named: whole, own: sound };
     });
 }

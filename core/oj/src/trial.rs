@@ -23,6 +23,8 @@ pub const MOST: usize = 4;
 
 pub struct Trial {
     player: Player,
+    /// What is played, as it was asked for: its kind, with what is set on it.
+    what: String,
     /// Whether the pads play it too: a drum kit.
     pads: bool,
     level: f32,
@@ -76,10 +78,23 @@ impl Trial {
         player.warm_audio(usize::MAX);
         Ok(Trial {
             player,
+            what: format!("{kind} {sets}"),
             pads,
             level: level.clamp(0.0, 1.0),
             falls: None,
         })
+    }
+
+    /// Whether it plays this, by itself: a plugin that is open need not open
+    /// again for another of its sounds.
+    pub fn is(&self, kind: &str, sets: &str) -> bool {
+        self.falls.is_none() && self.what == format!("{kind} {sets}")
+    }
+
+    /// Have the plugin that is tried load one of its sounds.
+    pub fn sound(&mut self, file: &str, key: &str) -> Result<(), String> {
+        self.player.sandbox.plugins.unheard();
+        self.player.sandbox.plugins.ask_sound("it", file, key)
     }
 
     /// It is left: it lets go of its keys and falls silent.

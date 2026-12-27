@@ -133,6 +133,26 @@ export function stateText({ patch, ask, before, known, inSong, played, keeps }: 
     return parts;
 }
 
+const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+/** What a track plays, note by note: the longest part of a long song, and quickly looked up. */
+const PLAYS = /^(notes|drums|moves|chords) /;
+
+/** The patch and its music in so many bytes. Of what is too long the notes go first, and then what stands last. */
+export function shortened(patch: string, room: number): string {
+    if (bytesOf(patch) <= room) return patch;
+    const lines = patch.split('\n');
+    const without = lines.filter((line) => !PLAYS.test(line));
+    const says = `# what the tracks play is left out here: \`look\` at song, with the bars or the section you want, has it`;
+    const kept: string[] = [];
+    let left = room - bytesOf(says) - 1 - 60;
+    for (const line of without) {
+        left -= bytesOf(line) + 1;
+        if (left < 0) break;
+        kept.push(line);
+    }
+    return [...kept, ...(kept.length < without.length ? ['# and there is more: `look` has all of it'] : []), says].join('\n');
+}
+
 /** What the model hears first: how things are, then what was said. */
 export function askText(work: Now & Pick<LoopWork, 'ask'>, told?: Map<string, string>): string {
     const { ask } = work;

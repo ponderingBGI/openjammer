@@ -57,6 +57,8 @@ export interface HeardSong {
     seconds: number;
     bpm: number;
     key: string | null;
+    /** Its small picture, 255 at full scale, where who listened drew it. */
+    peaks?: readonly number[];
 }
 
 /** What a hand picked. */

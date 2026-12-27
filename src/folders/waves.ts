@@ -7,7 +7,7 @@
 import { drawSound } from '../core/coreSamples';
 import { playerReads } from '../core/soundFiles';
 import { songLook } from '../core/songLook';
-import { fileOfSound, heardIn, keepWave, keptWave, learnHeard, learnLength, onNewSound, useFolderStore, type FolderSound } from '../store/folderStore';
+import { fileOfSound, foldersOn, heardIn, keepWave, keptWave, learnAll, learnHeard, learnLength, listensItself, onNewSound, useFolderStore, type FolderSound } from '../store/folderStore';
 
 /** A picture as it is kept: each part's loudest sample, in a byte. */
 const drawn = (kept: Uint8Array) => Array.from(kept, (level) => level / 255);
@@ -72,6 +72,72 @@ async function listenToAll(): Promise<void> {
     }
     listening = false;
 }
+
+/** What was found is told together, so often in milliseconds: the lists are made anew each time. */
+const TELLS = 2000;
+
+let going = false;
+/** Those that could not be read: they are tried again when the app starts anew. */
+const unread = new Set<FolderSound>();
+const waitsFor = (sound: FolderSound): boolean => Boolean(sound.read) && !sound.heard && sound.size <= MOST && !unread.has(sound);
+/**
+ * Listen to everything in the folders that can do it away from the page, one
+ * sound after the other, the newest first: its length, its tempo, its key and
+ * its picture are there before anybody looks. Each file once; what was found
+ * is kept with it.
+ */
+async function listenAhead(): Promise<void> {
+    if (going) return;
+    going = true;
+    for (const folder of foldersOn(useFolderStore.getState()).filter(listensItself)) {
+        let found = new Map<string, Partial<FolderSound>>();
+        let told = performance.now();
+        const waits = folder.sounds.filter(waitsFor).sort((a, b) => b.modified - a.modified);
+        for (const sound of waits) {
+            // One they look at now, or that just came, goes first.
+            if (songs.length) await listenToAll();
+            const now = useFolderStore.getState().folders[folder.id];
+            if (!now || now.off) break;
+            const is = await heardIn(folder.id, sound.path).catch(() => undefined);
+            if (is === undefined) {
+                unread.add(sound);
+                continue;
+            }
+            if (is?.peaks?.length) keepWave(sound, Uint8Array.from(is.peaks));
+            const song = is && is.seconds > IS_SONG;
+            found.set(sound.path, {
+                heard: true,
+                ...(is && !sound.seconds ? { seconds: is.seconds } : {}),
+                ...(song ? { bpm: sound.bpm ?? Math.round(is.bpm * 10) / 10, key: sound.key ?? is.key ?? '' } : {}),
+            });
+            if (performance.now() - told < TELLS) continue;
+            learnAll(folder.id, found);
+            found = new Map();
+            told = performance.now();
+        }
+        if (found.size) learnAll(folder.id, found);
+    }
+    going = false;
+    // More may have come meanwhile.
+    if (hasMore()) later();
+}
+const hasMore = () => foldersOn(useFolderStore.getState()).some((folder) => listensItself(folder) && folder.sounds.some(waitsFor));
+
+/** The app is busy as it opens, and files come many at a time. */
+const LATER = 3000;
+let soon: ReturnType<typeof setTimeout> | undefined;
+function later(): void {
+    if (going || soon !== undefined) return;
+    soon = setTimeout(() => {
+        soon = undefined;
+        void listenAhead();
+    }, LATER);
+}
+
+/** Have all sounds of the folders known, from now on. */
+export const listenToFolders = (): (() => void) => useFolderStore.subscribe((now, was) => {
+    if (now.folders !== was.folders && hasMore()) later();
+});
 
 /** Have a song listened to that rests in sight, before all others, and only if it is still in sight when it is its turn. */
 export async function listenInSight(folder: string, { path }: FolderSound, inSight: () => boolean): Promise<void> {

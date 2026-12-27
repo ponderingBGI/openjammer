@@ -19,6 +19,62 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# A song is listened to in half a second, not in ten.
+[profile.dev.package.oj-core]
+opt-level = 3
+[profile.dev.package.oj-player]
+opt-level = 3
+[profile.dev.package.oj-sound]
+opt-level = 3
+[profile.dev.package.num-complex]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-codec-alac]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-codec-pcm]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-common]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-core]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-format-caf]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-format-isomp4]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-format-ogg]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-format-riff]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-metadata]
+opt-level = 3
+debug = false
+[profile.dev.package.symphonia-opus]
+opt-level = 3
+debug = false
+
 [profile.release]
 opt-level = 3
 lto = "thin"

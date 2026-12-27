@@ -24,7 +24,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { hearKind, phraseId } from '../../core/heardKinds';
 import { kindActionId } from '../../core/kindActions';
 import { placeFor, takePlace } from '../../core/replaceKind';
-import { canTry, heardOn, isEffect, leaveTrial, tryKind, useTrial } from '../../core/trial';
+import { canTry, heardOn, isEffect, leaveTrial, trialId, tryKind, useTrial, type OwnSound } from '../../core/trial';
 import { onHeard, useDevices } from '../../midi/deviceStore';
 import { readKey } from '../../core/songKeys';
 import { keyName } from '../../music/key';
@@ -284,24 +284,28 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
     const hearable = (fit: Fitting | undefined): boolean => Boolean(fit?.sound ? fit.sound.kept?.blob.where !== 'missing' : fit?.say === undefined && fit?.action.id === kindActionId(fit?.action.kind ?? '') && phraseId(fit.action.kind));
     /** The arrow to the side plays it, where that does not go to the next picture. */
     const byArrow = (at: number): boolean => hearable(fitting[at]) && partAt(at)?.as !== 'pictures';
-    const onKeys = (session: CoreSession, kind: string) => tryKind(session, kind, isEffect(session.kinds.get(kind)) ? heardOn(session, ctx.node?.id) : undefined);
+    const onKeys = (session: CoreSession, kind: string, sound?: OwnSound) => tryKind(session, kind, { on: isEffect(session.kinds.get(kind)) ? heardOn(session, ctx.node?.id) : undefined, sound });
     const listen = (at: number) => {
         const fit = fitting[at];
         if (!fit || !binding || !hearable(fit)) return;
-        if (!fit.sound && tried === fit.action.kind && hasKeys) void onKeys(binding.session, tried!);
+        if (!fit.sound && tried === fit.action.kind && hasKeys) void onKeys(binding.session, tried!, fit.own);
         void (fit.sound ? hearRow(binding.session, fit.sound) : hearKind(fit.action.kind!)).catch(() => undefined);
     };
     // An instrument they look at is under their keys, without being in the song: the song's own are again as soon as they look elsewhere. While the song plays their keys may be what is heard of it, so it is asked for by the arrow.
     const session = binding?.session;
     const looksAt = fitting[chosen];
-    const tried = looksAt && looksAt.say === undefined && !looksAt.sound && looksAt.action.id === kindActionId(looksAt.action.kind ?? '') && [canTry, isEffect].some((can) => can(session?.kinds.get(looksAt.action.kind!))) ? looksAt.action.kind! : undefined;
-    const under = useTrial((state) => state.kind !== null && state.kind === tried);
+    const tried = looksAt && looksAt.say === undefined && !looksAt.sound && (looksAt.own || looksAt.action.id === kindActionId(looksAt.action.kind ?? '')) && [canTry, isEffect].some((can) => can(session?.kinds.get(looksAt.action.kind!))) ? looksAt.action.kind! : undefined;
+    const own = tried ? looksAt?.own : undefined;
+    const under = useTrial((state) => tried !== undefined && state.kind === trialId(tried, own));
     const hasKeys = useDevices((state) => state.here.length > 0);
     useEffect(() => {
         if (!session || !tried || !hasKeys || useArrangementStore.getState().isPlaying) return;
-        const rests = setTimeout(() => void onKeys(session, tried), RESTS_MS);
-        return () => { clearTimeout(rests); leaveTrial(session); };
-    }, [session, tried, hasKeys]);
+        const rests = setTimeout(() => void onKeys(session, tried, own), RESTS_MS);
+        return () => clearTimeout(rests);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- by which sound it is, not by each time it is found again
+    }, [session, tried, own?.file, own?.key, hasKeys]);
+    // From one sound of a plugin to the next it stays open.
+    useEffect(() => (session && tried ? () => leaveTrial(session) : undefined), [session, tried]);
     // Their own hand is heard, and not the phrase under it.
     useEffect(() => (under ? onHeard((_, { what, value }) => { if (what === 'note' && value > 0) { clearTimeout(resting.current); hush(); } }) : undefined), [under]);
     const step = (to: number) => {

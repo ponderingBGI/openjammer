@@ -1,7 +1,7 @@
 /** One ask from beginning to end, with a model that is a script. */
 
 import { describe, expect, it } from 'vitest';
-import { askText, runAsk, type LoopWork } from '../loop';
+import { askText, runAsk, shortened, type LoopWork } from '../loop';
 import type { CallResult, Conversation, Reply } from '../talk';
 
 function script(replies: Reply[]) {
@@ -73,5 +73,23 @@ describe('an ask', () => {
     it('does not go on for ever', async () => {
         const start = async (): Promise<Conversation> => ({ say: () => {}, answer: () => {}, next: async () => ({ text: '', calls: [{ id: 'x', name: 'look', args: {} }] }) });
         await expect(runAsk(work({ start }))).rejects.toThrow('too many steps');
+    });
+});
+
+describe('a song that is too long to be told whole', () => {
+    const patch = ['piano: instrument.piano', 'track lead', ...Array.from({ length: 300 }, (_, bar) => `notes lead ${bar} C4:1 E4:1 G4:1`), 'section verse 1..8'].join('\n');
+
+    it('is told whole where there is room', () => expect(shortened(patch, 1e6)).toBe(patch));
+    it('leaves out the notes first, and says where they are', () => {
+        const told = shortened(patch, 1000);
+        expect(new TextEncoder().encode(told).length).toBeLessThanOrEqual(1000);
+        expect(told).toContain('section verse 1..8');
+        expect(told).not.toContain('notes lead');
+        expect(told).toContain('`look` at song');
+    });
+    it('fits, however long the rest is', () => {
+        const told = shortened(Array.from({ length: 400 }, (_, n) => `köntact${n}: audio.gain level=1`).join('\n'), 2000);
+        expect(new TextEncoder().encode(told).length).toBeLessThanOrEqual(2000);
+        expect(told).toContain('there is more');
     });
 });

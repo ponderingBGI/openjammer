@@ -8605,7 +8605,7 @@ impl Service {
                 self.open_midi();
                 Ok(Vec::new())
             }
-            ["trial", rest @ ..] => self.trial(client, rest),
+            ["trial", rest @ ..] => self.trial(client, rest, line),
             ["stop"] => {
                 self.stop = true;
                 Ok(Vec::new())
@@ -10858,8 +10858,14 @@ impl Service {
     /// Have an instrument under the keys of the devices without putting it in
     /// the patch: `off`, or its kind, `pads` when they play it too, how loud
     /// it is and what its inputs are set to; after `through` stands an effect
-    /// it is heard through, with its own.
-    fn trial(&mut self, client: u64, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+    /// it is heard through, with its own, or after `sound` which of its sounds
+    /// a plugin plays.
+    fn trial(
+        &mut self,
+        client: u64,
+        words: &[&str],
+        line: &str,
+    ) -> Result<Vec<String>, Vec<String>> {
         let (kind, sets) = match words {
             ["off"] => {
                 if self.trier == Some(client) {
@@ -10870,10 +10876,21 @@ impl Service {
             [kind, sets @ ..] if !kind.contains('=') => (*kind, sets),
             _ => {
                 return Err(vec![
-                    "expected trial <kind> [pads] [level=<n>] [<input>=<value> ...] [through <kind> [<input>=<value> ...]], or trial off"
+                    "expected trial <kind> [pads] [level=<n>] [<input>=<value> ...] [through <kind> [<input>=<value> ...] | sound \"<file>\" \"<key>\"], or trial off"
                         .into(),
                 ])
             }
+        };
+        let (sets, sound) = match sets.iter().position(|word| *word == "sound") {
+            Some(at) => match texts(rest_of(line, at + 3)).as_deref() {
+                Some([file, key]) => (&sets[..at], Some([file.clone(), key.clone()])),
+                _ => {
+                    return Err(vec![
+                        "expected: sound \"<file>\" \"<key>\", as `sounds` says them".into(),
+                    ])
+                }
+            },
+            None => (sets, None),
         };
         let (pads, sets) = match sets {
             ["pads", sets @ ..] => (true, sets),
@@ -10909,7 +10926,18 @@ impl Service {
         self.stage.leave();
         let how = (pads, level);
         let sets = sets.join(" ");
-        let made = Trial::new(&self.library, &self.path, rate, kind, &sets, through, how)?;
+        if let Some([file, key]) = &sound
+            && self.trier == Some(client)
+            && let Some(open) = self.stage.trials.last_mut().filter(|t| t.is(kind, &sets))
+        {
+            open.sound(file, key).map_err(|why| vec![why])?;
+            return Ok(vec![format!("trial {kind}")]);
+        }
+        self.stage.leave();
+        let mut made = Trial::new(&self.library, &self.path, rate, kind, &sets, through, how)?;
+        if let Some([file, key]) = &sound {
+            made.sound(file, key).map_err(|why| vec![why])?;
+        }
         self.open_midi();
         self.leave_trial();
         self.clear_trials();

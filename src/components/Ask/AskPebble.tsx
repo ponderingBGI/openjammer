@@ -13,7 +13,7 @@ import { heldWasJoined } from '../../midi/deviceStore';
 import { Spring } from '../../motion/spring';
 import { pebbleBox, wholeCanvas } from './onScreen';
 import { Strand } from './Strand';
-import { HELD_AFTER_MS } from './useHold';
+import { whenHeld } from './useHold';
 import type { Box } from './useMorph';
 
 /** How far a press moves before it is a pull. */
@@ -28,6 +28,8 @@ const SAYS = ['make a slow beat', 'a warm bass', 'a sad chord loop', 'record wha
 interface AskPebbleProps {
     /** Hidden while the field or the conversation that grew out of it is open. */
     open: boolean;
+    /** What was asked stands beside its string, in one box with it: that box is drawn there. */
+    joined?: boolean;
     /** The key that does the same, and the pad that begins to talk. */
     keys?: string;
     pad?: string;
@@ -44,11 +46,11 @@ interface AskPebbleProps {
     onPull: (at: { x: number; y: number } | null) => void;
 }
 
-export function AskPebble({ open, keys, pad, onNear, onPress, onHold, onTaught, onDrop, onPull }: AskPebbleProps) {
+export function AskPebble({ open, joined = false, keys, pad, onNear, onPress, onHold, onTaught, onDrop, onPull }: AskPebbleProps) {
     const button = useRef<HTMLButtonElement>(null);
     const rest = pebbleBox(wholeCanvas(useCanvasStore((state) => state.canvasRect)));
     const [pull] = useState(() => ({ x: new Spring(0), y: new Spring(0) }));
-    const held = useRef<{ x: number; y: number; as: 'press' | 'pull' | 'hold'; timer: ReturnType<typeof setTimeout> } | null>(null);
+    const held = useRef<{ x: number; y: number; as: 'press' | 'pull' | 'hold'; leave: () => void } | null>(null);
     const notAPress = useRef(false);
     const [plucked, setPlucked] = useState(0);
     const [says, setSays] = useState(-1);
@@ -65,7 +67,7 @@ export function AskPebble({ open, keys, pad, onNear, onPress, onHold, onTaught, 
         return () => {
             pull.x.stop();
             pull.y.stop();
-            clearTimeout(held.current?.timer);
+            held.current?.leave();
         };
     }, [pull]);
 
@@ -82,10 +84,10 @@ export function AskPebble({ open, keys, pad, onNear, onPress, onHold, onTaught, 
     const onPointerDown = (event: PointerEvent) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        const now = { x: event.clientX, y: event.clientY, as: 'press' as 'press' | 'pull' | 'hold', timer: setTimeout(() => {
+        const now = { x: event.clientX, y: event.clientY, as: 'press' as 'press' | 'pull' | 'hold', leave: whenHeld(() => {
             now.as = 'hold';
             onHold();
-        }, HELD_AFTER_MS) };
+        }) };
         held.current = now;
         setPlucked((n) => n + 1);
     };
@@ -97,14 +99,14 @@ export function AskPebble({ open, keys, pad, onNear, onPress, onHold, onTaught, 
         if (from.as === 'press' && Math.hypot(x, y) < PULL) return;
         from.as = 'pull';
         setPulled(true);
-        clearTimeout(from.timer);
+        from.leave();
         send(x, y, IN_HAND);
         onPull({ x: event.clientX, y: event.clientY });
     };
     const letGo = (event: PointerEvent, dropped: boolean) => {
         const from = held.current;
         held.current = null;
-        clearTimeout(from?.timer);
+        from?.leave();
         if (!from || from.as === 'press') return;
         // The browser calls the end of a pull, and of a hold, a click too.
         notAPress.current = true;
@@ -124,6 +126,7 @@ export function AskPebble({ open, keys, pad, onNear, onPress, onHold, onTaught, 
             type="button"
             className="ask-pebble"
             data-open={open}
+            data-joined={joined}
             data-pulled={pulled}
             data-press="talk"
             aria-label="Ask"

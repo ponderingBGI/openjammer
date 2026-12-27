@@ -164,3 +164,17 @@ it('tells when the other side ends it, once', async () => {
     codex({ method: 'thread/realtime/closed', params: {} });
     expect(doing.heard).toEqual([['end', 'You have reached your usage limit.']]);
 });
+
+it('does not have Codex start again when it turns a call down before it began', async () => {
+    const { thread, codex, invoked } = app();
+    const held = holdCall(work());
+    await vi.waitFor(() => expect(thread()).toBeDefined());
+    codex({ id: thread()!.id, result: { thread: { id: 't' } } });
+    await held;
+    const opened = () => invoked.filter((one) => one === 'assistant_open').length;
+    expect(opened()).toBe(1);
+    codex({ method: 'thread/realtime/error', params: { message: 'Not now.' } });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(opened()).toBe(1);
+    expect(invoked).not.toContain('assistant_close');
+});
