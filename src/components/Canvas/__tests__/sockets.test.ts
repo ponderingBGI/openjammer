@@ -102,4 +102,22 @@ describe('where the sockets are', () => {
         expect(watched.size).toBe(0);
         stop();
     });
+
+    it('reuses cached DOM roots on non-structural data updates without rescanning all cards', () => {
+        const { level } = page();
+        const sockets = new Sockets(() => level);
+        const here = card('fx', 100, 40, { cutoff: 1000 });
+        sockets.drawn(patch(here));
+        sockets.boxes(patch(here));
+        const querySpy = vi.spyOn(level, 'querySelectorAll');
+        try {
+            const turned = { ...here, data: { cutoff: 2000 } };
+            expect(sockets.drawn(patch(turned))).toBe(true);
+            expect(querySpy).not.toHaveBeenCalled();
+            expect(sockets.at(turned, 'audio')).toEqual({ x: 100, y: 90 });
+        } finally {
+            querySpy.mockRestore();
+        }
+    });
 });
+
