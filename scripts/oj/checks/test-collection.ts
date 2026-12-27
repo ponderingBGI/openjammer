@@ -23,6 +23,7 @@ const COVERED_PREFIXES = [
   'packages/oj-ui/src/', // `bun run test`
   'packages/oj-door/src/', // `bun run test`
   'scripts/oj/__tests__/', // `bun run test`
+  'scripts/perf/__tests__/', // `bun run test`
   'e2e/', // playwright — `bun run test:e2e`
   'e2e-native/', // bun test — ci.yml, "Desktop app" (tauri-driver)
 ];
