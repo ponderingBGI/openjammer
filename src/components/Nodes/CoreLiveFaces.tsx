@@ -600,7 +600,7 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
 }
 
 /** The live panel for a kind, or nothing when it has none. */
-export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: { kind: string; node: GraphNode; plugin?: boolean; socket?: Socket; /** The output sockets a card draws on its picture's edge. */ sockets?: ReactNode }) {
+export const CoreLivePanel = memo(function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: { kind: string; node: GraphNode; plugin?: boolean; socket?: Socket; /** The output sockets a card draws on its picture's edge. */ sockets?: ReactNode }) {
     // A plugin node has no panel above its dials: what it needs is part of its face (`CorePluginFace`).
     if (plugin) return null;
     const Face = FACES[kind];
@@ -663,4 +663,4 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         default:
             return recordedOf(kind) ? <VoicePanel node={node} kind={kind} /> : null;
     }
-}
+});
