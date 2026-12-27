@@ -133,12 +133,29 @@ const RISES_SLOW: [u64; 2] = [500, 30_000];
 /// A node that ran this long since it was started again is well.
 const WELL: Duration = Duration::from_secs(60);
 
+/// Shipped unmodified pure-audio kinds whose silent-input behavior is
+/// bit-exact without crossing into WebAssembly once any fader glide has settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SilentKind {
+    None,
+    Mix,
+    Gain,
+    Pan,
+}
+
 #[derive(Clone, Copy)]
 struct Plan {
     target: Target,
     state: usize,
     /// A job runs only when its inputs have changed.
     job: bool,
+    silent: SilentKind,
+    /// Whether WASM has run at least once since prepare/forget (so `state.started == 1`).
+    silent_started: bool,
+    /// Last observed `gain` or `pan` bit pattern for settled-fader tracking.
+    last_param: u32,
+    /// Frames elapsed with unchanged parameter since the last parameter change.
+    settled_frames: u32,
 }
 
 /// A kind run by a worker program, which is started when it is first needed.
@@ -1361,6 +1378,10 @@ impl Sandbox {
                 target: Target::Faulted,
                 state: 0,
                 job: false,
+                silent: SilentKind::None,
+                silent_started: false,
+                last_param: 0,
+                settled_frames: 0,
             };
             program.nodes.len()
         ];
@@ -1371,13 +1392,67 @@ impl Sandbox {
                 _ => 0,
             };
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
+            let silent = match target {
+                Target::Wasm(k) if !job => {
+                    let loaded = &self.wasm.loaded[k];
+                    if loaded.from.written {
+                        SilentKind::None
+                    } else {
+                        let ins = &loaded.from.spec.ins;
+                        let outs = &loaded.from.spec.outs;
+                        match loaded.from.kind.as_str() {
+                            "audio.mix"
+                                if loaded.state_bytes == 0
+                                    && ins.len() == 2
+                                    && ins[0].name == "a"
+                                    && ins[1].name == "b"
+                                    && outs.len() == 1
+                                    && outs[0].name == "audio" =>
+                            {
+                                SilentKind::Mix
+                            }
+                            "audio.gain"
+                                if loaded.state_bytes == 8
+                                    && ins.len() == 3
+                                    && ins[0].name == "audio"
+                                    && ins[1].name == "gain"
+                                    && ins[2].name == "glide"
+                                    && outs.len() == 1
+                                    && outs[0].name == "audio" =>
+                            {
+                                SilentKind::Gain
+                            }
+                            "audio.pan"
+                                if loaded.state_bytes == 12
+                                    && ins.len() == 2
+                                    && ins[0].name == "audio"
+                                    && ins[1].name == "pan"
+                                    && outs.len() == 1
+                                    && outs[0].name == "audio" =>
+                            {
+                                SilentKind::Pan
+                            }
+                            _ => SilentKind::None,
+                        }
+                    }
+                }
+                _ => SilentKind::None,
+            };
             // One that failed waits on, unless its kind changed.
             let waits = self
                 .fallen
                 .get(&program.nodes[step.node as usize])
                 .is_some_and(|fallen| fallen.waits_as(&target));
             let target = if waits { Target::Faulted } else { target };
-            self.plan[step.node as usize] = Plan { target, state, job };
+            self.plan[step.node as usize] = Plan {
+                target,
+                state,
+                job,
+                silent,
+                silent_started: false,
+                last_param: 0,
+                settled_frames: 0,
+            };
             // Said each time the patch is prepared while it waits, so that
             // whoever shows the node knows why it is quiet.
             if let Target::Unallowed(r) = target {
@@ -1990,7 +2065,99 @@ impl Sandbox {
         if plan.job {
             return self.run_job(plan, step, io);
         }
+        if !self.fresh && io.frames > 0 && self.try_silent_bypass(step, io) {
+            return;
+        }
         self.run_wasm(k, plan, step, io);
+    }
+
+    /// Skip the WebAssembly boundary for shipped unmodified `audio.mix`,
+    /// `audio.gain`, and `audio.pan` when input streams are guaranteed silent
+    /// (and any internal fader glide has already settled).
+    #[inline]
+    fn try_silent_bypass(&mut self, step: &Step, io: &mut Io<'_>) -> bool {
+        let plan = &mut self.plan[step.node as usize];
+        match plan.silent {
+            SilentKind::None => false,
+            SilentKind::Mix => {
+                let a_silent = io.is_stream_silent(&step.ins[0]);
+                let b_silent = io.is_stream_silent(&step.ins[1]);
+                if a_silent && b_silent {
+                    io.silence_stream_out(step, 0);
+                    true
+                } else if a_silent {
+                    io.pass(step, 1, 0);
+                    true
+                } else if b_silent {
+                    io.pass(step, 0, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+            SilentKind::Gain => {
+                let to = io.value(&step.ins[1]);
+                let glide = io.value(&step.ins[2]);
+                let bits = to.to_bits();
+                let needed = if glide <= 0.0 {
+                    0
+                } else {
+                    ((4.0 * glide * io.sample_rate).ceil() as u32).saturating_add(4)
+                };
+                if !plan.silent_started || plan.last_param != bits {
+                    plan.silent_started = true;
+                    plan.last_param = bits;
+                    plan.settled_frames = if glide <= 0.0 {
+                        u32::MAX
+                    } else {
+                        io.frames as u32
+                    };
+                    return false;
+                }
+                if plan.settled_frames != u32::MAX {
+                    if glide <= 0.0 {
+                        // One WASM run snaps `state.now = to` immediately.
+                        plan.settled_frames = u32::MAX;
+                        return false;
+                    }
+                    if plan.settled_frames < needed {
+                        plan.settled_frames = plan.settled_frames.saturating_add(io.frames as u32);
+                        return false;
+                    }
+                    plan.settled_frames = u32::MAX;
+                }
+                if io.is_stream_silent(&step.ins[0]) {
+                    io.silence_stream_out(step, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+            SilentKind::Pan => {
+                let pan = io.value(&step.ins[1]);
+                let bits = pan.to_bits();
+                let needed = ((0.01 * io.sample_rate).ceil() as u32).saturating_add(4);
+                if !plan.silent_started || plan.last_param != bits {
+                    plan.silent_started = true;
+                    plan.last_param = bits;
+                    plan.settled_frames = io.frames as u32;
+                    return false;
+                }
+                if plan.settled_frames != u32::MAX {
+                    if plan.settled_frames < needed {
+                        plan.settled_frames = plan.settled_frames.saturating_add(io.frames as u32);
+                        return false;
+                    }
+                    plan.settled_frames = u32::MAX;
+                }
+                if io.is_stream_silent(&step.ins[0]) {
+                    io.silence_stream_out(step, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
     }
 }
 
@@ -4008,6 +4175,7 @@ impl Sandbox {
         }
         if fallen.times > 1 {
             self.wasm.forget(&self.node_ids[node as usize]);
+            self.plan[node as usize].silent_started = false;
         }
         self.plan[node as usize].target = fallen.target;
         Some(k)

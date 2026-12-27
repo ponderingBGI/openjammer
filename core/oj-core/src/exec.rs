@@ -61,6 +61,9 @@ pub struct Io<'a> {
     pub sample_rate: f32,
     block: usize,
     streams: &'a mut [f32],
+    /// Per-stream-buffer dirty flag: when `false`, every sample in that
+    /// buffer (`0..block`) is guaranteed to be `+0.0`.
+    dirty: &'a mut [bool],
     values: &'a mut [f32],
     events: &'a mut [Event],
     counts: &'a mut [u32],
@@ -68,6 +71,22 @@ pub struct Io<'a> {
 }
 
 impl Io<'_> {
+    /// Whether every channel of a stream input is guaranteed all-zero for this block.
+    #[inline]
+    pub fn is_stream_silent(&self, input: &Input) -> bool {
+        match input.slot {
+            Slot::Stream(SILENCE) => true,
+            Slot::Stream(b) => {
+                let start = b as usize;
+                let end = start + input.channels.max(1) as usize;
+                self.dirty
+                    .get(start..end)
+                    .is_some_and(|flags| flags.iter().all(|&d| !d))
+            }
+            _ => true,
+        }
+    }
+
     /// Samples of a stream input.
     pub fn stream(&self, input: &Input) -> &[f32] {
         self.channel(input, 0)
@@ -133,6 +152,7 @@ impl Io<'_> {
     pub fn stream_out(&mut self, slot: Slot) -> &mut [f32] {
         match slot {
             Slot::Stream(b) if b != SILENCE => {
+                self.dirty[b as usize] = true;
                 &mut self.streams[b as usize * self.block..][..self.frames.min(self.block)]
             }
             _ => &mut [],
@@ -145,9 +165,44 @@ impl Io<'_> {
         let frames = self.frames.min(self.block);
         match step.outs.get(out) {
             Some(Slot::Stream(b)) if *b != SILENCE && channel < step.channels[out] as usize => {
-                &mut self.streams[(*b as usize + channel) * self.block..][..frames]
+                let idx = *b as usize + channel;
+                self.dirty[idx] = true;
+                &mut self.streams[idx * self.block..][..frames]
             }
             _ => &mut [],
+        }
+    }
+
+    /// Ensure one channel of a step's stream output is all-zero and mark it
+    /// clean (`!dirty`). When already clean, performs zero memory writes.
+    #[inline]
+    pub fn silence_channel_out(&mut self, step: &Step, out: usize, channel: usize) {
+        if let Some(Slot::Stream(b)) = step.outs.get(out)
+            && *b != SILENCE
+            && channel < step.channels[out] as usize
+        {
+            let idx = *b as usize + channel;
+            if self.dirty[idx] {
+                self.streams[idx * self.block..][..self.block].fill(0.0);
+                self.dirty[idx] = false;
+            }
+        }
+    }
+
+    /// Ensure every channel of a step's stream output is all-zero and mark it
+    /// clean (`!dirty`). When already clean, performs zero memory writes.
+    #[inline]
+    pub fn silence_stream_out(&mut self, step: &Step, out: usize) {
+        if let Some(Slot::Stream(b)) = step.outs.get(out)
+            && *b != SILENCE
+        {
+            for channel in 0..step.channels[out] as usize {
+                let idx = *b as usize + channel;
+                if self.dirty[idx] {
+                    self.streams[idx * self.block..][..self.block].fill(0.0);
+                    self.dirty[idx] = false;
+                }
+            }
         }
     }
 
@@ -167,12 +222,22 @@ impl Io<'_> {
         let frames = self.frames.min(self.block);
         for channel in 0..step.channels[out] as usize {
             let of = channel.min(from.channels.max(1) as usize - 1);
-            let from = match source {
+            let src_idx = match source {
                 SILENCE => 0,
-                b => (b as usize + of) * self.block,
+                b => b as usize + of,
             };
-            let to = (*to as usize + channel) * self.block;
-            self.streams.copy_within(from..from + frames, to);
+            let dst_idx = *to as usize + channel;
+            if !self.dirty[src_idx] {
+                if self.dirty[dst_idx] {
+                    self.streams[dst_idx * self.block..][..self.block].fill(0.0);
+                    self.dirty[dst_idx] = false;
+                }
+                continue;
+            }
+            let from_at = src_idx * self.block;
+            let to_at = dst_idx * self.block;
+            self.streams.copy_within(from_at..from_at + frames, to_at);
+            self.dirty[dst_idx] = true;
         }
     }
 
@@ -313,7 +378,9 @@ impl Delay {
                 for channel in 0..self.channels {
                     let line = &mut self.line[channel * length..][..length];
                     let from = (from as usize + channel) * block;
-                    let to = (to as usize + channel) * block;
+                    let to_idx = to as usize + channel;
+                    io.dirty[to_idx] = true;
+                    let to = to_idx * block;
                     let mut at = self.at;
                     for i in 0..frames {
                         let sample = io.streams[from + i];
@@ -372,6 +439,7 @@ pub struct Engine {
     sample_rate: f32,
     block: usize,
     streams: Vec<f32>,
+    stream_dirty: Vec<bool>,
     values: Vec<f32>,
     events: Vec<Event>,
     counts: Vec<u32>,
@@ -413,6 +481,7 @@ impl Engine {
         let mut engine = Engine {
             held: Held::new(&program),
             streams: vec![0.0; program.streams as usize * max_block],
+            stream_dirty: vec![false; program.streams as usize],
             values: program.values.clone(),
             events: vec![Event::default(); program.events as usize * EVENTS_PER_BLOCK],
             counts: vec![0; program.events as usize],
@@ -514,6 +583,7 @@ impl Engine {
         let mut old = core::mem::take(&mut self.delays);
         self.streams
             .truncate(self.program.streams as usize * self.block);
+        self.stream_dirty.truncate(self.program.streams as usize);
         self.events
             .truncate(self.program.events as usize * EVENTS_PER_BLOCK);
         self.counts.truncate(self.program.events as usize);
@@ -607,6 +677,8 @@ impl Engine {
                     let first = self.streams.len() / self.block;
                     self.streams
                         .resize(self.streams.len() + channels * self.block, 0.0);
+                    self.stream_dirty
+                        .resize(self.stream_dirty.len() + channels, false);
                     if delay.line.len() != channels * frames {
                         delay.line = vec![0.0; channels * frames];
                         delay.at = 0;
@@ -663,6 +735,7 @@ impl Engine {
         let pour = &mut self.pours[at];
         pour.buffer = (self.streams.len() / self.block) as u32;
         self.streams.resize(self.streams.len() + self.block, 0.0);
+        self.stream_dirty.push(false);
         let input = &mut self.program.steps[pour.step].ins[pour.input];
         // One buffer is one channel, whatever the input takes from a wire.
         (input.slot, input.channels) = (Slot::Stream(pour.buffer), 1);
@@ -918,6 +991,7 @@ impl Engine {
             sample_rate: self.sample_rate,
             block: self.block,
             streams: &mut self.streams,
+            dirty: &mut self.stream_dirty,
             values: &mut self.values,
             events: &mut self.events,
             counts: &mut self.counts,
@@ -1432,6 +1506,7 @@ impl Engine {
                 sample_rate: self.sample_rate,
                 block: self.block,
                 streams: &mut self.streams,
+                dirty: &mut self.stream_dirty,
                 values: &mut self.values,
                 events: &mut self.events,
                 counts: &mut self.counts,
@@ -1467,6 +1542,7 @@ impl Engine {
                 sample_rate: self.sample_rate,
                 block: self.block,
                 streams: &mut self.streams,
+                dirty: &mut self.stream_dirty,
                 values: &mut self.values,
                 events: &mut self.events,
                 counts: &mut self.counts,
@@ -1486,6 +1562,7 @@ impl Engine {
     /// Fill the inputs a host gives sound to.
     fn poured(&mut self, frames: usize) {
         for pour in &mut self.pours {
+            self.stream_dirty[pour.buffer as usize] = true;
             let from = pour.buffer as usize * self.block;
             pour.voice
                 .fill(&mut self.streams[from..][..frames], self.sample_rate);
@@ -1693,6 +1770,7 @@ impl Engine {
             sample_rate: self.sample_rate,
             block: self.block,
             streams: &mut self.streams,
+            dirty: &mut self.stream_dirty,
             values: &mut self.values,
             events: &mut self.events,
             counts: &mut self.counts,
@@ -1768,6 +1846,7 @@ impl Engine {
             sample_rate: self.sample_rate,
             block: self.block,
             streams: &mut self.streams,
+            dirty: &mut self.stream_dirty,
             values: &mut self.values,
             events: &mut self.events,
             counts: &mut self.counts,
