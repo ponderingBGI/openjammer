@@ -55,6 +55,24 @@ struct Key {
 
 pub struct State {
     ready: bool,
+    /// Frames since the last wheel went quiet.
+    quiet: u32,
+    /// Frames spent asleep waiting to fast-forward wheels and rotors on wake.
+    slept: u32,
+    /// Bitmasks of keys currently moving or held by pedal.
+    moving_mask: [u64; 2],
+    held_mask: [u64; 2],
+    /// Cached rate- and pitch-dependent tables.
+    cached_rate: f32,
+    cached_pitch: f32,
+    split_g: f32,
+    split_scale: f32,
+    paper: f32,
+    horn_soft: f32,
+    drum_soft: f32,
+    steps: [u32; LANES],
+    step_sines: [f32; LANES],
+    step_cosines: [f32; LANES],
     keys: [Key; 128],
     /// How many closed contacts join each wheel to each drawbar.
     joined: [[f32; LANES]; 9],
@@ -74,8 +92,6 @@ pub struct State {
     drive: f32,
     rotary: f32,
     level: f32,
-    /// Frames since the last wheel went quiet.
-    quiet: u32,
     scanner: f32,
     line: [f32; RING],
     line_low: f32,
@@ -108,6 +124,21 @@ fn sin(phase: u32) -> f32 {
     let y = x * x;
     let s = x * (1.0 - y * (1.0 / 6.0 - y * (1.0 / 120.0 - y * (1.0 / 5040.0 - y * (1.0 / 362_880.0)))));
     s.copysign(t)
+}
+
+/// Four-wide SIMD sine of 32-bit wrapped phases (matches `sin`).
+#[inline(always)]
+fn sin4(phase: v128) -> v128 {
+    let c = f32x4_splat;
+    let t = f32x4_mul(f32x4_convert_i32x4(phase), c(1.0 / 4_294_967_296.0));
+    let a = f32x4_abs(t);
+    let x = f32x4_mul(f32x4_pmin(a, f32x4_sub(c(0.5), a)), c(core::f32::consts::TAU));
+    let y = f32x4_mul(x, x);
+    let p = f32x4_sub(c(1.0 / 5040.0), f32x4_mul(y, c(1.0 / 362_880.0)));
+    let p = f32x4_sub(c(1.0 / 120.0), f32x4_mul(y, p));
+    let p = f32x4_sub(c(1.0 / 6.0), f32x4_mul(y, p));
+    let s = f32x4_mul(x, f32x4_sub(c(1.0), f32x4_mul(y, p)));
+    v128_or(s, v128_and(t, c(-0.0)))
 }
 
 const QUARTER: u32 = 1 << 30;
@@ -161,16 +192,26 @@ fn wheel(place: i32, contact: usize) -> usize {
     wheel as usize
 }
 
+#[inline(always)]
+fn set_bit(mask: &mut [u64; 2], idx: usize) {
+    mask[idx >> 6] |= 1u64 << (idx & 63);
+}
+
+#[inline(always)]
+fn clear_bit(mask: &mut [u64; 2], idx: usize) {
+    mask[idx >> 6] &= !(1u64 << (idx & 63));
+}
+
 pub fn process(state: &mut State, p: &Ports) {
     let rate = p.sample_rate;
     let events = p.events(IN_NOTES);
-    let (rotor, rotary) = (p.value(IN_ROTOR).clamp(0.0, 1.0), p.value(IN_ROTARY));
-    let drawbars = drawbars(p);
+    let [left, right] = [0, 1].map(|c| p.output_channel(OUT_AUDIO, c));
     if !state.ready {
         state.ready = true;
         for (w, phase) in state.phase.iter_mut().enumerate() {
             *phase = (w as u32 + 1).wrapping_mul(0x9e37_79b9);
         }
+        let rotor = p.value(IN_ROTOR).clamp(0.0, 1.0);
         state.horn.speed = HORN[0] + (HORN[1] - HORN[0]) * rotor;
         state.drum.speed = DRUM[0] + (DRUM[1] - DRUM[0]) * rotor;
         state.drum.place = 0.3;
@@ -180,6 +221,36 @@ pub fn process(state: &mut State, p: &Ports) {
         }
     }
     let asleep = state.quiet > 2 * RING as u32;
+    if events.is_empty() && asleep {
+        // Nothing sounds: defer wheel phase and steady-rotor updates until wake.
+        let rotor = p.value(IN_ROTOR).clamp(0.0, 1.0);
+        let horn_to = HORN[0] + (HORN[1] - HORN[0]) * rotor;
+        let drum_to = DRUM[0] + (DRUM[1] - DRUM[0]) * rotor;
+        if state.horn.speed != horn_to || state.drum.speed != drum_to {
+            spin(&mut state.horn, HORN, (0.33, 0.55), rotor, p.frames as f32, rate);
+            spin(&mut state.drum, DRUM, (1.5, 1.2), rotor, p.frames as f32, rate);
+        } else {
+            let dt = p.frames as f32 / rate;
+            state.horn.place += state.horn.speed * dt;
+            state.horn.place -= (state.horn.place as i32) as f32;
+            state.drum.place += state.drum.speed * dt;
+            state.drum.place -= (state.drum.place as i32) as f32;
+        }
+        state.slept = state.slept.saturating_add(p.frames as u32);
+        left.fill(0.0);
+        right.fill(0.0);
+        return;
+    }
+    if state.slept > 0 {
+        let frames = state.slept;
+        state.slept = 0;
+        let turn = 4_294_967_296.0 / rate * frames as f32;
+        for (phase, hz) in state.phase.iter_mut().zip(&HZ) {
+            *phase = phase.wrapping_add((hz * turn) as u64 as u32);
+        }
+    }
+    let rotary = p.value(IN_ROTARY);
+    let drawbars = drawbars(p);
     if asleep {
         // Nothing is heard, so the knobs may jump.
         state.drawbars = drawbars;
@@ -189,29 +260,42 @@ pub fn process(state: &mut State, p: &Ports) {
         state.rotary = rotary;
         state.level = p.value(IN_LEVEL);
     }
-    let [left, right] = [0, 1].map(|c| p.output_channel(OUT_AUDIO, c));
-    if events.is_empty() && asleep {
-        run_on(state, p.frames, rate, rotor);
-        left.fill(0.0);
-        right.fill(0.0);
-        return;
+    if state.cached_rate != rate {
+        state.cached_rate = rate;
+        let (s, c) = round(0.5 * CROSSOVER / rate);
+        let g = s / c;
+        state.split_g = g;
+        state.split_scale = 1.0 / (1.0 + g * (g + 2.0));
+        state.paper = part(1.0, 1.0 / (core::f32::consts::TAU * SPEAKER), rate);
+        state.horn_soft = part(1.0, 1.0 / (core::f32::consts::TAU * HORN_HEARD.from), rate);
+        state.drum_soft = part(1.0, 1.0 / (core::f32::consts::TAU * DRUM_HEARD.from), rate);
+        state.cached_pitch = -1.0;
     }
-    if p.value(IN_PEDAL) < 0.5 {
-        for key in state.keys.iter_mut().filter(|k| k.held) {
-            key.held = false;
-            key.on = false;
-            key.moving = true;
-            key.age = 0.0;
+    if p.value(IN_PEDAL) < 0.5 && (state.held_mask[0] | state.held_mask[1]) != 0 {
+        for half in 0..2 {
+            let mut m = state.held_mask[half];
+            state.held_mask[half] = 0;
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let idx = half * 64 + bit;
+                let key = &mut state.keys[idx];
+                key.held = false;
+                key.on = false;
+                key.moving = true;
+                key.age = 0.0;
+                set_bit(&mut state.moving_mask, idx);
+            }
         }
     }
     let mut next = 0;
     let mut from = 0;
-    let mut moving = state.keys.iter().any(|k| k.moving);
+    let mut moving = (state.moving_mask[0] | state.moving_mask[1]) != 0;
     while from < p.frames {
         while next < events.len() && events[next].frame as usize <= from {
             if let Some(note) = events[next].note() {
                 hear(state, p, note);
-                moving = true;
+                moving = (state.moving_mask[0] | state.moving_mask[1]) != 0;
             }
             next += 1;
         }
@@ -263,23 +347,17 @@ fn follow(at: &mut [f32; 9], to: &[f32; 9], part: f32) -> bool {
     moved
 }
 
-/// While nothing sounds the wheels and the rotors turn on, so no two notes
-/// begin alike.
-fn run_on(state: &mut State, frames: usize, rate: f32, rotor: f32) {
-    let turn = 4_294_967_296.0 / rate * frames as f32;
-    for (phase, hz) in state.phase.iter_mut().zip(&HZ) {
-        *phase = phase.wrapping_add((hz * turn) as u64 as u32);
-    }
-    spin(&mut state.horn, HORN, (0.33, 0.55), rotor, frames as f32, rate);
-    spin(&mut state.drum, DRUM, (1.5, 1.2), rotor, frames as f32, rate);
-}
-
 /// Turn a rotor, and bring its speed nearer to what it is told: how many
 /// seconds that takes up and down.
 fn spin(it: &mut Rotor, speeds: [f32; 2], (up, down): (f32, f32), rotor: f32, frames: f32, rate: f32) {
     let to = speeds[0] + (speeds[1] - speeds[0]) * rotor;
-    let seconds = if to > it.speed { up } else { down };
-    it.speed += (to - it.speed) * part(frames, seconds, rate);
+    if it.speed != to {
+        let seconds = if to > it.speed { up } else { down };
+        it.speed += (to - it.speed) * part(frames, seconds, rate);
+        if abs(to - it.speed) < 1.0e-5 {
+            it.speed = to;
+        }
+    }
     it.place += it.speed * frames / rate;
     it.place -= (it.place as i32) as f32;
 }
@@ -297,10 +375,12 @@ fn hear(state: &mut State, p: &Ports, note: Note) {
         if key.down == 0 {
             if p.value(IN_PEDAL) >= 0.5 {
                 key.held = true;
+                set_bit(&mut state.held_mask, index);
             } else {
                 key.on = false;
                 key.moving = true;
                 key.age = 0.0;
+                set_bit(&mut state.moving_mask, index);
             }
         }
         return;
@@ -323,11 +403,13 @@ fn hear(state: &mut State, p: &Ports, note: Note) {
     let key = &mut state.keys[index];
     key.down |= bit;
     key.held = false;
+    clear_bit(&mut state.held_mask, index);
     key.place = place;
     if !key.on {
         key.on = true;
         key.moving = true;
         key.age = 0.0;
+        set_bit(&mut state.moving_mask, index);
     }
 }
 
@@ -343,35 +425,39 @@ fn join(state: &mut State, index: usize, contact: usize) {
 /// close one after another, and each bounces once. Whether any is still on
 /// its way after `frames` more.
 fn contacts(state: &mut State, frames: f32, rate: f32) -> bool {
-    let mut more = false;
-    for index in 0..128 {
-        let key = state.keys[index];
-        if !key.moving {
-            continue;
-        }
-        let age = key.age / rate;
-        let mut all = true;
-        for contact in 0..9 {
-            // The unison comes first: a key speaks on its own frame.
-            let first = if contact == 2 && key.on { 0.0 } else { SPREAD * chance(index, contact, key.on as u32) };
-            let since = age - first;
-            let bounce = 0.000_2 + 0.000_3 * chance(index, contact, 2);
-            let closed = if key.on {
-                since >= 0.0 && !(since >= bounce && since < 1.8 * bounce)
-            } else {
-                since < 0.0
-            };
-            all &= since >= 1.8 * bounce;
-            if closed != (key.closed >> contact & 1 == 1) {
-                join(state, index, contact);
+    for half in 0..2 {
+        let mut m = state.moving_mask[half];
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let index = half * 64 + bit;
+            let key = state.keys[index];
+            let age = key.age / rate;
+            let mut all = true;
+            for contact in 0..9 {
+                // The unison comes first: a key speaks on its own frame.
+                let first = if contact == 2 && key.on { 0.0 } else { SPREAD * chance(index, contact, key.on as u32) };
+                let since = age - first;
+                let bounce = 0.000_2 + 0.000_3 * chance(index, contact, 2);
+                let closed = if key.on {
+                    since >= 0.0 && !(since >= bounce && since < 1.8 * bounce)
+                } else {
+                    since < 0.0
+                };
+                all &= since >= 1.8 * bounce;
+                if closed != (key.closed >> contact & 1 == 1) {
+                    join(state, index, contact);
+                }
+            }
+            let key = &mut state.keys[index];
+            key.age += frames;
+            key.moving = !all;
+            if all {
+                clear_bit(&mut state.moving_mask, index);
             }
         }
-        let key = &mut state.keys[index];
-        key.age += frames;
-        key.moving = !all;
-        more |= key.moving;
     }
-    more
+    (state.moving_mask[0] | state.moving_mask[1]) != 0
 }
 
 /// How loud each wheel should be, from the contacts that are closed and the
@@ -381,6 +467,9 @@ fn aim(state: &mut State, third: bool) {
     let mut sum = [0.0f32; LANES];
     let mut total = 0.0;
     for (joined, drawbar) in state.joined.iter().zip(state.drawbars) {
+        if drawbar == 0.0 {
+            continue;
+        }
         for (sum, joined) in sum.iter_mut().zip(joined) {
             *sum += joined * drawbar;
         }
@@ -418,24 +507,49 @@ fn chunk(state: &mut State, p: &Ports, left: &mut [f32], right: &mut [f32]) {
     // How fast a contact is heard to close: at a full click it all but jumps.
     let soft = 0.002 * exp2(-6.5 * p.value(IN_CLICK));
     let quick = 1.0 - exp2(-1.442_695 / (soft * rate));
-    let glide = part(frames, 0.004, rate);
-    state.bend += (p.value(IN_BEND) - state.bend) * glide;
-    let pitch = exp2(state.bend / 6.0) * 4_294_967_296.0 / rate;
-    let mut steps = [0u32; LANES];
-    for (step, hz) in steps.iter_mut().zip(&HZ) {
-        *step = (hz * pitch) as u32;
+    let bend_to = p.value(IN_BEND);
+    if state.bend != bend_to {
+        let glide = part(frames, 0.004, rate);
+        state.bend += (bend_to - state.bend) * glide;
+        if abs(bend_to - state.bend) < 1.0e-6 {
+            state.bend = bend_to;
+        }
+    }
+    let pitch = if state.bend == 0.0 {
+        4_294_967_296.0 / rate
+    } else {
+        exp2(state.bend / 6.0) * 4_294_967_296.0 / rate
+    };
+    if state.cached_pitch != pitch {
+        state.cached_pitch = pitch;
+        let qv = u32x4_splat(QUARTER);
+        for (step, hz) in state.steps.iter_mut().zip(&HZ) {
+            *step = (hz * pitch) as u32;
+        }
+        let mut w = 0;
+        while w < LANES {
+            unsafe {
+                let st = v128_load(state.steps.as_ptr().add(w) as *const v128);
+                v128_store(state.step_sines.as_mut_ptr().add(w) as *mut v128, sin4(st));
+                v128_store(
+                    state.step_cosines.as_mut_ptr().add(w) as *mut v128,
+                    sin4(i32x4_add(st, qv)),
+                );
+            }
+            w += 4;
+        }
     }
     // Zero once the percussion is spent or was never on.
     let hitting = state.percussion > 0.0 && state.hit > 1.0e-4;
     if hitting {
-        turn::<true>(state, &steps, quick, &mut sound[..n], &mut struck[..n]);
+        turn::<true>(state, quick, &mut sound[..n], &mut struck[..n]);
         let fade = 1.0 - exp2(-9.966 / (0.55 * rate));
         for x in struck[..n].iter_mut() {
             *x *= state.hit * state.percussion;
             state.hit -= state.hit * fade;
         }
     } else {
-        turn::<false>(state, &steps, quick, &mut sound[..n], &mut struck[..n]);
+        turn::<false>(state, quick, &mut sound[..n], &mut struck[..n]);
         state.hit_gain = [0.0; LANES];
     }
     let mut heard = false;
@@ -445,28 +559,31 @@ fn chunk(state: &mut State, p: &Ports, left: &mut [f32], right: &mut [f32]) {
         }
         heard |= *gain != 0.0;
     }
-    for (gain, goal) in state.hit_gain.iter_mut().zip(&state.hit_goal) {
-        if *gain < 1.0e-7 && *goal == 0.0 {
-            *gain = 0.0;
+    if hitting {
+        for (gain, goal) in state.hit_gain.iter_mut().zip(&state.hit_goal) {
+            if *gain < 1.0e-7 && *goal == 0.0 {
+                *gain = 0.0;
+            }
         }
     }
 
     let knob = part(frames, 0.015, rate);
     scan(state, p.value(IN_VIBRATO), knob, rate, &mut sound[..n]);
-    for (sound, struck) in sound[..n].iter_mut().zip(&struck) {
-        *sound += struck;
+    if hitting {
+        for (sound, struck) in sound[..n].iter_mut().zip(&struck[..n]) {
+            *sound += struck;
+        }
     }
     warm(state, p.value(IN_DRIVE), knob, rate, &mut sound[..n]);
 
     // Two filters in one: what goes to the drum and what goes to the horn.
-    let (s, c) = round(0.5 * CROSSOVER / rate);
-    let g = s / c;
-    let scale = 1.0 / (1.0 + g * (g + 2.0));
+    let g = state.split_g;
+    let scale = state.split_scale;
+    let paper = state.paper;
     let mut high = [0.0f32; CHUNK];
     let mut low = [0.0f32; CHUNK];
     let [mut a, mut b] = state.split;
     let [mut c, mut d] = state.speaker;
-    let paper = part(1.0, 1.0 / (core::f32::consts::TAU * SPEAKER), rate);
     for i in 0..n {
         let top = (sound[i] - (g + 2.0) * a - b) * scale;
         let mid = g * top + a;
@@ -491,14 +608,16 @@ fn chunk(state: &mut State, p: &Ports, left: &mut [f32], right: &mut [f32]) {
         state.drum.ring[(at + i) % RING] = low[i];
     }
     let mut mix = [[0.0f32; CHUNK]; 2];
+    let horn_soft = state.horn_soft;
+    let drum_soft = state.drum_soft;
     let from = state.horn.place;
     spin(&mut state.horn, HORN, (0.33, 0.55), rotor, frames, rate);
     let turned = state.horn.speed * frames / rate;
-    listen(&mut state.horn, at, (from, turned), amount, rate, &HORN_HEARD, &mut mix, n);
+    listen(&mut state.horn, at, (from, turned), amount, rate, horn_soft, &HORN_HEARD, &mut mix, n);
     let from = state.drum.place;
     spin(&mut state.drum, DRUM, (1.5, 1.2), rotor, frames, rate);
     let turned = state.drum.speed * frames / rate;
-    listen(&mut state.drum, at, (from, turned), amount, rate, &DRUM_HEARD, &mut mix, n);
+    listen(&mut state.drum, at, (from, turned), amount, rate, drum_soft, &DRUM_HEARD, &mut mix, n);
     state.at = ((at + n) % RING) as u32;
 
     let step = (p.value(IN_LEVEL) - state.level) * knob / frames;
@@ -507,7 +626,7 @@ fn chunk(state: &mut State, p: &Ports, left: &mut [f32], right: &mut [f32]) {
         left[i] = mix[0][i] * state.level;
         right[i] = mix[1][i] * state.level;
     }
-    let playing = heard || hitting || state.keys.iter().any(|k| k.on || k.moving);
+    let playing = heard || hitting || (state.moving_mask[0] | state.moving_mask[1]) != 0 || state.keys.iter().any(|k| k.on);
     let was = state.quiet;
     state.quiet = if playing { 0 } else { was.saturating_add(n as u32) };
     if state.quiet > 2 * RING as u32 {
@@ -530,50 +649,74 @@ fn chunk(state: &mut State, p: &Ports, left: &mut [f32], right: &mut [f32]) {
 /// hear, and with `HIT` apart from it what the percussion picks. The worst
 /// loop of all: four wheels at once, held in registers.
 #[inline(never)]
-fn turn<const HIT: bool>(state: &mut State, steps: &[u32; LANES], quick: f32, sound: &mut [f32], struck: &mut [f32]) {
+fn turn<const HIT: bool>(state: &mut State, quick: f32, sound: &mut [f32], struck: &mut [f32]) {
     let n = sound.len().min(CHUNK);
     let mut sums = [f32x4_splat(0.0); CHUNK];
     let mut hits = [f32x4_splat(0.0); CHUNK];
-    let (mut sines, mut cosines) = ([0.0f32; LANES], [0.0f32; LANES]);
-    let (mut step_sines, mut step_cosines) = ([0.0f32; LANES], [0.0f32; LANES]);
-    for w in 0..LANES {
-        sines[w] = sin(state.phase[w]);
-        cosines[w] = sin(state.phase[w].wrapping_add(QUARTER));
-        step_sines[w] = sin(steps[w]);
-        step_cosines[w] = sin(steps[w].wrapping_add(QUARTER));
-        state.phase[w] = state.phase[w].wrapping_add(steps[w].wrapping_mul(n as u32));
-    }
     let quick = f32x4_splat(quick);
+    let qv = u32x4_splat(QUARTER);
+    let n_u32 = u32x4_splat(n as u32);
     let mut w = 0;
     while w < LANES {
         // Every table holds LANES numbers and `w` goes by fours below that.
         let four = |from: &[f32; LANES]| unsafe { v128_load(from.as_ptr().add(w) as *const v128) };
-        let (mut s, mut c) = (four(&sines), four(&cosines));
-        let (ds, dc) = (four(&step_sines), four(&step_cosines));
+        let ph = unsafe { v128_load(state.phase.as_ptr().add(w) as *const v128) };
+        let st = unsafe { v128_load(state.steps.as_ptr().add(w) as *const v128) };
+        unsafe {
+            v128_store(
+                state.phase.as_mut_ptr().add(w) as *mut v128,
+                i32x4_add(ph, i32x4_mul(st, n_u32)),
+            );
+        }
         let (mut gain, goal) = (four(&state.gain), four(&state.goal));
-        let (mut hit, hit_goal) = (four(&state.hit_gain), four(&state.hit_goal));
+        let (mut hit, hit_goal) = if HIT {
+            (four(&state.hit_gain), four(&state.hit_goal))
+        } else {
+            (f32x4_splat(0.0), f32x4_splat(0.0))
+        };
+        let active = v128_any_true(v128_or(gain, goal)) || (HIT && v128_any_true(v128_or(hit, hit_goal)));
+        if !active {
+            w += 4;
+            continue;
+        }
+        let mut s = sin4(ph);
+        let mut c = sin4(i32x4_add(ph, qv));
+        let (ds, dc) = (four(&state.step_sines), four(&state.step_cosines));
         // A wheel is not quite round: a little of its second and third
         // harmonic, as s (1 + 3t + 2dc - 4tss).
         let (second, third) = (four(&SECOND), four(&THIRD));
         let one = f32x4_add(f32x4_splat(1.0), f32x4_mul(third, f32x4_splat(3.0)));
         let two = f32x4_mul(second, f32x4_splat(2.0));
         let three = f32x4_mul(third, f32x4_splat(4.0));
-        for i in 0..n {
-            let bent = f32x4_sub(f32x4_add(one, f32x4_mul(two, c)), f32x4_mul(three, f32x4_mul(s, s)));
-            let wave = f32x4_mul(s, bent);
-            gain = f32x4_add(gain, f32x4_mul(f32x4_sub(goal, gain), quick));
-            sums[i] = f32x4_add(sums[i], f32x4_mul(wave, gain));
-            if HIT {
-                hit = f32x4_add(hit, f32x4_mul(f32x4_sub(hit_goal, hit), quick));
-                hits[i] = f32x4_add(hits[i], f32x4_mul(wave, hit));
+        if !HIT && i32x4_all_true(f32x4_eq(gain, goal)) {
+            for i in 0..n {
+                let bent = f32x4_sub(f32x4_add(one, f32x4_mul(two, c)), f32x4_mul(three, f32x4_mul(s, s)));
+                let wave = f32x4_mul(s, bent);
+                sums[i] = f32x4_add(sums[i], f32x4_mul(wave, gain));
+                let next = f32x4_add(f32x4_mul(s, dc), f32x4_mul(c, ds));
+                c = f32x4_sub(f32x4_mul(c, dc), f32x4_mul(s, ds));
+                s = next;
             }
-            let next = f32x4_add(f32x4_mul(s, dc), f32x4_mul(c, ds));
-            c = f32x4_sub(f32x4_mul(c, dc), f32x4_mul(s, ds));
-            s = next;
-        }
-        unsafe {
-            v128_store(state.gain.as_mut_ptr().add(w) as *mut v128, gain);
-            v128_store(state.hit_gain.as_mut_ptr().add(w) as *mut v128, hit);
+        } else {
+            for i in 0..n {
+                let bent = f32x4_sub(f32x4_add(one, f32x4_mul(two, c)), f32x4_mul(three, f32x4_mul(s, s)));
+                let wave = f32x4_mul(s, bent);
+                gain = f32x4_add(gain, f32x4_mul(f32x4_sub(goal, gain), quick));
+                sums[i] = f32x4_add(sums[i], f32x4_mul(wave, gain));
+                if HIT {
+                    hit = f32x4_add(hit, f32x4_mul(f32x4_sub(hit_goal, hit), quick));
+                    hits[i] = f32x4_add(hits[i], f32x4_mul(wave, hit));
+                }
+                let next = f32x4_add(f32x4_mul(s, dc), f32x4_mul(c, ds));
+                c = f32x4_sub(f32x4_mul(c, dc), f32x4_mul(s, ds));
+                s = next;
+            }
+            unsafe {
+                v128_store(state.gain.as_mut_ptr().add(w) as *mut v128, gain);
+                if HIT {
+                    v128_store(state.hit_gain.as_mut_ptr().add(w) as *mut v128, hit);
+                }
+            }
         }
         w += 4;
     }
@@ -745,11 +888,24 @@ fn listen(
     (from, turned): (f32, f32),
     amount: (f32, f32),
     rate: f32,
+    soft: f32,
     how: &Heard,
     mix: &mut [[f32; CHUNK]; 2],
     n: usize,
 ) {
-    let soft = part(1.0, 1.0 / (core::f32::consts::TAU * how.from), rate);
+    if amount.0 == 0.0 && amount.1 == 0.0 {
+        let mut low0 = it.low[0];
+        let mut low1 = it.low[1];
+        for i in 0..n {
+            let x = it.ring[(at + i) % RING];
+            low0 += (x - low0) * soft;
+            low1 += (x - low1) * soft;
+            mix[0][i] += x;
+            mix[1][i] += x;
+        }
+        it.low = [flush(low0), flush(low1)];
+        return;
+    }
     let each = 1.0 / n as f32;
     for (side, mix) in mix.iter_mut().enumerate() {
         // How late, how loud and how bright it is, and its echo.
