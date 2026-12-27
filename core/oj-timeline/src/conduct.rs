@@ -47,7 +47,7 @@ use oj_core::Event;
 use oj_player::{Stretcher, Warp};
 use oj_transport::tempo::Map;
 use oj_transport::{Follower, Transport};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// The most notes one track holds on at once. A note past these is not
@@ -313,6 +313,9 @@ fn settle(
     left: &mut [f32],
     right: &mut [f32],
 ) {
+    if steps.is_empty() && *settling == [0.0; 2] {
+        return;
+    }
     steps.sort_unstable_by_key(|(at, _)| *at);
     let keep = libm::expf(-1.0 / (SETTLE * rate.max(1.0)));
     let mut from = 0;
@@ -574,6 +577,28 @@ struct Player {
     /// A pass ended between blocks: its end is said on the next block's
     /// first frame.
     ended_between: bool,
+    /// Cursor into `track.notes`: index of the first note with `on > done`
+    /// while playing forward without jumps or song edits.
+    note_cursor: usize,
+    /// Cursor into `track.audio`: index of the first audio clip whose
+    /// prefix-max end is past `from`.
+    audio_cursor: usize,
+    /// Whether any count in `voices` is non-zero, avoiding a 4 KiB clear on
+    /// every block of unconnected tracks.
+    voices_active: bool,
+    /// Index of its transport in `Conductor::clocks`, if any.
+    clock_idx: Option<usize>,
+    /// Cached track metadata from `Conductor::song`, updated off the hot path
+    /// (and allocation-free in `comes`).
+    has_track: bool,
+    audible: bool,
+    track_gain: f32,
+    track_pan: f32,
+    has_notes: bool,
+    has_audio: bool,
+    /// First playing gain/pan lane with points for this track, if any.
+    gain_lane: Option<usize>,
+    pan_lane: Option<usize>,
 }
 
 impl Player {
@@ -608,6 +633,18 @@ impl Player {
             pass: 0,
             arm_said: false,
             ended_between: false,
+            note_cursor: 0,
+            audio_cursor: 0,
+            voices_active: false,
+            clock_idx: None,
+            has_track: false,
+            audible: false,
+            track_gain: 1.0,
+            track_pan: 0.0,
+            has_notes: false,
+            has_audio: false,
+            gain_lane: None,
+            pan_lane: None,
         }
     }
 
@@ -743,6 +780,11 @@ pub struct Conductor {
     mixing: HashMap<String, Vec<usize>>,
     /// The beats of the frames of each transport the tracks follow.
     clocks: Vec<Clock>,
+    /// Index of each transport in `clocks`, rebuilt in [`Conductor::prepare`].
+    clock_at: HashMap<String, usize>,
+    /// For each transport in `clocks`, the indices in `players` that follow it,
+    /// sorted by `player.node` so `Follower::ran` can merge-walk `song.tracks`.
+    transport_players: Vec<Vec<usize>>,
     /// Whether the timeline records.
     recording: bool,
     /// Where it records, in beats: from and to. `None` is everywhere.
@@ -762,6 +804,10 @@ pub struct Conductor {
     passes: u32,
     /// Where each transport of the patch stands.
     stands: Vec<Stand>,
+    /// Index of each transport in `stands`, rebuilt in [`Conductor::transports`].
+    stand_at: HashMap<String, usize>,
+    /// For each lane in `song.lanes`, the index of its transport in `stands`.
+    lane_stand: Vec<Option<usize>>,
     /// The song that comes on a beat, if one waits.
     cue: Option<Cue>,
     /// The blocks begun so far.
@@ -783,6 +829,8 @@ struct Cue {
     song: Song,
     /// Its lanes that mix, as [`Conductor::mixing`] has them.
     mixing: HashMap<String, Vec<usize>>,
+    /// Its lane-to-stand indices, swapped in [`Conductor::comes`] without allocation.
+    lane_stand: Vec<Option<usize>>,
     /// Where the playhead was before the last block, once it rolled.
     last: Option<f64>,
     /// Whether its beat is near enough for the tracks that come in to open.
@@ -824,10 +872,11 @@ impl Conductor {
     /// The `timeline.track` nodes of the patch that runs, each with the
     /// transport it follows. A node that stays keeps what it was doing; a
     /// node that is gone is forgotten. Not called while a block runs.
+    #[inline(never)]
     pub fn prepare(&mut self, nodes: &[(String, Option<String>)]) {
         // A track that goes while it records ends its pass where it got to,
         // and what it recorded is still read.
-        let staying: HashSet<&str> = nodes.iter().map(|(node, _)| node.as_str()).collect();
+        let staying: BTreeSet<&str> = nodes.iter().map(|(node, _)| node.as_str()).collect();
         for player in &mut self.players {
             if staying.contains(player.node.as_str()) {
                 continue;
@@ -855,26 +904,57 @@ impl Conductor {
                 }
             }
         }
-        let followed: Vec<&str> = self
+        let followed: BTreeSet<&str> = self
             .players
             .iter()
             .filter_map(|p| p.transport.as_deref())
             .collect();
-        self.clocks.retain(|c| followed.contains(&c.node.as_str()));
-        for node in followed {
-            if !self.clocks.iter().any(|c| c.node == node) {
+        self.clocks.retain(|c| followed.contains(c.node.as_str()));
+        self.clock_at.clear();
+        for (i, clock) in self.clocks.iter().enumerate() {
+            self.clock_at.insert(clock.node.clone(), i);
+        }
+        for player in &self.players {
+            if let Some(node) = player.transport.as_deref()
+                && !self.clock_at.contains_key(node)
+            {
+                let idx = self.clocks.len();
                 self.clocks.push(Clock::new(node, self.recording));
+                self.clock_at.insert(node.to_string(), idx);
             }
         }
+        self.transport_players.clear();
+        self.transport_players
+            .resize_with(self.clocks.len(), Vec::new);
+        for (idx, player) in self.players.iter_mut().enumerate() {
+            player.clock_idx = player
+                .transport
+                .as_deref()
+                .and_then(|t| self.clock_at.get(t).copied());
+            if let Some(c) = player.clock_idx {
+                self.transport_players[c].push(idx);
+            }
+        }
+        for group in &mut self.transport_players {
+            group.sort_unstable_by(|&a, &b| self.players[a].node.cmp(&self.players[b].node));
+        }
+        self.sync_song();
+        self.sync_lane_stands();
     }
 
     /// The `ctl.transport` nodes of the patch that runs, whose playheads
     /// the lanes follow. One that stays keeps where it stood. Not called
     /// while a block runs.
     pub fn transports(&mut self, nodes: &[String]) {
-        self.stands.retain(|s| nodes.contains(&s.node));
+        let wanted: BTreeSet<&str> = nodes.iter().map(String::as_str).collect();
+        self.stands.retain(|s| wanted.contains(s.node.as_str()));
+        self.stand_at.clear();
+        for (i, stand) in self.stands.iter().enumerate() {
+            self.stand_at.insert(stand.node.clone(), i);
+        }
         for node in nodes {
-            if !self.stands.iter().any(|s| s.node == *node) {
+            if !self.stand_at.contains_key(node.as_str()) {
+                let idx = self.stands.len();
                 self.stands.push(Stand {
                     node: node.clone(),
                     now: 0.0,
@@ -883,7 +963,74 @@ impl Conductor {
                     known: false,
                     plays: false,
                 });
+                self.stand_at.insert(node.clone(), idx);
             }
+        }
+        self.sync_lane_stands();
+    }
+
+    /// Precompute each lane's transport stand index for `song`.
+    fn compute_lane_stands(&self, song: &Song) -> Vec<Option<usize>> {
+        song.lanes
+            .iter()
+            .map(|lane| {
+                let transport = self.lane_transport(lane)?;
+                self.stand_at.get(transport).copied()
+            })
+            .collect()
+    }
+
+    /// Refresh lane-to-stand indices for the current song and any cued song.
+    fn sync_lane_stands(&mut self) {
+        self.lane_stand = self.compute_lane_stands(&self.song);
+        if let Some(cue) = self.cue.as_ref() {
+            let stands = self.compute_lane_stands(&cue.song);
+            if let Some(cue) = self.cue.as_mut() {
+                cue.lane_stand = stands;
+            }
+        }
+    }
+
+    /// Refresh cached track and gain/pan lane metadata on every player.
+    /// Allocates nothing, so [`Conductor::comes`] may call it on the audio thread.
+    #[inline(never)]
+    fn sync_song(&mut self) {
+        for player in &mut self.players {
+            match self.song.tracks.get(&player.node) {
+                Some(track) => {
+                    player.has_track = true;
+                    player.audible = track.audible;
+                    player.track_gain = track.gain;
+                    player.track_pan = track.pan;
+                    player.has_notes = !track.notes.is_empty();
+                    player.has_audio = !track.audio.is_empty();
+                }
+                None => {
+                    player.has_track = false;
+                    player.audible = false;
+                    player.track_gain = 1.0;
+                    player.track_pan = 0.0;
+                    player.has_notes = false;
+                    player.has_audio = false;
+                }
+            }
+            let mut gain_lane = None;
+            let mut pan_lane = None;
+            if let Some(lanes) = self.mixing.get(&player.node) {
+                for &i in lanes {
+                    let lane = &self.song.lanes[i];
+                    if lane.points.is_empty() {
+                        continue;
+                    }
+                    match lane.target {
+                        Target::Gain if gain_lane.is_none() => gain_lane = Some(i),
+                        Target::Pan if pan_lane.is_none() => pan_lane = Some(i),
+                        _ => {}
+                    }
+                }
+            }
+            player.gain_lane = gain_lane;
+            player.pan_lane = pan_lane;
         }
     }
 
@@ -905,7 +1052,8 @@ impl Conductor {
     /// playing or not.
     pub fn stood(&mut self, node: &str, now: f64, next: f64) {
         let block = self.block;
-        if let Some(stand) = self.stands.iter_mut().find(|s| s.node == node) {
+        if let Some(&idx) = self.stand_at.get(node) {
+            let stand = &mut self.stands[idx];
             stand.now = now;
             stand.next = next;
             stand.block = block;
@@ -918,11 +1066,21 @@ impl Conductor {
     /// block, or, when it has not run yet in this block, where it went on
     /// to at the end of the last one.
     pub fn beat_of(&self, node: &str) -> Option<f64> {
-        let stand = self.stands.iter().find(|s| s.node == node && s.known)?;
+        let &idx = self.stand_at.get(node)?;
+        let stand = &self.stands[idx];
+        if !stand.known {
+            return None;
+        }
         Some(match stand.block == self.block {
             true => stand.now,
             false => stand.next,
         })
+    }
+
+    /// Index of the player for `node`, so [`crate::host::run_track`] resolves
+    /// it once per block instead of hashing `node` on every method call.
+    pub(crate) fn player_index(&self, node: &str) -> Option<usize> {
+        self.at.get(node).copied()
     }
 
     /// Where each player is, made again after `players` changed.
@@ -969,13 +1127,17 @@ impl Conductor {
     /// plays, with the notes: who plays along with a song that stands is in
     /// tune.
     pub fn lane_value(&self, lane: usize) -> Option<f32> {
-        let lane = self.song.lanes.get(lane).filter(|l| l.playing)?;
-        let transport = self.lane_transport(lane)?;
-        let plays = |s: &Stand| s.node == transport && s.plays;
-        if matches!(lane.target, Target::Played(_)) && !self.stands.iter().any(plays) {
+        let lane_obj = self.song.lanes.get(lane).filter(|l| l.playing)?;
+        let stand_idx = self.lane_stand.get(lane).copied().flatten()?;
+        let stand = &self.stands[stand_idx];
+        if !stand.known || (matches!(lane_obj.target, Target::Played(_)) && !stand.plays) {
             return None;
         }
-        lane.value(self.beat_of(transport)?)
+        let beat = match stand.block == self.block {
+            true => stand.now,
+            false => stand.next,
+        };
+        lane_obj.value(beat)
     }
 
     /// The value the first lane of `track` that plays and moves `target`,
@@ -1099,6 +1261,27 @@ impl Conductor {
         self.player(node).map_or(&[], |p| p.edges.as_slice())
     }
 
+    /// [`Conductor::edges`] for a pre-resolved player index.
+    pub(crate) fn edges_at(&self, at: usize) -> &[(u32, bool, u32)] {
+        self.players[at].edges.as_slice()
+    }
+
+    /// Whether the player at `at` has any audio segments, pending edge step,
+    /// or settling tail to render in this block.
+    pub(crate) fn has_sound_work(&self, at: usize) -> bool {
+        let p = &self.players[at];
+        !p.segments.is_empty() || p.due != [0.0; 2] || p.settling != [0.0; 2]
+    }
+
+    /// Clear any clip gain trackers left over when a track produces no audio
+    /// in this block.
+    pub(crate) fn clear_silent_sound(&mut self, at: usize) {
+        let levels = &mut self.players[at].levels;
+        if !levels.is_empty() {
+            levels.clear();
+        }
+    }
+
     /// Play the recorded sound of the track node `node` in this block into
     /// `left` and `right`, the samples of the patch at `rate`, adding to
     /// what they hold. A sound at another rate is played at its own speed.
@@ -1114,6 +1297,11 @@ impl Conductor {
         let Some(&at) = self.at.get(node) else {
             return;
         };
+        self.sound_at(at, rate, left, right);
+    }
+
+    /// [`Conductor::sound`] for a pre-resolved player index.
+    pub(crate) fn sound_at(&mut self, at: usize, rate: f32, left: &mut [f32], right: &mut [f32]) {
         let Player {
             segments,
             levels,
@@ -1122,6 +1310,12 @@ impl Conductor {
             settling,
             ..
         } = &mut self.players[at];
+        if segments.is_empty() && *due == [0.0; 2] && *settling == [0.0; 2] {
+            if !levels.is_empty() {
+                levels.clear();
+            }
+            return;
+        }
         // The levels of clips this block does not play go first, so that a
         // clip that begins as as many others end finds room.
         levels.retain(|l| segments.iter().any(|s| s.clip == l.clip));
@@ -1256,14 +1450,41 @@ impl Conductor {
     /// place of the song's, as it has it on the first frame of the block.
     /// On top of either comes the gain of the clip of notes that is heard.
     pub fn mix(&self, node: &str) -> Mix {
-        let clip = self.player(node).map_or(1.0, |p| p.clip_gain);
+        if let Some(&at) = self.at.get(node) {
+            return self.mix_at(at);
+        }
         match self.song.tracks.get(node) {
             Some(track) => Mix {
-                gain: (self.track_lane(node, &Target::Gain).unwrap_or(track.gain) * clip).min(4.0),
+                gain: self
+                    .track_lane(node, &Target::Gain)
+                    .unwrap_or(track.gain)
+                    .min(4.0),
                 pan: self.track_lane(node, &Target::Pan).unwrap_or(track.pan),
                 muted: !track.audible && !self.opens(node),
             },
             None => Mix::default(),
+        }
+    }
+
+    /// [`Conductor::mix`] for a pre-resolved player index, avoiding HashMap
+    /// and BTreeMap lookups on every block.
+    pub(crate) fn mix_at(&self, at: usize) -> Mix {
+        let player = &self.players[at];
+        if !player.has_track {
+            return Mix::default();
+        }
+        let gain = player
+            .gain_lane
+            .and_then(|i| self.lane_value(i))
+            .unwrap_or(player.track_gain);
+        let pan = player
+            .pan_lane
+            .and_then(|i| self.lane_value(i))
+            .unwrap_or(player.track_pan);
+        Mix {
+            gain: (gain * player.clip_gain).min(4.0),
+            pan,
+            muted: !player.audible && !self.opens(&player.node),
         }
     }
 
@@ -1277,6 +1498,11 @@ impl Conductor {
     /// Whether the track node `node` is recording a pass now.
     pub fn capturing(&self, node: &str) -> bool {
         self.player(node).is_some_and(|p| p.capturing)
+    }
+
+    /// [`Conductor::capturing`] for a pre-resolved player index.
+    pub(crate) fn capturing_at(&self, at: usize) -> bool {
+        self.players[at].capturing
     }
 
     /// How far each track that records a pass has got, in beats: the
@@ -1342,22 +1568,24 @@ impl Conductor {
     /// the song that has it there is played. A pass that is recorded ends.
     /// Not called while a block runs.
     pub fn along(&mut self, transport: &str, beats: f64) {
-        for player in &mut self.players {
-            if player.transport.as_deref() != Some(transport) {
-                continue;
+        if let Some(&clock_idx) = self.clock_at.get(transport) {
+            for &idx in &self.transport_players[clock_idx] {
+                let player = &mut self.players[idx];
+                for note in &mut player.sounding {
+                    note.on += beats;
+                    note.off += beats;
+                }
+                player.done += beats;
+                player.changed = true;
+                if player.capturing {
+                    player.end_pass(player.taken_to.unwrap_or(0.0));
+                    player.ended_between = true;
+                }
+                player.taken_to = None;
             }
-            for note in &mut player.sounding {
-                note.on += beats;
-                note.off += beats;
-            }
-            player.done += beats;
-            if player.capturing {
-                player.end_pass(player.taken_to.unwrap_or(0.0));
-                player.ended_between = true;
-            }
-            player.taken_to = None;
         }
-        if let Some(stand) = self.stands.iter_mut().find(|s| s.node == transport) {
+        if let Some(&stand_idx) = self.stand_at.get(transport) {
+            let stand = &mut self.stands[stand_idx];
             stand.now += beats;
             stand.next += beats;
         }
@@ -1370,13 +1598,17 @@ impl Conductor {
     /// Have `song` come in place of the one that plays on `beat`, in place of
     /// what waited, or have nothing come. Not called while a block runs.
     pub fn cue(&mut self, next: Option<(f64, Song)>) {
-        self.cue = next.map(|(beat, song)| Cue {
-            beat,
-            mixing: mixing(&song),
-            song,
-            last: None,
-            opens: false,
-            came: false,
+        self.cue = next.map(|(beat, song)| {
+            let lane_stand = self.compute_lane_stands(&song);
+            Cue {
+                beat,
+                mixing: mixing(&song),
+                lane_stand,
+                song,
+                last: None,
+                opens: false,
+                came: false,
+            }
         });
     }
 
@@ -1416,6 +1648,8 @@ impl Conductor {
         cue.came = true;
         std::mem::swap(&mut self.song, &mut cue.song);
         std::mem::swap(&mut self.mixing, &mut cue.mixing);
+        std::mem::swap(&mut self.lane_stand, &mut cue.lane_stand);
+        self.sync_song();
         self.keep_sounding();
         true
     }
@@ -1427,7 +1661,9 @@ impl Conductor {
     /// let go of where nothing waits. Not called while a block runs.
     pub fn set_song(&mut self, song: Song) -> Song {
         self.mixing = mixing(&song);
+        self.lane_stand = self.compute_lane_stands(&song);
         let before = std::mem::replace(&mut self.song, song);
+        self.sync_song();
         self.keep_sounding();
         before
     }
@@ -1435,14 +1671,20 @@ impl Conductor {
     /// The song is another one: let go of the notes that are on and not in it.
     fn keep_sounding(&mut self) {
         for player in &mut self.players {
+            player.changed = true;
+            if player.sounding.is_empty() {
+                continue;
+            }
             let track = self.song.tracks.get(&player.node);
             let notes: &[Note] = track.map_or(&[], |t| t.notes.as_slice());
             let mut i = 0;
             while i < player.sounding.len() {
                 let on = player.sounding[i];
-                let kept = notes
+                let start = notes.partition_point(|n| n.on < on.on - SAME);
+                let kept = notes[start..]
                     .iter()
-                    .find(|n| n.key == on.key && (n.on - on.on).abs() <= SAME);
+                    .take_while(|n| n.on <= on.on + SAME)
+                    .find(|n| n.key == on.key);
                 match kept {
                     Some(note) => {
                         player.sounding[i].off = note.off;
@@ -1454,7 +1696,6 @@ impl Conductor {
                     }
                 }
             }
-            player.changed = true;
         }
     }
 
@@ -1482,6 +1723,18 @@ impl Conductor {
         let Some(&at) = self.at.get(node) else {
             return;
         };
+        self.play_at(at, connected, input, armed, emit);
+    }
+
+    /// [`Conductor::play`] for a pre-resolved player index.
+    pub(crate) fn play_at(
+        &mut self,
+        at: usize,
+        connected: bool,
+        input: &[Event],
+        armed: bool,
+        emit: &mut dyn FnMut(Event) -> bool,
+    ) {
         let player = &mut self.players[at];
         // The arm its transport played by, when it was said, is the one it
         // records by too: one value for the block.
@@ -1493,10 +1746,7 @@ impl Conductor {
         if std::mem::take(&mut player.ended_between) {
             player.edge(0, false);
         }
-        let clock = player
-            .transport
-            .as_deref()
-            .and_then(|t| self.clocks.iter().find(|c| c.node == t));
+        let clock = player.clock_idx.and_then(|idx| self.clocks.get(idx));
         if let Some(clock) = clock.filter(|c| c.recording || player.capturing) {
             let punch = self.punch;
             let recording = clock.recording;
@@ -1577,13 +1827,21 @@ impl Conductor {
         }
         if !connected {
             player.queue.clear();
-            player.voices = [[0; 128]; 16];
+            if player.voices_active {
+                player.voices = [[0; 128]; 16];
+                player.voices_active = false;
+            }
             player.live.clear();
             return;
         }
-        player
-            .queue
-            .sort_unstable_by_key(|q| (q.frame, q.rank, q.seq));
+        if player.queue.is_empty() {
+            return;
+        }
+        if player.queue.len() > 1 {
+            player
+                .queue
+                .sort_unstable_by_key(|q| (q.frame, q.rank, q.seq));
+        }
         let mut given = 0;
         for queued in &player.queue {
             let mut event = queued.event;
@@ -1606,6 +1864,7 @@ impl Conductor {
             }
             if on {
                 *voices = voices.saturating_add(1);
+                player.voices_active = true;
             } else if off {
                 *voices = 0;
             }
@@ -1626,6 +1885,11 @@ impl Conductor {
         }
     }
 
+    /// [`Conductor::stripped`] for a pre-resolved player index.
+    pub(crate) fn stripped_at(&mut self, at: usize, strips: [f32; STRIPS.len()]) {
+        self.players[at].strips = strips;
+    }
+
     /// A key that sounds on the instrument the track node `node` plays was
     /// put down before the track was there, and is held on its input: it is
     /// the track's now, so a note of the song on that key does not cut it.
@@ -1637,6 +1901,7 @@ impl Conductor {
             player.live.push((channel, key));
             let voices = &mut player.voices[channel as usize & 0xf][key as usize & 0x7f];
             *voices = voices.saturating_add(1);
+            player.voices_active = true;
         }
     }
 
@@ -1647,7 +1912,7 @@ impl Conductor {
     /// same way; the engine lets go of it when the track is taken away.
     /// `event` is a note on or off. Refused for a node that plays no track.
     pub fn audition(&mut self, node: &str, mut event: Event) -> Result<(), String> {
-        let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
+        let Some(player) = self.player_mut(node) else {
             return Err(format!("node '{node}' plays no track of the song yet"));
         };
         event.frame = 0;
@@ -1678,10 +1943,14 @@ impl Follower for Conductor {
         moved: bool,
         between: f64,
     ) {
+        let Some(&clock_idx) = self.clock_at.get(node) else {
+            return;
+        };
         let to = from + frames as i64;
         let frame_of = |beat: f64| at as i64 + (map.frame_at(beat) - from).max(0);
         let recording = self.recording;
-        if let Some(clock) = self.clocks.iter_mut().find(|c| c.node == node) {
+        {
+            let clock = &mut self.clocks[clock_idx];
             clock.begin(recording);
             clock.rolled |= frames > 0;
             if clock.recording {
@@ -1700,14 +1969,17 @@ impl Follower for Conductor {
             }
         }
         let punch = self.punch;
-        for player in &mut self.players {
-            if player.transport.as_deref() != Some(node) {
-                continue;
-            }
+        let soon = to + (map.rate() * GAIN_LEAD) as i64;
+        let player_indices = &self.transport_players[clock_idx];
+        let players = &mut self.players;
+        let tracks = &self.song.tracks;
+        for &idx in player_indices {
+            let player = &mut players[idx];
             // A playhead put elsewhere (a seek, a play, the end of a loop)
             // jumped: what was on is let go where it lands. A change of
             // tempo does not move it.
             let jumped = moved || !player.following;
+            let reset_cursors = jumped || player.changed;
             if jumped {
                 player.release_all(at);
             }
@@ -1733,34 +2005,40 @@ impl Follower for Conductor {
                     i += 1;
                 }
             }
-            // Notes that start in it.
-            let track = self.song.tracks.get(&player.node);
+            // Only look up `self.song.tracks` when this track actually has notes or audio.
+            let track = (player.has_notes || player.has_audio)
+                .then(|| tracks.get(&player.node))
+                .flatten();
             let notes: &[Note] = track.map_or(&[], |t| t.notes.as_slice());
             let swells = track.map_or(&[][..], |t| t.swells.as_slice());
-            if jumped || player.changed {
+            if reset_cursors {
                 // Where it lands, the notes that fall before it are passed,
                 // and so are those a change of the song put behind it.
                 let passed = notes.partition_point(|n| map.frame_at(n.on) < from);
                 let behind = passed
                     .checked_sub(1)
                     .map_or(f64::NEG_INFINITY, |i| notes[i].on);
-                player.done = if jumped {
-                    behind
+                if jumped {
+                    player.done = behind;
+                    player.note_cursor = passed;
                 } else {
-                    player.done.max(behind)
-                };
+                    player.done = player.done.max(behind);
+                    player.note_cursor = notes.partition_point(|n| n.on <= player.done);
+                }
                 player.changed = false;
             }
             // Every note after the last one come to whose frame is before
             // the stretch's end, on its frame or, put behind the playhead
             // by a change of tempo, on the first.
-            let first = notes.partition_point(|n| n.on <= player.done);
-            for note in &notes[first..] {
+            let mut cursor = player.note_cursor;
+            while cursor < notes.len() {
+                let note = &notes[cursor];
                 let f = map.frame_at(note.on);
                 if f >= to {
                     break;
                 }
                 player.done = note.on;
+                cursor += 1;
                 if !player.can_start() {
                     continue;
                 }
@@ -1786,16 +2064,22 @@ impl Follower for Conductor {
                     });
                 }
             }
+            player.note_cursor = cursor;
             // The gain of the clip that is heard: of the note about to
             // begin, or else of the last one begun or passed; where the clip
             // draws a line for it, as that has it on the stretch's first frame.
-            let next = notes.partition_point(|n| n.on <= player.done);
-            let soon = to + (map.rate() * GAIN_LEAD) as i64;
-            let near = notes.get(next).filter(|n| map.frame_at(n.on) < soon);
-            if let Some(note) = near.or_else(|| notes[..next].last()) {
-                let line = note.swell.map(|at| &swells[at]);
-                let beat = map.beat_at(from as f64).max(note.on);
-                player.clip_gain = note.gain * line.map_or(1.0, |line| line.gain(beat));
+            if !notes.is_empty() {
+                let next = player.note_cursor;
+                let near = notes.get(next).filter(|n| map.frame_at(n.on) < soon);
+                if let Some(note) = near.or_else(|| notes[..next].last()) {
+                    player.clip_gain = match note.swell {
+                        Some(at) => {
+                            let beat = map.beat_at(from as f64).max(note.on);
+                            note.gain * swells[at].gain(beat)
+                        }
+                        None => note.gain,
+                    };
+                }
             }
             // What is on where the take begins is let go there: what began
             // before it, not what begins after a punch that ends in the
@@ -1814,71 +2098,91 @@ impl Follower for Conductor {
             }
             // The stretches of its sound that the playhead runs through,
             // where its own sound is not replaced by what it records.
-            let sounds = track.map_or(&[][..], |t| t.audio.as_slice());
-            for audio in sounds {
-                let on = map.frame_at(audio.on);
-                if on >= to {
-                    break;
+            if let Some(track) = track.filter(|t| !t.audio.is_empty()) {
+                let sounds = track.audio.as_slice();
+                let max_off = track.audio_max_off.as_slice();
+                if max_off.len() == sounds.len() {
+                    if reset_cursors
+                        || player.audio_cursor > sounds.len()
+                        || (player.audio_cursor > 0
+                            && map.frame_at(max_off[player.audio_cursor - 1]) > from)
+                    {
+                        player.audio_cursor = max_off.partition_point(|&m| map.frame_at(m) <= from);
+                    } else {
+                        while player.audio_cursor < sounds.len()
+                            && map.frame_at(max_off[player.audio_cursor]) <= from
+                        {
+                            player.audio_cursor += 1;
+                        }
+                    }
+                } else {
+                    player.audio_cursor = 0;
                 }
-                let off = map.frame_at(audio.off);
-                if off <= from {
-                    continue;
-                }
-                let (first, last) = (on.max(from), off.min(to));
-                let pieces = match replaced {
-                    Some((a, b)) => [(first, last.min(a)), (first.max(b), last)],
-                    None => [(first, last), (0, 0)],
-                };
-                let origin = map.frame_at(audio.origin);
-                let since = |beat: f64| (map.frame_at(beat) - origin) as f64;
-                let end = since(audio.end);
-                let begin = since(audio.from);
-                let fade_in = (begin, since(audio.from + audio.fade_in.0), audio.fade_in.1);
-                let fade_out = (since(audio.end - audio.fade_out.0), end, audio.fade_out.1);
-                let line = audio.swell.map(|at| &swells[at]);
-                for (mut first, end) in pieces {
-                    while first < end && player.segments.len() < SEGMENTS {
-                        // As far as the line of its gain goes straight on.
-                        let (last, swell) = match line {
-                            None => (end, None),
-                            Some(line) => {
-                                let points = line.points();
-                                let on = |(beat, root): (f64, f32)| (map.frame_at(beat), root);
-                                let next = points.partition_point(|p| on(*p).0 <= first);
-                                let (at, root) = on(points[next.saturating_sub(1)]);
-                                let (to, by) = match points.get(next).map(|p| on(*p)) {
-                                    None => (end, 0.0),
-                                    Some((to, _)) if next == 0 => (to, 0.0),
-                                    Some((to, then)) => {
-                                        (to, (then - root) as f64 / (to - at) as f64)
-                                    }
-                                };
-                                (end.min(to), Some(((at - origin) as f64, root, by)))
-                            }
-                        };
-                        let course = (audio.bpm > 0.0).then(|| {
-                            let beat = map.beat_at(first as f64 + between);
-                            let to = map.beat_at(last as f64 + between);
-                            Course {
-                                beat: beat - audio.origin,
-                                per: (to - beat) / (last - first) as f64,
-                                bpm: audio.bpm,
-                            }
-                        });
-                        player.segments.push(Segment {
-                            course,
-                            at: (at as i64 + first - from) as u32,
-                            frames: (last - first) as u32,
-                            offset: (first - origin) as f64 + between,
-                            start: audio.start,
-                            sound: audio.sound,
-                            gain: audio.gain,
-                            swell,
-                            fade_in,
-                            fade_out,
-                            clip: audio.clip,
-                        });
-                        first = last;
+                for audio in &sounds[player.audio_cursor..] {
+                    let on = map.frame_at(audio.on);
+                    if on >= to {
+                        break;
+                    }
+                    let off = map.frame_at(audio.off);
+                    if off <= from {
+                        continue;
+                    }
+                    let (first, last) = (on.max(from), off.min(to));
+                    let pieces = match replaced {
+                        Some((a, b)) => [(first, last.min(a)), (first.max(b), last)],
+                        None => [(first, last), (0, 0)],
+                    };
+                    let origin = map.frame_at(audio.origin);
+                    let since = |beat: f64| (map.frame_at(beat) - origin) as f64;
+                    let end = since(audio.end);
+                    let begin = since(audio.from);
+                    let fade_in = (begin, since(audio.from + audio.fade_in.0), audio.fade_in.1);
+                    let fade_out = (since(audio.end - audio.fade_out.0), end, audio.fade_out.1);
+                    let line = audio.swell.map(|at| &swells[at]);
+                    for (mut first, end) in pieces {
+                        while first < end && player.segments.len() < SEGMENTS {
+                            // As far as the line of its gain goes straight on.
+                            let (last, swell) = match line {
+                                None => (end, None),
+                                Some(line) => {
+                                    let points = line.points();
+                                    let on = |(beat, root): (f64, f32)| (map.frame_at(beat), root);
+                                    let next = points.partition_point(|p| on(*p).0 <= first);
+                                    let (at, root) = on(points[next.saturating_sub(1)]);
+                                    let (to, by) = match points.get(next).map(|p| on(*p)) {
+                                        None => (end, 0.0),
+                                        Some((to, _)) if next == 0 => (to, 0.0),
+                                        Some((to, then)) => {
+                                            (to, (then - root) as f64 / (to - at) as f64)
+                                        }
+                                    };
+                                    (end.min(to), Some(((at - origin) as f64, root, by)))
+                                }
+                            };
+                            let course = (audio.bpm > 0.0).then(|| {
+                                let beat = map.beat_at(first as f64 + between);
+                                let to = map.beat_at(last as f64 + between);
+                                Course {
+                                    beat: beat - audio.origin,
+                                    per: (to - beat) / (last - first) as f64,
+                                    bpm: audio.bpm,
+                                }
+                            });
+                            player.segments.push(Segment {
+                                course,
+                                at: (at as i64 + first - from) as u32,
+                                frames: (last - first) as u32,
+                                offset: (first - origin) as f64 + between,
+                                start: audio.start,
+                                sound: audio.sound,
+                                gain: audio.gain,
+                                swell,
+                                fade_in,
+                                fade_out,
+                                clip: audio.clip,
+                            });
+                            first = last;
+                        }
                     }
                 }
             }
@@ -1889,26 +2193,26 @@ impl Follower for Conductor {
 
     fn ended(&mut self, node: &str, frames: usize, playing: bool) {
         let recording = self.recording;
-        if let Some(clock) = self.clocks.iter_mut().find(|c| c.node == node) {
-            clock.begin(recording);
-            clock.done = true;
-            clock.frames = frames;
-            // A transport that stops or pauses while recording stops the
-            // recording, from the next block on: this one is recorded to
-            // where it stopped.
-            if (clock.playing || clock.rolled) && !playing && self.recording {
-                self.recording = false;
-                self.stopped = true;
-            }
-            clock.playing = playing;
+        if let Some(&stand_idx) = self.stand_at.get(node) {
+            self.stands[stand_idx].plays = playing;
         }
-        if let Some(stand) = self.stands.iter_mut().find(|s| s.node == node) {
-            stand.plays = playing;
+        let Some(&clock_idx) = self.clock_at.get(node) else {
+            return;
+        };
+        let clock = &mut self.clocks[clock_idx];
+        clock.begin(recording);
+        clock.done = true;
+        clock.frames = frames;
+        // A transport that stops or pauses while recording stops the
+        // recording, from the next block on: this one is recorded to
+        // where it stopped.
+        if (clock.playing || clock.rolled) && !playing && self.recording {
+            self.recording = false;
+            self.stopped = true;
         }
-        for player in &mut self.players {
-            if player.transport.as_deref() != Some(node) {
-                continue;
-            }
+        clock.playing = playing;
+        for &idx in &self.transport_players[clock_idx] {
+            let player = &mut self.players[idx];
             if !playing {
                 let frame = player.last_end.unwrap_or(0).min(frames.saturating_sub(1));
                 player.release_all(frame);

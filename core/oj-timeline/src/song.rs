@@ -653,6 +653,9 @@ pub struct Track {
     pub audio: Vec<Audio>,
     /// The lines the gains of its clips follow, for the clips that have one.
     pub swells: Vec<Swell>,
+    /// Prefix maximum of `Audio::off` over `audio`, so the conductor can skip
+    /// finished audio clips in O(log N) on seeks and O(1) amortized while playing.
+    pub(crate) audio_max_off: Vec<f64>,
 }
 
 /// Whether the track `n` is soloed. An effect that tracks share is not: alone
@@ -1151,6 +1154,7 @@ impl Song {
                 notes: Vec::new(),
                 audio: Vec::new(),
                 swells: Vec::new(),
+                audio_max_off: Vec::new(),
             };
             tracks.insert(n.id.clone(), track);
         }
@@ -1287,6 +1291,15 @@ impl Song {
                 a.on.total_cmp(&b.on).then(a.key.cmp(&b.key))
             });
             sort_by(&mut track.audio, |a, b| a.on.total_cmp(&b.on));
+            let mut max_off = f64::NEG_INFINITY;
+            track.audio_max_off = track
+                .audio
+                .iter()
+                .map(|a| {
+                    max_off = max_off.max(a.off);
+                    max_off
+                })
+                .collect();
         }
         Song { ppq, tracks, lanes }
     }

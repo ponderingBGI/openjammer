@@ -98,31 +98,71 @@ pub fn part_hands<'k>(program: &mut Program, spec: impl Fn(&str) -> Option<&'k K
 /// The values of `program` that say where the strips of a keyboard are, or
 /// those of two that play one instrument, added up.
 fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) -> Vec<u32> {
-    let is_given = |v: &u32| {
-        let given = |step: &Step| step.outs.contains(&Slot::Value(*v));
-        program.all_steps().any(given)
-    };
-    let mut found = Vec::new();
+    let nvals = program.values.len();
+    let mut given = vec![false; nvals];
+    let mut has_add = false;
     for step in program.all_steps() {
         let id = &program.kinds[step.kind as usize];
         if id == "ctl.add" {
-            let mut wired = Vec::new();
+            has_add = true;
+        }
+        for slot in &step.outs {
+            if let Slot::Value(v) = slot
+                && let Some(g) = given.get_mut(*v as usize)
+            {
+                *g = true;
+            }
+        }
+    }
+    let parted: Vec<Option<u32>> = if has_add {
+        let mut map = vec![None; nvals];
+        for &(own, wire) in &program.parted {
+            if let Some(entry) = map.get_mut(own as usize) {
+                *entry = Some(wire);
+            }
+        }
+        map
+    } else {
+        Vec::new()
+    };
+    let mut found = Vec::new();
+    let mut found_set = vec![false; nvals];
+    for step in program.all_steps() {
+        let id = &program.kinds[step.kind as usize];
+        if id == "ctl.add" {
+            let mut wired_any = false;
+            let mut all_found = true;
             for input in &step.ins {
                 if let Slot::Value(v) = input.slot {
-                    let parted = program.parted.iter().find(|(own, _)| *own == v);
-                    wired.push(parted.map_or(v, |(_, wire)| *wire));
+                    let wire = parted.get(v as usize).and_then(|&w| w).unwrap_or(v);
+                    if given.get(wire as usize).copied().unwrap_or(false) {
+                        wired_any = true;
+                        if !found_set.get(wire as usize).copied().unwrap_or(false) {
+                            all_found = false;
+                            break;
+                        }
+                    }
                 }
             }
-            wired.retain(is_given);
-            if !wired.is_empty() && wired.iter().all(|v| found.contains(v)) {
-                found.extend(step.outs.iter().filter_map(value));
+            if wired_any && all_found {
+                for v in step.outs.iter().filter_map(value) {
+                    found.push(v);
+                    if let Some(f) = found_set.get_mut(v as usize) {
+                        *f = true;
+                    }
+                }
             }
         } else if matches!(id.as_str(), "midi.in" | "keys.in") {
             let kind = spec(id);
             let ports = kind.iter().flat_map(|k| &k.outs);
             for (slot, port) in step.outs.iter().zip(ports) {
-                if oj_notes::is_strip(id, &port.name) {
-                    found.extend(value(slot));
+                if oj_notes::is_strip(id, &port.name)
+                    && let Some(v) = value(slot)
+                {
+                    found.push(v);
+                    if let Some(f) = found_set.get_mut(v as usize) {
+                        *f = true;
+                    }
                 }
             }
         }
@@ -296,6 +336,11 @@ pub struct Aims {
     nodes: usize,
     /// What the notes of each `timeline.track` play.
     played: Vec<Reached>,
+    /// Indices into `played` by track node name, for O(1) lookup.
+    played_by_track: HashMap<String, usize>,
+    /// Keyboard strip value slots per program node index, for O(1) lookup in
+    /// [`run_track`] without hashing the node name.
+    strips_by_node: Vec<[Option<u32>; STRIPS.len()]>,
 }
 
 /// Where the lanes of one song go.
@@ -316,9 +361,8 @@ impl Aimed {
     }
 }
 
-/// What the notes of the `timeline.track` node `track` play.
+/// What the notes of a `timeline.track` node play.
 struct Reached {
-    track: String,
     /// See [`instruments`].
     nodes: Vec<String>,
     /// The keyboard's strips that bend it: the values they give.
@@ -328,18 +372,30 @@ struct Reached {
 /// Every node the notes of the `timeline.track` that is `track` in `program`
 /// reach, through what makes notes of them (chords, an arpeggio) too, and
 /// every node it is inside of that the track is not in, for its inputs may be
-/// the ones that count.
-fn instruments(program: &Program, track: &Step) -> Vec<String> {
+/// the ones that count. Uses pre-indexed `event_readers` and `note_outs` so
+/// preparing N tracks is O(N) instead of O(N^2).
+#[inline(never)]
+fn instruments(
+    program: &Program,
+    track: &Step,
+    event_readers: &[Vec<usize>],
+    note_outs: &[Vec<Slot>],
+) -> Vec<String> {
     let name = &program.nodes[track.node as usize];
     let mut names: Vec<String> = Vec::new();
     let mut to_follow: Vec<Slot> = track.outs.first().copied().into_iter().collect();
-    let mut seen = Vec::new();
+    let mut seen: Vec<u32> = Vec::new();
     while let Some(slot) = to_follow.pop() {
-        if !matches!(slot, Slot::Event(e) if e != NO_EVENTS) {
+        let Slot::Event(e) = slot else { continue };
+        if e == NO_EVENTS {
             continue;
         }
-        for step in &program.steps {
-            if seen.contains(&step.node) || !step.ins.iter().any(|input| input.slot == slot) {
+        let Some(readers) = event_readers.get(e as usize) else {
+            continue;
+        };
+        for &step_idx in readers {
+            let step = &program.steps[step_idx];
+            if seen.contains(&step.node) {
                 continue;
             }
             seen.push(step.node);
@@ -355,11 +411,8 @@ fn instruments(program: &Program, track: &Step) -> Vec<String> {
                 names.push(holder.to_string());
                 node = holder;
             }
-            for (at, out) in &program.notes {
-                let from = &program.steps[*at as usize];
-                if from.node == step.node {
-                    to_follow.push(from.outs[*out as usize]);
-                }
+            if let Some(outs) = note_outs.get(step.node as usize) {
+                to_follow.extend(outs.iter().copied());
             }
         }
     }
@@ -377,62 +430,150 @@ impl Aims {
         coming: Option<&[Lane]>,
     ) {
         // A hand that is on a knob while the patch changes stays on it.
-        let held = std::mem::take(&mut self.now).aims;
-        let held = |slot: Slot| held.iter().find(|a| a.slot == slot)?.hand;
+        let held_aims = std::mem::take(&mut self.now).aims;
+        let mut held_by_val: Vec<Option<Hand>> = Vec::new();
+        for a in held_aims {
+            if let (Slot::Value(v), Some(hand)) = (a.slot, a.hand) {
+                let idx = v as usize;
+                if held_by_val.len() <= idx {
+                    held_by_val.resize(idx + 1, None);
+                }
+                held_by_val[idx] = Some(hand);
+            }
+        }
         let before = std::mem::replace(&mut self.movable, movable(program, &spec));
         self.nodes = program.nodes.len();
-        let strips = strips(program, &spec);
-        for (own, wire) in &program.parted {
-            let found = (self.movable.iter()).find_map(|(name, to)| {
-                let at = to.iter().position(|m| m.1 == Slot::Value(*own))?;
-                Some((name, at, to[at]))
-            });
-            let Some((name, at, (node, slot, constant))) = found else {
-                continue;
-            };
-            let was = before.get(name).and_then(|was| held(was.get(at)?.1));
-            let reads = program.all_steps().flat_map(|step| &step.ins);
-            let hand = Hand {
-                wire: *wire,
-                strip: (strips.contains(wire))
-                    .then(|| was.and_then(|was| was.strip).unwrap_or(0.0)),
-                alone: !strips.contains(wire)
-                    && !reads.into_iter().any(|i| i.slot == Slot::Value(*wire))
-                    && program.parted.iter().filter(|(_, w)| w == wire).count() == 1,
-                until: was.map_or(0, |was| was.until),
-                left: was.and_then(|was| was.left),
-            };
-            self.now.aims.push(Aim {
-                node,
-                slot,
-                constant,
-                hand: Some(hand),
-                lane: None,
-                lifts: false,
-            });
+        let nvals = program.values.len();
+        let strips_vec = strips(program, &spec);
+        let mut strips_set = vec![false; nvals];
+        for v in strips_vec {
+            if let Some(entry) = strips_set.get_mut(v as usize) {
+                *entry = true;
+            }
         }
-        let wire = |node: &str, strip: &str| {
+        if !program.parted.is_empty() {
+            let mut movable_by_val: Vec<Option<(&str, usize, Movable)>> = vec![None; nvals];
+            for (name, to) in &self.movable {
+                for (at, &m) in to.iter().enumerate() {
+                    if let Slot::Value(v) = m.1
+                        && let Some(entry) = movable_by_val.get_mut(v as usize)
+                        && entry.is_none()
+                    {
+                        *entry = Some((name.as_str(), at, m));
+                    }
+                }
+            }
+            let mut read_values = vec![false; nvals];
+            for step in program.all_steps() {
+                for input in &step.ins {
+                    if let Slot::Value(v) = input.slot
+                        && let Some(r) = read_values.get_mut(v as usize)
+                    {
+                        *r = true;
+                    }
+                }
+            }
+            let mut parted_counts = vec![0u32; nvals];
+            for &(_, wire) in &program.parted {
+                if let Some(c) = parted_counts.get_mut(wire as usize) {
+                    *c = c.saturating_add(1);
+                }
+            }
+            for (own, wire) in &program.parted {
+                let Some(&(name, at, (node, slot, constant))) =
+                    movable_by_val.get(*own as usize).and_then(|e| e.as_ref())
+                else {
+                    continue;
+                };
+                let was = before.get(name).and_then(|was| {
+                    let Slot::Value(v) = was.get(at)?.1 else {
+                        return None;
+                    };
+                    held_by_val.get(v as usize).copied().flatten()
+                });
+                let is_strip = strips_set.get(*wire as usize).copied().unwrap_or(false);
+                let hand = Hand {
+                    wire: *wire,
+                    strip: is_strip.then(|| was.and_then(|was| was.strip).unwrap_or(0.0)),
+                    alone: !is_strip
+                        && !read_values.get(*wire as usize).copied().unwrap_or(false)
+                        && parted_counts.get(*wire as usize).copied().unwrap_or(0) == 1,
+                    until: was.map_or(0, |was| was.until),
+                    left: was.and_then(|was| was.left),
+                };
+                self.now.aims.push(Aim {
+                    node,
+                    slot,
+                    constant,
+                    hand: Some(hand),
+                    lane: None,
+                    lifts: false,
+                });
+            }
+        }
+        let mut strip_wire_by_val: Vec<Option<u32>> = vec![None; nvals];
+        let mut has_strips = false;
+        for a in &self.now.aims {
+            if let (Slot::Value(v), Some(hand)) = (a.slot, a.hand)
+                && strips_set.get(hand.wire as usize).copied().unwrap_or(false)
+                && let Some(entry) = strip_wire_by_val.get_mut(v as usize)
+            {
+                *entry = Some(hand.wire);
+                has_strips = true;
+            }
+        }
+        // Pre-index event readers and note outputs once so finding each
+        // track's reachable instruments is O(edges) instead of O(tracks * steps).
+        let mut event_readers: Vec<Vec<usize>> = vec![Vec::new(); program.events as usize];
+        for (step_idx, step) in program.steps.iter().enumerate() {
+            for input in &step.ins {
+                if let Slot::Event(e) = input.slot
+                    && e != NO_EVENTS
+                    && let Some(list) = event_readers.get_mut(e as usize)
+                {
+                    list.push(step_idx);
+                }
+            }
+        }
+        let mut note_outs: Vec<Vec<Slot>> = vec![Vec::new(); self.nodes];
+        for &(at, out) in &program.notes {
+            let from = &program.steps[at as usize];
+            if let Some(list) = note_outs.get_mut(from.node as usize) {
+                list.push(from.outs[out as usize]);
+            }
+        }
+        let wire = |node: &str, strip: &str| -> Option<u32> {
+            if !has_strips {
+                return None;
+            }
             let to = self.movable.get(&format!("{node}.{strip}"))?;
-            let aims = (self.now)
-                .aims
-                .iter()
-                .filter(|a| to.iter().any(|m| m.1 == a.slot));
-            let mut wires = aims.filter_map(|a| Some(a.hand?.wire));
-            wires.find(|wire| strips.contains(wire))
+            to.iter().find_map(|m| match m.1 {
+                Slot::Value(v) => strip_wire_by_val.get(v as usize).copied().flatten(),
+                _ => None,
+            })
         };
         let mut played = Vec::new();
+        let mut played_by_track = HashMap::new();
+        let mut strips_by_node = vec![[None; STRIPS.len()]; self.nodes];
         for step in &program.steps {
             if program.kinds[step.kind as usize] == crate::TRACK_KIND {
-                let nodes = instruments(program, step);
+                let nodes = instruments(program, step, &event_readers, &note_outs);
                 let of = |(strip, ..): (&str, f32, f32)| nodes.iter().find_map(|n| wire(n, strip));
+                let track_strips = STRIPS.map(of);
+                if let Some(entry) = strips_by_node.get_mut(step.node as usize) {
+                    *entry = track_strips;
+                }
+                let track = program.nodes[step.node as usize].clone();
+                played_by_track.entry(track).or_insert(played.len());
                 played.push(Reached {
-                    track: program.nodes[step.node as usize].clone(),
-                    strips: STRIPS.map(of),
+                    strips: track_strips,
                     nodes,
                 });
             }
         }
         self.played = played;
+        self.played_by_track = played_by_track;
+        self.strips_by_node = strips_by_node;
         self.aim(lanes, coming);
     }
 
@@ -464,45 +605,93 @@ impl Aims {
     /// Where the strips of the keyboard are that bends what the notes of the
     /// track node `track` play.
     pub fn stripped(&self, track: &str, io: &Io<'_>) -> [f32; STRIPS.len()] {
-        let played = self.played.iter().find(|p| p.track == track);
+        let played = self.played_by_track.get(track).map(|&i| &self.played[i]);
         played
             .map_or([None; STRIPS.len()], |p| p.strips)
+            .map(|wire| wire.map_or(0.0, |v| io.held(Slot::Value(v))))
+    }
+
+    /// [`Aims::stripped`] indexed directly by program node id (O(1), no hash).
+    fn stripped_node(&self, node: u32, io: &Io<'_>) -> [f32; STRIPS.len()] {
+        self.strips_by_node
+            .get(node as usize)
+            .copied()
+            .unwrap_or([None; STRIPS.len()])
             .map(|wire| wire.map_or(0.0, |v| io.held(Slot::Value(v))))
     }
 
     /// Which inputs `lanes` move. An input whose lane is
     /// gone is given its constant back on its next run, and kept so until
     /// the program is compiled again.
+    #[inline(never)]
     fn aimed(&self, lanes: &[Lane]) -> Aimed {
         let mut aims: Vec<Aim> = (self.now.aims.iter())
             .map(|aim| Aim { lane: None, ..*aim })
             .collect();
-        for (i, lane) in lanes.iter().enumerate() {
-            let mut targets = Vec::new();
-            match &lane.target {
-                Target::Input(target) => targets.push(target.clone()),
-                Target::Played(strip) => {
-                    for played in self.played.iter().filter(|p| p.track == lane.track) {
-                        targets.extend(played.nodes.iter().map(|node| format!("{node}.{strip}")));
-                    }
+        let mut val_index: Vec<Option<usize>> = Vec::new();
+        for (idx, aim) in aims.iter().enumerate() {
+            if let Slot::Value(v) = aim.slot {
+                let at = v as usize;
+                if val_index.len() <= at {
+                    val_index.resize(at + 1, None);
                 }
-                _ => continue,
+                val_index[at] = Some(idx);
             }
-            let movable = targets.iter().filter_map(|to| self.movable.get(to));
-            for &(node, slot, constant) in movable.flatten() {
-                match aims.iter_mut().find(|a| a.slot == slot) {
-                    // The first lane of an input moves it.
-                    Some(aim) if aim.lane.is_some() => {}
-                    Some(aim) => (aim.lane, aim.lifts) = (Some(i), lane.lifts),
-                    None => aims.push(Aim {
+        }
+        let mut add = |node: u32, slot: Slot, constant: f32, i: usize, lifts: bool| {
+            let existing = match slot {
+                Slot::Value(v) => val_index.get(v as usize).copied().flatten(),
+                _ => aims.iter().position(|a| a.slot == slot),
+            };
+            match existing {
+                // The first lane of an input moves it.
+                Some(idx) if aims[idx].lane.is_some() => {}
+                Some(idx) => {
+                    aims[idx].lane = Some(i);
+                    aims[idx].lifts = lifts;
+                }
+                None => {
+                    let new_idx = aims.len();
+                    if let Slot::Value(v) = slot {
+                        let at = v as usize;
+                        if val_index.len() <= at {
+                            val_index.resize(at + 1, None);
+                        }
+                        val_index[at] = Some(new_idx);
+                    }
+                    aims.push(Aim {
                         node,
                         slot,
                         constant,
                         hand: None,
                         lane: Some(i),
-                        lifts: lane.lifts,
-                    }),
+                        lifts,
+                    });
                 }
+            }
+        };
+        for (i, lane) in lanes.iter().enumerate() {
+            match &lane.target {
+                Target::Input(target) => {
+                    if let Some(to) = self.movable.get(target) {
+                        for &(node, slot, constant) in to {
+                            add(node, slot, constant, i, lane.lifts);
+                        }
+                    }
+                }
+                Target::Played(strip) => {
+                    if let Some(&played_idx) = self.played_by_track.get(&lane.track) {
+                        for node_name in &self.played[played_idx].nodes {
+                            let key = format!("{node_name}.{strip}");
+                            if let Some(to) = self.movable.get(&key) {
+                                for &(node, slot, constant) in to {
+                                    add(node, slot, constant, i, lane.lifts);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => continue,
             }
         }
         sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
@@ -540,10 +729,8 @@ impl Aims {
     }
 }
 
-/// Give a `timeline.track` node's place in the mix, from the song, on its
-/// `gain`, `pan`, `muted` and `level` outputs.
-pub fn give_mix(conductor: &Conductor, node: &str, step: &Step, io: &mut Io<'_>) {
-    let mix = conductor.mix(node);
+/// Write `mix` to a `timeline.track` node's `gain`, `pan`, `muted`, and `level` outputs.
+fn write_mix(mix: crate::Mix, step: &Step, io: &mut Io<'_>) {
     let values = [
         (5, mix.gain),
         (6, mix.pan),
@@ -555,6 +742,12 @@ pub fn give_mix(conductor: &Conductor, node: &str, step: &Step, io: &mut Io<'_>)
             io.set_value(slot, value);
         }
     }
+}
+
+/// Give a `timeline.track` node's place in the mix, from the song, on its
+/// `gain`, `pan`, `muted` and `level` outputs.
+pub fn give_mix(conductor: &Conductor, node: &str, step: &Step, io: &mut Io<'_>) {
+    write_mix(conductor.mix(node), step, io);
 }
 
 /// Run a `timeline.track` node for a block: the notes of its track and
@@ -574,49 +767,108 @@ pub fn run_track(
     if io.frames == 0 {
         return give_mix(conductor, node, step, io);
     }
+    let Some(player_idx) = conductor.player_index(node) else {
+        if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
+            io.set_value(slot, 0.0);
+        }
+        give_mix(conductor, node, step, io);
+        let frames = io.frames.min(MOST_FRAMES);
+        give_live_only(step, io, frames);
+        return;
+    };
     // Inputs: clock, input, arm, sound, monitor. Outputs: notes, recording, start, stop,
     // audio, gain, pan, muted, level.
-    let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
-    // Copied, so that the output can be written while it is read: at most
-    // one block's events, on the stack.
-    let mut heard = [Event::default(); EVENTS_PER_BLOCK];
-    let count = input.len().min(heard.len());
-    heard[..count].copy_from_slice(&input[..count]);
     let armed = step.ins.get(2).is_some_and(|i| io.value(i) >= 0.5);
-    conductor.stripped(node, aims.stripped(node, io));
+    conductor.stripped_at(player_idx, aims.stripped_node(step.node, io));
     let out = step.outs.first().copied();
-    let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
-    conductor.play(node, connected, &heard[..count], armed, &mut give);
-    if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
-        io.set_value(slot, conductor.capturing(node) as u8 as f32);
+    let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
+    if input.is_empty() {
+        let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
+        conductor.play_at(player_idx, connected, &[], armed, &mut give);
+    } else {
+        // Copied, so that the output can be written while it is read: at most
+        // one block's events, on the stack.
+        let mut heard = [Event::default(); EVENTS_PER_BLOCK];
+        let count = input.len().min(heard.len());
+        heard[..count].copy_from_slice(&input[..count]);
+        let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
+        conductor.play_at(player_idx, connected, &heard[..count], armed, &mut give);
     }
-    give_mix(conductor, node, step, io);
+    if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
+        io.set_value(slot, conductor.capturing_at(player_idx) as u8 as f32);
+    }
+    write_mix(conductor.mix_at(player_idx), step, io);
     // Where a pass began and ended, for a recorder of sound: a trigger of
     // 1, which also carries the pass beside its number, so that a
     // recorder's take is known for its pass.
-    let (start, stop) = (step.outs.get(2).copied(), step.outs.get(3).copied());
-    for &(frame, begins, pass) in conductor.edges(node) {
-        let slot = if begins { start } else { stop };
-        if let Some(slot) = slot {
-            let event = Event {
-                frame,
-                data: [1.0f32.to_bits(), pass, 0],
-            };
-            io.emit(slot, event);
+    if !conductor.edges_at(player_idx).is_empty() {
+        let (start, stop) = (step.outs.get(2).copied(), step.outs.get(3).copied());
+        for &(frame, begins, pass) in conductor.edges_at(player_idx) {
+            let slot = if begins { start } else { stop };
+            if let Some(slot) = slot {
+                let event = Event {
+                    frame,
+                    data: [1.0f32.to_bits(), pass, 0],
+                };
+                io.emit(slot, event);
+            }
         }
     }
-    // Its recorded sound, on both sides of `audio`. A block is most often
-    // short: only as much room as it needs is cleared, every block, for
-    // every track.
+    // Its recorded sound, on both sides of `audio`. When the track has no
+    // active audio clips or settling tail, skip the stack scratch buffer and
+    // settle pass completely.
     let frames = io.frames.min(MOST_FRAMES);
+    if !conductor.has_sound_work(player_idx) {
+        conductor.clear_silent_sound(player_idx);
+        give_live_only(step, io, frames);
+        return;
+    }
     match frames <= SHORT {
-        true => give_sound::<SHORT>(conductor, node, step, io, frames),
-        false => give_sound::<MOST_FRAMES>(conductor, node, step, io, frames),
+        true => give_sound::<SHORT>(conductor, player_idx, step, io, frames),
+        false => give_sound::<MOST_FRAMES>(conductor, player_idx, step, io, frames),
     }
 }
 
 /// The frames of a block short enough to make its sound on a small stack.
 const SHORT: usize = 256;
+
+/// Output only monitored live audio (or silence) onto `step`'s `audio` output
+/// without touching the stack scratch buffer or calling `settle`.
+fn give_live_only(step: &Step, io: &mut Io<'_>, frames: usize) {
+    let live = step.ins.get(3).filter(|i| i.slot != Slot::Stream(SILENCE));
+    let monitoring = live.is_some() && step.ins.get(4).is_some_and(|i| io.value(i) >= 0.5);
+    if monitoring && let Some(live) = live {
+        // Copy live input directly into the output channels.
+        let live_channels = live.channels.max(1) as usize;
+        for channel in 0..2 {
+            let src_ch = channel.min(live_channels - 1);
+            let mut buf = [0.0f32; SHORT];
+            let mut offset = 0;
+            while offset < frames {
+                let chunk = (frames - offset).min(SHORT);
+                {
+                    let from = io.channel(live, src_ch);
+                    let avail = from.len().saturating_sub(offset).min(chunk);
+                    buf[..avail].copy_from_slice(&from[offset..offset + avail]);
+                    buf[avail..chunk].fill(0.0);
+                }
+                let out = io.channel_out(step, 4, channel);
+                if offset >= out.len() {
+                    break;
+                }
+                let n = (out.len() - offset).min(chunk);
+                out[offset..offset + n].copy_from_slice(&buf[..n]);
+                offset += chunk;
+            }
+        }
+        return;
+    }
+    for channel in 0..2 {
+        let out = io.channel_out(step, 4, channel);
+        let n = out.len().min(frames);
+        out[..n].fill(0.0);
+    }
+}
 
 /// A track's recorded sound for `frames` frames, made in room for `N`, on
 /// both sides of its `audio` output, and with it the sound that comes into
@@ -624,15 +876,15 @@ const SHORT: usize = 256;
 /// go with those of the song.
 fn give_sound<const N: usize>(
     conductor: &mut Conductor,
-    node: &str,
+    player_idx: usize,
     step: &Step,
     io: &mut Io<'_>,
     frames: usize,
 ) {
     let mut sides = [[0.0f32; N]; 2];
     let [left, right] = &mut sides;
-    conductor.sound(
-        node,
+    conductor.sound_at(
+        player_idx,
         io.sample_rate,
         &mut left[..frames],
         &mut right[..frames],

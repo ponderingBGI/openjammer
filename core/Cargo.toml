@@ -47,3 +47,11 @@ strip = true
 # Runs when a hand makes or changes a group, never for sound: small, for the page that fetches it.
 [profile.release.package.oj-group]
 opt-level = "s"
+
+# Offline export, never on the live audio thread: keep the page module small.
+[profile.release.package.oj-render]
+opt-level = "s"
+
+# Mostly song parsing, checking, and take journals; keep the page module small.
+[profile.release.package.oj-timeline]
+opt-level = "s"
