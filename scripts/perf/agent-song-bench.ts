@@ -6,8 +6,8 @@
  * (validation after edit) on synthetic 10 -> 100 -> 500 -> 1,000-track songs,
  * including both latency (ms) and output payload size (KB / estimated tokens).
  *
- * Emits `openjammer.perf.agent.v1` JSON compatible with `scripts/perf/core-diff.ts`
- * plus a Markdown scorecard table.
+ * Emits structured `openjammer.perf.agent.v1` JSON plus a Markdown scorecard
+ * table.
  *
  * Usage:
  *   bun scripts/perf/agent-song-bench.ts [--quick] [--tracks 10,100,500] [--notes-per-track 64] [--json out.json]
@@ -294,6 +294,20 @@ export function formatAgentMarkdown(report: AgentBenchReport): string {
     return `${lines.join('\n')}\n`;
 }
 
+export function parsePositiveInt(raw: string, flag: string): number {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) throw new Error(`${flag} expects a positive integer, got '${raw}'`);
+    const n = Number(trimmed);
+    if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`${flag} expects a positive integer, got '${raw}'`);
+    return n;
+}
+
+export function parsePositiveIntList(raw: string, flag: string): number[] {
+    const parts = raw.split(',').map((part) => part.trim()).filter(Boolean);
+    if (parts.length === 0) throw new Error(`${flag} requires at least one positive integer`);
+    return parts.map((part) => parsePositiveInt(part, flag));
+}
+
 if (import.meta.main) {
     const argv = process.argv.slice(2);
     let tracks = [10, 100, 500];
@@ -305,9 +319,9 @@ if (import.meta.main) {
             tracks = [10, 100];
             notesPerTrack = 32;
         } else if (arg === '--tracks') {
-            tracks = (argv[++i] ?? '').split(',').filter(Boolean).map(Number);
+            tracks = parsePositiveIntList(argv[++i] ?? '', '--tracks');
         } else if (arg === '--notes-per-track') {
-            notesPerTrack = Number(argv[++i]);
+            notesPerTrack = parsePositiveInt(argv[++i] ?? '', '--notes-per-track');
         } else if (arg === '--json') {
             jsonOut = argv[++i] ?? null;
         } else if (arg === '--help' || arg === '-h') {

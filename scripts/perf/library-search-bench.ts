@@ -4,8 +4,8 @@
  * Benchmarks `shelfRows` (cold & warm), `searched` (lexical + tag + BPM + key),
  * `tagChoices` (facet aggregation), `Meanings.hold` (embedding indexing), and
  * `Meanings.near` (semantic cosine search) across configurable library sizes
- * (default: 10k, 50k, 100k items). Emits `openjammer.perf.library.v1` JSON
- * compatible with `scripts/perf/core-diff.ts` plus a Markdown table.
+ * (default: 10k, 50k, 100k items). Emits structured `openjammer.perf.library.v1`
+ * JSON plus a Markdown table.
  *
  * Usage:
  *   bun scripts/perf/library-search-bench.ts [--quick] [--sizes 10000,50000,100000] [--json out.json]
@@ -282,6 +282,21 @@ export function formatLibraryMarkdown(report: LibraryBenchReport): string {
     return `${lines.join('\n')}\n`;
 }
 
+export function parsePositiveIntList(raw: string, flag: string): number[] {
+    const values = raw
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .map((part) => {
+            if (!/^\d+$/.test(part)) throw new Error(`${flag} expects positive integers, got '${part}'`);
+            const n = Number(part);
+            if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`${flag} expects positive integers, got '${part}'`);
+            return n;
+        });
+    if (values.length === 0) throw new Error(`${flag} requires at least one positive integer`);
+    return values;
+}
+
 if (import.meta.main) {
     const argv = process.argv.slice(2);
     let sizes = [10_000, 50_000, 100_000];
@@ -289,7 +304,7 @@ if (import.meta.main) {
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]!;
         if (arg === '--quick') sizes = [2_000, 10_000];
-        else if (arg === '--sizes') sizes = (argv[++i] ?? '').split(',').filter(Boolean).map(Number);
+        else if (arg === '--sizes') sizes = parsePositiveIntList(argv[++i] ?? '', '--sizes');
         else if (arg === '--json') jsonOut = argv[++i] ?? null;
         else if (arg === '--help' || arg === '-h') {
             console.log('Usage: bun scripts/perf/library-search-bench.ts [--quick] [--sizes 10000,50000,100000] [--json out.json]');

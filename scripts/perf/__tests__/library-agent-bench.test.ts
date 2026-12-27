@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { formatAgentMarkdown, makeSyntheticHugeSong, runAgentBench } from '../agent-song-bench';
-import { formatLibraryMarkdown, makeSyntheticFolders, makeSyntheticMeaningTable, runLibraryBench } from '../library-search-bench';
+import { formatAgentMarkdown, makeSyntheticHugeSong, parsePositiveInt, parsePositiveIntList as parseAgentInts, runAgentBench } from '../agent-song-bench';
+import { formatLibraryMarkdown, makeSyntheticFolders, makeSyntheticMeaningTable, parsePositiveIntList as parseLibraryInts, runLibraryBench } from '../library-search-bench';
 
 describe('library-search-bench', () => {
     test('generates deterministic folders and meaning table and produces valid scorecard', async () => {
@@ -20,6 +20,14 @@ describe('library-search-bench', () => {
         expect(report.metrics.length).toBeGreaterThan(5);
         expect(formatLibraryMarkdown(report)).toContain('| 200 |');
     });
+
+    test('rejects invalid CLI size lists', () => {
+        expect(parseLibraryInts('100, 500', '--sizes')).toEqual([100, 500]);
+        expect(() => parseLibraryInts('foo', '--sizes')).toThrow();
+        expect(() => parseLibraryInts('0', '--sizes')).toThrow();
+        expect(() => parseLibraryInts('-5', '--sizes')).toThrow();
+        expect(() => parseLibraryInts('', '--sizes')).toThrow();
+    });
 });
 
 describe('agent-song-bench', () => {
@@ -37,5 +45,13 @@ describe('agent-song-bench', () => {
         expect(s.printPatch_est_tokens).toBeGreaterThan(0);
         expect(s.printMusic_all_est_tokens).toBeGreaterThan(0);
         expect(formatAgentMarkdown(report)).toContain('| 8 |');
+    });
+
+    test('rejects invalid CLI track counts and notes-per-track', () => {
+        expect(parseAgentInts('10,100', '--tracks')).toEqual([10, 100]);
+        expect(parsePositiveInt('64', '--notes-per-track')).toBe(64);
+        expect(() => parseAgentInts('abc', '--tracks')).toThrow();
+        expect(() => parsePositiveInt('0', '--notes-per-track')).toThrow();
+        expect(() => parsePositiveInt('3.5', '--notes-per-track')).toThrow();
     });
 });
