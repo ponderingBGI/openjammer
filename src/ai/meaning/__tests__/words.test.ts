@@ -100,6 +100,12 @@ describe('what words mean', () => {
         expect(all.near('dark')).toEqual([]);
         expect(all.near('sun').map(({ id }) => id)).toEqual(['second']);
         expect(piecesOf(table, 'cave,dark')).toEqual([0, 6, 1]);
+        // Reordered subset after earlier hold() exercises non-sequential cache-slab packing.
+        all.hold([{ id: 'rev-a', says: ['sun', 'cave'] }, { id: 'rev-b', says: ['cave'] }]);
+        expect(all.near('dark').map(({ id }) => id)).toEqual(['rev-a', 'rev-b']);
+        // Mid-phrase non-ASCII combining mark triggers Unicode fallback identically to NFD.
+        expect(piecesOf(table, 'cave caf\u00e9 dark')).toEqual([0, 1]);
+        expect(piecesOf(table, 'CAVE, DARK!')).toEqual([0, 6, 1]);
     });
 });
 
