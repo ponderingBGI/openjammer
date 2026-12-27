@@ -157,8 +157,36 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     const lines = text.split('\n');
     const says = (what: RegExp) => new Set(lines.flatMap((line) => what.exec(line.trim())?.[1] ?? []));
     const [newTracks, newNodes, newShared] = [says(/^track (\S+) -> /), says(/^(?:node|group) (\S+) /), says(/^share (\S+) /)];
+    const songTrackIds = new Set<string>();
+    const songTrackById = new Map<string, ArrangementTrack[]>();
+    const songTrackByRef = new Map<string, ArrangementTrack[]>();
+    const songTrackCalled = new Set<string>();
+    const songSharedCalled = new Set<string>();
+    const songDelIds = new Set<string>();
+    for (const track of song?.tracks ?? []) {
+        const ownId = track.id !== undefined ? songId(track.id) : undefined;
+        const sid = songId(nameOf(track));
+        songDelIds.add(sid);
+        songTrackCalled.add(sid);
+        songTrackCalled.add(plain(sid));
+        if (track.name !== undefined) songTrackCalled.add(track.name);
+        if (ownId !== undefined) {
+            songTrackIds.add(ownId);
+            const list = songTrackById.get(ownId);
+            if (list) list.push(track);
+            else songTrackById.set(ownId, [track]);
+        }
+        const byRef = songTrackByRef.get(track.ref);
+        if (byRef) byRef.push(track);
+        else songTrackByRef.set(track.ref, [track]);
+        if (track.shared) {
+            songSharedCalled.add(sharedName(track.name ?? ''));
+            songSharedCalled.add(sid);
+            if (track.name !== undefined) songSharedCalled.add(track.name);
+        }
+    }
     /** The lane of an effect that tracks share goes by the name of the effect, which is a node too. */
-    const isShared = (id: string) => newShared.has(id) || Boolean(song?.tracks.some((track) => track.shared && isCalled(track, id)));
+    const isShared = (id: string) => newShared.has(id) || songSharedCalled.has(id) || songSharedCalled.has(sharedName(id));
     const names: { op: Extract<MusicOp, { op: 'name' }>; part: number }[] = [];
     let sections = barsOfSections(song);
     /** Which part of the edit a line is in: what is so at once, and one for each `at`. */
@@ -180,13 +208,15 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
         return !newNodes.has(to!) ? kind !== undefined && !kind.out.some((port) => isSound(port) || isNotes(port)) : !newNodes.has(from!) && !newTracks.has(from!);
     };
     // What `gain` and `pan` are said of: a node of that name has inputs of its own.
-    const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || song?.tracks.some((track) => track.id !== undefined && songId(track.id) === id) || (titleOf(id) === undefined && (newTracks.has(id) || song?.tracks.some((track) => isCalled(track, id)))));
+    const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || songTrackIds.has(id) || (titleOf(id) === undefined && (newTracks.has(id) || songTrackCalled.has(id) || songTrackCalled.has(plain(id)))));
+    const delTracks = new Set<string>();
     for (const [i, line] of lines.entries()) {
         if (/^\s*(#|$)/.test(line)) continue;
         const [word, id] = line.trim().split(/\s+/);
         // A track is a node of the patch too, but it is the song that holds it.
-        if (word === 'del' && song?.tracks.some((track) => songId(nameOf(track)) === id || (track.shared && isCalled(track, id!)))) {
-            ops.push({ op: 'del', track: id! });
+        if (word === 'del' && id !== undefined && (songDelIds.has(id) || songSharedCalled.has(id) || songSharedCalled.has(sharedName(id)))) {
+            ops.push({ op: 'del', track: id });
+            delTracks.add(id);
         } else if ((word === 'set' || word === 'unset') && LEVEL.test(id ?? '') && isTrack(LEVEL.exec(id!)![1]!)) {
             const [, track, port] = LEVEL.exec(id!)!;
             const [said, more] = withoutRemark(line).trim().split(/\s+/).slice(2);
@@ -207,8 +237,9 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
                 continue;
             }
             // A track called after its instrument goes on being called after it.
-            const own = (name && song?.tracks.filter((track) => track.id !== undefined && songId(track.id) === id)) || [];
-            const tracks = own.length ? own : (song?.tracks.filter((track) => track.ref === id && track.name !== undefined && track.name === titleOf(id!)) ?? []);
+            const own = (name && songTrackById.get(id!)) || [];
+            const title = own.length ? undefined : titleOf(id!);
+            const tracks = own.length ? own : (songTrackByRef.get(id!)?.filter((track) => track.name !== undefined && track.name === title) ?? []);
             ops.push(...tracks.map((track) => ({ op: 'name' as const, track: songId(nameOf(track)), name })));
             if (!own.length) rest.push(line);
         } else if (WORDS.has(word!)) {
@@ -228,11 +259,21 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
         }
     }
     // What the song moved of a node goes with it, or with the track that moved it.
-    const kept = (song?.tracks ?? []).filter((track) => !ops.some((op) => op.op === 'del' && (songId(nameOf(track)) === op.track || isCalled(track, op.track))));
-    const still = kept.flatMap((track) => track.automation ?? []).flatMap(({ ref, points }): MusicOp[] => {
-        const [, node, port] = /^([^.]+)\.(.+)$/.exec(ref) ?? [];
-        return points.length && gone.has(node!) ? [{ op: 'automate', node: node!, port: port!, steps: false, points: [] }] : [];
-    });
+    const still: MusicOp[] = [];
+    if (gone.size) {
+        const kept = delTracks.size
+            ? (song?.tracks ?? []).filter((track) => {
+                const sid = songId(nameOf(track));
+                return !delTracks.has(sid) && ![...delTracks].some((d) => isCalled(track, d));
+            })
+            : (song?.tracks ?? []);
+        for (const track of kept) {
+            for (const { ref, points } of track.automation ?? []) {
+                const [, node, port] = /^([^.]+)\.(.+)$/.exec(ref) ?? [];
+                if (points.length && gone.has(node!)) still.push({ op: 'automate', node: node!, port: port!, steps: false, points: [] });
+            }
+        }
+    }
     // What moves over time needs its track, which may be made further down.
     const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' || op === 'heard' ? 2 : op === 'share' ? 1 : 0);
     const parts = byWhen(ops);
@@ -597,9 +638,44 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     };
     /** A loop that is changed in one place only says each of its notes from then on. */
     const sayEach = (clips: readonly ArrangementClip[]) => { for (const clip of clips) put(...writtenOut(now, clip, mint)); };
+    let indexedTracks: readonly ArrangementTrack[] | null = null;
+    let bySongId = new Map<string, ArrangementTrack>();
+    let byCalled = new Map<string, ArrangementTrack>();
+    let byShared = new Map<string, ArrangementTrack>();
+    let byNameKey = new Map<string, ArrangementTrack>();
+    let byRef = new Map<string, ArrangementTrack>();
+    const ensureIndex = () => {
+        if (indexedTracks === now.tracks) return;
+        indexedTracks = now.tracks;
+        bySongId = new Map();
+        byCalled = new Map();
+        byShared = new Map();
+        byNameKey = new Map();
+        byRef = new Map();
+        for (const track of now.tracks) {
+            const key = nameOf(track);
+            const sid = songId(key);
+            if (!byNameKey.has(key)) byNameKey.set(key, track);
+            if (!bySongId.has(sid)) bySongId.set(sid, track);
+            if (!byRef.has(track.ref)) byRef.set(track.ref, track);
+            if (!byCalled.has(sid)) byCalled.set(sid, track);
+            const p = plain(sid);
+            if (!byCalled.has(p)) byCalled.set(p, track);
+            if (track.name !== undefined && !byCalled.has(track.name)) byCalled.set(track.name, track);
+            if (track.shared) {
+                const sn = sharedName(track.name ?? '');
+                if (!byShared.has(sn)) byShared.set(sn, track);
+            }
+        }
+    };
     const find = (word: string) => {
+        ensureIndex();
         const id = plan.tracks.get(word) ?? word;
-        return now.tracks.find((track) => songId(nameOf(track)) === id) ?? now.tracks.find((track) => isCalled(track, id));
+        return bySongId.get(id) ?? byCalled.get(id) ?? byCalled.get(plain(id)) ?? byShared.get(sharedName(id));
+    };
+    const trackByKey = (key: string) => {
+        ensureIndex();
+        return byNameKey.get(key);
     };
     /** The track a word means, and the keys of it when it names one: `beat.hat`. */
     const pickOf = (word: string): { track?: ArrangementTrack; keys?: ReadonlySet<number> } => {
@@ -607,12 +683,17 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         const key = name === undefined ? null : keyOf(name);
         return key === null ? { track: find(word) } : { track: find(id!), keys: new Set([key]) };
     };
-    const lacks = (word: string) => ({ refused: `there is no track ${word}${now.tracks.length ? `; there are ${now.tracks.map((track) => songId(nameOf(track))).join(', ')}` : ''}; ${word.toLowerCase() in DRUMS ? `one drum of a track is said with it: beat.${word}` : `make one with: track ${word} -> <node>`}` });
+    const lacks = (word: string) => {
+        const names = now.tracks.slice(0, 12).map((track) => songId(nameOf(track)));
+        const more = now.tracks.length > names.length ? `, and ${now.tracks.length - names.length} more` : '';
+        return { refused: `there is no track ${word}${now.tracks.length ? `; there are ${names.join(', ')}${more}` : ''}; ${word.toLowerCase() in DRUMS ? `one drum of a track is said with it: beat.${word}` : `make one with: track ${word} -> <node>`}` };
+    };
     const sections = () => (now.locations ?? []).filter(({ kind }) => kind === 'section');
     const isNamed = (name: string, said: string) => name.toLowerCase() === said.toLowerCase();
     const noSection = (word: string) => ({ refused: `there is no section ${word}${sections().length ? `; there are ${sections().map(({ name }) => name).join(', ')}` : ''}; make one with: section <first bar> <last bar> <Name>` });
     const written: Written[] = [];
     let count = 0;
+    const noteOpIndices = ops.flatMap((op, idx) => (op.op === 'notes' || op.op === 'chords' || op.op === 'drums' ? [idx] : []));
 
     for (const [at, op] of ops.entries()) {
         const tb = timebase(now);
@@ -646,7 +727,8 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                     plan.tracks.set(op.id, songId(nameOf(there)));
                     break;
                 }
-                const player = now.tracks.find((track) => track.ref === op.to);
+                ensureIndex();
+                const player = byRef.get(op.to);
                 const why = player ? `${op.to} has the track ${songId(nameOf(player))} already: write its notes there, or record there again for another take. For a track beside it, add another node` : players.whyNot(op.to);
                 if (why) return { refused: why };
                 const id = addTrack(op.id, op.to);
@@ -661,7 +743,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 sayEach(partly(track.clips, from, to));
                 // What is left of a recording stays where it is.
                 if (!keys) put(...cutSounds(now, [nameOf(track)], [from, to], mint));
-                put(...clearing(now, now.tracks.find((other) => nameOf(other) === nameOf(track))!, from, to, mint, keys));
+                put(...clearing(now, trackByKey(nameOf(track))!, from, to, mint, keys));
                 put(...unplayed(now, track));
                 break;
             }
@@ -676,11 +758,19 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 const { notes, start, end, instead } = laid;
                 if ((count += notes.length) > MOST_NOTES) return { refused: `that is more than ${MOST_NOTES} notes: write fewer bars and loop them` };
                 // One clip holds what the whole edit writes, not one for each line.
-                const later = ops.slice(at).flatMap((other) => ((other.op === 'notes' || other.op === 'chords' || other.op === 'drums') && find(other.track) === track ? [reachOf(tb, other)] : []));
-                const span = {
-                    from: Math.min(...later.map(({ start }) => barStart(tb, start))),
-                    to: Math.max(...later.map((other) => barEnd(tb, other.end))),
-                };
+                let spanFrom = barStart(tb, start);
+                let spanTo = barEnd(tb, end);
+                for (const idx of noteOpIndices) {
+                    if (idx <= at) continue;
+                    const other = ops[idx] as NotesOp | ChordsOp | DrumsOp;
+                    if (find(other.track) !== track) continue;
+                    const reach = reachOf(tb, other);
+                    const f = barStart(tb, reach.start);
+                    const t = barEnd(tb, reach.end);
+                    if (f < spanFrom) spanFrom = f;
+                    if (t > spanTo) spanTo = t;
+                }
+                const span = { from: spanFrom, to: spanTo };
                 for (const { from, to, keys } of instead) {
                     sayEach(partly(find(op.track)!.clips, from, to));
                     put(...clearing(now, find(op.track)!, from, to, mint, keys, true));
@@ -859,11 +949,15 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         }
     }
     if (written.length || ops.some(({ op }) => op === 'chosen')) {
+        let cachedNamer: ((key: number) => string) | undefined;
         plan.said.push(...whereWritten(timebase(now), written), ...whatIsWrong(song, now, written, {
             // The keys of a slicer are the pieces of a sample.
-            pitched: ({ ref }) => ![...DRUM_KINDS, SLICER].includes(players.kindOf(ref) ?? ''),
+            pitched: ({ ref }) => {
+                const kind = players.kindOf(ref) ?? '';
+                return !DRUM_KINDS.has(kind) && kind !== SLICER;
+            },
             reach: ({ ref }) => players.reach(ref),
-            keyName: namer(keyIn(now, players.kindOf)),
+            keyName: (pitch) => (cachedNamer ??= namer(keyIn(now, players.kindOf)))(pitch),
             called: (track) => songId(nameOf(track)),
         }));
     }
@@ -889,9 +983,10 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
 
     /** A new last track that plays `ref`, called what `word` says. Its id is free. */
     function addTrack(word: string, ref: string): string {
+        ensureIndex();
         const asked = plain(word);
         let id = asked;
-        for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id) || isKeptFree(id); n++) id = `${asked}-${n}`;
+        for (let n = 2; players.taken(id) || bySongId.has(id) || isKeptFree(id); n++) id = `${asked}-${n}`;
         put({ kind: 'addTrack', index: now.tracks.length, track: toldApart({ id, name: titled(word), ref, clips: [] }, now.tracks) });
         return id;
     }
@@ -922,7 +1017,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         if (!points.length) return null;
         const placed = points.map((point) => ({ tick: tickOf(tb, point), value: point.value })).sort((a, b) => a.tick - b.tick);
         const lane: AutomationLane = { id: mint('lane'), ref, param: 0, points: placed, ...(steps ? {} : { interp: 'Linear' as const }) };
-        put({ kind: 'addAutomationLane', trackId: nameOf(holder), index: now.tracks.find((track) => nameOf(track) === nameOf(holder))!.automation?.length ?? 0, lane });
+        put({ kind: 'addAutomationLane', trackId: nameOf(holder), index: trackByKey(nameOf(holder))!.automation?.length ?? 0, lane });
         plan.lanes.set(nameOf(holder), lane.id!);
         return null;
     }
@@ -941,32 +1036,47 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
 
     /** Put notes on a track: in the clip that is there, else in a new one over the free bars of `span`. */
     function write(track: ArrangementTrack, notes: readonly ArrangementNote[], span: { from: number; to: number }): string | null {
+        const trackKey = nameOf(track);
+        const tb = timebase(now);
         const inside = new Map<string, ArrangementNote[]>();
         for (const one of notes) {
-            const clips = now.tracks.find((other) => nameOf(other) === nameOf(track))!.clips;
+            const clips = trackByKey(trackKey)!.clips;
             // One that comes a little early goes with the bar behind the line, and no earlier than its clip.
-            const line = meantAt(timebase(now), one);
+            const line = meantAt(tb, one);
             const note = line > one.tick && !clips.some((clip) => clip.startTick < line && clip.startTick + clip.lengthTick > line) ? { ...one, tick: line, durTick: one.tick + one.durTick - line } : one;
             const midi = (clip: ArrangementClip) => now.sources?.[clip.sourceId]?.kind === 'midi' && !clip.locked && !clip.mute;
             const over = (clip: ArrangementClip) => note.tick >= clip.startTick && note.tick < clip.startTick + clip.lengthTick;
             let clip = clips.find((one) => over(one) && midi(one));
             if (clip?.round) {
                 sayEach([clip]);
-                clip = now.tracks.flatMap((other) => other.clips).find((one) => one.id === clip!.id)!;
+                clip = trackByKey(trackKey)!.clips.find((one) => one.id === clip!.id)!;
             }
             if (!clip) {
-                if (clips.some(over)) return `${songId(nameOf(track))} holds something else than notes there: write them on another track`;
-                const from = Math.max(span.from, ...clips.filter((one) => one.startTick < note.tick).map((one) => one.startTick + one.lengthTick));
-                const to = Math.min(span.to, ...clips.filter((one) => one.startTick > note.tick).map((one) => one.startTick));
+                if (clips.some(over)) return `${songId(trackKey)} holds something else than notes there: write them on another track`;
+                let from = span.from;
+                let to = span.to;
+                for (const other of clips) {
+                    if (other.startTick < note.tick) {
+                        const otherEnd = other.startTick + other.lengthTick;
+                        if (otherEnd > from) from = otherEnd;
+                    } else if (other.startTick > note.tick && other.startTick < to) {
+                        to = other.startTick;
+                    }
+                }
                 const sourceId = mint('src:midi');
-                const name = track.name ?? nameOf(track);
+                const name = track.name ?? trackKey;
                 clip = { id: mint('clip'), sourceId, startTick: from, lengthTick: to - from };
-                put({ kind: 'compound', verbs: [{ kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: [], lengthTick: to - from } }, { kind: 'addClip', trackId: nameOf(track), clip }] });
+                put({ kind: 'compound', verbs: [{ kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: [], lengthTick: to - from } }, { kind: 'addClip', trackId: trackKey, clip }] });
             }
-            inside.set(clip.id!, [...(inside.get(clip.id!) ?? []), { ...note, tick: tickInSource(clip, note.tick) }]);
+            let bucket = inside.get(clip.id!);
+            if (!bucket) {
+                bucket = [];
+                inside.set(clip.id!, bucket);
+            }
+            bucket.push({ ...note, tick: tickInSource(clip, note.tick) });
         }
         for (const [clipId, theirs] of inside) {
-            const clip = now.tracks.flatMap(({ clips }) => clips).find(({ id }) => id === clipId)!;
+            const clip = trackByKey(trackKey)!.clips.find(({ id }) => id === clipId)!;
             const source = now.sources?.[clip.sourceId];
             if (source?.kind === 'midi' && isLent(now, clip)) put(...ownNotes(source, clip, mint));
             const drawn = drawNotes(now, clipId, theirs, mint);
@@ -1049,13 +1159,24 @@ function cutSounds(song: Arrangement, trackIds: readonly string[], edges: readon
 /** Whether another clip plays the same notes: those stay with it. */
 const isLent = (song: Arrangement, clip: ArrangementClip): boolean => song.tracks.some(({ clips }) => clips.some((other) => other.id !== clip.id && other.sourceId === clip.sourceId));
 
+/** How many clips play each source in `song`. */
+function sourceRefCounts(song: Arrangement): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const track of song.tracks) {
+        for (const clip of track.clips) counts.set(clip.sourceId, (counts.get(clip.sourceId) ?? 0) + 1);
+    }
+    return counts;
+}
+
 /** The verbs that empty a part of a track, or of some of its keys: a clip that lies in it goes, unless it is to `stay` for others, and one that reaches out of it loses its notes there. */
 function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: number, mint: (prefix: string) => string, keys?: ReadonlySet<number>, stay = false): Verb[] {
     const verbs: Verb[] = [];
+    let refCounts: Map<string, number> | undefined;
     for (const clip of track.clips) {
         const end = clip.startTick + clip.lengthTick;
         if (clip.locked || end <= from || clip.startTick >= to) continue;
-        const lent = isLent(song, clip);
+        refCounts ??= sourceRefCounts(song);
+        const lent = (refCounts.get(clip.sourceId) ?? 0) > 1;
         if (!keys && (!stay || lent) && clip.startTick >= from && end <= to) {
             verbs.push({ kind: 'removeClip', clipId: clip.id! });
             continue;
@@ -1282,7 +1403,15 @@ interface Part {
 /** A voice in parts: whole bars that come again are told once. */
 function partsOf(tb: Timebase, voice: readonly Chord[]): Part[] {
     const bars = new Map<number, Chord[]>();
-    for (const chord of voice) bars.set(barOf(tb, chord.tick), [...(bars.get(barOf(tb, chord.tick)) ?? []), chord]);
+    for (const chord of voice) {
+        const bar = barOf(tb, chord.tick);
+        let list = bars.get(bar);
+        if (!list) {
+            list = [];
+            bars.set(bar, list);
+        }
+        list.push(chord);
+    }
     const last = barOf(tb, voice.at(-1)!.tick);
     const span = (from: number, count: number) => Array.from({ length: count }, (_, i) => bars.get(from + i) ?? []).flat();
     const looks = (from: number, count: number) => {

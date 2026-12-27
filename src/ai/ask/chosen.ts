@@ -65,23 +65,48 @@ export const STRETCH_LINE = `bars from <bar.beat> to <bar.beat> [<track> ...] ${
 export function heldOf(song: Arrangement, chosen: ChosenInSong, every = 'range' in chosen): Held[] {
     const held: Held[] = [];
     const seen = new Set<string>();
-    const ids = new Set('noteIds' in chosen ? chosen.noteIds : 'clipIds' in chosen ? chosen.clipIds : chosen.range.trackIds);
+    const isRange = 'range' in chosen;
+    const isClips = 'clipIds' in chosen;
+    const isNotes = 'noteIds' in chosen;
+    const ids = new Set(isNotes ? chosen.noteIds : isClips ? chosen.clipIds : chosen.range.trackIds);
+    if (!ids.size) return held;
+    const ppq = song.ppq ?? DEFAULT_PPQ;
     for (const track of song.tracks) {
+        if (isRange && !ids.has(track.id ?? track.ref)) continue;
         for (const clip of track.clips) {
             const end = clip.startTick + clip.lengthTick;
-            const whole = 'clipIds' in chosen ? ids.has(clip.id!) : 'range' in chosen && ids.has(track.id ?? track.ref) && clip.startTick >= chosen.range.fromTick && end <= chosen.range.toTick;
+            if (isClips && !ids.has(clip.id!)) continue;
+            if (isRange && (clip.startTick >= chosen.range.toTick || end <= chosen.range.fromTick)) continue;
+            const whole = isClips ? true : isRange && clip.startTick >= chosen.range.fromTick && end <= chosen.range.toTick;
             const source = song.sources?.[clip.sourceId];
-            const rounds = roundsOf(clip);
-            const notes = (source?.kind === 'midi' ? source.notes : [])
-                .flatMap((note) => heardOf(note, clip, rounds)
-                    .filter(({ tick, shift }) => tick === note.tick + shift)
-                    .slice(0, every ? undefined : 1)
-                    .map(({ tick, endTick }) => ({ note, at: tick, end: endTick })))
-                .filter(({ note, at, end }) => {
-                    if ('range' in chosen) return ids.has(track.id ?? track.ref) && isWithin({ at, end }, chosen.range.fromTick, chosen.range.toTick, song.ppq ?? DEFAULT_PPQ);
-                    // Two clips may play one note: it is chosen once.
-                    return whole || ('noteIds' in chosen && ids.has(note.id!) && !seen.has(note.id!) && seen.add(note.id!));
-                });
+            const notes: Held['notes'] = [];
+            if (source?.kind === 'midi' && source.notes.length) {
+                const rounds = roundsOf(clip);
+                for (const note of source.notes) {
+                    if (isNotes && !whole) {
+                        if (!ids.has(note.id!) || seen.has(note.id!)) continue;
+                    }
+                    const heard = heardOf(note, clip, rounds);
+                    let taken = 0;
+                    for (const h of heard) {
+                        if (h.tick !== note.tick + h.shift) continue;
+                        if (!every && taken >= 1) break;
+                        taken++;
+                        const at = h.tick;
+                        const noteEnd = h.endTick;
+                        if (isRange) {
+                            if (isWithin({ at, end: noteEnd }, chosen.range.fromTick, chosen.range.toTick, ppq)) {
+                                notes.push({ note, at, end: noteEnd });
+                            }
+                        } else if (whole) {
+                            notes.push({ note, at, end: noteEnd });
+                        } else if (isNotes && !seen.has(note.id!)) {
+                            seen.add(note.id!);
+                            notes.push({ note, at, end: noteEnd });
+                        }
+                    }
+                }
+            }
             if (whole || notes.length) held.push({ track, clip, whole, notes });
         }
     }

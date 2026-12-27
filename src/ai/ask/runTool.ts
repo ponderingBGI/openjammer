@@ -379,12 +379,29 @@ function unheardAt({ model, prefix }: Scope, added: readonly string[], patch: Co
         const kind = model.kinds.get(node.kind);
         return kind?.in.some(isSound) && !kind.out.some(isSound) ? [id] : [];
     });
-    const wires = [...patch.wires].map(([to, from]) => [to.slice(0, to.indexOf('.')), from.slice(0, from.indexOf('.'))] as const);
+    const revAdj = new Map<string, string[]>();
+    for (const [to, from] of patch.wires) {
+        const toNode = to.slice(0, to.indexOf('.'));
+        const fromNode = from.slice(0, from.indexOf('.'));
+        let list = revAdj.get(toNode);
+        if (!list) {
+            list = [];
+            revAdj.set(toNode, list);
+        }
+        list.push(fromNode);
+    }
     const reaching = (these: readonly string[]) => {
-        const all = new Set(these);
-        for (let size = -1; size < all.size; ) {
-            size = all.size;
-            for (const [to, from] of wires) if (all.has(to)) all.add(from);
+        const all = new Set<string>(these);
+        const queue = [...all];
+        for (let head = 0; head < queue.length; head++) {
+            const next = revAdj.get(queue[head]!);
+            if (!next) continue;
+            for (const fromNode of next) {
+                if (!all.has(fromNode)) {
+                    all.add(fromNode);
+                    queue.push(fromNode);
+                }
+            }
         }
         return all;
     };
