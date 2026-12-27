@@ -12,29 +12,89 @@ import type {
 
 const keyCollator = new Intl.Collator();
 
+function notePrefixOf(id: string): { prefix: string; index: number } | null {
+    const dot = id.lastIndexOf('.n');
+    if (dot <= 0) return null;
+    const start = dot + 2;
+    if (start >= id.length) return null;
+    if (id.length - start > 1 && id.charCodeAt(start) === 48) return null;
+    let num = 0;
+    for (let k = start; k < id.length; k++) {
+        const d = id.charCodeAt(k) - 48;
+        if (d < 0 || d > 9) return null;
+        num = num * 10 + d;
+    }
+    return { prefix: id.slice(0, start), index: num };
+}
+
+function isCanonicalNoteId(id: string | undefined, sourceId: string, expectedIndex: number): boolean {
+    if (!id) return false;
+    const slen = sourceId.length;
+    if (id.length <= slen + 2 || id.charCodeAt(slen) !== 46 || id.charCodeAt(slen + 1) !== 110) return false;
+    const start = slen + 2;
+    if (id.length - start > 1 && id.charCodeAt(start) === 48) return false;
+    let num = 0;
+    for (let k = start; k < id.length; k++) {
+        const d = id.charCodeAt(k) - 48;
+        if (d < 0 || d > 9) return false;
+        num = num * 10 + d;
+    }
+    if (num !== expectedIndex) return false;
+    for (let k = slen - 1; k >= 0; k--) {
+        if (id.charCodeAt(k) !== sourceId.charCodeAt(k)) return false;
+    }
+    return true;
+}
+
 class IdMint {
     private readonly seen = new Set<string>();
+    private readonly noteRanges = new Map<string, number>();
+    private readonly seenNotePrefixes = new Set<string>();
     private counter: number;
 
     constructor(counter = 0) {
         this.counter = Math.max(0, Math.floor(counter));
     }
 
+    private has(id: string): boolean {
+        if (this.seen.has(id)) return true;
+        if (this.noteRanges.size === 0) return false;
+        const parsed = notePrefixOf(id);
+        if (!parsed) return false;
+        const count = this.noteRanges.get(parsed.prefix);
+        return count !== undefined && parsed.index < count;
+    }
+
+    private record(id: string): void {
+        this.seen.add(id);
+        const parsed = notePrefixOf(id);
+        if (parsed) this.seenNotePrefixes.add(parsed.prefix);
+    }
+
+    /** Reserve canonical `${sourceId}.n0..count-1` in O(1) when no prior id shares that prefix. */
+    tryReserveNoteRange(sourceId: string, count: number): boolean {
+        if (count === 0) return true;
+        const prefix = `${sourceId}.n`;
+        if (this.noteRanges.has(prefix) || this.seenNotePrefixes.has(prefix)) return false;
+        this.noteRanges.set(prefix, count);
+        return true;
+    }
+
     take(existing: string | undefined, fallback: string): string {
         let id = existing && existing.length > 0 ? existing : fallback;
-        if (this.seen.has(id)) {
+        if (this.has(id)) {
             let n = 2;
-            while (this.seen.has(`${id}#${n}`)) n++;
+            while (this.has(`${id}#${n}`)) n++;
             id = `${id}#${n}`;
         }
-        this.seen.add(id);
+        this.record(id);
         return id;
     }
 
     takeIndexed(existing: string | undefined, prefix: string, index: number): string {
         if (existing && existing.length > 0) {
-            if (!this.seen.has(existing)) {
-                this.seen.add(existing);
+            if (!this.has(existing)) {
+                this.record(existing);
                 return existing;
             }
             return this.take(existing, existing);
@@ -45,8 +105,8 @@ class IdMint {
     midiSourceId(): string {
         let id: string;
         do id = `src:midi:m${this.counter++}`;
-        while (this.seen.has(id));
-        this.seen.add(id);
+        while (this.has(id));
+        this.record(id);
         return id;
     }
 
@@ -113,12 +173,13 @@ function normalizeTrack(
     const orderedClips = stableClips(track.clips);
     const clipPrefix = `${id}.c`;
     const clips = new Array<ArrangementClip>(orderedClips.length);
+    const hasAliases = sourceAliases.size > 0;
     for (let clipIndex = 0; clipIndex < orderedClips.length; clipIndex++) {
         const clip = orderedClips[clipIndex]!;
         clips[clipIndex] = {
             ...clip,
             id: mint.takeIndexed(clip.id, clipPrefix, clipIndex),
-            sourceId: sourceAliases.get(clip.sourceId) ?? clip.sourceId,
+            sourceId: hasAliases ? (sourceAliases.get(clip.sourceId) ?? clip.sourceId) : clip.sourceId,
         };
     }
     const out: ArrangementTrack = { ...track, id, clips };
@@ -167,16 +228,43 @@ export function normalizeArrangement(arr: Arrangement): Arrangement {
             const id = source.kind === 'midi' && !preferred
                 ? mint.midiSourceId()
                 : mint.takeIndexed(preferred, 's', sourceCount);
-            if (id !== key) needsResort = true;
-            sourceAliases.set(key, id);
-            sourceAliases.set(source.id, id);
+            if (id !== key) {
+                needsResort = true;
+                sourceAliases.set(key, id);
+            }
+            if (source.id !== id) sourceAliases.set(source.id, id);
             if (source.kind === 'midi') {
                 const srcNotes = source.notes;
-                const notePrefix = `${id}.n`;
                 const notes = new Array<ArrangementNote>(srcNotes.length);
+                let allCanonical = true;
+                let anyMissing = false;
                 for (let i = 0; i < srcNotes.length; i++) {
-                    const note = srcNotes[i]!;
-                    notes[i] = { ...note, id: mint.takeIndexed(note.id, notePrefix, i) };
+                    const nid = srcNotes[i]!.id;
+                    if (!nid || nid.length === 0) {
+                        anyMissing = true;
+                    } else if (!isCanonicalNoteId(nid, id, i)) {
+                        allCanonical = false;
+                        break;
+                    }
+                }
+                if (allCanonical && mint.tryReserveNoteRange(id, srcNotes.length)) {
+                    if (anyMissing) {
+                        const notePrefix = `${id}.n`;
+                        for (let i = 0; i < srcNotes.length; i++) {
+                            const note = srcNotes[i]!;
+                            notes[i] = note.id ? { ...note } : { ...note, id: `${notePrefix}${i}` };
+                        }
+                    } else {
+                        for (let i = 0; i < srcNotes.length; i++) {
+                            notes[i] = { ...srcNotes[i]! };
+                        }
+                    }
+                } else {
+                    const notePrefix = `${id}.n`;
+                    for (let i = 0; i < srcNotes.length; i++) {
+                        const note = srcNotes[i]!;
+                        notes[i] = { ...note, id: mint.takeIndexed(note.id, notePrefix, i) };
+                    }
                 }
                 normalizedSources[id] = { ...source, id, notes };
             } else {
