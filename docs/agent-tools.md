@@ -118,7 +118,7 @@ set, both go by the key the notes are in. Where a line asks for bars it takes th
 (`clear lead Verse`, `bars Verse copy Chorus`, `src/ai/ask/sectionBars.ts`), and `beat.hat` is one drum of a track:
 `bars 1 8 beat.hat swing 60`.
 
-`look` at `song` reads the music alone, and with `of` some bars of it (`5 8`, or a section). Notes are read four bars
+`look` at `song` reads the music alone, and with `of` narrows it to bars (`5 8`), a section (`Chorus`), specific tracks (`lead, bass` or `lead, bass 5 8` or `lead Chorus`), a compact paginated outline (`summary`, `summary page 2`), or paginated track notes (`page 2`). `look` at `patch` also takes `of` to read a structured `summary [page N]` or search nodes, wires, and matching tracks by word (e.g. `of="reverb"`). On large patches or songs that would otherwise exceed the 24,000-character answer limit, `look patch` and `look song` return the structured summary automatically instead of truncating mid-file (`src/ai/ask/lookSummary.ts`). Notes are read four bars
 a line with `|` between the bars, and bars that come again once (`x4`). A track that was played by a hand, or that
 `loose` made uneven, is read as it is meant (`src/ai/ask/straight.ts`): on the beat, chords struck together, and as
 hard as it mostly is at that place of the bar. A line behind the tracks says which are read so, how far off the beat

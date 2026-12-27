@@ -46,7 +46,7 @@ import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './m
 import { printPlayed, takePlayed } from './played';
 import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
 import { madeBy, takeBack } from './takeBack';
-import { barsAsked, barsOfSections } from './sectionBars';
+import { isHugePatch, parseSongLook, printPatchFiltered, printPatchSummary, printSongSummary, SONG_PAGE_SIZE } from './lookSummary';
 import { reportOfWork, type Mending } from '../assistant/ears';
 import { systemText } from './loop';
 import { ASK_TOOLS, isAskToolName } from './toolbox';
@@ -335,8 +335,13 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
 export function printAll(binding: CoreGraphBinding): string {
     const model = binding.model();
     const { arrangement, loopEnabled } = useArrangementStore.getState();
+    const waits = printWaits();
+    if (isHugePatch(model, arrangement)) {
+        return printPatchSummary(model, binding.session.insides, arrangement, loopEnabled, waits);
+    }
     const music = arrangement?.tracks.length ? printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind, sendsOf(model.patch)) : '';
-    return [printLevels(model, binding.session.insides), music, printWaits()].filter(Boolean).join('\n');
+    const full = [printLevels(model, binding.session.insides), music, waits].filter(Boolean).join('\n');
+    return full.length > MOST_TEXT ? printPatchSummary(model, binding.session.insides, arrangement, loopEnabled, waits) : full;
 }
 
 /** What they have chosen on the timeline, in words: what `chosen` lines work on. */
@@ -422,14 +427,37 @@ const KINDS_ROOM = 16_000;
 async function look(binding: CoreGraphBinding, what: string, of: string): Promise<ToolAnswer> {
     const model = binding.model();
     switch (what) {
-        case 'patch':
+        case 'patch': {
+            if (of) {
+                const { arrangement, loopEnabled } = useArrangementStore.getState();
+                return { ok: true, text: [printPatchFiltered(model, binding.session.insides, arrangement, loopEnabled, of, printWaits()), chosenNow(binding)].filter(Boolean).join('\n') };
+            }
             return { ok: true, text: [printAll(binding) || 'The canvas is empty.', chosenNow(binding)].filter(Boolean).join('\n') };
+        }
         case 'song': {
             const { arrangement, loopEnabled } = useArrangementStore.getState();
             if (!arrangement?.tracks.length) return { ok: true, text: 'There is no music on the timeline yet.' };
-            const bars = of ? barsAsked(of, barsOfSections(arrangement)) : undefined;
-            if (typeof bars === 'string') return no(`look: ${bars}`);
-            return { ok: true, text: printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind, sendsOf(model.patch), bars) };
+            const kindOf = (id: string) => model.patch.nodes.get(id)?.kind;
+            const sends = sendsOf(model.patch);
+            const query = parseSongLook(of, arrangement);
+            if ('error' in query) return no(`look: ${query.error}`);
+            if (query.mode === 'summary') return { ok: true, text: printSongSummary(arrangement, loopEnabled, kindOf, sends, query.page) };
+            if (query.mode === 'page') {
+                const totalPages = Math.max(1, Math.ceil(arrangement.tracks.length / SONG_PAGE_SIZE));
+                const clamped = Math.max(1, Math.min(query.page, totalPages));
+                const start = (clamped - 1) * SONG_PAGE_SIZE;
+                const slice = arrangement.tracks.slice(start, start + SONG_PAGE_SIZE);
+                const body = printMusic(arrangement, loopEnabled, kindOf, sends, query.bars, slice);
+                const head = `# Tracks ${start + 1}-${start + slice.length} of ${arrangement.tracks.length} (page ${clamped}/${totalPages})${totalPages > 1 ? ` — next: look song of="page ${clamped < totalPages ? clamped + 1 : 1}"` : ''}`;
+                return { ok: true, text: `${head}\n${body}` };
+            }
+            if (query.mode === 'filter') {
+                const text = printMusic(arrangement, loopEnabled, kindOf, sends, query.bars, query.tracks);
+                return { ok: true, text };
+            }
+            if (isHugePatch(model, arrangement)) return { ok: true, text: printSongSummary(arrangement, loopEnabled, kindOf, sends) };
+            const full = printMusic(arrangement, loopEnabled, kindOf, sends);
+            return { ok: true, text: full.length > MOST_TEXT ? printSongSummary(arrangement, loopEnabled, kindOf, sends) : full };
         }
         case 'lines': {
             const help = lineHelp(of);

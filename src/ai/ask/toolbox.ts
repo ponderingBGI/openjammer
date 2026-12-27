@@ -69,10 +69,10 @@ export const ASK_TOOLS: readonly AskTool[] = [
         name: 'look',
         reads: true,
         description:
-            'Look at something: `patch` (every node, value and wire, and the music, as the lines of `edit`), `song` (the music alone; `of` some bars of it, 5 8, or a section), `kinds` (what nodes there are, with their ports; `of` narrows by a word), `lines` (all about a line of `edit`; `of` is its word, or several), `node` (one node: ports, wires, trouble, how loud it is; `of` is its id), `mix` (how loud everything is beside everything else, heard for four seconds as it plays: once before you balance a mix and once after, never node by node; `of` a group hears inside it), `sound` (the sound card, plugins, and what the engine said lately; first thing to read when something is wrong).',
+            'Look at something: `patch` (nodes, values, wires, and music as lines of `edit`, or an automatic summary on large patches; `of` narrows by a word, `summary`, or `summary page 2`), `song` (the music alone; `of` takes bars like `5 8`, a section, track names like `lead, bass 5 8`, `summary [page N]`, or `page N`), `kinds` (what nodes there are, with their ports; `of` narrows by a word), `lines` (all about a line of `edit`; `of` is its word, or several), `node` (one node: ports, wires, trouble, how loud it is; `of` is its id), `mix` (how loud everything is beside everything else, heard for four seconds as it plays: once before you balance a mix and once after, never node by node; `of` a group hears inside it), `sound` (the sound card, plugins, and what the engine said lately; first thing to read when something is wrong).',
         parameters: {
             type: 'object',
-            properties: { what: { type: 'string', enum: ['patch', 'song', 'lines', 'kinds', 'node', 'mix', 'sound'] }, of: text('Bars or a section for `song`, a word for `kinds`, words like share or at for `lines`, a node id for `node`, a group for `mix`.') },
+            properties: { what: { type: 'string', enum: ['patch', 'song', 'lines', 'kinds', 'node', 'mix', 'sound'] }, of: text('For `patch`: `summary [page N]` or a search word. For `song`: bars (`5 8`), section, tracks (`lead, bass 5 8`), `summary [page N]`, or `page N`. A word for `kinds`, words like `share at` for `lines`, a node id for `node`, a group for `mix`.') },
             required: ['what'],
             additionalProperties: false,
         },

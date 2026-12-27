@@ -44,13 +44,30 @@ const asWritten = (ticks: number, ppq: number): number | undefined => [24, 16, 2
 
 /** The notes of a track as they are meant, or null when they are written so already. */
 export function straightened(tb: Timebase, notes: readonly HeardNote[], drums: boolean): Straight | null {
+    if (!notes.length) return null;
     const { ppq } = tb;
-    const between = new Set(notes.map(({ tick }) => tick - barStart(tb, tick)).filter((at) => asWritten(at, ppq) === undefined).map((at) => at % ppq));
-    const uneven = (voice: readonly HeardNote[]) => new Set(voice.map(({ vel }) => vel)).size > WAYS;
-
+    const between = new Set<number>();
     // Each drum has a beat of its own: the hats may swing over a straight kick.
     const voices = new Map<number, HeardNote[]>();
-    for (const note of notes) voices.set(drums ? note.key : 0, [...(voices.get(drums ? note.key : 0) ?? []), note]);
+    for (const note of notes) {
+        const at = note.tick - barStart(tb, note.tick);
+        if (asWritten(at, ppq) === undefined) between.add(at % ppq);
+        const key = drums ? note.key : 0;
+        let list = voices.get(key);
+        if (!list) {
+            list = [];
+            voices.set(key, list);
+        }
+        list.push(note);
+    }
+    const uneven = (voice: readonly HeardNote[]) => {
+        const vels = new Set<number>();
+        for (const { vel } of voice) {
+            vels.add(vel);
+            if (vels.size > WAYS) return true;
+        }
+        return false;
+    };
     if (between.size <= PLACES && ![...voices.values()].some(uneven)) return null;
     const offs: number[] = [];
     let swing: Straight['swing'];
@@ -82,7 +99,15 @@ export function straightened(tb: Timebase, notes: readonly HeardNote[], drums: b
     const off = offs.sort((a, b) => a - b)[Math.floor(offs.length * 0.95)] ?? 0;
     const placeOf = ({ tick, key }: HeardNote) => `${drums ? key : ''} ${tick - barStart(tb, tick)}`;
     const hard = new Map<string, number[]>();
-    for (const note of straight) hard.set(placeOf(note), [...(hard.get(placeOf(note)) ?? []), note.vel]);
+    for (const note of straight) {
+        const key = placeOf(note);
+        let list = hard.get(key);
+        if (!list) {
+            list = [];
+            hard.set(key, list);
+        }
+        list.push(note.vel);
+    }
     const evenly = (note: HeardNote) => {
         const usual = mean(hard.get(placeOf(note))!);
         const vel = Math.round((Math.abs(note.vel - usual) <= EVEN ? usual : note.vel) / 5) * 5;
