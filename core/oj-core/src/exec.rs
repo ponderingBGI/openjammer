@@ -708,21 +708,39 @@ impl Engine {
     /// Take over what waits for the inputs of nodes that are in both
     /// programs, where still nothing is wired into them.
     fn carry_pours(&mut self, old: &Engine) {
-        for pour in &old.pours {
-            let was = &old.program.steps[pour.step];
-            let same = |step: &Step| {
-                self.program.nodes[step.node as usize] == old.program.nodes[was.node as usize]
-                    && self.program.kinds[step.kind as usize]
-                        == old.program.kinds[was.kind as usize]
-            };
-            let Some(step) = self.program.steps.iter().position(same) else {
-                continue;
-            };
-            let input = self.program.steps[step].ins.get(pour.input);
-            if input.is_some_and(|input| input.slot == Slot::Stream(SILENCE)) {
-                self.pours.push(pour.moved(step));
-                self.seat(self.pours.len() - 1);
+        if old.pours.is_empty() {
+            return;
+        }
+        let mut added = Vec::new();
+        {
+            let steps: BTreeMap<(&str, &str), usize> =
+                gathered(self.program.steps.iter().enumerate().map(|(at, step)| {
+                    (
+                        (
+                            self.program.nodes[step.node as usize].as_str(),
+                            self.program.kinds[step.kind as usize].as_str(),
+                        ),
+                        at,
+                    )
+                }));
+            for pour in &old.pours {
+                let was = &old.program.steps[pour.step];
+                let key = (
+                    old.program.nodes[was.node as usize].as_str(),
+                    old.program.kinds[was.kind as usize].as_str(),
+                );
+                let Some(&step) = steps.get(&key) else {
+                    continue;
+                };
+                let input = self.program.steps[step].ins.get(pour.input);
+                if input.is_some_and(|input| input.slot == Slot::Stream(SILENCE)) {
+                    added.push(pour.moved(step));
+                }
             }
+        }
+        for pour in added {
+            self.pours.push(pour);
+            self.seat(self.pours.len() - 1);
         }
     }
 
@@ -1047,11 +1065,16 @@ impl Engine {
             let step = &old.program.steps[step];
             steps.get(&name(&old.program, step)).copied()
         };
+        let new_sources: BTreeMap<(usize, usize), usize> = gathered(
+            self.held
+                .sources
+                .iter()
+                .enumerate()
+                .map(|(at, s)| ((s.step, s.out), at)),
+        );
         let mut now = Vec::with_capacity(sources.len());
         for was in &sources {
-            let step = moved(was.step);
-            let at =
-                (self.held.sources.iter()).position(|s| (Some(s.step), s.out) == (step, was.out));
+            let at = moved(was.step).and_then(|step| new_sources.get(&(step, was.out)).copied());
             if let Some(at) = at {
                 self.held.sources[at].keys = was.keys;
             }
@@ -1556,15 +1579,28 @@ impl Engine {
     /// same id and kind: a wave goes on and a held key stays held through an
     /// edit elsewhere in the patch.
     fn carry_taps(&mut self, old: &Engine) {
+        if old.taps.is_empty() {
+            return;
+        }
+        let steps: BTreeMap<(&str, &str), usize> =
+            gathered(self.program.steps.iter().enumerate().map(|(at, step)| {
+                (
+                    (
+                        self.program.nodes[step.node as usize].as_str(),
+                        self.program.kinds[step.kind as usize].as_str(),
+                    ),
+                    at,
+                )
+            }));
         for (at, tap) in old.taps.iter().enumerate() {
             let was = &old.program.steps[tap.step];
-            let name = &old.program.nodes[was.node as usize];
-            let kind = &old.program.kinds[was.kind as usize];
-            let step = self.program.steps.iter().position(|step| {
-                self.program.nodes[step.node as usize] == *name
-                    && self.program.kinds[step.kind as usize] == *kind
-            });
-            let Some(step) = step else { continue };
+            let key = (
+                old.program.nodes[was.node as usize].as_str(),
+                old.program.kinds[was.kind as usize].as_str(),
+            );
+            let Some(&step) = steps.get(&key) else {
+                continue;
+            };
             let mut tap = tap.clone();
             if at >= old.tapped {
                 old.hear(&mut tap);

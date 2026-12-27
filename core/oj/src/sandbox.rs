@@ -1483,13 +1483,21 @@ impl Sandbox {
             player.then(|| program.nodes[step.node as usize].as_str())
         });
         self.songs.prepare(players, program);
+        let mut node_index: HashMap<&str, usize> = HashMap::with_capacity(program.nodes.len());
+        for (at, node) in program.nodes.iter().enumerate() {
+            node_index.entry(node.as_str()).or_insert(at);
+        }
+        let mut step_by_node: Vec<Option<&Step>> = vec![None; program.nodes.len()];
+        for step in program.all_steps() {
+            step_by_node[step.node as usize].get_or_insert(step);
+        }
         let tracks = crate::timeline::tracks(
             program,
             &|kind| matches!(targets[kind as usize], Target::Track(_)),
             &|kind| matches!(targets[kind as usize], Target::Transport),
         );
         for (node, _, connected) in &tracks {
-            if let Some(at) = program.nodes.iter().position(|n| n == node)
+            if let Some(&at) = node_index.get(node.as_str())
                 && let Some(plan) = self.plan.get_mut(at)
             {
                 plan.target = Target::Track(*connected);
@@ -1497,9 +1505,8 @@ impl Sandbox {
         }
         self.track_arms = (tracks.iter())
             .filter_map(|(node, transport, _)| {
-                let step = program
-                    .all_steps()
-                    .find(|step| program.nodes[step.node as usize] == *node)?;
+                let &at = node_index.get(node.as_str())?;
+                let step = step_by_node[at]?;
                 Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
             })
             .collect();
@@ -1537,8 +1544,9 @@ impl Sandbox {
             .filter(|step| matches!(targets[step.kind as usize], Target::Out))
             .map(|step| (program.nodes[step.node as usize].as_str(), is_cue(step)))
             .collect();
+        let out_set: HashSet<&str> = outs.iter().map(|(out, _)| *out).collect();
         self.outlets
-            .retain(|node, _| outs.iter().any(|(out, _)| out == node));
+            .retain(|node, _| out_set.contains(node.as_str()));
         // What only the headphones hear is not kept.
         self.pasts
             .prepare(outs.iter().filter(|(_, cue)| !cue).map(|(node, _)| *node));
@@ -1557,7 +1565,8 @@ impl Sandbox {
             recorder.then(|| (program.nodes[step.node as usize].as_str(), hears_input()))
         });
         self.recorders.prepare(recorders);
-        self.inlets.retain(|node, _| ins.contains(&node.as_str()));
+        let in_set: HashSet<&str> = ins.iter().copied().collect();
+        self.inlets.retain(|node, _| in_set.contains(node.as_str()));
         for node in ins {
             self.inlets.entry(node.to_string()).or_default();
         }
