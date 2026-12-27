@@ -284,7 +284,9 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
     };
     // A sound is heard once the keys rest on it, and no longer than it is looked at. While the song plays only when it is asked for: there may be an audience.
     const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
-    useEffect(() => () => { clearTimeout(resting.current); stopHearing(); }, [text]);
+    // What a command plays goes on when the field is gone.
+    const picked = useRef(false);
+    useEffect(() => () => { clearTimeout(resting.current); if (!picked.current) stopHearing(); }, [text]);
     /** The part one stands in. */
     const partAt = (at: number): Section | undefined => {
         let from = 0;
@@ -387,6 +389,8 @@ function Words({ text, offer, onText, onTyped, context, onAsk, onClose }: { text
             return say('');
         }
         if (control) return change(fit.action.setting!, control, fitting.indexOf(fit));
+        stopHearing();
+        picked.current = true;
         onClose();
         pickCommand(fit.action, { ...ctx, ...there }, text);
     };
