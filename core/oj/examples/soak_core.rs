@@ -435,8 +435,8 @@ fn main() {
     let budget_us = cfg.callback_frames as f64 / f64::from(SAMPLE_RATE) * 1e6;
 
     let mut wall_us = Vec::with_capacity(total_callbacks);
-    let mut cpu_us = Vec::with_capacity(total_callbacks);
-    let mut preempt_us = Vec::with_capacity(total_callbacks);
+    let mut cpu_us: Vec<f64> = Vec::with_capacity(total_callbacks);
+    let mut preempt_us: Vec<f64> = Vec::with_capacity(total_callbacks);
     let mut rss_samples: Vec<(f64, f64)> = Vec::new();
     let mut song_edit_times_ms: Vec<f64> = Vec::new();
 
@@ -476,14 +476,15 @@ fn main() {
             let w = t0.elapsed().as_secs_f64() * 1e6;
             let c = cpu0
                 .zip(thread_cpu_ns())
-                .map(|(a, b)| b.saturating_sub(a) as f64 / 1e3)
-                .unwrap_or(w);
+                .map(|(a, b)| b.saturating_sub(a) as f64 / 1e3);
             (w, c)
         });
         total_allocs += allocs;
         wall_us.push(w_us);
-        cpu_us.push(c_us);
-        preempt_us.push((w_us - c_us).max(0.0));
+        if let Some(c) = c_us {
+            cpu_us.push(c);
+            preempt_us.push((w_us - c).max(0.0));
+        }
 
         // Inject periodic live timeline note edits between callbacks
         if cfg.edit_every_blocks > 0 && cb > 0 && cb % cfg.edit_every_blocks == 0 {
@@ -520,31 +521,60 @@ fn main() {
     };
     let rss_drift_mib_per_min = rss_delta_mib.map(|d| round2(d / (soak_wall_s / 60.0).max(0.001)));
 
-    // First-quarter vs last-quarter CPU stability drift
-    let q = (cpu_us.len() / 4).max(1);
-    let q1_cpu = summarize_us(&cpu_us[..q], budget_us);
-    let q4_cpu = summarize_us(&cpu_us[cpu_us.len() - q..], budget_us);
     let wall_summary = summarize_us(&wall_us, budget_us);
-    let cpu_summary = summarize_us(&cpu_us, budget_us);
-    let preempt_summary = summarize_us(&preempt_us, budget_us);
+    let cpu_measured = !cpu_us.is_empty();
+    let cpu_summary = cpu_measured.then(|| summarize_us(&cpu_us, budget_us));
+    let preempt_summary = cpu_measured.then(|| summarize_us(&preempt_us, budget_us));
+
+    // First-quarter vs last-quarter stability drift (CPU when available, else wall)
+    let stability_series = if cpu_measured { &cpu_us } else { &wall_us };
+    let q = (stability_series.len() / 4).max(1);
+    let q1 = summarize_us(&stability_series[..q], budget_us);
+    let q4 = summarize_us(&stability_series[stability_series.len() - q..], budget_us);
+    let stability_json = if cpu_measured {
+        json!({
+            "basis": "cpu",
+            "q1_cpu_p50_us": q1["p50_us"],
+            "q4_cpu_p50_us": q4["p50_us"],
+            "q1_cpu_p99_us": q1["p99_us"],
+            "q4_cpu_p99_us": q4["p99_us"],
+        })
+    } else {
+        json!({
+            "basis": "wall",
+            "q1_cpu_p50_us": Value::Null,
+            "q4_cpu_p50_us": Value::Null,
+            "q1_cpu_p99_us": Value::Null,
+            "q4_cpu_p99_us": Value::Null,
+            "q1_wall_p50_us": q1["p50_us"],
+            "q4_wall_p50_us": q4["p50_us"],
+            "q1_wall_p99_us": q1["p99_us"],
+            "q4_wall_p99_us": q4["p99_us"],
+        })
+    };
 
     song_edit_times_ms.sort_by(f64::total_cmp);
     let edit_p50_ms = round2(percentile(&song_edit_times_ms, 0.50));
     let edit_max_ms = round2(song_edit_times_ms.last().copied().unwrap_or(0.0));
 
     let label = format!("soak_{}t", cfg.tracks);
-    let metrics = vec![
-        json!({ "scenario": label, "metric": "cpu.p50", "unit": "us", "direction": "lower-is-better", "value": cpu_summary["p50_us"] }),
-        json!({ "scenario": label, "metric": "cpu.p99", "unit": "us", "direction": "lower-is-better", "value": cpu_summary["p99_us"] }),
-        json!({ "scenario": label, "metric": "cpu.budget_pct", "unit": "%", "direction": "lower-is-better", "value": cpu_summary["budget_pct_mean"] }),
-        json!({ "scenario": label, "metric": "wall.p50", "unit": "us", "direction": "lower-is-better", "value": wall_summary["p50_us"] }),
-        json!({ "scenario": label, "metric": "wall.p99", "unit": "us", "direction": "lower-is-better", "value": wall_summary["p99_us"] }),
-        json!({ "scenario": label, "metric": "preempt.p99", "unit": "us", "direction": "lower-is-better", "value": preempt_summary["p99_us"] }),
-        json!({ "scenario": label, "metric": "audio_thread_allocs", "unit": "calls", "direction": "lower-is-better", "value": total_allocs }),
-        json!({ "scenario": label, "metric": "non_finite_samples", "unit": "samples", "direction": "lower-is-better", "value": non_finite }),
-        json!({ "scenario": label, "metric": "live_song_edit.p50", "unit": "ms", "direction": "lower-is-better", "value": edit_p50_ms }),
-        json!({ "scenario": label, "metric": "rss_delta_mib", "unit": "MiB", "direction": "lower-is-better", "value": rss_delta_mib.unwrap_or(0.0) }),
-    ];
+    let mut metrics = Vec::new();
+    if let Some(cpu) = &cpu_summary {
+        metrics.push(json!({ "scenario": label, "metric": "cpu.p50", "unit": "us", "direction": "lower-is-better", "value": cpu["p50_us"] }));
+        metrics.push(json!({ "scenario": label, "metric": "cpu.p99", "unit": "us", "direction": "lower-is-better", "value": cpu["p99_us"] }));
+        metrics.push(json!({ "scenario": label, "metric": "cpu.budget_pct", "unit": "%", "direction": "lower-is-better", "value": cpu["budget_pct_mean"] }));
+    }
+    metrics.push(json!({ "scenario": label, "metric": "wall.p50", "unit": "us", "direction": "lower-is-better", "value": wall_summary["p50_us"] }));
+    metrics.push(json!({ "scenario": label, "metric": "wall.p99", "unit": "us", "direction": "lower-is-better", "value": wall_summary["p99_us"] }));
+    if let Some(preempt) = &preempt_summary {
+        metrics.push(json!({ "scenario": label, "metric": "preempt.p99", "unit": "us", "direction": "lower-is-better", "value": preempt["p99_us"] }));
+    }
+    metrics.push(json!({ "scenario": label, "metric": "audio_thread_allocs", "unit": "calls", "direction": "lower-is-better", "value": total_allocs }));
+    metrics.push(json!({ "scenario": label, "metric": "non_finite_samples", "unit": "samples", "direction": "lower-is-better", "value": non_finite }));
+    metrics.push(json!({ "scenario": label, "metric": "live_song_edit.p50", "unit": "ms", "direction": "lower-is-better", "value": edit_p50_ms }));
+    if let Some(delta) = rss_delta_mib {
+        metrics.push(json!({ "scenario": label, "metric": "rss_delta_mib", "unit": "MiB", "direction": "lower-is-better", "value": delta }));
+    }
 
     let report = json!({
         "schema": "openjammer.perf.soak.v1",
@@ -556,15 +586,11 @@ fn main() {
         "notes_per_track": cfg.notes_per_track,
         "audio_seconds": cfg.audio_seconds,
         "soak_wall_seconds": round2(soak_wall_s),
+        "cpu_time_measured": cpu_measured,
         "cpu_us": cpu_summary,
         "wall_us": wall_summary,
         "preempt_us": preempt_summary,
-        "stability": {
-            "q1_cpu_p50_us": q1_cpu["p50_us"],
-            "q4_cpu_p50_us": q4_cpu["p50_us"],
-            "q1_cpu_p99_us": q1_cpu["p99_us"],
-            "q4_cpu_p99_us": q4_cpu["p99_us"],
-        },
+        "stability": stability_json,
         "integrity": {
             "audio_thread_allocs": total_allocs,
             "non_finite_samples": non_finite,
@@ -605,18 +631,30 @@ fn main() {
         "- Tracks: **{}** ({} active) | Audio soaked: **{:.1}s** ({} callbacks × {}f @ 48 kHz, budget {:.0} us)",
         cfg.tracks, active_tracks, cfg.audio_seconds, total_callbacks, cfg.callback_frames, budget_us
     );
-    println!(
-        "- Pure CPU time (`CLOCK_THREAD_CPUTIME_ID`): p50 **{} us** / p99 **{} us** ({}% mean budget, {} xruns)",
-        cpu_summary["p50_us"], cpu_summary["p99_us"], cpu_summary["budget_pct_mean"], cpu_summary["over_budget"]
-    );
-    println!(
-        "- Wall-clock time: p50 **{} us** / p99 **{} us** | OS preemption p99: **{} us**",
-        wall_summary["p50_us"], wall_summary["p99_us"], preempt_summary["p99_us"]
-    );
-    println!(
-        "- Stability (Q1 → Q4 CPU p50): **{} us → {} us** | Integrity: allocs=**{}**, NaN/Inf=**{}**, minflt=**{}**, peak=**{}**",
-        q1_cpu["p50_us"], q4_cpu["p50_us"], total_allocs, non_finite, total_minflt, round2(f64::from(peak_abs))
-    );
+    if let (Some(cpu), Some(preempt)) = (&cpu_summary, &preempt_summary) {
+        println!(
+            "- Pure CPU time (`CLOCK_THREAD_CPUTIME_ID`): p50 **{} us** / p99 **{} us** ({}% mean budget, {} xruns)",
+            cpu["p50_us"], cpu["p99_us"], cpu["budget_pct_mean"], cpu["over_budget"]
+        );
+        println!(
+            "- Wall-clock time: p50 **{} us** / p99 **{} us** | OS preemption p99: **{} us**",
+            wall_summary["p50_us"], wall_summary["p99_us"], preempt["p99_us"]
+        );
+        println!(
+            "- Stability (Q1 → Q4 CPU p50): **{} us → {} us** | Integrity: allocs=**{}**, NaN/Inf=**{}**, minflt=**{}**, peak=**{}**",
+            q1["p50_us"], q4["p50_us"], total_allocs, non_finite, total_minflt, round2(f64::from(peak_abs))
+        );
+    } else {
+        println!("- Pure CPU time: **unavailable** on this OS (reporting wall-clock only)");
+        println!(
+            "- Wall-clock time: p50 **{} us** / p99 **{} us** | OS preemption: **unavailable**",
+            wall_summary["p50_us"], wall_summary["p99_us"]
+        );
+        println!(
+            "- Stability (Q1 → Q4 wall p50): **{} us → {} us** | Integrity: allocs=**{}**, NaN/Inf=**{}**, minflt=**{}**, peak=**{}**",
+            q1["p50_us"], q4["p50_us"], total_allocs, non_finite, total_minflt, round2(f64::from(peak_abs))
+        );
+    }
     let fmt_opt = |v: Option<f64>| v.map_or_else(|| "n/a".to_string(), |x| format!("{x:.1}"));
     println!(
         "- Live song edits ({} injected): p50 **{} ms**, max **{} ms** | Memory RSS: **{} → {} MiB** (delta **{} MiB**)",
