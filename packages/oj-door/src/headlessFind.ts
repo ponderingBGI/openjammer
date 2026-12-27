@@ -233,13 +233,18 @@ function scoreText(haystack: string, id: string, terms: readonly string[]): numb
             score += 12;
         } else if (idLow.includes(term)) {
             score += 8;
-        } else if (haystack.includes(term)) {
-            score += 5;
         } else {
             const syns = SYNONYMS[term];
-            const synHit = syns?.find((s) => idLow.includes(s) || haystack.includes(s));
-            if (synHit) score += 3;
-            else return 0;
+            const exactKindSyn = syns?.find((s) => idLow === s || idLow.endsWith(`.${s}`));
+            if (exactKindSyn) {
+                score += 7;
+            } else if (haystack.includes(term)) {
+                score += 5;
+            } else {
+                const synHit = syns?.find((s) => idLow.includes(s) || haystack.includes(s));
+                if (synHit) score += 3;
+                else return 0;
+            }
         }
     }
     return score;

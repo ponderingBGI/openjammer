@@ -213,6 +213,11 @@ describe('HeadlessPages on CoreSession', () => {
             });
 
             try {
+                // Musical synonym "beat" ranks audio.drums first (above port-name substring hits)
+                const beatRes = await headless.call('find', { what: 'beat' });
+                expect(beatRes.ok, beatRes.text).toBe(true);
+                expect(beatRes.text.split('\n')[1]).toMatch(/^audio\.drums\b/);
+
                 // Musical synonym "echo" finds audio.delay
                 const echoRes = await headless.call('find', { what: 'echo' });
                 expect(echoRes.ok, echoRes.text).toBe(true);
@@ -238,6 +243,44 @@ describe('HeadlessPages on CoreSession', () => {
             }
         } finally {
             rmSync(sampleRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('wires multi-track shared-effect sends cleanly without colliding on target sound input', async () => {
+        const engine = new FakeEngine(['node clock ctl.transport bpm=120 autoplay=0', 'node out audio.out']);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        const headless = new HeadlessPages('/tmp/fake-share.oj', {
+            engine: {
+                patchPath: '/tmp/fake-share.oj',
+                session,
+                owned: false,
+                close: async () => session.close(),
+            },
+        });
+        try {
+            const edited = await headless.call('edit', {
+                lines: [
+                    'node keys audio.poly',
+                    'node lead audio.pluck',
+                    'wire keys.audio -> out.audio',
+                    'wire lead.audio -> out.audio',
+                    'track pad -> keys',
+                    'track mel -> lead',
+                    'share room audio.reverb <- pad=0.3 mel=0.35',
+                    'chords pad 1 | Dm9',
+                    'notes mel 1 D5:4',
+                ].join('\n'),
+            });
+            expect(edited.ok, edited.text).toBe(true);
+            // Both sends must be wired into a mixer feeding room (no collision on room's input).
+            const songText = await headless.call('look', { what: 'song' });
+            expect(songText.ok).toBe(true);
+            expect(songText.text).toContain('share room');
+            expect(songText.text).toContain('pad=0.3');
+            expect(songText.text).toContain('mel=0.35');
+        } finally {
+            await headless.close();
         }
     });
 });

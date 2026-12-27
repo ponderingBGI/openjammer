@@ -25,6 +25,7 @@ import {
 import { songId, songNames, type SongNames } from '../../../src/core/coreSongNotes';
 import { coreTrackParams, laneTrouble } from '../../../src/core/coreAutomation';
 import { isGroupKind } from '../../../src/core/coreGroups';
+import { patchAfter } from '../../../src/core/joins';
 import { effectOf } from '../../../src/core/passes';
 import { emptyDoc, songOpGroups, splitRef, type CoreDoc, type Kind, type KindPort } from '../../../src/core/protocol';
 import { recordedOf } from '../../../src/core/recorded';
@@ -154,6 +155,15 @@ export class HeadlessPages {
 
     async #ensureConnected(): Promise<HeadlessEngine> {
         if (this.#engine && this.#engine.session.status === 'live') return this.#engine;
+        // If a previously live engine died/disconnected mid-session, drop stale handles so we respawn cleanly.
+        if (this.#engine && this.#engine.session.status !== 'idle' && this.#engine.session.status !== 'connecting') {
+            const dead = this.#engine;
+            this.#engine = null;
+            this.#ready = null;
+            if (!this.#opts.engine) {
+                await dead.close().catch(() => {});
+            }
+        }
         if (this.#ready) return this.#ready;
         this.#ready = (async () => {
             const engine = this.#engine ?? (await openHeadlessEngine(this.#patchPath, this.#opts));
@@ -519,7 +529,7 @@ export class HeadlessPages {
             stepUndo.patchUndo.unshift(...res.undo);
         }
 
-        // 2. Wire any shared-effect sends (`share room audio.reverb <- lead=0.25`).
+        // 2. Wire any shared-effect sends (`share room audio.reverb <- lead=0.25 pad=0.3`).
         if (plan.sends.length) {
             const taken = new Set(session.patch.nodes.keys());
             const free = (base: string, p: CoreDoc) => {
@@ -529,8 +539,13 @@ export class HeadlessPages {
                 return id;
             };
             const sLines: string[] = [];
+            let currentPatch = session.patch;
             for (const { from, to, amount } of plan.sends) {
-                sLines.push(...sendLines({ patch: session.patch, kinds: session.kinds }, from, to, amount, free));
+                const one = sendLines({ patch: currentPatch, kinds: session.kinds }, from, to, amount, free);
+                if (one.length) {
+                    sLines.push(...one);
+                    currentPatch = patchAfter(currentPatch, one, session.kinds);
+                }
             }
             if (sLines.length) {
                 const res = await session.edit(sLines, undefined, { together: true });
