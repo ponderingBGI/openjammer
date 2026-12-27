@@ -12,25 +12,88 @@ type Tracks = readonly ArrangementTrack[];
 
 const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
 
-/** Whether a track goes together with no other: it stands beside the song, or is what the others share. */
-export const isAlone = (tracks: Tracks, id: string): boolean => tracks.some((track) => (track.aside === true || track.shared === true) && idOf(track) === id);
+interface TrackGroupIndex {
+    readonly length: number;
+    readonly into: ReadonlyMap<string, string | undefined>;
+    readonly groupIds: ReadonlySet<string>;
+    readonly aloneIds: ReadonlySet<string>;
+    readonly sharedIds: ReadonlySet<string>;
+    readonly groupsCache: Map<string, readonly string[]>;
+    membersByGroup: Map<string, ArrangementTrack[]> | null;
+}
 
-/** Whether other tracks go into the track `id`. */
-export const isGroup = (tracks: Tracks, id: string): boolean => tracks.some((track) => track.into === id);
+const trackGroupCache = new WeakMap<Tracks, TrackGroupIndex>();
 
-/** Whether what the track `id` plays comes from other tracks, so that it takes no clips: a group, or an effect they share. */
-export const hearsOthers = (tracks: Tracks, id: string): boolean => tracks.some((track) => track.into === id || (track.shared === true && idOf(track) === id));
+function groupIndex(tracks: Tracks): TrackGroupIndex {
+    let cached = trackGroupCache.get(tracks);
+    if (!cached || cached.length !== tracks.length) {
+        const into = new Map<string, string | undefined>();
+        const groupIds = new Set<string>();
+        const aloneIds = new Set<string>();
+        const sharedIds = new Set<string>();
+        for (let i = 0; i < tracks.length; i++) {
+            const track = tracks[i]!;
+            const id = idOf(track);
+            into.set(id, track.into);
+            if (track.into !== undefined) groupIds.add(track.into);
+            if (track.aside === true || track.shared === true) aloneIds.add(id);
+            if (track.shared === true) sharedIds.add(id);
+        }
+        cached = { length: tracks.length, into, groupIds, aloneIds, sharedIds, groupsCache: new Map(), membersByGroup: null };
+        trackGroupCache.set(tracks, cached);
+    }
+    return cached;
+}
 
-/** The groups the track `id` is in, the nearest first. */
-export function groupsOf(tracks: Tracks, id: string): string[] {
-    const into = new Map(tracks.map((track) => [idOf(track), track.into]));
-    const way: string[] = [];
-    for (let up = into.get(id); up !== undefined && into.has(up) && up !== id && !way.includes(up); up = into.get(up)) way.push(up);
+function cachedGroupsOf(index: TrackGroupIndex, id: string): readonly string[] {
+    let way = index.groupsCache.get(id);
+    if (!way) {
+        const built: string[] = [];
+        for (let up = index.into.get(id); up !== undefined && index.into.has(up) && up !== id && !built.includes(up); up = index.into.get(up)) {
+            built.push(up);
+        }
+        way = built;
+        index.groupsCache.set(id, way);
+    }
     return way;
 }
 
+/** Whether a track goes together with no other: it stands beside the song, or is what the others share. */
+export const isAlone = (tracks: Tracks, id: string): boolean => groupIndex(tracks).aloneIds.has(id);
+
+/** Whether other tracks go into the track `id`. */
+export const isGroup = (tracks: Tracks, id: string): boolean => groupIndex(tracks).groupIds.has(id);
+
+/** Whether what the track `id` plays comes from other tracks, so that it takes no clips: a group, or an effect they share. */
+export const hearsOthers = (tracks: Tracks, id: string): boolean => {
+    const idx = groupIndex(tracks);
+    return idx.groupIds.has(id) || idx.sharedIds.has(id);
+};
+
+/** The groups the track `id` is in, the nearest first. */
+export function groupsOf(tracks: Tracks, id: string): string[] {
+    return [...cachedGroupsOf(groupIndex(tracks), id)];
+}
+
 /** All that is in the group `id`, also in groups inside it, in the order of the lanes. */
-export const membersOf = (tracks: Tracks, id: string): ArrangementTrack[] => tracks.filter((track) => groupsOf(tracks, idOf(track)).includes(id));
+export function membersOf(tracks: Tracks, id: string): ArrangementTrack[] {
+    const idx = groupIndex(tracks);
+    if (!idx.membersByGroup) {
+        const byGroup = new Map<string, ArrangementTrack[]>();
+        for (let i = 0; i < tracks.length; i++) {
+            const track = tracks[i]!;
+            const ups = cachedGroupsOf(idx, idOf(track));
+            for (let j = 0; j < ups.length; j++) {
+                const group = ups[j]!;
+                let list = byGroup.get(group);
+                if (!list) byGroup.set(group, (list = []));
+                list.push(track);
+            }
+        }
+        idx.membersByGroup = byGroup;
+    }
+    return [...(idx.membersByGroup.get(id) ?? [])];
+}
 
 /** Those of `ids` whose group is not among them too: what is done to a group is done to all in it. */
 function topmost(tracks: Tracks, ids: readonly string[]): string[] {

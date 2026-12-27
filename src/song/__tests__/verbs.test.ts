@@ -145,3 +145,65 @@ describe('the window of an audio clip in its sound', () => {
         expect(window(splitRange(sound, 960, 1920, ['a'], mint).verbs)).toEqual([1000, 25000, 49000]);
     });
 });
+
+describe('batched applyVerbs invariants', () => {
+    const base: Arrangement = {
+        name: 'batch',
+        tempoBpm: 120,
+        ppq: 960,
+        graph: { nodes: [], connections: [] },
+        sources: {
+            s0: {
+                id: 's0',
+                kind: 'midi',
+                name: 'notes',
+                lengthTick: 3840,
+                notes: [
+                    { id: 'n0', tick: 0, durTick: 480, pitch: 60, vel: 90 },
+                    { id: 'n1', tick: 480, durTick: 480, pitch: 64, vel: 95 },
+                    { id: 'n2', tick: 960, durTick: 480, pitch: 67, vel: 100 },
+                ],
+            },
+        },
+        tracks: [
+            { id: 't0', ref: 't0', clips: [{ id: 'c0', sourceId: 's0', startTick: 0, lengthTick: 1920 }] },
+            { id: 't1', ref: 't1', clips: [] },
+        ],
+    };
+
+    it('stays fail-closed and leaves input completely untouched when a later verb in a batch throws', () => {
+        const snapshot = JSON.stringify(base);
+        expect(() => applyVerbs(base, [
+            { kind: 'setTrackGain', trackId: 't0', gainDb: -6 },
+            { kind: 'editNote', noteId: 'n1', patch: { vel: 120 } },
+            { kind: 'addNote', sourceId: 's0', index: 3, note: { id: 'n3', tick: 1440, durTick: 240, pitch: 72, vel: 80 } },
+            { kind: 'moveClip', clipId: 'c0', startTick: 960, trackId: 't1' },
+            { kind: 'editNote', noteId: 'missing-note', patch: { vel: 50 } },
+        ])).toThrow('no note "missing-note"');
+        expect(JSON.stringify(base)).toBe(snapshot);
+    });
+
+    it('round-trips mixed note/clip/source/group batches without corrupting inverse snapshots or group caches', () => {
+        const verbs: Verb[] = [
+            { kind: 'editNote', noteId: 'n0', patch: { pitch: 62, vel: 110 } },
+            { kind: 'addNote', sourceId: 's0', index: 3, note: { id: 'n3', tick: 1440, durTick: 240, pitch: 72, vel: 80 } },
+            { kind: 'addNote', sourceId: 's0', index: 1, note: { id: 'n_mid', tick: 240, durTick: 120, pitch: 61, vel: 70 } },
+            { kind: 'removeNote', noteId: 'n3' },
+            { kind: 'removeNote', noteId: 'n1' },
+            { kind: 'moveClip', clipId: 'c0', startTick: 960, trackId: 't1' },
+            { kind: 'setClipMute', clipId: 'c0', mute: true },
+            { kind: 'setTrackInto', trackId: 't0', into: 't1' },
+        ];
+        const { next, inverse } = applyVerbs(base, verbs);
+        expect(next).not.toBe(base);
+        expect(next.tracks[0]!.into).toBe('t1');
+        // Cycle check inside a batch must see the freshly updated `into` link.
+        expect(() => applyVerbs(base, [
+            { kind: 'setTrackInto', trackId: 't0', into: 't1' },
+            { kind: 'setTrackInto', trackId: 't1', into: 't0' },
+        ])).toThrow('cannot go into itself');
+        const undone = applyVerbs(next, inverse).next;
+        expect(undone).toEqual(base);
+    });
+});
+

@@ -81,4 +81,17 @@ describe('a group of tracks', () => {
         expect(groupsOf(round.tracks, 'c')).toEqual([]);
         expect(membersOf(BAND.tracks, 'drums')).toEqual([]);
     });
+
+    it('returns fresh arrays from groupsOf and membersOf so caller mutations cannot poison caches', () => {
+        const deep = song(['all'], ['drums', 'all'], ['kick', 'drums']);
+        const first = groupsOf(deep.tracks, 'kick');
+        expect(first).toEqual(['drums', 'all']);
+        first.reverse();
+        expect(groupsOf(deep.tracks, 'kick')).toEqual(['drums', 'all']);
+
+        const members = membersOf(deep.tracks, 'all');
+        expect(members.map((t) => t.id)).toEqual(['drums', 'kick']);
+        members.pop();
+        expect(membersOf(deep.tracks, 'all').map((t) => t.id)).toEqual(['drums', 'kick']);
+    });
 });
