@@ -3775,6 +3775,55 @@ fn what_is_done_to_a_plugin_inside_a_group_is_a_step_too() {
     }
 }
 
+/// A knob that a group has on its front is that one's in the plugin's window
+/// too: turned there, it is turned on the group, and stays where it is.
+#[test]
+fn a_knob_on_the_front_of_a_group_is_turned_in_the_window_of_its_plugin() {
+    let s = Scratch::new("group-front");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let turn = "in turn value number default=1 min=0 max=2 ->";
+    let audio = "in audio stream -> g.audio\nout audio stream <- g.audio\n";
+    let front = wrapped(&s, "front", GAIN);
+    let kind = s.0.join("kinds/front/kind.oj");
+    let said = std::fs::read_to_string(&kind).unwrap();
+    std::fs::write(&kind, format!("{said}{turn} p.gain\n")).unwrap();
+    // The same in a group around it, that has it on its own front, or not.
+    let around = |wrap: &str, more: &str| {
+        let patch = wrapped(&s, wrap, "front");
+        s.write(
+            &format!("kinds/{wrap}/kind.oj"),
+            &format!("kind {wrap}\n{audio}{more}"),
+        );
+        s.write(&format!("kinds/{wrap}/patch.oj"), "node g front\n");
+        patch
+    };
+    let deep = around("deep", &format!("{turn} g.turn\n"));
+    let half = around("half", "");
+    for (patch, window, set, told, bare) in [
+        (&front, "w/p", "set w.turn", "op ", "w.turn"),
+        (&deep, "w/g/p", "set w.turn", "op ", "w.turn"),
+        (&half, "w/g/p", "inside half set g.turn", "", "w/g.turn"),
+    ] {
+        let served = Serving::start(&s, patch, &[]);
+        served.wait_for("plugins", "running", patience);
+        let mut mine = Listener::join(patch);
+        mine.ask(&format!("editor-open {window}"));
+        let word = format!("edited {window} ");
+        let heard = mine.until(&word, patience);
+        assert!(heard.contains(&format!("{told}{set} 0.25")), "{heard:#?}");
+        let step = format!("step {window} 1 bare={bare}");
+        assert!(heard.contains(&step), "{heard:#?}");
+        let undo = heard.last().unwrap().strip_prefix(&word).unwrap();
+        assert_eq!(undo, set.replace("set ", "unset "));
+        // Nothing sets it back.
+        let later = mine.during(Duration::from_millis(1500));
+        assert!(!later.iter().any(|l| l.contains(set)), "{later:#?}");
+        mine.ask(undo);
+        mine.until(&format!("{told}{undo}"), patience);
+    }
+}
+
 #[test]
 fn a_sound_taken_back_at_once_inside_a_group_leaves_none_of_its_values() {
     let s = Scratch::new("group-back");
