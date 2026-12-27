@@ -1342,6 +1342,17 @@ fn ask_file(
     said
 }
 
+/// Maximum concurrent out-of-process plugin probes / preset reads.
+fn probe_workers(jobs: usize) -> usize {
+    if jobs <= 1 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 8)
+        .min(jobs)
+}
+
 fn ask_file_in(
     host: &Path,
     file: &Path,
@@ -1373,6 +1384,7 @@ fn ask_file_in(
         }
     });
     let began = Instant::now();
+    let mut poll = Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -1384,7 +1396,10 @@ fn ask_file_in(
                     PROBE_PATIENCE.as_secs()
                 )));
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                std::thread::sleep(poll);
+                poll = (poll * 2).min(Duration::from_millis(10));
+            }
             Err(e) => return Err(Unprobed::Host(e.to_string())),
         }
     };
@@ -1457,25 +1472,85 @@ pub fn read_sounds(index: &Path, host: &Path, kinds: &[(String, Plugin)]) -> std
     };
     let homes = crate::plughome::homes_dir();
     let known = std::fs::read_to_string(index.join(SOUNDS_FILE)).unwrap_or_default();
-    let silent: Vec<&str> = known.lines().filter(|l| l.starts_with("none\t")).collect();
-    let files: std::collections::BTreeSet<&Path> = (kinds.iter())
+    let silent: HashSet<&str> = known.lines().filter(|l| l.starts_with("none\t")).collect();
+    let valid_kinds: HashSet<(&str, &Path)> = kinds
+        .iter()
+        .filter_map(|(known, p)| Some((known.as_str(), p.file.as_deref()?)))
+        .collect();
+    let files: Vec<&Path> = kinds
+        .iter()
         .filter(|(_, p)| p.format == "clap")
         .filter_map(|(_, p)| p.file.as_deref())
+        .collect::<std::collections::BTreeSet<&Path>>()
+        .into_iter()
         .collect();
-    let mut kept = String::new();
-    for file in files {
-        let none = format!("none\t{}\t{}", stamp(file), file.display());
-        // One that fails here still plays: it only has no sounds to offer.
-        let text = match silent.contains(&none.as_str()) {
-            true => "none".to_string(),
-            false => {
-                let own = |homes: &&Path| crate::plughome::has_things(homes, file);
-                ask_file(host, file, "sounds", homes.as_deref().filter(own)).unwrap_or_default()
+
+    let entries: Vec<(&Path, String, bool)> = files
+        .iter()
+        .map(|&file| {
+            let none = format!("none\t{}\t{}", stamp(file), file.display());
+            let is_silent = silent.contains(none.as_str());
+            (file, none, is_silent)
+        })
+        .collect();
+
+    let to_query: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(_, _, is_silent))| (!is_silent).then_some(i))
+        .collect();
+    let mut texts: Vec<String> = entries
+        .iter()
+        .map(|&(_, _, is_silent)| {
+            if is_silent {
+                "none".to_string()
+            } else {
+                String::new()
             }
-        };
+        })
+        .collect();
+
+    let workers = probe_workers(to_query.len());
+    if workers <= 1 {
+        for &idx in &to_query {
+            let file = entries[idx].0;
+            let own = |h: &&Path| crate::plughome::has_things(h, file);
+            texts[idx] =
+                ask_file(host, file, "sounds", homes.as_deref().filter(own)).unwrap_or_default();
+        }
+    } else {
+        let cursor = std::sync::atomic::AtomicUsize::new(0);
+        let results: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::with_capacity(to_query.len()));
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| loop {
+                    let pos = cursor.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&idx) = to_query.get(pos) else {
+                        break;
+                    };
+                    let file = entries[idx].0;
+                    let own = |h: &&Path| crate::plughome::has_things(h, file);
+                    let text = ask_file(host, file, "sounds", homes.as_deref().filter(own))
+                        .unwrap_or_default();
+                    results
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((idx, text));
+                });
+            }
+        });
+        for (idx, text) in results.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            texts[idx] = text;
+        }
+    }
+
+    let mut kept = String::new();
+    let mut exists_cache: HashMap<&str, bool> = HashMap::new();
+    for ((file, none, _), text) in entries.iter().zip(&texts) {
         for line in text.lines() {
             if line == "none" {
-                kept.push_str(&format!("{none}\n"));
+                kept.push_str(none);
+                kept.push('\n');
             }
             let said = line
                 .strip_prefix("sound\t")
@@ -1483,15 +1558,20 @@ pub fn read_sounds(index: &Path, host: &Path, kinds: &[(String, Plugin)]) -> std
             let Some((id, rest)) = said else { continue };
             // One the plugin made in a home that is gone again.
             let at = rest.split('\t').next().unwrap_or_default();
-            if !at.is_empty() && !Path::new(at).exists() {
+            if !at.is_empty()
+                && !*exists_cache
+                    .entry(at)
+                    .or_insert_with(|| Path::new(at).exists())
+            {
                 continue;
             }
             // A file speaks for the plugins in it, and for no other's.
             let kind = kind_id("clap", id);
-            let its =
-                |(known, p): &(String, Plugin)| *known == kind && p.file.as_deref() == Some(file);
-            if kinds.iter().any(its) {
-                kept.push_str(&format!("{kind}\t{rest}\n"));
+            if valid_kinds.contains(&(kind.as_str(), *file)) {
+                kept.push_str(&kind);
+                kept.push('\t');
+                kept.push_str(rest);
+                kept.push('\n');
             }
         }
     }
@@ -1686,7 +1766,7 @@ pub fn scan_retrying(
         }
     }
     let mut list = String::new();
-    let mut keep: Vec<String> = Vec::new();
+    let mut keep: HashSet<String> = HashSet::new();
     for (file, known) in &seen {
         let mut left_out = FORMATS.iter().filter(|f| !only.contains(f));
         if left_out.any(|f| is_of(file, f)) {
@@ -1694,50 +1774,152 @@ pub fn scan_retrying(
             keep.extend(known.kinds.iter().cloned());
         }
     }
-    for file in files {
-        let now = stamp(&file);
-        let display = file.display().to_string().replace(['\t', '\n'], " ");
-        match seen.get(&file) {
-            // Known, unchanged, its kinds still in the index, and every
-            // plugin an earlier file won still won by one.
-            Some(known)
-                if known.stamp == now
-                    && !(known.failed.is_some() && retry(&file))
+
+    // Compute file stamps once (parallelized when scanning large plugin libraries).
+    let stamps: Vec<String> = {
+        let stamp_workers = if files.len() >= 16 {
+            probe_workers(files.len())
+        } else {
+            1
+        };
+        if stamp_workers <= 1 {
+            files.iter().map(|f| stamp(f)).collect()
+        } else {
+            let cursor = std::sync::atomic::AtomicUsize::new(0);
+            let out: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::with_capacity(files.len()));
+            std::thread::scope(|s| {
+                for _ in 0..stamp_workers {
+                    s.spawn(|| loop {
+                        let idx = cursor.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(file) = files.get(idx) else {
+                            break;
+                        };
+                        let value = stamp(file);
+                        out.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push((idx, value));
+                    });
+                }
+            });
+            let mut ordered = vec![String::new(); files.len()];
+            for (idx, value) in out.into_inner().unwrap_or_else(|e| e.into_inner()) {
+                ordered[idx] = value;
+            }
+            ordered
+        }
+    };
+
+    // Identify files that definitely require an out-of-process probe and run them in parallel
+    // while preserving deterministic file-order conflict resolution below.
+    let to_probe: Vec<usize> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(i, file)| {
+            if ahead.contains_key(file) {
+                return None;
+            }
+            let maybe_cached = seen.get(file).is_some_and(|known| {
+                known.stamp == stamps[i]
+                    && !(known.failed.is_some() && retry(file))
                     && known
                         .kinds
                         .iter()
                         .all(|k| index.join(k).join(PLUGIN_FILE).is_file())
-                    && known.others.iter().all(|k| keep.contains(k))
-                    // and every plugin it won still its own: a file before
-                    // it may have taken one over since.
-                    && known.kinds.iter().all(|k| {
-                        !keep.contains(k)
-                            && read_kind(&index.join(k))
-                                .is_ok_and(|(_, _, p)| p.file.as_deref() == Some(file.as_path()))
-                    }) =>
-            {
+            });
+            (!maybe_cached).then_some(i)
+        })
+        .collect();
+
+    type ProbedOutcome = Result<Vec<Probed>, Unprobed>;
+    let mut probed_results: Vec<Option<ProbedOutcome>> = (0..files.len()).map(|_| None).collect();
+    let workers = probe_workers(to_probe.len());
+    if workers > 1 {
+        let cursor = std::sync::atomic::AtomicUsize::new(0);
+        let host_failed = std::sync::atomic::AtomicBool::new(false);
+        let out: Mutex<Vec<(usize, ProbedOutcome)>> =
+            Mutex::new(Vec::with_capacity(to_probe.len()));
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| loop {
+                    if host_failed.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    let pos = cursor.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&idx) = to_probe.get(pos) else {
+                        break;
+                    };
+                    let res = probe(host, &files[idx]);
+                    if matches!(res, Err(Unprobed::Host(_))) {
+                        host_failed.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    out.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((idx, res));
+                });
+            }
+        });
+        for (idx, res) in out.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            probed_results[idx] = Some(res);
+        }
+    }
+
+    for (i, file) in files.into_iter().enumerate() {
+        let now = &stamps[i];
+        let display = file.display().to_string().replace(['\t', '\n'], " ");
+        if let Some(known) = seen.get(&file)
+            && known.stamp == *now
+            && !(known.failed.is_some() && retry(&file))
+            && known.others.iter().all(|k| keep.contains(k))
+            && known.kinds.iter().all(|k| !keep.contains(k))
+        {
+            // Read each cached kind at most once (avoiding double manifest parse per plugin).
+            let cached: Option<Vec<(String, Plugin)>> = match &known.failed {
+                Some(_) => Some(Vec::new()),
+                None => {
+                    let mut loaded = Vec::with_capacity(known.kinds.len());
+                    let mut ok = true;
+                    for kind in &known.kinds {
+                        let dir = index.join(kind);
+                        if !dir.join(PLUGIN_FILE).is_file() {
+                            ok = false;
+                            break;
+                        }
+                        match read_kind(&dir) {
+                            Ok((_, _, plugin))
+                                if plugin.file.as_deref() == Some(file.as_path()) =>
+                            {
+                                loaded.push((kind.clone(), plugin));
+                            }
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    ok.then_some(loaded)
+                }
+            };
+            if let Some(loaded) = cached {
                 scanned.known += 1;
                 list.push_str(&known.line(&file));
                 match &known.failed {
                     Some(why) => scanned.quarantined.push((file.clone(), why.clone())),
                     None => {
-                        for kind in &known.kinds {
-                            let dir = index.join(kind);
-                            if let Ok((_, _, plugin)) = read_kind(&dir)
-                                && !keep.contains(kind)
-                            {
-                                keep.push(kind.clone());
-                                scanned.kinds.push((kind.clone(), plugin));
+                        for (kind, plugin) in loaded {
+                            if keep.insert(kind.clone()) {
+                                scanned.kinds.push((kind, plugin));
                             }
                         }
                     }
                 }
                 continue;
             }
-            _ => {}
         }
         scanned.probed += 1;
-        let probed = ahead.remove(&file).unwrap_or_else(|| probe(host, &file));
+        let probed = ahead
+            .remove(&file)
+            .or_else(|| probed_results[i].take())
+            .unwrap_or_else(|| probe(host, &file));
         match probed {
             Ok(found) => {
                 let mut kinds = Vec::new();
@@ -1750,7 +1932,7 @@ pub fn scan_retrying(
                         continue;
                     }
                     let (id, plugin) = write_kind(index, probed).map_err(cannot)?;
-                    keep.push(id.clone());
+                    keep.insert(id.clone());
                     kinds.push(id.clone());
                     scanned.kinds.push((id, plugin));
                 }
@@ -4407,6 +4589,121 @@ mod tests {
         assert_eq!(stamp(&base.join("Synth.vst3")), before);
         at("Synth.so", 150);
         assert_ne!(stamp(&base.join("Synth.vst3")), before);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parallel_scan_preserves_deterministic_precedence_and_warm_cache() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "oj-par-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let plug_dir = base.join("plugs");
+        let index = base.join("index");
+        let host = base.join("mock-host.sh");
+        std::fs::create_dir_all(&plug_dir).unwrap();
+
+        // Create 8 plugin files: two duplicate-id files (01_dup wins over 08_dup),
+        // one bad file (quarantined), and 5 unique plugins.
+        for name in [
+            "01_dup.clap",
+            "02_a.clap",
+            "03_b.clap",
+            "04_c.clap",
+            "05_d.clap",
+            "06_e.clap",
+            "07_bad.clap",
+            "08_dup.clap",
+        ] {
+            std::fs::write(plug_dir.join(name), name).unwrap();
+        }
+
+        // Mock oj-plughost script: handles formats, probe, and sounds.
+        // 01_dup sleeps slightly longer than 08_dup to verify first-file-wins order
+        // even when a later file finishes probing first in parallel!
+        let script = r#"#!/bin/sh
+cmd="$1"
+file="$2"
+name="$(basename "$file" .clap)"
+if [ "$cmd" = "formats" ]; then
+    echo "clap"
+    exit 0
+fi
+if [ "$cmd" = "probe" ]; then
+    case "$name" in
+        01_dup)
+            sleep 0.06
+            printf 'plugin\tcom.test.dup\tDupFirst\tAcme\t0\t2\t2\t2\t2\t0\taudio-effect\tclap\t0\nend\n'
+            exit 0
+            ;;
+        08_dup)
+            printf 'plugin\tcom.test.dup\tDupSecond\tAcme\t0\t2\t2\t2\t2\t0\taudio-effect\tclap\t0\nend\n'
+            exit 0
+            ;;
+        07_bad)
+            printf 'failed\tbroken binary\n'
+            exit 1
+            ;;
+        *)
+            printf 'plugin\tcom.test.%s\tPlug_%s\tAcme\t1\t0\t2\t0\t2\t1\tinstrument\tclap\t0\nend\n' "$name" "$name"
+            exit 0
+            ;;
+    esac
+fi
+if [ "$cmd" = "sounds" ]; then
+    case "$name" in
+        01_dup)
+            printf 'none\nend\n'
+            ;;
+        *)
+            printf 'sound\tcom.test.%s\t\t\tWarm %s\tPads Acme\nend\n' "$name" "$name"
+            ;;
+    esac
+    exit 0
+fi
+exit 2
+"#;
+        std::fs::write(&host, script).unwrap();
+        let mut perms = std::fs::metadata(&host).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&host, perms).unwrap();
+
+        // Cold parallel scan.
+        let cold = scan(std::slice::from_ref(&plug_dir), &index, &host).unwrap();
+        assert_eq!(cold.probed, 8);
+        assert_eq!(cold.known, 0);
+        assert_eq!(cold.quarantined.len(), 1);
+        assert_eq!(cold.kinds.len(), 6);
+        let dup = cold
+            .kinds
+            .iter()
+            .find(|(id, _)| id == "clap.com.test.dup")
+            .unwrap();
+        assert_eq!(
+            dup.1.name, "DupFirst",
+            "lexicographically earlier file must win even when finishing slower in parallel"
+        );
+
+        // Warm cached scan: zero re-probes, identical kinds and quarantine.
+        let warm = scan(std::slice::from_ref(&plug_dir), &index, &host).unwrap();
+        assert_eq!(warm.probed, 0);
+        assert_eq!(warm.known, 8);
+        assert_eq!(warm.quarantined.len(), 1);
+        assert_eq!(warm.kinds, cold.kinds);
+
+        // Parallel preset discovery (`read_sounds`).
+        read_sounds(&index, &host, &warm.kinds).unwrap();
+        let found_sounds = sounds(&index);
+        assert_eq!(found_sounds.len(), 5);
+        assert!(found_sounds.iter().any(|s| s.name == "Warm 02_a"));
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

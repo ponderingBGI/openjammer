@@ -236,6 +236,48 @@ impl Blacklist {
 pub struct ScanCache {
     /// Cached descriptors, in scan order.
     pub descriptors: Vec<PluginDescriptor>,
+    /// File/bundle freshness stamps (`path -> stamp`) so updated plugin binaries
+    /// are re-probed instead of serving stale cached descriptors.
+    #[serde(default)]
+    pub stamps: BTreeMap<String, String>,
+}
+
+/// Lightweight metadata fingerprint for a plugin file or bundle directory.
+fn file_stamp(path: &Path) -> Option<String> {
+    fn walk(p: &Path, depth: usize, count: &mut u64, bytes: &mut u64, hash: &mut u64) {
+        let Ok(meta) = fs::symlink_metadata(p) else {
+            return;
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        let len = if meta.is_dir() { 0 } else { meta.len() };
+        *count += 1;
+        *bytes = bytes.saturating_add(len);
+        for b in len.to_le_bytes().iter().chain(&modified.to_le_bytes()) {
+            *hash = (*hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        if meta.is_dir() && depth < 6 {
+            let mut entries: Vec<PathBuf> = fs::read_dir(p)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            entries.sort();
+            for child in entries {
+                walk(&child, depth + 1, count, bytes, hash);
+            }
+        }
+    }
+    if !path.exists() {
+        return None;
+    }
+    let (mut count, mut bytes, mut hash) = (0u64, 0u64, 0xcbf2_9ce4_8422_2325u64);
+    walk(path, 0, &mut count, &mut bytes, &mut hash);
+    Some(format!("{count}-{bytes}-{hash:016x}"))
 }
 
 impl ScanCache {
@@ -405,30 +447,69 @@ fn is_clap_dir(dir: &Path) -> bool {
 }
 
 /// Like [`scan`] but with an explicit [`Blacklist`] and optional [`ScanCache`]
-/// path. A candidate already in the cache is reused (not re-probed); a candidate
-/// in the blacklist is skipped; everything else is probed under the
-/// mark-before / clear-after crash guard, and clean results are written back to
-/// the cache.
+/// path. A candidate already in the cache (with matching file stamp when recorded)
+/// is reused without re-probing (preserving all descriptors for multi-plugin
+/// binaries); a candidate in the blacklist is skipped; everything else is probed
+/// under the crash guard (in parallel across disposable OOP helper processes when
+/// available), and clean results are written back to the cache.
 pub fn scan_with(
     dirs: &[PathBuf],
     blacklist: &mut Blacklist,
     cache_file: Option<&Path>,
 ) -> Result<Vec<PluginDescriptor>, HostError> {
     let mut cache = cache_file.map(ScanCache::load).unwrap_or_default();
-    let mut out: Vec<PluginDescriptor> = Vec::new();
+    let mut cached_by_path: std::collections::HashMap<String, Vec<PluginDescriptor>> =
+        std::collections::HashMap::new();
+    for desc in &cache.descriptors {
+        cached_by_path
+            .entry(desc.path.clone())
+            .or_default()
+            .push(desc.clone());
+    }
 
-    for path in candidate_paths(dirs) {
+    let candidates = candidate_paths(dirs);
+    enum Action {
+        Cached(Vec<PluginDescriptor>),
+        Probe {
+            path: PathBuf,
+            path_str: String,
+            format: PluginFormat,
+            stamp: Option<String>,
+        },
+        Skip,
+    }
+
+    let mut plan: Vec<Action> = Vec::with_capacity(candidates.len());
+    let mut probe_indices: Vec<usize> = Vec::new();
+    let mut cache_dirty = false;
+
+    for path in candidates {
         let path_str = path.to_string_lossy().into_owned();
+        let current_stamp = file_stamp(&path);
 
-        // Already known-good in the cache: reuse without re-probing.
-        if let Some(hit) = cache.descriptors.iter().find(|d| d.path == path_str) {
-            out.push(hit.clone());
+        // Already known-good in the cache and unchanged on disk: reuse ALL descriptors
+        // for this binary (multi-plugin bundles carry more than one descriptor).
+        let stamp_fresh = match (cache.stamps.get(&path_str), &current_stamp) {
+            (Some(saved), Some(now)) => saved == now,
+            (Some(_), None) => false,
+            // Legacy cache without stamps still reuses its entry until re-probed.
+            (None, _) => true,
+        };
+        if stamp_fresh && let Some(hits) = cached_by_path.get(&path_str) {
+            if !cache.stamps.contains_key(&path_str)
+                && let Some(now) = current_stamp
+            {
+                cache.stamps.insert(path_str, now);
+                cache_dirty = true;
+            }
+            plan.push(Action::Cached(hits.clone()));
             continue;
         }
 
         // Known-bad (crashed a prior probe, or mid-probe in a run that died):
         // skip. This is the crash-recovery guarantee.
         if blacklist.contains(&path_str) {
+            plan.push(Action::Skip);
             continue;
         }
 
@@ -438,29 +519,108 @@ pub fn scan_with(
             .and_then(PluginFormat::from_extension)
         {
             Some(f) => f,
-            None => continue,
+            None => {
+                plan.push(Action::Skip);
+                continue;
+            }
         };
 
-        // Guard the probe: blacklist BEFORE, clear AFTER a clean probe.
-        blacklist.mark_before_probe(&path_str)?;
-        match probe_candidate_prefer_helper(&path, format) {
-            Ok(found) => {
-                blacklist.clear_after_probe(&path_str)?;
-                for d in found {
-                    cache.descriptors.push(d.clone());
-                    out.push(d);
-                }
+        probe_indices.push(plan.len());
+        plan.push(Action::Probe {
+            path,
+            path_str,
+            format,
+            stamp: current_stamp,
+        });
+    }
+
+    // When the disposable out-of-process scan helper is available, probe multiple
+    // uncached plugins concurrently (a child crash cannot kill this host process).
+    // In-process fallback stays strictly serial under mark-before / clear-after.
+    type ProbeOutcome = Result<Vec<PluginDescriptor>, HostError>;
+    let oop_parallel = probe_indices.len() > 1 && scan_helper_path().is_some();
+    let mut oop_results: Vec<Option<ProbeOutcome>> = (0..plan.len()).map(|_| None).collect();
+
+    if oop_parallel {
+        let workers = std::thread::available_parallelism()
+            .map_or(4, |n| n.get())
+            .clamp(1, 8)
+            .min(probe_indices.len());
+        let cursor = std::sync::atomic::AtomicUsize::new(0);
+        let collected: std::sync::Mutex<Vec<(usize, ProbeOutcome)>> =
+            std::sync::Mutex::new(Vec::with_capacity(probe_indices.len()));
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| loop {
+                    let pos = cursor.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&idx) = probe_indices.get(pos) else {
+                        break;
+                    };
+                    let Action::Probe { path, format, .. } = &plan[idx] else {
+                        continue;
+                    };
+                    let res = probe_candidate_prefer_helper(path, *format);
+                    collected
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((idx, res));
+                });
             }
-            Err(e) => {
-                // A *soft* probe error (e.g. not actually a plugin) leaves the
-                // path blacklisted so we don't keep re-probing a dud, but is not
-                // fatal to the overall scan.
-                blacklist.record_failure(&path_str, e.to_string())?;
+        });
+        for (idx, res) in collected.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            oop_results[idx] = Some(res);
+        }
+    }
+
+    let mut out: Vec<PluginDescriptor> = Vec::new();
+    for (idx, action) in plan.into_iter().enumerate() {
+        match action {
+            Action::Cached(hits) => out.extend(hits),
+            Action::Skip => {}
+            Action::Probe {
+                path,
+                path_str,
+                format,
+                stamp,
+            } => {
+                let result = if let Some(res) = oop_results[idx].take() {
+                    res
+                } else {
+                    // Guard in-process probe: blacklist BEFORE, clear AFTER a clean probe.
+                    blacklist.mark_before_probe(&path_str)?;
+                    let res = probe_candidate_prefer_helper(&path, format);
+                    if res.is_ok() {
+                        blacklist.clear_after_probe(&path_str)?;
+                    }
+                    res
+                };
+                match result {
+                    Ok(found) => {
+                        // Replace any stale descriptors previously cached for this path.
+                        cache.descriptors.retain(|d| d.path != path_str);
+                        if let Some(s) = stamp {
+                            cache.stamps.insert(path_str.clone(), s);
+                        }
+                        for d in found {
+                            cache.descriptors.push(d.clone());
+                            out.push(d);
+                        }
+                        cache_dirty = true;
+                    }
+                    Err(e) => {
+                        // A *soft* probe error (e.g. not actually a plugin) leaves the
+                        // path blacklisted so we don't keep re-probing a dud, but is not
+                        // fatal to the overall scan.
+                        blacklist.record_failure(&path_str, e.to_string())?;
+                    }
+                }
             }
         }
     }
 
-    if let Some(file) = cache_file {
+    if let Some(file) = cache_file
+        && (cache_dirty || !file.exists())
+    {
         cache.save(file)?;
     }
     Ok(out)
@@ -547,6 +707,7 @@ fn probe_via_helper(path: &Path) -> Result<Vec<PluginDescriptor>, ProbeHelperErr
     });
 
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut poll = Duration::from_millis(1);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -581,7 +742,8 @@ fn probe_via_helper(path: &Path) -> Result<Vec<PluginDescriptor>, ProbeHelperErr
                         path.display()
                     )));
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(poll);
+                poll = (poll * 2).min(Duration::from_millis(25));
             }
             Err(e) => {
                 let _ = child.kill();
@@ -787,11 +949,65 @@ mod tests {
                 latency_samples: 0,
                 identity: String::new(),
             }],
+            stamps: BTreeMap::new(),
         };
         cache.save(&file).unwrap();
         let back = ScanCache::load(&file);
         assert_eq!(back.descriptors.len(), 1);
         assert_eq!(back.descriptors[0].uid, "x");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_preserves_all_descriptors_for_multi_plugin_file() {
+        let dir = tmp_dir("multi-cache");
+        let clap = dir.join("Pack.clap");
+        fs::write(&clap, b"dummy").unwrap();
+        let path_str = clap.to_string_lossy().into_owned();
+        let cache_file = dir.join("cache.json");
+
+        let make = |uid: &str, name: &str| crate::descriptor::PluginDescriptor {
+            uid: uid.into(),
+            name: name.into(),
+            vendor: "V".into(),
+            path: path_str.clone(),
+            format: PluginFormat::Clap,
+            is_instrument: true,
+            features: vec!["instrument".into()],
+            has_gui: false,
+            ports: crate::descriptor::PortCounts {
+                audio_in: 0,
+                audio_out: 2,
+            },
+            audio_ports: Vec::new(),
+            port_configs: Vec::new(),
+            note_ports: crate::descriptor::PortCounts::default(),
+            param_count: 1,
+            params: Vec::new(),
+            latency_samples: 0,
+            identity: String::new(),
+        };
+
+        let mut stamps = BTreeMap::new();
+        stamps.insert(path_str.clone(), file_stamp(&clap).unwrap());
+        let cache = ScanCache {
+            descriptors: vec![make("pack.a", "A"), make("pack.b", "B")],
+            stamps,
+        };
+        cache.save(&cache_file).unwrap();
+
+        let mut bl = Blacklist::in_memory();
+        let got = scan_with(std::slice::from_ref(&dir), &mut bl, Some(&cache_file)).unwrap();
+        let uids: Vec<&str> = got.iter().map(|d| d.uid.as_str()).collect();
+        assert_eq!(uids, vec!["pack.a", "pack.b"]);
+
+        // Modifying the binary invalidates its cached stamp so stale descriptors are not reused.
+        fs::write(&clap, b"updated-plugin-binary").unwrap();
+        let after = scan_with(std::slice::from_ref(&dir), &mut bl, Some(&cache_file)).unwrap();
+        assert!(
+            after.is_empty(),
+            "modified dummy binary should bypass stale cache"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
