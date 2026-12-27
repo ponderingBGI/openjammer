@@ -255,4 +255,18 @@ it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoice
     const step3 = searched(step2, { words: 'track deep Am', tags: [] });
     expect(step2.map(({ id }) => id)).toEqual(searched(rowsList, { words: 'track deep', tags: [] }).map(({ id }) => id));
     expect(step3.map(({ id }) => id)).toEqual(searched(rowsList, { words: 'track deep Am', tags: [] }).map(({ id }) => id));
+
+    // >1024 rows exercises bucket-partitioned sort; verify exact Intl.Collator equivalence across digits, punctuation, and case.
+    const bucketFolder: Folder = {
+        id: 'bkt',
+        name: 'BucketVault',
+        place: { files: 'none' },
+        sounds: Array.from({ length: 1_200 }, (_, n) => {
+            const prefixes = ['01', '2', '10', 'Hat', 'hat', 'Kick', '_fx', 'Alpha', 'zeta', 'Beta'];
+            return sound(`Drums/${prefixes[n % prefixes.length]!} ${(n * 17) % 1200}.wav`);
+        }),
+    };
+    const bucketRows = shelfRows([], [bucketFolder], {});
+    const expectedBucket = [...bucketRows].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(bucketRows.map(({ id }) => id)).toEqual(expectedBucket.map(({ id }) => id));
 });

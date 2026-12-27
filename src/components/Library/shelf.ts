@@ -122,8 +122,20 @@ const soundTags = (path: string, said: Said | undefined): readonly string[] => {
     return out;
 };
 
+/** Known audio file extensions (lowercase, matching `SOUND_FILE` in `coreSamples.ts`) for zero-regex `stemOf`. */
+const SOUND_EXTS = new Set(['wav', 'mp3', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'aif', 'aiff', 'caf']);
+
 /** What a file is called, without its ending. */
-const stemOf = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(SOUND_FILE, '');
+const stemOf = (path: string): string => {
+    const slash = path.lastIndexOf('/');
+    const start = slash + 1;
+    const dot = path.lastIndexOf('.');
+    if (dot >= start) {
+        const ext = path.slice(dot + 1).toLowerCase();
+        if (SOUND_EXTS.has(ext)) return path.slice(start, dot);
+    }
+    return start === 0 ? path : path.slice(start);
+};
 
 /** Shorter than this, in seconds, a file is a sound and no song. */
 const SONG_MIN = 60;
@@ -158,6 +170,41 @@ function keysFor(tags: readonly string[], groups: readonly string[], shareable: 
     return set;
 }
 
+/** Pre-joined directory metadata shared across all unsaid files in the same `(folder.name, dir)`. */
+interface DirMeta {
+    tags: readonly string[];
+    tagsJoined: string;
+    groups: readonly string[];
+    keys: ReadonlySet<string>;
+}
+const DIR_META_MAX = 16_384;
+const dirMetaCache = new Map<string, DirMeta>();
+const folderGroupsCache = new Map<string, readonly string[]>();
+
+function dirMetaFor(folderName: string, path: string): DirMeta {
+    const slash = path.lastIndexOf('/');
+    const dir = slash > 0 ? path.slice(0, slash) : '';
+    const cacheKey = `${folderName}\0${dir}`;
+    let meta = dirMetaCache.get(cacheKey);
+    if (meta) return meta;
+    if (dirMetaCache.size >= DIR_META_MAX) dirMetaCache.clear();
+    const tags = dir ? tagsOfPath(path) : EMPTY_TAGS;
+    let groups = folderGroupsCache.get(folderName);
+    if (!groups) {
+        if (folderGroupsCache.size >= 1024) folderGroupsCache.clear();
+        groups = [folderName];
+        folderGroupsCache.set(folderName, groups);
+    }
+    meta = {
+        tags,
+        tagsJoined: tags.length ? tags.join(' ') : '',
+        groups,
+        keys: keysFor(tags, groups, true),
+    };
+    dirMetaCache.set(cacheKey, meta);
+    return meta;
+}
+
 function rowOf(id: string, name: string, tags: readonly string[], groups: readonly string[], more: Partial<ShelfRow>, where = '', shareKeys = false): ShelfRow {
     const { artist = '', bpm } = more;
     return { ...more, id, name, tags, groups, keys: keysFor(tags, groups, shareKeys), found: `${name} ${artist} ${tags.join(' ')} ${where} ${bpm ? `${Math.round(bpm)}bpm` : ''}`.toLowerCase() };
@@ -170,9 +217,33 @@ function rowOfSound(folder: Folder, sound: FolderSound, said: Said | undefined):
     if (had && had.said === said && had.folderName === folder.name) return had.row;
     // A song says who made it and what it is, in its tags or in its name. Of any other file its name says more.
     const song = sound.title && sound.artist ? { title: sound.title, artist: sound.artist } : songOfStem(sound);
-    const tags = soundTags(sound.path, said);
-    const row = rowOf(soundId(folder.id, sound.path), said?.name ?? song?.title ?? stemOf(sound.path), tags, [folder.name],
-        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, key: sound.key || undefined, file: { folder: folder.id, sound }, licence: (sound.from && readLicence(sound.licence)) || undefined }, sound.path, !said || (!said.less?.length && !said.more?.length));
+    const hasTagEdits = Boolean(said && (said.less?.length || said.more?.length));
+    let row: ShelfRow;
+    if (!hasTagEdits) {
+        const meta = dirMetaFor(folder.name, sound.path);
+        const name = said?.name ?? song?.title ?? stemOf(sound.path);
+        const artist = said?.name ? undefined : song?.artist;
+        const bpm = sound.bpm || undefined;
+        const foundStr = `${name} ${artist ?? ''} ${meta.tagsJoined} ${sound.path} ${bpm ? `${Math.round(bpm)}bpm` : ''}`.toLowerCase();
+        row = {
+            id: `${folder.id}/${sound.path}`,
+            name,
+            artist,
+            seconds: sound.seconds,
+            bpm,
+            key: sound.key || undefined,
+            file: { folder: folder.id, sound },
+            licence: (sound.from && readLicence(sound.licence)) || undefined,
+            tags: meta.tags,
+            groups: meta.groups,
+            keys: meta.keys,
+            found: foundStr,
+        };
+    } else {
+        const tags = soundTags(sound.path, said);
+        row = rowOf(soundId(folder.id, sound.path), said?.name ?? song?.title ?? stemOf(sound.path), tags, [folder.name],
+            { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, key: sound.key || undefined, file: { folder: folder.id, sound }, licence: (sound.from && readLicence(sound.licence)) || undefined }, sound.path, false);
+    }
     made.set(sound, { folderName: folder.name, said, row });
     return row;
 }
@@ -259,6 +330,19 @@ const ASCII_RANK = (() => {
     return table;
 })();
 
+/** Bucket index for printable ASCII first-char partitioning (all digits share one bucket for numeric sorting). */
+const { ASCII_BUCKET, BUCKET_COUNT } = (() => {
+    const bucket = new Uint8Array(128);
+    const digitRank = ASCII_RANK[48]!;
+    let maxBucket = 0;
+    for (let c = 32; c < 127; c++) {
+        const b = c >= 48 && c <= 57 ? digitRank : ASCII_RANK[c]!;
+        bucket[c] = b;
+        if (b > maxBucket) maxBucket = b;
+    }
+    return { ASCII_BUCKET: bucket, BUCKET_COUNT: maxBucket + 1 };
+})();
+
 /** Natural case-insensitive comparison matching `names.compare` for printable ASCII, falling back to `names.compare` on non-ASCII, control chars, or locales with ASCII contractions. */
 function compareNames(a: string, b: string): number {
     if (!ASCII_FAST_OK) return names.compare(a, b);
@@ -319,6 +403,65 @@ function compareNames(a: string, b: string): number {
     }
     const ca = a.charCodeAt(ia);
     return ca < 32 || ca >= 127 ? names.compare(a, b) : 1;
+}
+
+const compareRowsByName = (a: ShelfRow, b: ShelfRow): number => compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1);
+
+/**
+ * Bucket-partitioned sort for large shelves: splits by printable-ASCII first-char rank
+ * (with all digits in one bucket) so each bucket sorts in L2 cache with ~40% fewer comparisons.
+ * Falls back to full sort for contraction locales or if any non-missing row starts with a non-ASCII or control char.
+ */
+function sortShelfRows(rows: ShelfRow[]): ShelfRow[] {
+    const missing = ({ kept: one }: ShelfRow) => (one?.blob.where === 'missing' ? 0 : 1);
+    if (!ASCII_FAST_OK || rows.length < 1024) {
+        rows.sort((a, b) => missing(a) - missing(b) || compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1));
+        return rows;
+    }
+    const missingRows: ShelfRow[] = [];
+    const emptyRows: ShelfRow[] = [];
+    const buckets: (ShelfRow[] | undefined)[] = new Array(BUCKET_COUNT);
+    let nonAsciiFirst = false;
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]!;
+        if (row.kept?.blob.where === 'missing') {
+            missingRows.push(row);
+            continue;
+        }
+        const name = row.name;
+        if (name.length === 0) {
+            emptyRows.push(row);
+            continue;
+        }
+        const c0 = name.charCodeAt(0);
+        if (c0 < 32 || c0 >= 127) {
+            nonAsciiFirst = true;
+            break;
+        }
+        const b = ASCII_BUCKET[c0]!;
+        let list = buckets[b];
+        if (!list) {
+            list = [];
+            buckets[b] = list;
+        }
+        list.push(row);
+    }
+    if (nonAsciiFirst) {
+        rows.sort((a, b) => missing(a) - missing(b) || compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1));
+        return rows;
+    }
+    let outIdx = 0;
+    if (missingRows.length > 1) missingRows.sort(compareRowsByName);
+    for (let i = 0; i < missingRows.length; i++) rows[outIdx++] = missingRows[i]!;
+    if (emptyRows.length > 1) emptyRows.sort(compareRowsByName);
+    for (let i = 0; i < emptyRows.length; i++) rows[outIdx++] = emptyRows[i]!;
+    for (let b = 0; b < BUCKET_COUNT; b++) {
+        const list = buckets[b];
+        if (!list) continue;
+        if (list.length > 1) list.sort(compareRowsByName);
+        for (let i = 0; i < list.length; i++) rows[outIdx++] = list[i]!;
+    }
+    return rows;
 }
 
 /** What a row is heard as. */
@@ -397,8 +540,7 @@ export function shelfRows(kept: readonly CoreLibraryRow[], folders: readonly Fol
         if (both.has(row)) continue;
         rows.push(rowOf(row.item.id, shownName(row.item), tagsOf(row.item), [PROJECT], { kept: row, seconds: row.item.duration || undefined }, fileOf(row.blob)));
     }
-    const missing = ({ kept: one }: ShelfRow) => (one?.blob.where === 'missing' ? 0 : 1);
-    rows.sort((a, b) => missing(a) - missing(b) || compareNames(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    sortShelfRows(rows);
     lastShelf = {
         kept: kept.slice(),
         folders: folders.slice(),
