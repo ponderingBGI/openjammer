@@ -862,6 +862,13 @@ fn rounds(clip: &Node) -> impl Iterator<Item = Round> + use<> {
 
 /// What is left of `from..to` once each of `over` is taken out of it.
 fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    if over.is_empty() {
+        return if to > from {
+            vec![(from, to)]
+        } else {
+            Vec::new()
+        };
+    }
     let mut left = vec![(from, to)];
     for (a, b) in over {
         left = left
@@ -877,17 +884,90 @@ fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
     left
 }
 
+/// Unmuted clips on one track (`(clip, from, to, layer)`) and the highest
+/// layer among them, so clips on the top layer skip occlusion scans in O(1).
+struct TrackClips<'a> {
+    clips: Vec<(&'a Node, f64, f64, f64)>,
+    max_layer: f64,
+}
+
+impl<'a> TrackClips<'a> {
+    fn above(&self, layer: f64) -> Vec<(f64, f64)> {
+        if layer >= self.max_layer {
+            return Vec::new();
+        }
+        self.clips
+            .iter()
+            .filter(|(_, _, _, other_layer)| *other_layer > layer)
+            .map(|(_, from, to, _)| (*from, *to))
+            .collect()
+    }
+}
+
+/// The tracks of `song` that are heard, and every unmuted clip grouped by track.
+fn heard_and_clips<'a>(
+    song: &'a Patch,
+    solo: &Solo,
+) -> (BTreeSet<&'a str>, BTreeMap<&'a str, TrackClips<'a>>) {
+    let mut audible = BTreeSet::new();
+    let mut by_track: BTreeMap<&'a str, TrackClips<'a>> = BTreeMap::new();
+    for n in &song.nodes {
+        match n.kind.as_str() {
+            "track" => {
+                if number(n, "mute", 0.0) < 0.5 && (aside(n) || solo.lets(&n.id)) {
+                    audible.insert(n.id.as_str());
+                }
+            }
+            "clip" if number(n, "mute", 0.0) < 0.5 => {
+                let at = number(n, "at", 0.0);
+                let to = at + number(n, "len", 3840.0);
+                let layer = number(n, "layer", 0.0);
+                let entry = by_track
+                    .entry(text(n, "track"))
+                    .or_insert_with(|| TrackClips {
+                        clips: Vec::new(),
+                        max_layer: f64::NEG_INFINITY,
+                    });
+                entry.max_layer = entry.max_layer.max(layer);
+                entry.clips.push((n, at, to, layer));
+            }
+            _ => {}
+        }
+    }
+    (audible, by_track)
+}
+
 /// The lanes that switch on the effects that clips of `song` go `through`:
 /// one for each effect, at 1 while a clip that names it is heard and at 0
 /// while none is.
-fn through(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
+fn through(
+    song: &Patch,
+    audible: &BTreeSet<&str>,
+    by_track: &BTreeMap<&str, TrackClips<'_>>,
+    ppq: f64,
+) -> Vec<Lane> {
     /// The track an effect of clips is on, and the ticks it is heard in.
     type On<'a> = (&'a str, Vec<(f64, f64)>);
     let mut on: BTreeMap<&str, On> = BTreeMap::new();
-    for (clip, from, to) in unmuted(song).filter(|(clip, ..)| !text(clip, "through").is_empty()) {
+    for clip in &song.nodes {
+        if clip.kind != "clip" || number(clip, "mute", 0.0) >= 0.5 {
+            continue;
+        }
+        let through_str = text(clip, "through");
+        if through_str.is_empty() {
+            continue;
+        }
         let track = text(clip, "track");
-        let heard = heard(song, solo, track).then(|| uncovered(from, to, &above(song, clip)));
-        for effect in text(clip, "through").split_whitespace() {
+        let at = number(clip, "at", 0.0);
+        let to = at + number(clip, "len", 3840.0);
+        let layer = number(clip, "layer", 0.0);
+        let heard = audible.contains(track).then(|| {
+            let over = by_track
+                .get(track)
+                .map_or_else(Vec::new, |tc| tc.above(layer));
+            uncovered(at, to, &over)
+        });
+        for effect in through_str.split_whitespace() {
             let (_, spans) = on.entry(effect).or_insert((track, Vec::new()));
             spans.extend(heard.iter().flatten().filter(|(from, to)| to > from));
         }
@@ -916,58 +996,37 @@ fn through(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
     on.into_iter().map(lane).collect()
 }
 
-/// The clips that are not muted, each from which tick to which it lies.
-fn unmuted(song: &Patch) -> impl Iterator<Item = (&Node, f64, f64)> {
-    (song.nodes.iter())
-        .filter(|n| n.kind == "clip" && number(n, "mute", 0.0) < 0.5)
-        .map(|clip| {
-            let at = number(clip, "at", 0.0);
-            (clip, at, at + number(clip, "len", 3840.0))
-        })
-}
-
-/// Whether the track `id` is heard.
-fn heard(song: &Patch, solo: &Solo, id: &str) -> bool {
-    (song.nodes.iter())
-        .find(|n| n.kind == "track" && n.id == id)
-        .is_some_and(|n| number(n, "mute", 0.0) < 0.5 && (aside(n) || solo.lets(id)))
-}
-
-/// Where clips of a higher layer lie on the track of `clip`, which is not
-/// heard there.
-fn above(song: &Patch, clip: &Node) -> Vec<(f64, f64)> {
-    let layer = |clip: &Node| number(clip, "layer", 0.0);
-    unmuted(song)
-        .filter(|(other, ..)| {
-            text(other, "track") == text(clip, "track") && layer(other) > layer(clip)
-        })
-        .map(|(_, from, to)| (from, to))
-        .collect()
-}
-
 /// The lanes of what was bent and wheeled as the notes of the song were
 /// played: for each track and each of [`STRIPS`] the lines its clips' sources
 /// hold, where the clips play them and in every round, and 0 between them.
-fn strips(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
+fn strips(
+    song: &Patch,
+    audible: &BTreeSet<&str>,
+    by_track: &BTreeMap<&str, TrackClips<'_>>,
+    sources: &BTreeMap<&str, &Node>,
+    ppq: f64,
+) -> Vec<Lane> {
     let mut lanes = Vec::new();
-    let bent = |n: &&Node| n.kind == "midi" && STRIPS.iter().any(|(s, ..)| !text(n, s).is_empty());
-    let sources: Vec<&Node> = song.nodes.iter().filter(bent).collect();
     if sources.is_empty() {
         return lanes;
     }
     for track in song.nodes.iter().filter(|n| n.kind == "track") {
-        if !heard(song, solo, &track.id) {
+        if !audible.contains(track.id.as_str()) {
             continue;
         }
+        let Some(tc) = by_track.get(track.id.as_str()) else {
+            continue;
+        };
         // Where the source of each clip is heard, and its first tick falls.
         let mut parts: Vec<(f64, f64, f64, &Node)> = Vec::new();
-        for (clip, ..) in unmuted(song).filter(|(clip, ..)| text(clip, "track") == track.id) {
-            let Some(source) = sources.iter().find(|n| n.id == text(clip, "source")) else {
+        for &(clip, _, _, layer) in &tc.clips {
+            let Some(&source) = sources.get(text(clip, "source")) else {
                 continue;
             };
-            let over = above(song, clip);
+            let over = tc.above(layer);
+            let start = number(clip, "start", 0.0);
             for round in rounds(clip) {
-                let origin = round.origin - number(clip, "start", 0.0);
+                let origin = round.origin - start;
                 for (from, to) in uncovered(round.from, round.to, &over) {
                     parts.push((from, to, origin, source));
                 }
@@ -1059,7 +1118,7 @@ impl Song {
     /// follows and its fades, which run over the whole clip whatever covers part of it. A muted clip, a clip of
     /// no length and a clip whose source is missing play nothing.
     pub fn from_patch(song: &Patch) -> Song {
-        Song::build(song, None)
+        Song::build(song, None, true)
     }
 
     /// The song after a change of `song`, a checked song file, from this
@@ -1085,7 +1144,11 @@ impl Song {
         }
         let mut tracks: BTreeSet<&str> = BTreeSet::new();
         let mut sources: BTreeSet<&str> = BTreeSet::new();
+        let mut rebuild_lanes = false;
         for node in touched() {
+            if node.kind != "note" {
+                rebuild_lanes = true;
+            }
             let (set, id) = match node.kind.as_str() {
                 "track" => (&mut tracks, node.id.as_str()),
                 "clip" => (&mut tracks, text(node, "track")),
@@ -1103,16 +1166,18 @@ impl Song {
                 }
             }
         }
-        let made = Song::build(song, Some(&tracks));
+        let made = Song::build(song, Some(&tracks), rebuild_lanes);
         for id in &tracks {
             self.tracks.remove(*id);
         }
         self.tracks.extend(made.tracks);
-        self.lanes = made.lanes;
+        if rebuild_lanes {
+            self.lanes = made.lanes;
+        }
     }
 
     /// The song `song` holds, with only the tracks `only` when given.
-    fn build(song: &Patch, only: Option<&BTreeSet<&str>>) -> Song {
+    fn build(song: &Patch, only: Option<&BTreeSet<&str>>, build_lanes: bool) -> Song {
         let head = song.nodes.iter().find(|n| n.kind == "song");
         let ppq = head.map_or(PPQ, |n| number(n, "ppq", PPQ)).max(1.0);
         let solo = Solo::of(song);
@@ -1127,165 +1192,195 @@ impl Song {
             }
         }
         let mut notes_of: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
-        for node in song.nodes.iter().filter(|n| n.kind == "note") {
-            let of = text(node, "of");
-            if only.is_none() || shown.contains(of) {
-                notes_of.entry(of).or_default().push(node);
-            }
-        }
         let mut sources: BTreeMap<&str, &Node> = BTreeMap::new();
         let mut tracks: BTreeMap<String, Track> = BTreeMap::new();
+        let mut bent_sources: BTreeMap<&str, &Node> = BTreeMap::new();
+        let mut has_through = false;
+        let mut lanes: Vec<Lane> = Vec::new();
         for n in &song.nodes {
-            if n.kind == "midi" || (n.kind == "audio" && blob(n, "sound").is_some()) {
-                sources.insert(n.id.as_str(), n);
-            }
-        }
-        for n in song
-            .nodes
-            .iter()
-            .filter(|n| n.kind == "track" && built(&n.id))
-        {
-            let muted = number(n, "mute", 0.0) >= 0.5;
-            let audible = !muted && (aside(n) || solo.lets(&n.id));
-            let track = Track {
-                audible,
-                gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
-                pan: number(n, "pan", 0.0).clamp(-1.0, 1.0) as f32,
-                notes: Vec::new(),
-                audio: Vec::new(),
-                swells: Vec::new(),
-                audio_max_off: Vec::new(),
-            };
-            tracks.insert(n.id.clone(), track);
-        }
-        // The clips each track plays, with where they lie and their layer.
-        let clips: Vec<&Node> = song
-            .nodes
-            .iter()
-            .filter(|n| n.kind == "clip")
-            .filter(|clip| {
-                tracks.get(text(clip, "track")).is_some_and(|t| t.audible)
-                    && number(clip, "mute", 0.0) < 0.5
-                    && number(clip, "len", 3840.0) > 0.0
-                    && sources.contains_key(text(clip, "source"))
-            })
-            .collect();
-        let layer = |clip: &Node| number(clip, "layer", 0.0);
-        for clip in &clips {
-            let Some(track) = tracks.get_mut(text(clip, "track")) else {
-                continue;
-            };
-            let source = text(clip, "source");
-            let len = number(clip, "len", 3840.0);
-            let at = number(clip, "at", 0.0);
-            let start = number(clip, "start", 0.0);
-            let gain = number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32;
-            let swell = Swell::of(text(clip, "gain_points"), gain, at, ppq).map(|swell| {
-                track.swells.push(swell);
-                track.swells.len() - 1
-            });
-            // Where clips of a higher layer on the same track lie: this one
-            // is not heard there.
-            let over: Vec<(f64, f64)> = clips
-                .iter()
-                .filter(|other| {
-                    text(other, "track") == text(clip, "track") && layer(other) > layer(clip)
-                })
-                .map(|other| {
-                    let from = number(other, "at", 0.0);
-                    (from, from + number(other, "len", 3840.0))
-                })
-                .collect();
-            if let Some((n, sound)) =
-                (sources.get(source)).and_then(|n| Some((n, blob(n, "sound")?)))
-            {
-                let bpm = number(n, "bpm", 0.0);
-                // A fade lasts at most as long as its clip.
-                let fade = |port: &str, curve: &str| {
-                    let ticks = number(clip, port, 0.0).clamp(0.0, len);
-                    let curve = Curve::parse(text(clip, curve)).unwrap_or_default();
-                    (ticks / ppq, curve)
-                };
-                for round in rounds(clip) {
-                    for (on, off) in uncovered(round.from, round.to, &over) {
-                        track.audio.push(Audio {
-                            on: on / ppq,
-                            off: off / ppq,
-                            origin: round.origin / ppq,
-                            start: start.max(0.0),
-                            from: at / ppq,
-                            end: (at + len) / ppq,
-                            bpm,
-                            gain,
-                            swell,
-                            fade_in: fade("fade_in", "fade_in_curve"),
-                            fade_out: fade("fade_out", "fade_out_curve"),
-                            sound,
-                            clip: clip_key(&clip.id),
+            match n.kind.as_str() {
+                "note" => {
+                    let of = text(n, "of");
+                    if only.is_none() || shown.contains(of) {
+                        notes_of.entry(of).or_default().push(n);
+                    }
+                }
+                "midi" => {
+                    sources.insert(n.id.as_str(), n);
+                    if build_lanes && STRIPS.iter().any(|(s, ..)| !text(n, s).is_empty()) {
+                        bent_sources.insert(n.id.as_str(), n);
+                    }
+                }
+                "audio" => {
+                    if blob(n, "sound").is_some() {
+                        sources.insert(n.id.as_str(), n);
+                    }
+                }
+                "track" if built(&n.id) => {
+                    let muted = number(n, "mute", 0.0) >= 0.5;
+                    let audible = !muted && (aside(n) || solo.lets(&n.id));
+                    let track = Track {
+                        audible,
+                        gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
+                        pan: number(n, "pan", 0.0).clamp(-1.0, 1.0) as f32,
+                        notes: Vec::new(),
+                        audio: Vec::new(),
+                        swells: Vec::new(),
+                        audio_max_off: Vec::new(),
+                    };
+                    tracks.insert(n.id.clone(), track);
+                }
+                "clip" if build_lanes && !has_through => {
+                    if number(n, "mute", 0.0) < 0.5 && !text(n, "through").is_empty() {
+                        has_through = true;
+                    }
+                }
+                "automation" if build_lanes => {
+                    if let Ok(Some(target)) = Target::parse(text(n, "target")) {
+                        lanes.push(Lane {
+                            id: n.id.clone(),
+                            track: text(n, "track").to_string(),
+                            target,
+                            playing: text(n, "state") != "Off",
+                            linear: text(n, "interp") == "Linear",
+                            points: (parse_points(text(n, "points")).unwrap_or_default())
+                                .into_iter()
+                                .map(|(at, value)| (at / ppq, value))
+                                .collect(),
+                            lifts: false,
                         });
                     }
                 }
+                _ => {}
+            }
+        }
+        // Group active clips by track so higher-layer occlusion only checks
+        // clips on the same track (and skips entirely when all share one layer).
+        let mut clips_by_track: BTreeMap<&str, TrackClips<'_>> = BTreeMap::new();
+        for n in &song.nodes {
+            if n.kind != "clip" {
                 continue;
             }
-            let notes = notes_of.get(source).map_or(&[][..], Vec::as_slice);
-            // A round is played as a clip of its own that stands there.
-            for Round { origin, from, to } in rounds(clip) {
-                let start = start + (from - origin);
-                for note in notes {
-                    let tick = number(note, "at", 0.0);
-                    let end = tick + number(note, "len", 240.0).max(1.0);
-                    if end <= start || tick >= start + (to - from) {
-                        continue;
-                    }
-                    let on = from + (tick - start).max(0.0);
-                    let mut off = to.min(from + (end - start));
-                    if over.iter().any(|(from, to)| on >= *from && on < *to) {
-                        continue;
-                    }
-                    // A note that runs under a higher layer stops where it begins.
-                    for (from, _) in &over {
-                        if *from > on && *from < off {
-                            off = *from;
+            let track_id = text(n, "track");
+            if !tracks.get(track_id).is_some_and(|t| t.audible)
+                || number(n, "mute", 0.0) >= 0.5
+                || !sources.contains_key(text(n, "source"))
+            {
+                continue;
+            }
+            let len = number(n, "len", 3840.0);
+            if len <= 0.0 {
+                continue;
+            }
+            let at = number(n, "at", 0.0);
+            let layer = number(n, "layer", 0.0);
+            let entry = clips_by_track
+                .entry(track_id)
+                .or_insert_with(|| TrackClips {
+                    clips: Vec::new(),
+                    max_layer: f64::NEG_INFINITY,
+                });
+            entry.max_layer = entry.max_layer.max(layer);
+            entry.clips.push((n, at, at + len, layer));
+        }
+        for (track_id, tc) in &clips_by_track {
+            let Some(track) = tracks.get_mut(*track_id) else {
+                continue;
+            };
+            for &(clip, at, end, layer) in &tc.clips {
+                let source = text(clip, "source");
+                let len = end - at;
+                let start = number(clip, "start", 0.0);
+                let gain = number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32;
+                let swell = Swell::of(text(clip, "gain_points"), gain, at, ppq).map(|swell| {
+                    track.swells.push(swell);
+                    track.swells.len() - 1
+                });
+                // Where clips of a higher layer on the same track lie: this one
+                // is not heard there.
+                let over = tc.above(layer);
+                if let Some((n, sound)) =
+                    (sources.get(source)).and_then(|n| Some((n, blob(n, "sound")?)))
+                {
+                    let bpm = number(n, "bpm", 0.0);
+                    // A fade lasts at most as long as its clip.
+                    let fade = |port: &str, curve: &str| {
+                        let ticks = number(clip, port, 0.0).clamp(0.0, len);
+                        let curve = Curve::parse(text(clip, curve)).unwrap_or_default();
+                        (ticks / ppq, curve)
+                    };
+                    for round in rounds(clip) {
+                        for (on, off) in uncovered(round.from, round.to, &over) {
+                            track.audio.push(Audio {
+                                on: on / ppq,
+                                off: off / ppq,
+                                origin: round.origin / ppq,
+                                start: start.max(0.0),
+                                from: at / ppq,
+                                end: end / ppq,
+                                bpm,
+                                gain,
+                                swell,
+                                fade_in: fade("fade_in", "fade_in_curve"),
+                                fade_out: fade("fade_out", "fade_out_curve"),
+                                sound,
+                                clip: clip_key(&clip.id),
+                            });
                         }
                     }
-                    if off <= on {
-                        continue;
+                    continue;
+                }
+                let notes = notes_of.get(source).map_or(&[][..], Vec::as_slice);
+                // A round is played as a clip of its own that stands there.
+                for Round { origin, from, to } in rounds(clip) {
+                    let start = start + (from - origin);
+                    for note in notes {
+                        let tick = number(note, "at", 0.0);
+                        let note_end = tick + number(note, "len", 240.0).max(1.0);
+                        if note_end <= start || tick >= start + (to - from) {
+                            continue;
+                        }
+                        let on = from + (tick - start).max(0.0);
+                        let mut off = to.min(from + (note_end - start));
+                        if !over.is_empty() {
+                            if over.iter().any(|(from, to)| on >= *from && on < *to) {
+                                continue;
+                            }
+                            // A note that runs under a higher layer stops where it begins.
+                            for (from, _) in &over {
+                                if *from > on && *from < off {
+                                    off = *from;
+                                }
+                            }
+                        }
+                        if off <= on {
+                            continue;
+                        }
+                        let vel = number(note, "vel", 100.0).round().clamp(1.0, 127.0);
+                        track.notes.push(Note {
+                            on: on / ppq,
+                            off: off / ppq,
+                            key: number(note, "key", 60.0).round().clamp(0.0, 127.0) as u8,
+                            velocity: (vel / 127.0) as f32,
+                            gain,
+                            swell,
+                        });
                     }
-                    let vel = number(note, "vel", 100.0).round().clamp(1.0, 127.0);
-                    track.notes.push(Note {
-                        on: on / ppq,
-                        off: off / ppq,
-                        key: number(note, "key", 60.0).round().clamp(0.0, 127.0) as u8,
-                        velocity: (vel / 127.0) as f32,
-                        gain,
-                        swell,
-                    });
                 }
             }
         }
-        let mut lanes: Vec<Lane> = song
-            .nodes
-            .iter()
-            .filter(|n| n.kind == "automation")
-            .filter_map(|n| {
-                let target = Target::parse(text(n, "target")).ok()??;
-                Some(Lane {
-                    id: n.id.clone(),
-                    track: text(n, "track").to_string(),
-                    target,
-                    playing: text(n, "state") != "Off",
-                    linear: text(n, "interp") == "Linear",
-                    points: (parse_points(text(n, "points")).unwrap_or_default())
-                        .into_iter()
-                        .map(|(at, value)| (at / ppq, value))
-                        .collect(),
-                    lifts: false,
-                })
-            })
-            .collect();
-        sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
-        lanes.extend(through(song, &solo, ppq));
-        lanes.extend(strips(song, &solo, ppq));
+        if build_lanes {
+            sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
+            if has_through || !bent_sources.is_empty() {
+                let (audible, by_track) = heard_and_clips(song, &solo);
+                if has_through {
+                    lanes.extend(through(song, &audible, &by_track, ppq));
+                }
+                if !bent_sources.is_empty() {
+                    lanes.extend(strips(song, &audible, &by_track, &bent_sources, ppq));
+                }
+            }
+        }
         for track in tracks.values_mut() {
             sort_by(&mut track.notes, |a, b| {
                 a.on.total_cmp(&b.on).then(a.key.cmp(&b.key))
@@ -1925,5 +2020,50 @@ node c automation track=\"t\"",
         let refused = only(&mut patch, &mut song, "lead,horn").unwrap_err();
         assert_eq!(refused, ["the song has no track 'horn'"]);
         assert_eq!(solo(&song), 2);
+    }
+
+    #[test]
+    fn layered_clips_through_and_strips_build_and_update_equivalently_at_scale() {
+        // Two tracks share a `through` effect: the track appearing first in song.nodes owns it.
+        let mut text = String::from("node song song ppq=960\n");
+        text.push_str(
+            "node z_first track\nnode a_second track\n\
+             node mz midi len=3840 bend=\"0:0 960:0.5\"\n\
+             node nz note of=\"mz\" at=0 len=960 key=60\n\
+             node nz2 note of=\"mz\" at=960 len=960 key=64\n\
+             node cz0 clip track=\"z_first\" source=\"mz\" at=0 len=3840 layer=0 through=\"fx\"\n\
+             node cz1 clip track=\"z_first\" source=\"mz\" at=960 len=960 layer=1\n\
+             node ca0 clip track=\"a_second\" source=\"mz\" at=1920 len=960 layer=0 through=\"fx\"\n\
+             node auto1 automation track=\"z_first\" target=\"gain\" points=\"0:0 960:-6\"\n",
+        );
+        // Add 200 more tracks with 16 clips each (3,200 clips) to exercise O(N) build.
+        for t in 0..200 {
+            text.push_str(&format!(
+                "node t{t} track\nnode m{t} midi len=960\nnode n{t} note of=\"m{t}\" at=0 len=480 key=60\n"
+            ));
+            for c in 0..16 {
+                text.push_str(&format!(
+                    "node c{t}_{c} clip track=\"t{t}\" source=\"m{t}\" at={} len=960\n",
+                    c * 960
+                ));
+            }
+        }
+        let mut patch = read("song", &text).unwrap();
+        let mut song = Song::from_patch(&patch);
+        let fx_lane = song
+            .lanes
+            .iter()
+            .find(|l| l.target == Target::Input(format!("fx.{}", oj_core::ON)))
+            .expect("through lane exists");
+        // First track in song.nodes (`z_first`, NOT alphabetical `a_second`) owns `fx`.
+        assert_eq!(fx_lane.track, "z_first");
+        assert_eq!(song.tracks.len(), 202);
+        // Note-only edit via Song::update must match Song::from_patch identically.
+        let before = vec![patch.node("nz").unwrap().clone()];
+        let op = oj_core::Op::parse("set nz.key 67").unwrap().unwrap();
+        patch.apply(&op).unwrap();
+        let after = vec![patch.node("nz").unwrap().clone()];
+        song.update(&patch, &before, &after);
+        assert_eq!(song, Song::from_patch(&patch));
     }
 }
