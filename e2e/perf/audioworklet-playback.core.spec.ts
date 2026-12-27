@@ -12,11 +12,12 @@ import { loadCoreFixture, needsPageCore, playheadDisplay } from '../journeys/cor
  *   1. Steady live playback (5 seconds)
  *   2. Concurrent timeline scroll + zoom while audio is playing
  *
- * Records playhead advancement, AudioWorklet/session dropout & status counters,
- * main-thread rAF FPS / p50 / p95 / p99 / >16.6ms / >50ms frame intervals,
- * `PerformanceObserver('longtask')`, and CDP `Performance.getMetrics` (JS heap,
- * DOM nodes, layouts, style recalcs), emitting JSON to
- * `${OJ_PERF_RESULTS_DIR ?? 'perf-results'}/e2e-audioworklet-stats.json`.
+ * Records playhead advancement, main-thread rAF FPS / p50 / p95 / p99 / >16.6ms /
+ * >50ms frame intervals, `PerformanceObserver('longtask')`, and CDP
+ * `Performance.getMetrics` (JS heap, DOM nodes, layouts, style recalcs), plus
+ * `dropoutTelemetryAvailable` / `audioDropoutsDelta` (`null` when the session
+ * exposes no real audio-thread dropout counter — never fabricated as `0`),
+ * emitting JSON to `${OJ_PERF_RESULTS_DIR ?? 'perf-results'}/e2e-audioworklet-stats.json`.
  */
 
 const RESULTS_DIR = process.env.OJ_PERF_RESULTS_DIR ?? 'perf-results';
@@ -40,7 +41,8 @@ interface WorkletPhaseMetrics {
     recalcStyleCountDelta: number;
     playheadBefore: string;
     playheadAfter: string;
-    audioDropoutsDelta: number;
+    dropoutTelemetryAvailable: boolean;
+    audioDropoutsDelta: number | null;
 }
 
 const round = (n: number): number => Number(n.toFixed(2));
@@ -59,8 +61,9 @@ async function sampleAudioWorkletPhase(page: Page, action: () => Promise<void>):
     const playheadBefore = await playheadDisplay(page);
 
     const dropoutsBefore = await page.evaluate(() => {
-        const w = window as unknown as { __ojCore?: { session?: { dropouts?: number } } };
-        return w.__ojCore?.session?.dropouts ?? 0;
+        const w = window as unknown as { __ojCore?: { session?: { dropouts?: unknown } } };
+        const value = w.__ojCore?.session?.dropouts;
+        return typeof value === 'number' && Number.isFinite(value) ? value : null;
     });
 
     await page.evaluate(() => {
@@ -126,24 +129,26 @@ async function sampleAudioWorkletPhase(page: Page, action: () => Promise<void>):
                 longTaskMaxMs: number;
                 observer: PerformanceObserver | null;
             };
-            __ojCore?: { session?: { dropouts?: number } };
+            __ojCore?: { session?: { dropouts?: unknown } };
         };
         const st = w.__ojWorkletPhase;
         if (st) st.active = false;
         st?.observer?.disconnect();
         delete w.__ojWorkletPhase;
+        const rawDropouts = w.__ojCore?.session?.dropouts;
         return {
             intervals: st?.intervals ?? [],
             longTasks: st?.longTasks ?? 0,
             longTaskTotalMs: st?.longTaskTotalMs ?? 0,
             longTaskMaxMs: st?.longTaskMaxMs ?? 0,
-            dropoutsAfter: w.__ojCore?.session?.dropouts ?? 0,
+            dropoutsAfter: typeof rawDropouts === 'number' && Number.isFinite(rawDropouts) ? rawDropouts : null,
         };
     });
 
     const valid = collected.intervals.filter((v) => v > 0);
     const sorted = [...valid].sort((a, b) => a - b);
     const totalMs = valid.reduce((a, b) => a + b, 0);
+    const dropoutTelemetryAvailable = dropoutsBefore !== null && collected.dropoutsAfter !== null;
 
     return {
         durationMs,
@@ -163,7 +168,8 @@ async function sampleAudioWorkletPhase(page: Page, action: () => Promise<void>):
         recalcStyleCountDelta: Math.round((afterCdp.get('RecalcStyleCount') ?? 0) - (beforeCdp.get('RecalcStyleCount') ?? 0)),
         playheadBefore,
         playheadAfter,
-        audioDropoutsDelta: Math.max(0, collected.dropoutsAfter - dropoutsBefore),
+        dropoutTelemetryAvailable,
+        audioDropoutsDelta: dropoutTelemetryAvailable ? Math.max(0, collected.dropoutsAfter! - dropoutsBefore!) : null,
     };
 }
 
