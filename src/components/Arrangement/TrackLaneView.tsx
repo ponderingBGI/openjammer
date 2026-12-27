@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState, type CSSProperties } from 'react';
-import type { Arrangement, ArrangementClip, ArrangementTrack } from '../../song/types';
+import { useShallow } from 'zustand/react/shallow';
+import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, laneId, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { heardLayer, phraseWindow, shownPhrase, useInk, type Phrase } from '../../song/ink';
@@ -32,6 +33,10 @@ import { MarkedPart } from './MarkedPart';
 const INK = 'ink';
 /** The least a clip is wide, free of others, to say which take it is. */
 const TAKE_ROOM_PX = 52;
+const EMPTY_IDS: string[] = [];
+const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_GHOSTS: ReturnType<typeof useArrangementStore.getState>['ghostNotes'] = [];
+const EMPTY_NOTES: ArrangementNote[] = [];
 
 /** How the sounds of a track share its lane, with the one that is being sung over them: they make room once it reaches them. */
 function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phrase: Phrase | null, tb: Timebase): ReadonlyMap<string, Share> {
@@ -61,7 +66,7 @@ function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phr
 }
 
 /** Rendered when something of its own changes, and not for each step of a scroll. */
-export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, takesHeight = 0, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1 }: {
+export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, takesHeight = 0, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1, anySolo, timebase: sharedTimebase }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -88,17 +93,39 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
     gap?: number;
     /** How much of it is in sight, 0 to 1, while a group it is in folds. */
     shown?: number;
+    /** Whether any track in the arrangement is soloed (precomputed by parent). */
+    anySolo?: boolean;
+    /** Precomputed arrangement timebase shared across lanes. */
+    timebase?: ReturnType<typeof timebase>;
 }) {
     const trackId = track.id ?? track.ref;
+    const trackClipIds = useMemo(() => {
+        const set = new Set<string>();
+        for (let i = 0; i < track.clips.length; i++) {
+            const id = track.clips[i]!.id;
+            if (id !== undefined) set.add(id);
+        }
+        return set;
+    }, [track.clips]);
     // A track that is new takes over from the lane its first notes were played into: they dry where they are.
     const rememberedRange = useTrackLaneViewStore((state) => state.pitchRanges[trackId] ?? state.pitchRanges[laneId(track.ref)]);
     const rememberPitchRange = useTrackLaneViewStore((state) => state.rememberPitchRange);
-    const selectedClipIds = useEditingContextStore((state) => state.viewports.arrangement.selection.clipIds);
-    const selectedTrackIds = useEditingContextStore((state) => state.viewports.arrangement.selection.trackIds);
+    const selectedClipIds = useEditingContextStore(useShallow((state) => {
+        const allSelected = state.viewports.arrangement.selection.clipIds;
+        if (allSelected.length === 0 || trackClipIds.size === 0) return EMPTY_IDS;
+        const mine: string[] = [];
+        for (let i = 0; i < allSelected.length; i++) {
+            const id = allSelected[i]!;
+            if (trackClipIds.has(id)) mine.push(id);
+        }
+        return mine.length ? mine : EMPTY_IDS;
+    }));
+    const selectedClipSet = useMemo(() => (selectedClipIds.length ? new Set(selectedClipIds) : EMPTY_SET), [selectedClipIds]);
+    const isTrackSelected = useEditingContextStore((state) => state.viewports.arrangement.selection.trackIds.includes(trackId));
     const dragActive = useEditingContextStore((state) => state.dragActive);
-    const activeClipDragIds = useEditingContextStore((state) => state.activeClipDragIds);
-    const dropTargetId = useEditingContextStore((state) => state.clipDragPreview?.hoveredTrackId ?? null);
-    const dropLocked = useEditingContextStore((state) => state.clipDragPreview?.locked === true);
+    const activeClipDragIds = useEditingContextStore((state) => (state.dragActive ? state.activeClipDragIds : EMPTY_IDS));
+    const isDropTarget = useEditingContextStore((state) => state.clipDragPreview?.hoveredTrackId === trackId);
+    const dropLocked = useEditingContextStore((state) => state.clipDragPreview?.hoveredTrackId === trackId && state.clipDragPreview.locked === true);
     const open = useTrackLaneViewStore((state) => state.openLanes[trackId]);
     const isInside = useTrackLaneViewStore((state) => state.inside?.trackId === trackId);
     const visibleAutomationId = useTrackLaneViewStore((state) => state.automationLaneByTrack[trackId]);
@@ -109,19 +136,49 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
     const isRecording = useArrangementStore((state) => state.isRecording);
     const recordStartTick = useArrangementStore((state) => state.recordStartTick);
     const ghostNotes = useArrangementStore((state) => state.ghostNotes);
-    const taken = useMemo(() => ghostNotes.filter((note) => note.trackId === trackId), [ghostNotes, trackId]);
-    const sourceNotes = useMemo(() => track.clips.flatMap((clip) => {
-        const source = arrangement.sources?.[clip.sourceId];
-        return source?.kind === 'midi' ? source.notes : [];
-    }), [arrangement.sources, track.clips]);
+    const taken = useMemo(() => (ghostNotes.length ? ghostNotes.filter((note) => note.trackId === trackId) : EMPTY_GHOSTS), [ghostNotes, trackId]);
+    const sourceStats = useMemo(() => {
+        let min = Infinity;
+        let max = -Infinity;
+        let count = 0;
+        for (let ci = 0; ci < track.clips.length; ci++) {
+            const source = arrangement.sources?.[track.clips[ci]!.sourceId];
+            if (source?.kind !== 'midi') continue;
+            const notes = source.notes;
+            count += notes.length;
+            for (let ni = 0; ni < notes.length; ni++) {
+                const p = notes[ni]!.pitch;
+                if (p < min) min = p;
+                if (p > max) max = p;
+            }
+        }
+        return { min, max, count };
+    }, [arrangement.sources, track.clips]);
     const phrase = useInk((state) => shownPhrase(state, track.ref));
-    const tb = useMemo(() => timebase(arrangement), [arrangement]);
+    const fallbackTb = useMemo(() => (sharedTimebase ? null : timebase(arrangement)), [sharedTimebase, arrangement]);
+    const tb = sharedTimebase ?? fallbackTb!;
     const shares = useShares(track, arrangement.sources, phrase, tb);
-    const drawn = phrase || taken.length ? [...sourceNotes, ...(phrase?.notes ?? []), ...taken] : sourceNotes;
-    const min = drawn.reduce((value, note) => Math.min(value, note.pitch), Infinity);
-    const max = drawn.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
+    let min = sourceStats.min;
+    let max = sourceStats.max;
+    let totalNotes = sourceStats.count;
+    if (phrase?.notes.length) {
+        totalNotes += phrase.notes.length;
+        for (let i = 0; i < phrase.notes.length; i++) {
+            const p = phrase.notes[i]!.pitch;
+            if (p < min) min = p;
+            if (p > max) max = p;
+        }
+    }
+    if (taken.length) {
+        totalNotes += taken.length;
+        for (let i = 0; i < taken.length; i++) {
+            const p = taken[i]!.pitch;
+            if (p < min) min = p;
+            if (p > max) max = p;
+        }
+    }
     const range = rememberedRange ? growPitchRange(rememberedRange, min, max) : initialPitchRange(min, max);
-    const isDrawn = drawn.length > 0;
+    const isDrawn = totalNotes > 0;
     // Notes that a hand carries over it are not its own yet.
     useEffect(() => { if (isDrawn && !useArrangementStore.getState().isGestureOpen()) rememberPitchRange(trackId, range); }, [isDrawn, rememberPitchRange, trackId, range]);
     const layered = track.clips.some((clip) => clip.layerIndex);
@@ -147,7 +204,15 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
     const roomFor = (clip: ArrangementClip) => {
         const end = clip.startTick + clip.lengthTick;
         const under = picks.has(clip) || track.clips.some((other) => other !== clip && other.startTick < end && other.startTick + other.lengthTick > end);
-        return under ? end : starts.find((tick) => tick >= end) ?? Infinity;
+        if (under) return end;
+        let lo = 0;
+        let hi = starts.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (starts[mid]! < end) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo < starts.length ? starts[lo]! : Infinity;
     };
     const tint = trackTint(track);
     /*
@@ -162,7 +227,8 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
     const group = useMemo(() => isGroup(tracks, trackId), [tracks, trackId]);
     const folded = useTrackLaneViewStore((state) => (group ? state.folds[trackId] ?? 0 : undefined));
     const comparing = useComparing();
-    const dimmed = track.aside ? !comparing : comparing || !track.shared && tracks.some((item) => item.solo === true) && ![track, ...ups, ...(group ? membersOf(tracks, trackId) : [])].some((item) => item.solo === true);
+    const hasSolo = anySolo ?? tracks.some((item) => item.solo === true);
+    const dimmed = track.aside ? !comparing : comparing || !track.shared && hasSolo && ![track, ...ups, ...(group ? membersOf(tracks, trackId) : [])].some((item) => item.solo === true);
     const silent = [track, ...ups].some((item) => item.mute === true);
     /*
      * An instrument whose plugin stopped is silent, and the clips it plays must
@@ -180,7 +246,11 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
     const at = openSource?.kind === 'midi' ? open!.at : 0;
     const drums = openSource?.kind === 'midi' && (open!.drums ?? playsDrums(arrangement, track, openSource.notes));
     const room = openHeight - 8 - CLIP_NAME_HEIGHT - VELOCITY_HEIGHT;
-    const look = openSource?.kind === 'midi' ? fitPitches(open!.pitches ?? openingPitches(openSource.notes.length ? openSource.notes : sourceNotes, room, drums, track.name), room, drums) : range;
+    const fallbackOpenNotes = useMemo(() => (openSource?.kind === 'midi' && openSource.notes.length === 0 ? track.clips.flatMap((clip) => {
+        const source = arrangement.sources?.[clip.sourceId];
+        return source?.kind === 'midi' ? source.notes : [];
+    }) : EMPTY_NOTES), [openSource, arrangement.sources, track.clips]);
+    const look = openSource?.kind === 'midi' ? fitPitches(open!.pitches ?? openingPitches(openSource.notes.length ? openSource.notes : fallbackOpenNotes, room, drums, track.name), room, drums) : range;
     const pitches = betweenPitches(range, look, at);
     const below = 4 + (VELOCITY_HEIGHT - 4) * at;
     // The strip for a name stands above the notes where a clip has one to say; the open clip has its own.
@@ -202,7 +272,7 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
             {isInside && !drums && openSource?.kind === 'midi' && <StripSwitch height={VELOCITY_HEIGHT} at={at} />}
     </> : undefined;
     return (
-        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${cardChosen ? ' is-card-chosen' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}${shown < 1 ? ' is-folding' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: (laneHeight + takesHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0)) * shown, marginBottom: gap, gridTemplateRows: [laneHeight, ...(takesHeight ? [takesHeight] : []), ...(visibleAutomation ? [AUTOMATION_LANE_HEIGHT] : [])].map((row) => `${row}px`).join(' '), '--track-tint': tint, '--open': at, '--in': ups.length } as CSSProperties}>
+        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${isTrackSelected ? ' is-selected' : ''}${cardChosen ? ' is-card-chosen' : ''}${at ? ' is-open' : ''}${isDropTarget ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}${shown < 1 ? ' is-folding' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: (laneHeight + takesHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0)) * shown, marginBottom: gap, gridTemplateRows: [laneHeight, ...(takesHeight ? [takesHeight] : []), ...(visibleAutomation ? [AUTOMATION_LANE_HEIGHT] : [])].map((row) => `${row}px`).join(' '), '--track-tint': tint, '--open': at, '--in': ups.length } as CSSProperties}>
             <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} blank={blank} silent={silent} folded={folded}>
                 {within}
             </TrackHeader>
@@ -217,7 +287,7 @@ export const TrackLaneView = memo(function TrackLaneView({ track, arrangement, p
                 {clips.map((clip) => {
                     if (openSource && clip === openClip) return null;
                     const source = arrangement.sources?.[clip.sourceId];
-                    return source && clip.id ? <ClipView key={clip.id} clip={clip} sight={sight} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} above={above} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} share={shares.get(clip.id)} timebase={timebase(arrangement)} until={roomFor(clip)} selected={selectedClipIds.includes(clip.id)} faulted={faulted} take={takeOf(clip)} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
+                    return source && clip.id ? <ClipView key={clip.id} clip={clip} sight={sight} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} above={above} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} share={shares.get(clip.id)} timebase={tb} until={roomFor(clip)} selected={selectedClipSet.has(clip.id)} faulted={faulted} take={takeOf(clip)} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
                         event.stopPropagation();
                         const context = useEditingContextStore.getState();
                         if (phase === 'press') context.beginSelectionOp('arrangement');

@@ -69,6 +69,7 @@ import { chosenGroup, fold, groupChosen, inSight, tracksOfLanes, ungroupChosen }
 const WAITING_LANE_HEIGHT = 34;
 /** So far above and below what can be seen there are lanes, at least: a row is there before it is scrolled to. */
 const LANES_AROUND = 600;
+const EMPTY_NAMES: (string | undefined)[] = [];
 
 /** What the lanes are drawn for: how close, and which stretch of time. */
 interface Drawn { pxPerTick: number; visibleStartTick: number; visibleEndTick: number }
@@ -138,15 +139,17 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
      * same ruler, the same grid, and the first track under the name of the
      * instrument the keys play. Nothing jumps when the first clip lands.
      */
-    const connections = useGraphStore((state) => state.connections);
+    const hasSong = song !== null;
+    const connections = useGraphStore((state) => (hasSong ? null : state.connections));
     const played = useInk(useShallow(playedOn));
     const all = useGraphStore(useShallow(instruments));
     // A card called something else gives its lane that name at once.
-    const names = useGraphStore(useShallow((state) => [...state.nodes.values()].map((node) => node.name)));
+    const names = useGraphStore(useShallow((state) => (hasSong ? EMPTY_NAMES : [...state.nodes.values()].map((node) => node.name))));
     const first = useMemo(() => {
+        if (hasSong || !connections) return undefined;
         void names;
         return firstLane(played, { nodes: useGraphStore.getState().nodes, connections }, all);
-    }, [connections, played, all, names]);
+    }, [hasSong, connections, played, all, names]);
     const blank = useMemo(() => emptySong(first?.name, first?.instrument), [first]);
     const arrangement = song ?? blank;
     const more = waitingLanes(arrangement.tracks, played, all);
@@ -308,10 +311,20 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     /** What lies open under a lane: its line, and its takes. */
     const takesHeight = useMemo(() => new Map(arrangement.tracks.flatMap((track) => (takesByTrack[track.id ?? track.ref] ? [[track.id ?? track.ref, takeRows(arrangement, track).length * TAKE_HEIGHT]] : []))), [arrangement, takesByTrack]);
     const heightUnder = (trackId: string) => (automationLaneByTrack[trackId] ? AUTOMATION_LANE_HEIGHT : 0) + (takesHeight.get(trackId) ?? 0);
-    const trackIds = arrangement.tracks.map((track) => track.id ?? track.ref);
+    const trackIds = useMemo(() => arrangement.tracks.map((track) => track.id ?? track.ref), [arrangement.tracks]);
     /** How much of each lane is in sight, those of a folded group not at all. */
-    const shown = trackIds.map((trackId) => inSight(arrangement.tracks, trackId, folds));
-    const heights = trackIds.map((trackId, at) => (laneHeight(trackId) + heightUnder(trackId)) * shown[at]!);
+    const shown = useMemo(() => trackIds.map((trackId) => inSight(arrangement.tracks, trackId, folds)), [arrangement.tracks, trackIds, folds]);
+    const heights = useMemo(
+        () => trackIds.map((trackId, at) => ((laneHeights[trackId] ?? ownHeights.get(trackId) ?? LANE_HEIGHT) + Math.max(0, openHeight - (laneHeights[trackId] ?? ownHeights.get(trackId) ?? LANE_HEIGHT)) * (openClips[trackId]?.at ?? 0) + (automationLaneByTrack[trackId] ? AUTOMATION_LANE_HEIGHT : 0) + (takesHeight.get(trackId) ?? 0)) * shown[at]!),
+        [trackIds, laneHeights, ownHeights, openHeight, openClips, automationLaneByTrack, takesHeight, shown],
+    );
+    const precomputedOffsets = useMemo(() => {
+        const result = new Array<number>(heights.length + 1);
+        result[0] = 0;
+        for (let i = 0; i < heights.length; i++) result[i + 1] = result[i]! + heights[i]!;
+        return result;
+    }, [heights]);
+    const anySolo = useMemo(() => arrangement.tracks.some((track) => track.solo === true), [arrangement.tracks]);
     useClipFlight({
         arrangement: today, field, glideTo,
         topOf: (trackId) => trackIds.slice(0, trackIds.indexOf(trackId)).reduce((top, id, at) => top + (closedHeight(id) + heightUnder(id)) * shown[at]!, 0),
@@ -319,7 +332,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const entered = inside && song?.tracks.flatMap((track) => track.clips).find((clip) => clip.id === inside.clipId);
     const around = Math.max(LANES_AROUND, view.height);
     const virtual = virtualizationWindow(
-        heights, { ...view, top: view.top - around, height: view.height + LANES_STEP + 2 * around }, viewport.pxPerTick, headerWidth, ruler,
+        heights, { ...view, top: view.top - around, height: view.height + LANES_STEP + 2 * around }, viewport.pxPerTick, headerWidth, ruler, precomputedOffsets,
     );
     const pinnedTrackIndices = dragActive ? arrangement.tracks.map((track, index) => track.clips.some((clip) => clip.id && activeClipDragIds.includes(clip.id)) ? index : -1).filter((index) => index >= 0) : [];
     const { offsets, visibleStartTick, visibleEndTick } = virtual;
@@ -329,7 +342,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     // While it is zoomed every clip is drawn again for each step: only those in sight, and the lanes that cannot be seen once it holds still.
     const settled = useSettled(wide);
     const closed = settled.pxPerTick === viewport.pxPerTick ? wide : drawnFor(stretchInSight(view.left, field + STRETCH_PX));
-    const seen = virtualizationWindow(heights, { ...view, height: view.height + LANES_STEP }, viewport.pxPerTick, headerWidth, ruler);
+    const seen = virtualizationWindow(heights, { ...view, height: view.height + LANES_STEP }, viewport.pxPerTick, headerWidth, ruler, precomputedOffsets);
     // A card chosen on the canvas has its lane in sight.
     const chosenCard = useGraphStore((state) => (state.selectedNodeIds.size === 1 ? [...state.selectedNodeIds][0] : undefined));
     const showLane = useRef((_card: string) => {});
@@ -537,8 +550,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         <GridLayer width={field + STRETCH_PX} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} timebase={tb} gridUnit={gridUnit} sections={sections} />
                     </div>
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(topLane), height: lanesEnd }}>
-                        {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} {...(openClips[track.id ?? track.ref] ? { pxPerTick: viewport.pxPerTick, visibleStartTick, visibleEndTick } : topLane + offset >= seen.firstLane && topLane + offset < seen.lastLane ? closed : settled)} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
-                        {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} {...closed} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} />)}
+                        {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} {...(openClips[track.id ?? track.ref] ? { pxPerTick: viewport.pxPerTick, visibleStartTick, visibleEndTick } : topLane + offset >= seen.firstLane && topLane + offset < seen.lastLane ? closed : settled)} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} anySolo={anySolo} timebase={tb} />)}
+                        {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} {...closed} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} anySolo={anySolo} timebase={tb} />)}
                         <LanesToBe top={lanesEnd} />
                         {!inside && <NextLane top={lanesEnd} />}
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />

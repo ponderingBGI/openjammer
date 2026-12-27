@@ -131,15 +131,35 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const thick = Math.max(2, row - 1);
     const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-    const drawn = useMemo(() => source.notes.flatMap((note): Drawn[] => (note.id ? heardOf(note, clip, rounds) : []).map((heard, index) => ({
-        note: note as Drawn['note'],
-        ...heard,
-        again: index > 0,
-        left: (heard.tick - clip.startTick) * pxPerTick,
-        top: (pitches.hi - note.pitch) * row + (row - thick) / 2,
-        width: Math.max(2, (heard.endTick - heard.tick) * pxPerTick),
-    }))), [source.notes, clip, rounds, pxPerTick, pitches.hi, row, thick]);
-    const shown = drawn.filter((item) => item.tick < visibleEndTick && item.endTick > visibleStartTick && item.note.pitch > pitches.lo - 1 && item.note.pitch < pitches.hi + 1);
+    const heardNotes = useMemo(() => {
+        const list: Array<{ note: Drawn['note']; tick: number; endTick: number; shift: number; again: boolean }> = [];
+        for (let i = 0; i < source.notes.length; i++) {
+            const note = source.notes[i]!;
+            if (!note.id) continue;
+            const occ = heardOf(note, clip, rounds);
+            for (let index = 0; index < occ.length; index++) {
+                const heard = occ[index]!;
+                list.push({ note: note as Drawn['note'], tick: heard.tick, endTick: heard.endTick, shift: heard.shift, again: index > 0 });
+            }
+        }
+        return list;
+    }, [source.notes, clip, rounds]);
+    const shown = useMemo((): Drawn[] => {
+        const result: Drawn[] = [];
+        const minPitch = pitches.lo - 1;
+        const maxPitch = pitches.hi + 1;
+        for (let i = 0; i < heardNotes.length; i++) {
+            const item = heardNotes[i]!;
+            if (item.tick >= visibleEndTick || item.endTick <= visibleStartTick || item.note.pitch <= minPitch || item.note.pitch >= maxPitch) continue;
+            result.push({
+                ...item,
+                left: (item.tick - clip.startTick) * pxPerTick,
+                top: (pitches.hi - item.note.pitch) * row + (row - thick) / 2,
+                width: Math.max(2, (item.endTick - item.tick) * pxPerTick),
+            });
+        }
+        return result;
+    }, [heardNotes, visibleStartTick, visibleEndTick, pitches.lo, pitches.hi, clip.startTick, pxPerTick, row, thick]);
 
     // ── Where a hand is ─────────────────────────────────────────────────────
     const { gridUnitTicks: grid } = gridAt(tb, gridUnit, clip.startTick, pxPerTick);
@@ -151,7 +171,14 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const tickOf = (x: number) => Math.max(clip.startTick, Math.min(room, clip.startTick + x / pxPerTick));
     const pitchOf = (y: number) => Math.max(0, Math.min(127, Math.ceil(pitches.hi - y / row)));
     const snap = (tick: number, without: ReadonlySet<string> | null = null, invert = false) => {
-        const anchors = [clip.startTick, clipEnd, ...drawn.filter((item) => !without?.has(item.note.id)).flatMap((item) => [item.tick, item.endTick])];
+        const radius = 18 / pxPerTick + 1;
+        const anchors: number[] = [clip.startTick, clipEnd];
+        for (let i = 0; i < heardNotes.length; i++) {
+            const item = heardNotes[i]!;
+            if (without?.has(item.note.id)) continue;
+            if (Math.abs(item.tick - tick) <= radius) anchors.push(item.tick);
+            if (Math.abs(item.endTick - tick) <= radius) anchors.push(item.endTick);
+        }
         const result = snapTimeline({ rawTick: tick, ...gridAt(tb, gridUnit, tick, pxPerTick), anchorTicks: anchors, pxPerTick, mode: snapMode, invert });
         useEditingContextStore.getState().setSnapIndicatorTick(result.indicatorTick);
         return Math.round(result.tick);
@@ -169,7 +196,11 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         const bar = barStart(tb, tick);
         const from = snapMode === 'magnetic' && step ? Math.max(round.from, Math.round(bar + Math.floor((tick - bar) / step) * step)) : Math.round(tick);
         const pitch = held ? toKey(pitchOf(y), held) : pitchOf(y);
-        const next = drawn.reduce((least, item) => (item.note.pitch === pitch && item.tick > from ? Math.min(least, item.tick) : least), round.to);
+        let next = round.to;
+        for (let i = 0; i < heardNotes.length; i++) {
+            const item = heardNotes[i]!;
+            if (item.note.pitch === pitch && item.tick > from && item.tick < next) next = item.tick;
+        }
         return { tick: from, endTick: Math.min(next, Math.round(from + long)), pitch, pitches: chord ? chordFrom(chord, pitch, key) : [pitch] };
     };
 
@@ -247,7 +278,13 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                 for (let step = 0; step <= steps; step++) {
                     const x = last.x + (to.x - last.x) * step / steps;
                     const y = last.y + (to.y - last.y) * step / steps;
-                    for (const item of drawn) if (x >= item.left && x <= item.left + item.width && y >= item.top && y <= item.top + thick) gone.add(item.note.id);
+                    for (let i = 0; i < heardNotes.length; i++) {
+                        const item = heardNotes[i]!;
+                        const left = (item.tick - clip.startTick) * pxPerTick;
+                        const width = Math.max(2, (item.endTick - item.tick) * pxPerTick);
+                        const noteTop = (pitches.hi - item.note.pitch) * row + (row - thick) / 2;
+                        if (x >= left && x <= left + width && y >= noteTop && y <= noteTop + thick) gone.add(item.note.id);
+                    }
                 }
                 last = to;
                 return eraseNotes(base, { noteIds: [...gone] }).verbs;
@@ -413,7 +450,12 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                 pulled = true;
                 setGhost(null);
                 setMarquee(box);
-                const under = drawn.filter((item) => item.left < box.x + box.width && item.left + item.width > box.x && item.top < box.y + box.height && item.top + thick > box.y);
+                const under = heardNotes.filter((item) => {
+                    const left = (item.tick - clip.startTick) * pxPerTick;
+                    const width = Math.max(2, (item.endTick - item.tick) * pxPerTick);
+                    const noteTop = (pitches.hi - item.note.pitch) * row + (row - thick) / 2;
+                    return left < box.x + box.width && left + width > box.x && noteTop < box.y + box.height && noteTop + thick > box.y;
+                });
                 choose([...new Set([...before, ...under.map((item) => item.note.id)])]);
             },
             commit: () => {
@@ -474,8 +516,8 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     });
 
     // ── The keys ────────────────────────────────────────────────────────────
-    const once = drawn.filter((item) => !item.again);
-    const inOrder = [...once].sort((a, b) => a.tick - b.tick || b.note.pitch - a.note.pitch);
+    const once = useMemo(() => heardNotes.filter((item) => !item.again), [heardNotes]);
+    const inOrder = useMemo(() => [...once].sort((a, b) => a.tick - b.tick || b.note.pitch - a.note.pitch), [once]);
     const tabStop = [walkedTo, selectedIds[0]].flatMap((id) => shown.find((item) => item.note.id === id) ?? [])[0] ?? shown[0];
     /** With nothing chosen the arrows go from note to note. */
     const walk = (by: number) => {
@@ -488,7 +530,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         setWalkedTo(next.note.id);
         requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(next.note.id)}"]`)?.focus({ preventScroll: true }));
     };
-    const chosen = once.filter((item) => selected.has(item.note.id));
+    const chosen = useMemo(() => (selected.size === 0 ? [] : once.filter((item) => selected.has(item.note.id))), [once, selected]);
     /** The chord in the hand: one that is chosen, all of it struck together. A press puts it down again. */
     const chord = !drums && chosen.length > 1 && chosen.length === selectedIds.length && struckTogether(chosen.map((item) => item.note), ppq).length === 1 ? chosen.map((item) => item.note.pitch) : null;
     const edits: NoteEdits = {
@@ -612,7 +654,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                     event.stopPropagation();
                     if (tool !== 'select') return;
                     const place = placeOf(event);
-                    const under = drawn.find((item) => place.x >= item.left && place.x <= item.left + item.width && place.y >= item.top && place.y <= item.top + thick);
+                    const under = shown.find((item) => place.x >= item.left && place.x <= item.left + item.width && place.y >= item.top && place.y <= item.top + thick);
                     // The first press of the two may have put it there.
                     if (under && !(under.note.id === fresh.current.id && fresh.current.presses < 2)) removeNotes([under.note.id]);
                 }}
@@ -646,7 +688,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                     source={source} row={row} pxPerTick={pxPerTick} seen={{ from: (visibleStartTick - clip.startTick) * pxPerTick, to: (visibleEndTick - clip.startTick) * pxPerTick }}
                     notes={shown.map((item) => ({ key: keyOf(item), left: item.left, width: item.width, middle: item.top + thick / 2, fromTick: clip.startTick - item.shift }))}
                 />
-                {chosen.length > 1 && tool === 'select' && !marquee && <HandFrame arrangement={arrangement} clip={clip} notes={chosen} ppq={ppq} pxPerTick={pxPerTick} thick={thick} snap={snap} drums={drums} />}
+                {chosen.length > 1 && tool === 'select' && !marquee && <HandFrame arrangement={arrangement} clip={clip} notes={chosen.map((item) => ({ ...item, top: (pitches.hi - item.note.pitch) * row + (row - thick) / 2 }))} ppq={ppq} pxPerTick={pxPerTick} thick={thick} snap={snap} drums={drums} />}
                 {stepping && <i className="piano-roll__step" style={{ left: (stepEntry.positionTick - clip.startTick) * pxPerTick, top: (pitches.hi - stepEntry.pitch) * row, width: cell * pxPerTick, height: row }} />}
                 {marquee && <i className="piano-roll__marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
             </div>
