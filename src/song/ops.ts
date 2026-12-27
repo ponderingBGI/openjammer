@@ -1,4 +1,4 @@
-import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationPoint, MidiSource, SongTempo } from './types';
+import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane, AutomationPoint, MidiSource, SongTempo } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
 import { loosened, swung } from './feel';
@@ -162,13 +162,137 @@ export function loopRangeForEdge(
     return { startTick: Math.max(0, Math.min(Math.round(current?.startTick ?? 0), endTick - unit)), endTick };
 }
 
-function findNote(arrangement: Arrangement, noteId: string): LocatedNote | undefined {
-    for (const [sourceId, source] of Object.entries(arrangement.sources ?? {})) {
-        if (source.kind !== 'midi') continue;
-        const index = source.notes.findIndex((note) => note.id === noteId);
-        if (index >= 0) return { sourceId, source, note: source.notes[index]!, index };
+interface NoteCacheEntry {
+    readonly byId: Map<string, LocatedNote>;
+    readonly missing: Set<string>;
+}
+
+const noteCache = new WeakMap<NonNullable<Arrangement['sources']>, NoteCacheEntry>();
+
+function noteCacheOf(sources: NonNullable<Arrangement['sources']>): NoteCacheEntry {
+    let entry = noteCache.get(sources);
+    if (!entry) {
+        entry = { byId: new Map(), missing: new Set() };
+        noteCache.set(sources, entry);
     }
+    return entry;
+}
+
+/** Resolve a batch of note IDs in at most one early-exit pass over sources, caching discovered locations. */
+function findNotes(arrangement: Arrangement, noteIds: readonly string[]): LocatedNote[] {
+    const sources = arrangement.sources;
+    if (!sources || noteIds.length === 0) return [];
+    const cache = noteCacheOf(sources);
+    const unresolved = new Set<string>();
+    for (let i = 0; i < noteIds.length; i++) {
+        const id = noteIds[i]!;
+        const hit = cache.byId.get(id);
+        if (hit) {
+            if (hit.source.notes[hit.index] === hit.note && hit.note.id === id) continue;
+            cache.byId.delete(id);
+            cache.missing.clear();
+        } else if (cache.missing.has(id)) {
+            continue;
+        }
+        unresolved.add(id);
+    }
+    if (unresolved.size > 0) {
+        outer: for (const sourceId in sources) {
+            const source = sources[sourceId]!;
+            if (source.kind !== 'midi') continue;
+            const notes = source.notes;
+            for (let index = 0; index < notes.length; index++) {
+                const note = notes[index]!;
+                const id = note.id;
+                if (id !== undefined && unresolved.has(id)) {
+                    cache.byId.set(id, { sourceId, source, note, index });
+                    unresolved.delete(id);
+                    if (unresolved.size === 0) break outer;
+                }
+            }
+        }
+        for (const id of unresolved) cache.missing.add(id);
+    }
+    const found: LocatedNote[] = [];
+    for (let i = 0; i < noteIds.length; i++) {
+        const hit = cache.byId.get(noteIds[i]!);
+        if (hit) found.push(hit);
+    }
+    return found;
+}
+
+function findNote(arrangement: Arrangement, noteId: string): LocatedNote | undefined {
+    const sources = arrangement.sources;
+    if (!sources) return undefined;
+    const cache = noteCacheOf(sources);
+    const hit = cache.byId.get(noteId);
+    if (hit) {
+        if (hit.source.notes[hit.index] === hit.note && hit.note.id === noteId) return hit;
+        cache.byId.delete(noteId);
+        cache.missing.clear();
+    } else if (cache.missing.has(noteId)) {
+        return undefined;
+    }
+    for (const sourceId in sources) {
+        const source = sources[sourceId]!;
+        if (source.kind !== 'midi') continue;
+        const notes = source.notes;
+        for (let index = 0; index < notes.length; index++) {
+            const note = notes[index]!;
+            if (note.id === noteId) {
+                const located: LocatedNote = { sourceId, source, note, index };
+                cache.byId.set(noteId, located);
+                return located;
+            }
+        }
+    }
+    cache.missing.add(noteId);
     return undefined;
+}
+
+interface TrackLookupIndex {
+    readonly length: number;
+    readonly trackIndexById: Map<string, number>;
+    readonly trackIndexByRef: WeakMap<ArrangementTrack, number>;
+    readonly clipById: Map<string, { clip: ArrangementClip; track: ArrangementTrack; trackIndex: number }>;
+    readonly clipsBySource: Map<string, ArrangementClip[]>;
+    readonly laneById: Map<string, { track: ArrangementTrack; lane: AutomationLane }>;
+}
+
+const trackLookupCache = new WeakMap<readonly ArrangementTrack[], TrackLookupIndex>();
+
+function trackLookup(tracks: readonly ArrangementTrack[]): TrackLookupIndex {
+    let cached = trackLookupCache.get(tracks);
+    if (!cached || cached.length !== tracks.length) {
+        const trackIndexById = new Map<string, number>();
+        const trackIndexByRef = new WeakMap<ArrangementTrack, number>();
+        const clipById = new Map<string, { clip: ArrangementClip; track: ArrangementTrack; trackIndex: number }>();
+        const clipsBySource = new Map<string, ArrangementClip[]>();
+        const laneById = new Map<string, { track: ArrangementTrack; lane: AutomationLane }>();
+        for (let ti = 0; ti < tracks.length; ti++) {
+            const track = tracks[ti]!;
+            if (track.id !== undefined && !trackIndexById.has(track.id)) trackIndexById.set(track.id, ti);
+            trackIndexByRef.set(track, ti);
+            const clips = track.clips;
+            for (let ci = 0; ci < clips.length; ci++) {
+                const clip = clips[ci]!;
+                if (clip.id !== undefined && !clipById.has(clip.id)) clipById.set(clip.id, { clip, track, trackIndex: ti });
+                let list = clipsBySource.get(clip.sourceId);
+                if (!list) clipsBySource.set(clip.sourceId, (list = []));
+                list.push(clip);
+            }
+            const lanes = track.automation;
+            if (lanes) {
+                for (let li = 0; li < lanes.length; li++) {
+                    const lane = lanes[li]!;
+                    if (lane.id !== undefined && !laneById.has(lane.id)) laneById.set(lane.id, { track, lane });
+                }
+            }
+        }
+        cached = { length: tracks.length, trackIndexById, trackIndexByRef, clipById, clipsBySource, laneById };
+        trackLookupCache.set(tracks, cached);
+    }
+    return cached;
 }
 
 function sourceForClip(arrangement: Arrangement, clipId: string): { clip: ArrangementClip; source: MidiSource } | undefined {
@@ -192,13 +316,7 @@ function validNote(note: NoteInput): string | undefined {
     return undefined;
 }
 
-const findClip = (arrangement: Arrangement, clipId: string) => {
-    for (const track of arrangement.tracks) {
-        const clip = track.clips.find((item) => item.id === clipId);
-        if (clip) return { clip, track };
-    }
-    return undefined;
-};
+const findClip = (arrangement: Arrangement, clipId: string) => trackLookup(arrangement.tracks).clipById.get(clipId);
 
 /** A clip of notes gets its own copy of them, so that an edit in it is heard nowhere else. */
 export function ownNotes(source: MidiSource, clip: Pick<ArrangementClip, 'id' | 'sourceStart'>, mintId: (prefix: string) => string): Verb[] {
@@ -375,8 +493,10 @@ export function pasteCutBuffer(arrangement: Arrangement, buffer: CutBuffer, opti
 /** Whether the tracks `lanes` below these, or the last one, take clips: what plays the sound of others does not. */
 function takeClips(arrangement: Arrangement, tracks: readonly ArrangementTrack[], lanes: number): boolean {
     const last = arrangement.tracks.length - 1;
+    const indexByRef = trackLookup(arrangement.tracks).trackIndexByRef;
     return tracks.every((track) => {
-        const there = arrangement.tracks[Math.max(0, Math.min(last, arrangement.tracks.indexOf(track) + lanes))];
+        const at = indexByRef.get(track) ?? arrangement.tracks.indexOf(track);
+        const there = arrangement.tracks[Math.max(0, Math.min(last, at + lanes))];
         return there === track || (there !== undefined && !hearsOthers(arrangement.tracks, there.id ?? there.ref));
     });
 }
@@ -392,26 +512,28 @@ export function copyOn<T extends Pick<ArrangementClip, 'through' | 'copiedThroug
 }
 
 export function moveClips(arrangement: Arrangement, clipIds: readonly string[], deltaTick: number, options: { toTrackId?: string; ripple?: boolean } = {}): OpResult {
-    const found = withTakes(arrangement, clipIds).map((id) => findClip(arrangement, id)).filter((item): item is NonNullable<typeof item> => Boolean(item));
+    const idx = trackLookup(arrangement.tracks);
+    const found = withTakes(arrangement, clipIds).map((id) => idx.clipById.get(id)).filter((item): item is NonNullable<typeof item> => Boolean(item));
     const movable = found.filter(({ clip }) => !clip.locked);
     if (!movable.length) return { verbs: [], skipped: [...clipIds] };
     const clampedDelta = Math.max(deltaTick, -Math.min(...movable.map(({ clip }) => clip.startTick)));
-    const primarySourceIndex = arrangement.tracks.findIndex((track) => track.clips.some((clip) => clip.id === clipIds[0]));
-    const primaryTargetIndex = options.toTrackId ? arrangement.tracks.findIndex((track) => track.id === options.toTrackId) : primarySourceIndex;
+    const primarySourceIndex = clipIds[0] !== undefined ? (idx.clipById.get(clipIds[0])?.trackIndex ?? -1) : -1;
+    const primaryTargetIndex = options.toTrackId ? (idx.trackIndexById.get(options.toTrackId) ?? -1) : primarySourceIndex;
     const wanted = primaryTargetIndex >= 0 && primarySourceIndex >= 0 ? primaryTargetIndex - primarySourceIndex : 0;
     const trackDelta = takeClips(arrangement, movable.map(({ track }) => track), wanted) ? wanted : 0;
-    const verbs: Verb[] = movable.map(({ clip, track }) => {
-        const sourceIndex = arrangement.tracks.indexOf(track);
-        const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, sourceIndex + trackDelta))];
+    const verbs: Verb[] = movable.map(({ clip, trackIndex }) => {
+        const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, trackIndex + trackDelta))];
         return { kind: 'moveClip', clipId: clip.id!, startTick: clip.startTick + clampedDelta, trackId: destination?.id };
     });
     // What comes later goes along in time, and stays on its own track.
     if (options.ripple && clampedDelta !== 0) {
         const moving = new Set(movable.map(({ clip }) => clip.id));
-        const trackIds = [...new Set(movable.map(({ track }) => track.id!))];
+        const seenTracks = new Set<number>();
         const threshold = Math.min(...movable.map(({ clip }) => clip.startTick));
-        for (const track of arrangement.tracks) {
-            if (!trackIds.includes(track.id!)) continue;
+        for (const { trackIndex } of movable) seenTracks.add(trackIndex);
+        const orderedTracks = [...seenTracks].sort((a, b) => a - b);
+        for (const ti of orderedTracks) {
+            const track = arrangement.tracks[ti]!;
             for (const clip of track.clips) if (!moving.has(clip.id) && clip.startTick >= threshold) verbs.push({ kind: 'moveClip', clipId: clip.id!, startTick: Math.max(0, clip.startTick + clampedDelta) });
         }
     }
@@ -458,8 +580,14 @@ export function trimClip(arrangement: Arrangement, clipIds: readonly string[], e
 export function roomOf(arrangement: Arrangement, clip: ArrangementClip): number {
     const end = clip.startTick + clip.lengthTick;
     if (clip.round || clip.locked) return end;
-    const beside = arrangement.tracks.find((track) => track.clips.some((item) => item.id === clip.id))?.clips ?? [];
-    return Math.min(Infinity, ...beside.filter((item) => item.id !== clip.id && (item.layerIndex ?? 0) === (clip.layerIndex ?? 0) && item.startTick >= end).map((item) => item.startTick));
+    const beside = (clip.id !== undefined ? findClip(arrangement, clip.id)?.track.clips : arrangement.tracks.find((track) => track.clips.includes(clip))?.clips) ?? [];
+    let limit = Infinity;
+    const layer = clip.layerIndex ?? 0;
+    for (let i = 0; i < beside.length; i++) {
+        const item = beside[i]!;
+        if (item.id !== clip.id && (item.layerIndex ?? 0) === layer && item.startTick >= end && item.startTick < limit) limit = item.startTick;
+    }
+    return limit;
 }
 
 export function splitAt(arrangement: Arrangement, clipIds: readonly string[], atTick: number, mintId: (prefix: string) => string): OpResult {
@@ -484,14 +612,14 @@ export function splitAt(arrangement: Arrangement, clipIds: readonly string[], at
 export function duplicateClips(arrangement: Arrangement, clipIds: readonly string[], deltaTick: number, mintId: (prefix: string) => string, toTrackId?: string): OpResult {
     const verbs: Verb[] = [];
     const selectedClipIds: string[] = [];
-    const sourceTrackIndex = arrangement.tracks.findIndex((track) => track.clips.some((item) => item.id === clipIds[0]));
-    const targetTrackIndex = toTrackId ? arrangement.tracks.findIndex((track) => track.id === toTrackId) : sourceTrackIndex;
-    const all = withTakes(arrangement, clipIds).flatMap((id) => findClip(arrangement, id) ?? []);
+    const idx = trackLookup(arrangement.tracks);
+    const sourceTrackIndex = clipIds[0] !== undefined ? (idx.clipById.get(clipIds[0])?.trackIndex ?? -1) : -1;
+    const targetTrackIndex = toTrackId ? (idx.trackIndexById.get(toTrackId) ?? -1) : sourceTrackIndex;
+    const all = withTakes(arrangement, clipIds).flatMap((id) => idx.clipById.get(id) ?? []);
     const wanted = targetTrackIndex - sourceTrackIndex;
     const trackDelta = takeClips(arrangement, all.map(({ track }) => track), wanted) ? wanted : 0;
     for (const found of all) {
-        const index = arrangement.tracks.indexOf(found.track);
-        const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, index + trackDelta))] ?? found.track;
+        const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, found.trackIndex + trackDelta))] ?? found.track;
         const clip = copyOn(found.clip, found.track.id!, destination.id!);
         clip.id = mintId('clip');
         clip.startTick = Math.max(0, clip.startTick + deltaTick);
@@ -566,27 +694,51 @@ function giveWay(note: ArrangementNote, to: ArrangementNote): { tick?: number; d
  * out from the song as it was, so what a drag only passes over is whole again.
  */
 function takePlace(arrangement: Arrangement, verbs: Verb[]): Verb[] {
-    const placed = new Map<string, { note: ArrangementNote; was?: ArrangementNote }[]>();
-    const place = (sourceId: string, note: ArrangementNote, was?: ArrangementNote) => placed.set(sourceId, [...(placed.get(sourceId) ?? []), { note, was }]);
-    for (const verb of verbs) {
-        if (verb.kind === 'addNote') place(verb.sourceId, verb.note);
-        if (verb.kind !== 'editNote') continue;
-        const { sourceId, note: was } = findNote(arrangement, verb.noteId)!;
-        const note = { ...was, ...verb.patch } as ArrangementNote;
-        if (note.tick !== was.tick || note.durTick !== was.durTick || note.pitch !== was.pitch) place(sourceId, note, was);
+    const editIds: string[] = [];
+    for (let i = 0; i < verbs.length; i++) {
+        const verb = verbs[i]!;
+        if (verb.kind === 'editNote') editIds.push(verb.noteId);
     }
-    const gone = verbs.flatMap((verb) => (verb.kind === 'removeNote' ? [verb.noteId] : []));
+    if (editIds.length > 0) findNotes(arrangement, editIds);
+
+    const placed = new Map<string, { note: ArrangementNote; was?: ArrangementNote }[]>();
+    const place = (sourceId: string, note: ArrangementNote, was?: ArrangementNote) => {
+        let list = placed.get(sourceId);
+        if (!list) placed.set(sourceId, (list = []));
+        list.push({ note, was });
+    };
+    const gone: string[] = [];
+    for (let i = 0; i < verbs.length; i++) {
+        const verb = verbs[i]!;
+        if (verb.kind === 'addNote') place(verb.sourceId, verb.note);
+        else if (verb.kind === 'removeNote') gone.push(verb.noteId);
+        else if (verb.kind === 'editNote') {
+            const { sourceId, note: was } = findNote(arrangement, verb.noteId)!;
+            const note = { ...was, ...verb.patch } as ArrangementNote;
+            if (note.tick !== was.tick || note.durTick !== was.durTick || note.pitch !== was.pitch) place(sourceId, note, was);
+        }
+    }
     const room: Verb[] = [];
     for (const [sourceId, notes] of placed) {
         const source = arrangement.sources![sourceId]!;
         if (source.kind !== 'midi') continue;
-        const moved = new Set([...notes.map(({ note }) => note.id), ...gone]);
+        const moved = new Set<string | undefined>(gone);
         const onKey = new Map<number, typeof notes>();
-        for (const item of notes) onKey.set(item.note.pitch, [...(onKey.get(item.note.pitch) ?? []), item]);
-        for (const still of source.notes) {
+        for (let i = 0; i < notes.length; i++) {
+            const item = notes[i]!;
+            moved.add(item.note.id);
+            let list = onKey.get(item.note.pitch);
+            if (!list) onKey.set(item.note.pitch, (list = []));
+            list.push(item);
+        }
+        for (let i = 0; i < source.notes.length; i++) {
+            const still = source.notes[i]!;
             if (moved.has(still.id)) continue;
+            const keyItems = onKey.get(still.pitch);
+            if (!keyItems) continue;
             let left: ArrangementNote | null = still;
-            for (const { note } of onKey.get(still.pitch) ?? []) {
+            for (let j = 0; j < keyItems.length; j++) {
+                const { note } = keyItems[j]!;
                 if (!left || !overlaps(left, note)) continue;
                 const rest = giveWay(left, note);
                 left = rest && { ...left, ...rest };
@@ -597,14 +749,15 @@ function takePlace(arrangement: Arrangement, verbs: Verb[]): Verb[] {
         // Two that were apart and now meet, as when they are put on the grid: the first ends where the second begins.
         for (const items of onKey.values()) {
             items.sort((a, b) => a.note.tick - b.note.tick);
-            items.forEach((item, index) => {
-                const next = items[index + 1];
-                if (!next?.was || !item.was || item.note.tick === next.note.tick || !overlaps(item.note, next.note) || (item.was.pitch === next.was.pitch && overlaps(item.was, next.was))) return;
+            for (let index = 0; index < items.length - 1; index++) {
+                const item = items[index]!;
+                const next = items[index + 1]!;
+                if (!next.was || !item.was || item.note.tick === next.note.tick || !overlaps(item.note, next.note) || (item.was.pitch === next.was.pitch && overlaps(item.was, next.was))) continue;
                 room.push({ kind: 'editNote', noteId: item.note.id!, patch: { durTick: next.note.tick - item.note.tick } });
-            });
+            }
         }
     }
-    return [...verbs, ...room];
+    return room.length ? [...verbs, ...room] : verbs;
 }
 
 /** BC-30/34. Draw is one atomic batch, including overlap side effects. */
@@ -678,8 +831,10 @@ export function drawNotes(
     return { verbs, selectedNoteIds };
 }
 
+const EMPTY_CLIPS: ArrangementClip[] = [];
+
 function clipsForSource(arrangement: Arrangement, sourceId: string): ArrangementClip[] {
-    return arrangement.tracks.flatMap((track) => track.clips).filter((clip) => clip.sourceId === sourceId);
+    return trackLookup(arrangement.tracks).clipsBySource.get(sourceId) ?? EMPTY_CLIPS;
 }
 
 /** Where a note of a source goes when it is moved to `tick`. In a loop what leaves at one end comes in at the other, as it is heard there. */
@@ -697,31 +852,44 @@ function placeInLoop(arrangement: Arrangement, sourceId: string): ((tick: number
  * off, whatever else happens to it.
  */
 export function withRoom(arrangement: Arrangement, verbs: Verb[], into?: string): Verb[] {
-    const tb = timebase(arrangement);
+    const editIds: string[] = [];
+    for (let i = 0; i < verbs.length; i++) {
+        const verb = verbs[i]!;
+        if (verb.kind === 'editNote' && (verb.patch.tick !== undefined || verb.patch.durTick !== undefined)) editIds.push(verb.noteId);
+    }
+    if (editIds.length > 0) findNotes(arrangement, editIds);
+
     const grown = new Map<string, number>();
     const reach = (clip: ArrangementClip, note: Pick<ArrangementNote, 'tick' | 'durTick'>) => {
         const end = clip.startTick - (clip.sourceStart ?? 0) + note.tick + note.durTick;
         if (end > clip.startTick + clip.lengthTick) grown.set(clip.id!, Math.max(grown.get(clip.id!) ?? 0, end));
     };
-    for (const verb of verbs) {
-        if (verb.kind === 'addNote' && into) {
-            const clip = findClip(arrangement, into)?.clip;
-            if (clip?.sourceId === verb.sourceId) reach(clip, verb.note);
+    const intoClip = into ? findClip(arrangement, into)?.clip : undefined;
+    for (let i = 0; i < verbs.length; i++) {
+        const verb = verbs[i]!;
+        if (verb.kind === 'addNote' && intoClip) {
+            if (intoClip.sourceId === verb.sourceId) reach(intoClip, verb.note);
         } else if (verb.kind === 'editNote' && (verb.patch.tick !== undefined || verb.patch.durTick !== undefined)) {
             const found = findNote(arrangement, verb.noteId);
             if (!found) continue;
             const { note, sourceId } = found;
-            for (const clip of clipsForSource(arrangement, sourceId)) {
+            const clips = clipsForSource(arrangement, sourceId);
+            for (let ci = 0; ci < clips.length; ci++) {
+                const clip = clips[ci]!;
                 const from = clip.sourceStart ?? 0;
                 if (note.tick + note.durTick > from && note.tick + note.durTick <= from + clip.lengthTick) reach(clip, { ...note, ...verb.patch });
             }
         }
     }
-    return [...[...grown].flatMap(([clipId, end]) => {
+    if (grown.size === 0) return verbs;
+    const tb = timebase(arrangement);
+    const prefix: Verb[] = [];
+    for (const [clipId, end] of grown) {
         const { clip } = findClip(arrangement, clipId)!;
         const to = Math.min(roomOf(arrangement, clip), barEnd(tb, end));
-        return to > clip.startTick + clip.lengthTick ? trimClip(arrangement, [clipId], 'end', to).verbs : [];
-    }), ...verbs];
+        if (to > clip.startTick + clip.lengthTick) prefix.push(...trimClip(arrangement, [clipId], 'end', to).verbs);
+    }
+    return prefix.length ? [...prefix, ...verbs] : verbs;
 }
 
 /** How far notes go up or down: all by as much, or each to where a rule puts it (a step of the key). */
@@ -730,35 +898,72 @@ type PitchMove = number | ((pitch: number) => number);
 /** The move for each of these notes. By a number they keep their distances, so none leaves what a note can be. */
 function pitchMove(found: readonly LocatedNote[], by: PitchMove): (pitch: number) => number {
     if (typeof by === 'function') return by;
-    const pitches = found.map(({ note }) => note.pitch);
-    const delta = Math.max(-Math.min(...pitches), Math.min(by, 127 - Math.max(...pitches)));
+    let minPitch = Infinity;
+    let maxPitch = -Infinity;
+    for (let i = 0; i < found.length; i++) {
+        const p = found[i]!.note.pitch;
+        if (p < minPitch) minPitch = p;
+        if (p > maxPitch) maxPitch = p;
+    }
+    const delta = Math.max(-minPitch, Math.min(by, 127 - maxPitch));
     return (pitch) => pitch + delta;
 }
 
 /** Each of these notes on a pitch of its own. */
 export function placeNotes(arrangement: Arrangement, pitches: ReadonlyMap<string, number>): OpResult {
-    const verbs = [...pitches].flatMap(([noteId, pitch]): Verb[] => (findNote(arrangement, noteId) ? [{ kind: 'editNote', noteId, patch: { pitch } }] : []));
+    const ids = [...pitches.keys()];
+    const found = findNotes(arrangement, ids);
+    const verbs: Verb[] = found.map(({ note }) => ({ kind: 'editNote', noteId: note.id!, patch: { pitch: pitches.get(note.id!)! } }));
     return { verbs: takePlace(arrangement, verbs) };
 }
 
 /** BC-31. A shared clamped delta preserves the selection's relative geometry. */
 export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], deltaTick = 0, deltaPitch: PitchMove = 0): OpResult {
-    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const found = findNotes(arrangement, noteIds);
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
-    const places = new Map(found.map(({ sourceId }) => [sourceId, placeInLoop(arrangement, sourceId)]));
-    const sourceStarts = found.map(({ sourceId }) => {
-        if (places.get(sourceId)) return Number.NEGATIVE_INFINITY;
-        const starts = clipsForSource(arrangement, sourceId).map((clip) => clip.sourceStart ?? 0);
-        return starts.length ? Math.min(...starts) : 0;
-    });
-    const tickDelta = Math.max(deltaTick, ...found.map(({ note }, index) => sourceStarts[index]! - note.tick));
+    const places = new Map<string, ((tick: number) => number) | undefined>();
+    const minStarts = new Map<string, number>();
+    let tickDelta = deltaTick;
+    for (let i = 0; i < found.length; i++) {
+        const { sourceId, note } = found[i]!;
+        let start = minStarts.get(sourceId);
+        if (start === undefined) {
+            const loop = placeInLoop(arrangement, sourceId);
+            places.set(sourceId, loop);
+            if (loop) {
+                start = Number.NEGATIVE_INFINITY;
+            } else {
+                const clips = clipsForSource(arrangement, sourceId);
+                if (clips.length === 0) start = 0;
+                else {
+                    start = Infinity;
+                    for (let ci = 0; ci < clips.length; ci++) {
+                        const s = clips[ci]!.sourceStart ?? 0;
+                        if (s < start) start = s;
+                    }
+                }
+            }
+            minStarts.set(sourceId, start);
+        }
+        const floor = start - note.tick;
+        if (floor > tickDelta) tickDelta = floor;
+    }
     const pitchOf = pitchMove(found, deltaPitch);
-    const verbs: Verb[] = found.map(({ sourceId, note }) => {
+    const foundIds = new Set<string>();
+    const verbs: Verb[] = new Array(found.length);
+    for (let i = 0; i < found.length; i++) {
+        const { sourceId, note } = found[i]!;
+        foundIds.add(note.id!);
         const tick = note.tick + tickDelta;
-        return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) } };
-    });
+        const loop = places.get(sourceId);
+        verbs[i] = { kind: 'editNote', noteId: note.id!, patch: { tick: loop ? loop(tick) : tick, pitch: pitchOf(note.pitch) } };
+    }
     const placed = takePlace(arrangement, withRoom(arrangement, verbs));
-    return { verbs: [...placed, ...bendsAlong(arrangement, noteIds, placed, { by: tickDelta })], skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+    const bends = bendsAlong(arrangement, noteIds, placed, { by: tickDelta }, places.keys());
+    return {
+        verbs: bends.length ? [...placed, ...bends] : placed,
+        skipped: foundIds.size === noteIds.length ? [] : noteIds.filter((id) => !foundIds.has(id)),
+    };
 }
 
 export function copyNotes(
@@ -768,14 +973,21 @@ export function copyNotes(
     deltaPitch: PitchMove,
     mintId: (prefix: string) => string,
 ): OpResult {
-    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const found = findNotes(arrangement, noteIds);
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
-    const places = new Map(found.map(({ sourceId }) => [sourceId, placeInLoop(arrangement, sourceId)]));
-    const tickDelta = Math.max(deltaTick, ...found.map(({ sourceId, note }) => (places.get(sourceId) ? Number.NEGATIVE_INFINITY : -note.tick)));
+    const places = new Map<string, ((tick: number) => number) | undefined>();
+    let tickDelta = deltaTick;
+    for (let i = 0; i < found.length; i++) {
+        const { sourceId, note } = found[i]!;
+        if (!places.has(sourceId)) places.set(sourceId, placeInLoop(arrangement, sourceId));
+        if (!places.get(sourceId) && -note.tick > tickDelta) tickDelta = -note.tick;
+    }
     const pitchOf = pitchMove(found, deltaPitch);
     const selectedNoteIds: string[] = [];
     const perSourceCount = new Map<string, number>();
+    const foundIds = new Set<string>();
     const verbs = found.map(({ sourceId, source, note }): Verb => {
+        foundIds.add(note.id!);
         const tick = note.tick + tickDelta;
         const copy = { ...note, id: mintId('note'), tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) };
         selectedNoteIds.push(copy.id!);
@@ -784,7 +996,12 @@ export function copyNotes(
         return { kind: 'addNote', sourceId, index, note: copy };
     });
     const placed = takePlace(arrangement, verbs);
-    return { verbs: [...placed, ...bendsAlong(arrangement, noteIds, placed, { by: tickDelta, copy: true })], selectedNoteIds, skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+    const bends = bendsAlong(arrangement, noteIds, placed, { by: tickDelta, copy: true }, places.keys());
+    return {
+        verbs: bends.length ? [...placed, ...bends] : placed,
+        selectedNoteIds,
+        skipped: foundIds.size === noteIds.length ? [] : noteIds.filter((id) => !foundIds.has(id)),
+    };
 }
 
 export type HeldNote = ArrangementNote & { id: string };
@@ -805,7 +1022,7 @@ export function struckTogether(notes: readonly HeldNote[], ppq: number): HeldNot
 
 /** Notes of one source, looked up and held to what is there. */
 function held(arrangement: Arrangement, noteIds: readonly string[]): { sourceId: string; notes: HeldNote[] } | null {
-    const found = noteIds.flatMap((id) => findNote(arrangement, id) ?? []);
+    const found = findNotes(arrangement, noteIds);
     const sourceId = found[0]?.sourceId;
     return sourceId === undefined ? null : { sourceId, notes: found.filter((item) => item.sourceId === sourceId).map(({ note }) => note as HeldNote) };
 }
@@ -871,7 +1088,11 @@ export function joinNotes(arrangement: Arrangement, noteIds: readonly string[]):
     const hand = held(arrangement, noteIds);
     if (!hand || hand.notes.length < 2) return { verbs: [] };
     const onKey = new Map<number, HeldNote[]>();
-    for (const note of [...hand.notes].sort((a, b) => a.tick - b.tick)) onKey.set(note.pitch, [...(onKey.get(note.pitch) ?? []), note]);
+    for (const note of [...hand.notes].sort((a, b) => a.tick - b.tick)) {
+        let list = onKey.get(note.pitch);
+        if (!list) onKey.set(note.pitch, (list = []));
+        list.push(note);
+    }
     // One key, or one chord, struck again and again. A tune that comes back to a note is a tune.
     const chords = struckTogether(hand.notes, arrangement.ppq ?? 960);
     const alike = chords.every((chord) => chord.map((note) => note.pitch).join() === chords[0]!.map((note) => note.pitch).join());
@@ -899,11 +1120,12 @@ export function resizeNotes(
     edge: 'start' | 'end',
     value: { deltaTick?: number; at?: number; mode?: 'relative' | 'absolute' },
 ): OpResult {
-    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const found = findNotes(arrangement, noteIds);
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
     const mode = value.mode ?? 'relative';
     const primaryEdge = edge === 'start' ? found[0]!.note.tick : found[0]!.note.tick + found[0]!.note.durTick;
     const delta = value.deltaTick ?? ((value.at ?? primaryEdge) - primaryEdge);
+    const roomBySource = new Map<string, number>();
     const verbs: Verb[] = [];
     for (const { note, source } of found) {
         const oldEnd = note.tick + note.durTick;
@@ -913,7 +1135,17 @@ export function resizeNotes(
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: oldEnd - tick } });
         } else {
             // In a loop to the end of its round, else as far as its clip can grow.
-            const room = Math.max(source.lengthTick, ...clipsForSource(arrangement, source.id).map((clip) => (clip.sourceStart ?? 0) + (clip.round ?? roomOf(arrangement, clip) - clip.startTick)));
+            let room = roomBySource.get(source.id);
+            if (room === undefined) {
+                room = source.lengthTick;
+                const clips = clipsForSource(arrangement, source.id);
+                for (let ci = 0; ci < clips.length; ci++) {
+                    const clip = clips[ci]!;
+                    const reach = (clip.sourceStart ?? 0) + (clip.round ?? roomOf(arrangement, clip) - clip.startTick);
+                    if (reach > room) room = reach;
+                }
+                roomBySource.set(source.id, room);
+            }
             const end = Math.max(note.tick + 1, Math.min(room, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { durTick: end - note.tick } });
         }
@@ -937,9 +1169,23 @@ export function eraseNotes(arrangement: Arrangement, request: { noteIds?: readon
         if (!range) return [];
         return source.notes.filter((note) => note.tick < range.toTick && note.tick + note.durTick > range.fromTick && note.pitch >= (range.minPitch ?? 0) && note.pitch <= (range.maxPitch ?? 127)).map((note) => note.id!);
     });
-    const existing = ids.filter((id) => findNote(arrangement, id));
+    const found = findNotes(arrangement, ids);
+    const existingIds = new Set<string>();
+    const sourceIds = new Set<string>();
+    const existing: string[] = [];
+    for (let i = 0; i < found.length; i++) {
+        const item = found[i]!;
+        const id = item.note.id!;
+        existing.push(id);
+        existingIds.add(id);
+        sourceIds.add(item.sourceId);
+    }
     const verbs = existing.map((noteId): Verb => ({ kind: 'removeNote', noteId }));
-    return { verbs: [...verbs, ...bendsAlong(arrangement, existing, verbs, 'away')], skipped: ids.filter((id) => !existing.includes(id)) };
+    const bends = bendsAlong(arrangement, existing, verbs, 'away', sourceIds);
+    return {
+        verbs: bends.length ? [...verbs, ...bends] : verbs,
+        skipped: existingIds.size === ids.length ? [] : ids.filter((id) => !existingIds.has(id)),
+    };
 }
 
 /**
@@ -976,6 +1222,7 @@ export function splitNotes(
     const skipped: string[] = [];
     /* N5: one running index per source, so a multi-note cut appends in order. */
     const appended = new Map<string, number>();
+    findNotes(arrangement, noteIds);
     for (const id of noteIds) {
         const found = findNote(arrangement, id);
         if (!found) { skipped.push(id); continue; }
@@ -999,7 +1246,7 @@ export function setVelocity(
     noteIds: readonly string[],
     request: { mode: 'delta' | 'set' | 'ramp'; amount?: number; from?: number; to?: number; smush?: boolean },
 ): OpResult {
-    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const found = findNotes(arrangement, noteIds);
     const ordered = [...found].sort((a, b) => a.note.tick - b.note.tick || a.index - b.index);
     const values = new Map<string, number>();
     ordered.forEach(({ note }, index) => {
@@ -1018,7 +1265,7 @@ export function setVelocity(
 
 /** BC-35. Transposition follows the same whole-selection rejection law as velocity. */
 export function transposeNotes(arrangement: Arrangement, noteIds: readonly string[], semitones: number): OpResult {
-    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const found = findNotes(arrangement, noteIds);
     if (found.some(({ note }) => note.pitch + semitones < 0 || note.pitch + semitones > 127)) return { verbs: [], rejected: 'transpose would leave the 0–127 pitch range' };
     return { verbs: takePlace(arrangement, found.map(({ note }) => ({ kind: 'editNote', noteId: note.id!, patch: { pitch: note.pitch + semitones } }))) };
 }
@@ -1037,7 +1284,7 @@ function quantizeCandidate(tick: number, grid: number, offset: number, swing: nu
 /** Every second step late, by how much of two steps the first takes. `position` is where the notes' own ticks begin in the song, whose beats these are. */
 export function swingNotes(arrangement: Arrangement, noteIds: readonly string[], { step, share, position }: { step: number; share: number; position: number }): OpResult {
     const at = (tick: number) => swung(tick + position, step, share) - position;
-    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const found = findNotes(arrangement, noteIds);
     return { verbs: takePlace(arrangement, found.flatMap(({ note }): Verb[] => {
         const [tick, durTick] = [at(note.tick), at(note.tick + note.durTick) - at(note.tick)];
         return tick === note.tick && durTick === note.durTick ? [] : [{ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: Math.max(1, durTick) } }];
@@ -1046,7 +1293,7 @@ export function swingNotes(arrangement: Arrangement, noteIds: readonly string[],
 
 /** Notes as a hand plays them (`loosened`). `position` is where the notes' own ticks begin in the song, `from` where they are first heard there. */
 export function loosenNotes(arrangement: Arrangement, noteIds: readonly string[], { position, from, ticks, hard }: { position: number; from: number; ticks: number; hard: number }): OpResult {
-    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const found = findNotes(arrangement, noteIds);
     const played = loosened(found.map(({ note }) => ({ id: note.id!, at: note.tick + position, durTick: note.durTick, pitch: note.pitch, vel: note.vel })), { ticks, hard, from });
     return { verbs: takePlace(arrangement, played.map(({ id, at, durTick, vel }): Verb => ({ kind: 'editNote', noteId: id, patch: { tick: Math.max(0, at - position), durTick, vel } }))) };
 }
@@ -1070,11 +1317,10 @@ export function quantizeNotes(
     const whole = request.startGrid * (swing ? 2 : 1);
     const roundPos = Math.round(position / whole) * whole;
     const offset = roundPos - position;
+    const found = findNotes(arrangement, noteIds);
     const verbs: Verb[] = [];
-    for (const id of noteIds) {
-        const found = findNote(arrangement, id);
-        if (!found) continue;
-        const note = found.note;
+    for (let i = 0; i < found.length; i++) {
+        const note = found[i]!.note;
         const candidateStart = quantizeCandidate(note.tick, request.startGrid, offset, swing);
         const startDelta = candidateStart - note.tick;
         const movedStart = snapStart && Math.abs(startDelta) >= threshold ? note.tick + Math.round(startDelta * strength) : note.tick;
@@ -1096,11 +1342,7 @@ export function quantizeNotes(
 }
 
 function locateAutomationLane(arrangement: Arrangement, laneId: string) {
-    for (const track of arrangement.tracks) {
-        const lane = (track.automation ?? []).find((item) => item.id === laneId);
-        if (lane) return { track, lane };
-    }
-    return undefined;
+    return trackLookup(arrangement.tracks).laneById.get(laneId);
 }
 
 export function setAutomationPoints(arrangement: Arrangement, laneId: string, points: AutomationPoint[]): OpResult {

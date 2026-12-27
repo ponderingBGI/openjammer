@@ -63,17 +63,51 @@ function staying(source: MidiSource, hand: ReadonlySet<string>, verbs: readonly 
  * What the lines of the sources become when `verbs` move the notes `noteIds`
  * by `by` ticks, put copies of them there, or take them away.
  */
-export function bendsAlong(arrangement: Arrangement, noteIds: Iterable<string>, verbs: readonly Verb[], how: { by: number; copy?: boolean } | 'away'): Verb[] {
+export function bendsAlong(
+    arrangement: Arrangement,
+    noteIds: Iterable<string>,
+    verbs: readonly Verb[],
+    how: { by: number; copy?: boolean } | 'away',
+    sourceIds?: Iterable<string>,
+): Verb[] {
     if (how !== 'away' && !how.by) return [];
+    const allSources = arrangement.sources;
+    if (!allSources) return [];
     const hand = new Set(noteIds);
-    return Object.values(arrangement.sources ?? {}).flatMap((source): Verb[] => {
-        if (source.kind !== 'midi' || !(source.bend || source.wheel)) return [];
+    if (hand.size === 0) return [];
+    const candidates: MidiSource[] = [];
+    if (sourceIds) {
+        const seen = new Set<string>();
+        for (const id of sourceIds) {
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const source = allSources[id];
+            if (source?.kind === 'midi' && (source.bend || source.wheel)) candidates.push(source);
+        }
+    } else {
+        for (const key in allSources) {
+            const source = allSources[key]!;
+            if (source.kind === 'midi' && (source.bend || source.wheel)) candidates.push(source);
+        }
+    }
+    if (!candidates.length) return [];
+    return candidates.flatMap((source): Verb[] => {
         const chosen = source.notes.filter(({ id }) => hand.has(id!));
         if (!chosen.length) return [];
         const others = source.notes.filter(({ id }) => !hand.has(id!));
         const copy = how !== 'away' && how.copy;
         const there = staying(source, copy ? new Set() : hand, verbs);
-        const loop = arrangement.tracks.flatMap(({ clips }) => clips).find((clip) => clip.sourceId === source.id && clip.round);
+        let loop: Arrangement['tracks'][number]['clips'][number] | undefined;
+        outer: for (let ti = 0; ti < arrangement.tracks.length; ti++) {
+            const clips = arrangement.tracks[ti]!.clips;
+            for (let ci = 0; ci < clips.length; ci++) {
+                const clip = clips[ci]!;
+                if (clip.sourceId === source.id && clip.round) {
+                    loop = clip;
+                    break outer;
+                }
+            }
+        }
         const start = loop?.sourceStart ?? 0;
         const end = Math.max(...source.notes.map(({ tick, durTick }) => tick + durTick)) + 1;
 
