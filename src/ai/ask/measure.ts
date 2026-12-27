@@ -368,3 +368,135 @@ export function course(sides: readonly Float32Array[], rate: number, starts: rea
         })
         .join(' ');
 }
+
+export interface SectionSpanSec {
+    name: string;
+    fromSec: number;
+    toSec: number;
+}
+
+const PEAK_SECTION_RE = /\b(chorus|drop|climax|hook|refrain)\b/i;
+const SETUP_SECTION_RE = /\b(intro|verse|build|pre[- ]?chorus)\b/i;
+
+/**
+ * Per-section loudness and spectral tone progression across a multi-section
+ * render, flagging inverted Chorus/Verse energy or flat dynamic arcs.
+ */
+export function sectionArc(sides: readonly Float32Array[], rate: number, sections: readonly SectionSpanSec[]): string {
+    if (sections.length < 2) return '';
+    const one = mono(sides);
+    const items: Array<{ name: string; db: number; tone: string }> = [];
+    for (const sec of sections) {
+        const from = Math.max(0, Math.round(sec.fromSec * rate));
+        const to = Math.min(one.length, Math.round(sec.toSec * rate));
+        if (to <= from) continue;
+        let sum = 0;
+        for (let k = from; k < to; k++) {
+            const s = one[k]!;
+            sum += s * s;
+        }
+        const meanSq = sum / (to - from);
+        if (meanSq <= 1e-10) {
+            items.push({ name: sec.name, db: -Infinity, tone: 'silent' });
+            continue;
+        }
+        const db = 10 * Math.log10(meanSq);
+        const b = bandsOf(one.subarray(from, to), rate);
+        const low = b[0]! + b[1]!;
+        const high = b[4]! + b[5]!;
+        const tone = high >= 30 ? 'bright' : low >= 65 && high < 8 ? 'dark' : b[2]! >= 35 ? 'warm' : '';
+        items.push({ name: sec.name, db, tone });
+    }
+    if (items.length < 2) return '';
+
+    const parts = items.map(({ name, db, tone }) => {
+        if (!Number.isFinite(db)) return `${name} silent`;
+        return `${name} ${Math.round(db)} dB${tone ? ` (${tone})` : ''}`;
+    });
+
+    const warnings: string[] = [];
+    const audible = items.filter((item) => Number.isFinite(item.db));
+    if (audible.length >= 3) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const item of audible) {
+            if (item.db < lo) lo = item.db;
+            if (item.db > hi) hi = item.db;
+        }
+        if (hi - lo <= 1.0) {
+            warnings.push(`flat energy across sections (${(hi - lo).toFixed(1)} dB spread)`);
+        }
+    }
+    let lastSetup: { name: string; db: number } | null = null;
+    for (const item of items) {
+        if (!Number.isFinite(item.db)) continue;
+        if (SETUP_SECTION_RE.test(item.name)) {
+            lastSetup = item;
+        } else if (PEAK_SECTION_RE.test(item.name) && lastSetup && item.db < lastSetup.db - 1.5) {
+            warnings.push(`${item.name} (${Math.round(item.db)} dB) is quieter than ${lastSetup.name} (${Math.round(lastSetup.db)} dB)`);
+            break;
+        }
+    }
+
+    const line = `Section arc: ${parts.join(' -> ')}.`;
+    return warnings.length ? `${line} Watch: ${warnings.join('; ')}.` : line;
+}
+
+export interface StemMeasurement {
+    name: string;
+    analysis: AudioAnalysis;
+}
+
+/**
+ * Detect spectral masking and low-end buildup clashes across rendered stems
+ * (using already-computed `AudioAnalysis`, zero extra FFT work).
+ */
+export function stemMasking(stems: readonly StemMeasurement[], maxNotes = 3): string {
+    const audible = stems.filter((s) => !s.analysis.silent);
+    if (audible.length < 2) return '';
+
+    const clashes: Array<{ severity: number; text: string }> = [];
+    for (let i = 0; i < audible.length; i++) {
+        const a = audible[i]!;
+        const aLow = a.analysis.bands.sub + a.analysis.bands.bass;
+        const aMid = a.analysis.bands.lowMid + a.analysis.bands.mid;
+        const aLvl = a.analysis.lufs ?? a.analysis.rmsDb;
+        for (let j = i + 1; j < audible.length; j++) {
+            const b = audible[j]!;
+            const bLvl = b.analysis.lufs ?? b.analysis.rmsDb;
+            const levelGap = Math.abs(aLvl - bLvl);
+            if (levelGap > 9) continue;
+
+            const bLow = b.analysis.bands.sub + b.analysis.bands.bass;
+            const bMid = b.analysis.bands.lowMid + b.analysis.bands.mid;
+
+            let overlap = 0;
+            let peakBand = 0;
+            let peakShare = 0;
+            for (let k = 0; k < BANDS.length; k++) {
+                const shared = Math.min(a.analysis.bandShares[k]!, b.analysis.bandShares[k]!);
+                overlap += shared;
+                if (shared > peakShare) {
+                    peakShare = shared;
+                    peakBand = k;
+                }
+            }
+
+            if (aLow >= 55 && bLow >= 55) {
+                clashes.push({
+                    severity: Math.min(aLow, bLow) + 20 - levelGap,
+                    text: `${a.name} and ${b.name} crowd the low end (sub+bass ${aLow}% / ${bLow}%)`,
+                });
+            } else if (aMid >= 55 && bMid >= 55 && overlap >= 70) {
+                clashes.push({
+                    severity: overlap - levelGap,
+                    text: `${a.name} and ${b.name} overlap in ${BANDS[peakBand]![0]} (${overlap}% spectral overlap)`,
+                });
+            }
+        }
+    }
+
+    if (!clashes.length) return '';
+    clashes.sort((x, y) => y.severity - x.severity);
+    return `Masking: ${clashes.slice(0, maxNotes).map((c) => c.text).join('; ')}.`;
+}
