@@ -341,6 +341,114 @@ describe('HeadlessPages on CoreSession', () => {
             await headless.close();
         }
     });
+
+    it('mints collision-free IDs and preserves meter/tempo maps across fresh reopened HeadlessPages sessions', async () => {
+        const engine = new FakeEngine(['node clock ctl.transport bpm=120 autoplay=0', 'node out audio.out']);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+
+        // Session 1: author initial song with 3/4 meter and a bar-5 tempo change.
+        const session1 = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        const h1 = new HeadlessPages('/tmp/fake-reopen.oj', {
+            engine: { patchPath: '/tmp/fake-reopen.oj', session: session1, owned: false, close: async () => session1.close() },
+        });
+        const { applyOp, emptyDoc, parseOp } = await import('../../../../src/core/protocol');
+        const persistedSong = emptyDoc();
+        const origSongAtOnce = session1.songAtOnce.bind(session1);
+        session1.songAtOnce = async (groups, onUndo) => {
+            for (const g of groups) {
+                for (const line of g) {
+                    const op = parseOp(line.replace(/^song\s+/, ''));
+                    if (op) applyOp(persistedSong, op);
+                }
+            }
+            return origSongAtOnce(groups, onUndo);
+        };
+        try {
+            const first = await h1.call('edit', {
+                lines: [
+                    'meter 6/8',
+                    'tempo 1=100 5=130',
+                    'node keys audio.poly',
+                    'wire keys.audio -> out.audio',
+                    'track pad -> keys',
+                    'notes pad 1 C4:3 | D4:3',
+                ].join('\n'),
+            });
+            expect(first.ok, first.text).toBe(true);
+            const clockSets = session1.patch.nodes.get('clock')?.sets;
+            expect(clockSets?.get('per_bar')).toBe('6');
+            expect(clockSets?.get('unit')).toBe('8');
+            expect(clockSets?.get('map')).toBeTruthy();
+        } finally {
+            await h1.close();
+        }
+
+        // Session 2 (brand new HeadlessPages instance with #mintSeq = 0): reopen same engine & persisted song.
+        const session2 = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        session2.loadSong = async () => {
+            session2.song.nodes.clear();
+            for (const [k, v] of persistedSong.nodes) session2.song.nodes.set(k, { kind: v.kind, sets: new Map(v.sets) });
+            return session2.song;
+        };
+        const h2 = new HeadlessPages('/tmp/fake-reopen.oj', {
+            engine: { patchPath: '/tmp/fake-reopen.oj', session: session2, owned: false, close: async () => session2.close() },
+        });
+        try {
+            const looked = await h2.call('look', { what: 'song' });
+            expect(looked.ok, looked.text).toBe(true);
+            expect(looked.text).toContain('meter 6/8');
+            expect(looked.text).toContain('1=100');
+            expect(looked.text).toContain('5=130');
+
+            // Adding a new track & clip must never collide with IDs minted in session 1.
+            const second = await h2.call('edit', {
+                lines: [
+                    'node lead audio.pluck',
+                    'wire lead.audio -> out.audio',
+                    'track mel -> lead',
+                    'notes mel 5 E5:3 | G5:3',
+                ].join('\n'),
+            });
+            expect(second.ok, second.text).toBe(true);
+            const after = await h2.call('look', { what: 'song' });
+            expect(after.text).toContain('track pad -> keys');
+            expect(after.text).toContain('track mel -> lead');
+        } finally {
+            await h2.close();
+        }
+    });
+
+    it('preserves undo history when deferred wiring referencing a newly created track fails', async () => {
+        const engine = new FakeEngine(['node clock ctl.transport bpm=120 autoplay=0', 'node out audio.out']);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        const headless = new HeadlessPages('/tmp/fake-late-undo.oj', {
+            engine: { patchPath: '/tmp/fake-late-undo.oj', session, owned: false, close: async () => session.close() },
+        });
+        try {
+            // `wire mel.audio -> ghost.audio` is deferred (references newly created track `mel`) and fails because `ghost` does not exist.
+            const failed = await headless.call('edit', {
+                lines: [
+                    'node lead audio.pluck',
+                    'wire lead.audio -> out.audio',
+                    'track mel -> lead',
+                    'notes mel 1 D5:4',
+                    'wire mel.audio -> ghost.audio',
+                ].join('\n'),
+            });
+            expect(failed.ok).toBe(false);
+            expect(failed.text).toContain('All but the wires from the new track is in.');
+
+            // Undo must still revert the partial patch & song mutations cleanly.
+            const undone = await headless.call('edit', { lines: 'undo' });
+            expect(undone.ok, undone.text).toBe(true);
+            const afterUndo = await headless.call('look', { what: 'song' });
+            expect(afterUndo.text).toContain('no music on the timeline');
+            expect(session.patch.nodes.has('lead')).toBe(false);
+        } finally {
+            await headless.close();
+        }
+    });
 });
 
 const REAL_OJ = process.env.OJ_BIN && existsSync(process.env.OJ_BIN) ? process.env.OJ_BIN : undefined;

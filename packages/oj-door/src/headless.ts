@@ -27,7 +27,7 @@ import { coreTrackParams, laneTrouble } from '../../../src/core/coreAutomation';
 import { isGroupKind } from '../../../src/core/coreGroups';
 import { patchAfter } from '../../../src/core/joins';
 import { effectOf } from '../../../src/core/passes';
-import { emptyDoc, songOpGroups, splitRef, type CoreDoc, type Kind, type KindPort } from '../../../src/core/protocol';
+import { emptyDoc, formatNumber, quoteText, songOpGroups, splitRef, unquoteText, type CoreDoc, type Kind, type KindPort } from '../../../src/core/protocol';
 import { recordedOf } from '../../../src/core/recorded';
 import { sendLines, sendsOf } from '../../../src/core/sends';
 import type { CoreModel } from '../../../src/core/projection';
@@ -35,6 +35,7 @@ import { describeArrangement } from '../../../src/song/describe';
 import { sectionNamed } from '../../../src/song/goTo';
 import { heardOf, roundsOf } from '../../../src/song/rounds';
 import { sectionSpans } from '../../../src/song/sections';
+import { mapText, readMap, tidyMeters, tidyTempos } from '../../../src/song/tempoMap';
 import {
     arrangementLengthTicks,
     barStart,
@@ -116,6 +117,7 @@ export class HeadlessPages {
     #loopEnabled = false;
     #undoStack: UndoStep[] = [];
     #mintSeq = 0;
+    readonly #usedIds = new Set<string>();
 
     constructor(patchPath: string, opts: HeadlessOptions = {}) {
         this.#patchPath = resolve(patchPath);
@@ -123,6 +125,45 @@ export class HeadlessPages {
         if (opts.engine) {
             this.#engine = opts.engine;
         }
+    }
+
+    /** Record all IDs present in an arrangement (and raw song doc) so reopened sessions never collide with existing IDs. */
+    #recordIds(arr: Arrangement | null, songDoc?: CoreDoc): void {
+        const note = (id: string | undefined) => {
+            if (!id) return;
+            this.#usedIds.add(id);
+            const m = /-(\d+)$/.exec(id);
+            if (m) {
+                const num = Number(m[1]);
+                if (Number.isFinite(num) && num > this.#mintSeq) this.#mintSeq = num;
+            }
+        };
+        if (songDoc) {
+            for (const id of songDoc.nodes.keys()) note(id);
+        }
+        if (!arr) return;
+        for (const id of Object.keys(arr.sources ?? {})) {
+            note(id);
+            const src = arr.sources?.[id];
+            if (src?.kind === 'midi') {
+                for (const n of src.notes) note(n.id);
+            }
+        }
+        for (const t of arr.tracks) {
+            note(t.id);
+            for (const c of t.clips) note(c.id);
+            for (const l of t.automation ?? []) note(l.id);
+        }
+        for (const loc of arr.locations ?? []) note(loc.id);
+    }
+
+    #mint(prefix: string): string {
+        let candidate: string;
+        do {
+            candidate = `${prefix}-${++this.#mintSeq}`;
+        } while (this.#usedIds.has(candidate));
+        this.#usedIds.add(candidate);
+        return candidate;
     }
 
     get patchPath(): string {
@@ -204,10 +245,29 @@ export class HeadlessPages {
         }
         const tempoNode = [...session.patch.nodes.values()].find((n) => n.kind === 'ctl.transport');
         const bpm = Number(tempoNode?.sets.get('bpm') ?? 120);
+        const perBar = Number(tempoNode?.sets.get('per_bar') ?? 4);
+        const unit = Number(tempoNode?.sets.get('unit') ?? 4);
+        const rawMap = tempoNode?.sets.get('map');
+        const songHeaderNode = [...songDoc.nodes.values()].find((n) => n.kind === 'song');
+        const ppqRaw = Number(songHeaderNode?.sets.get('ppq') ?? 960);
+        const ppq = Number.isFinite(ppqRaw) && ppqRaw > 0 ? ppqRaw : 960;
+        const parsedMap = rawMap ? readMap(unquoteText(rawMap), ppq) : null;
+        const firstMeter = parsedMap?.meters[0];
+        const timeSignature: [number, number] = firstMeter
+            ? [firstMeter.beats, firstMeter.unit]
+            : [
+                  Number.isFinite(perBar) && perBar > 0 ? Math.round(perBar) : 4,
+                  Number.isFinite(unit) && unit > 0 ? Math.round(unit) : 4,
+              ];
+        const tempos = parsedMap ? tidyTempos(parsedMap.tempos) : undefined;
+        const meters = parsedMap ? tidyMeters(parsedMap.meters, ppq) : undefined;
         const arr = arrangementFromSong(
             songDoc,
             {
-                tempoBpm: Number.isFinite(bpm) && bpm > 0 ? bpm : 120,
+                tempoBpm: parsedMap?.tempos[0]?.bpm ?? (Number.isFinite(bpm) && bpm > 0 ? bpm : 120),
+                timeSignature,
+                ...(tempos ? { tempos } : {}),
+                ...(meters ? { meters } : {}),
                 patch: session.patch,
             },
             this.#names,
@@ -216,6 +276,7 @@ export class HeadlessPages {
             arr.tracks.map((t) => t.id ?? t.ref),
             this.#names,
         );
+        this.#recordIds(arr, songDoc);
         this.#arrangement = arr;
         return arr;
     }
@@ -457,15 +518,23 @@ export class HeadlessPages {
             if (silent) notes.push(silent.trim());
         }
 
+        const rollback = async () => {
+            if (stepUndo.songUndo.length) {
+                await session.songAtOnce(songOpGroups(stepUndo.songUndo), () => {});
+            }
+            if (stepUndo.patchUndo.length) {
+                await session.edit(stepUndo.patchUndo, undefined, { together: true });
+            }
+            this.#syncArrangement(session);
+        };
+
         // 2. Apply music ops on the updated patch.
         const trackMap = new Map<string, string>();
         if (music.ops.length) {
             const flatOps = byWhen(renameNodes(music.ops, renamed)).flatMap(({ ops }) => ops);
             const written = await this.#writeMusic(session, flatOps, stepUndo);
             if (!written.ok) {
-                if (stepUndo.patchUndo.length) {
-                    await session.edit(stepUndo.patchUndo, undefined, { together: true });
-                }
+                await rollback();
                 return { ok: false, text: written.text };
             }
             if (written.text) notes.push(written.text);
@@ -477,10 +546,16 @@ export class HeadlessPages {
             const allRenamed = new Map([...renamed, ...[...trackMap].filter(([asked]) => made.has(asked))]);
             const lateText = renameLineIds(late, allRenamed);
             const latePlan = planAll(this.#model(session), session.insides, new Set(session.patch.nodes.keys()), lateText, () => ({ placeOf: () => undefined }));
-            if ('refused' in latePlan) return { ok: false, text: `All but the wires from the new track is in. ${latePlan.refused}` };
+            if ('refused' in latePlan) {
+                if (stepUndo.patchUndo.length || stepUndo.songUndo.length) this.#undoStack.push(stepUndo);
+                return { ok: false, text: `All but the wires from the new track is in. ${latePlan.refused}` };
+            }
             if (latePlan.lines.length) {
                 const res = await session.edit(latePlan.lines, undefined, { together: true });
-                if (!res.ok) return { ok: false, text: `All but the wires from the new track is in. ${res.reasons.join('; ')}` };
+                if (!res.ok) {
+                    if (stepUndo.patchUndo.length || stepUndo.songUndo.length) this.#undoStack.push(stepUndo);
+                    return { ok: false, text: `All but the wires from the new track is in. ${res.reasons.join('; ')}` };
+                }
                 stepUndo.patchUndo.unshift(...res.undo);
             }
         }
@@ -514,10 +589,16 @@ export class HeadlessPages {
     }
 
     #validateMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: ReadonlyMap<string, Kind>): string | null {
-        let n = 0;
+        let n = this.#mintSeq;
         const base = this.#arrangement ?? EMPTY_SONG;
         const flat = byWhen(ops).flatMap(({ ops: some }) => some);
-        const plan = planMusic(base, flat, this.#playersFor(after, kinds), (prefix) => `${prefix}-check-${++n}`);
+        const plan = planMusic(base, flat, this.#playersFor(after, kinds), (prefix) => {
+            let candidate: string;
+            do {
+                candidate = `${prefix}-check-${++n}`;
+            } while (this.#usedIds.has(candidate));
+            return candidate;
+        });
         return 'refused' in plan ? plan.refused : null;
     }
 
@@ -530,7 +611,7 @@ export class HeadlessPages {
             ...EMPTY_SONG,
             name: basename(this.#patchPath, extname(this.#patchPath)),
         };
-        const plan = planMusic(base, ops, this.#playersFor(session.patch, session.kinds), (prefix) => `${prefix}-${++this.#mintSeq}`);
+        const plan = planMusic(base, ops, this.#playersFor(session.patch, session.kinds), (prefix) => this.#mint(prefix));
         if ('refused' in plan) return { ok: false, text: `Nothing was changed: ${plan.refused}`, tracks: new Map() };
 
         const after = plan.after;
@@ -582,17 +663,36 @@ export class HeadlessPages {
             stepUndo.songUndo.unshift(...res.undo);
         }
 
-        // 4. Sync tempo onto ctl.transport if tempo changed.
-        if (after.tempoBpm !== base.tempoBpm) {
-            const transport = [...session.patch.nodes].find(([, n]) => n.kind === 'ctl.transport')?.[0];
-            if (transport) {
-                const res = await session.edit([`set ${transport}.bpm ${after.tempoBpm}`], undefined, { together: true });
+        // 4. Sync tempo, meter (per_bar/unit), and multi-point tempo/meter map onto ctl.transport.
+        const transportEntry = [...session.patch.nodes].find(([, n]) => n.kind === 'ctl.transport');
+        if (transportEntry) {
+            const [transport, tNode] = transportEntry;
+            const tLines: string[] = [];
+            const [perBar, unit] = after.timeSignature ?? [4, 4];
+            const [basePerBar, baseUnit] = base.timeSignature ?? [4, 4];
+            if (after.tempoBpm !== base.tempoBpm || tNode.sets.get('bpm') !== formatNumber(after.tempoBpm)) {
+                tLines.push(`set ${transport}.bpm ${formatNumber(after.tempoBpm)}`);
+            }
+            if (perBar !== basePerBar || (tNode.sets.has('per_bar') && Number(tNode.sets.get('per_bar')) !== perBar) || perBar !== 4) {
+                tLines.push(`set ${transport}.per_bar ${Math.round(perBar)}`);
+            }
+            if (unit !== baseUnit || (tNode.sets.has('unit') && Number(tNode.sets.get('unit')) !== unit) || unit !== 4) {
+                tLines.push(`set ${transport}.unit ${Math.round(unit)}`);
+            }
+            const nextMap = after.tempos?.length || after.meters?.length ? mapText(after) : '';
+            const curMap = tNode.sets.has('map') ? unquoteText(tNode.sets.get('map')!) : '';
+            if (nextMap !== curMap) {
+                tLines.push(nextMap ? `set ${transport}.map ${quoteText(nextMap)}` : `unset ${transport}.map`);
+            }
+            if (tLines.length) {
+                const res = await session.edit(tLines, undefined, { together: true });
                 if (res.ok) stepUndo.patchUndo.unshift(...res.undo);
             }
         }
 
         if (plan.loop !== undefined) this.#loopEnabled = plan.loop;
         this.#names = names;
+        this.#recordIds(after, session.song);
         this.#arrangement = after;
         return { ok: true, text: plan.said.join(' '), tracks: plan.tracks };
     }
