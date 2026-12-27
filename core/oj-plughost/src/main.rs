@@ -67,8 +67,8 @@ use oj_wire::{first, kind, Region};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -254,15 +254,127 @@ fn sounds(file: &Path, answers: &mut dyn Write) -> i32 {
     }
 }
 
+/// Fixed-capacity, lock-free, zero-allocation SPSC ring buffer for parameter
+/// gestures moving from one instance's real-time audio thread to the main
+/// thread. Capacity is a power of two for bitmask indexing.
+const GESTURE_CAP: usize = 512;
+const GESTURE_MASK: usize = GESTURE_CAP - 1;
+
+const KIND_BEGIN: u8 = 1;
+const KIND_END: u8 = 2;
+const KIND_ADJUST: u8 = 3;
+
+struct AtomicGestureSlot {
+    kind: AtomicU8,
+    id: AtomicU32,
+    value_bits: AtomicU64,
+    was_bits: AtomicU64,
+    has_was: AtomicBool,
+}
+
+impl AtomicGestureSlot {
+    const fn empty() -> Self {
+        Self {
+            kind: AtomicU8::new(0),
+            id: AtomicU32::new(0),
+            value_bits: AtomicU64::new(0),
+            was_bits: AtomicU64::new(0),
+            has_was: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Per-instance SPSC queue: audio thread calls [`push`] (wait-free, zero alloc);
+/// main thread calls [`drain`] to emit protocol lines.
+struct GestureQueue {
+    slots: Box<[AtomicGestureSlot; GESTURE_CAP]>,
+    head: AtomicUsize,
+    tail: AtomicUsize,
+}
+
+impl GestureQueue {
+    fn new() -> Self {
+        Self {
+            slots: Box::new(std::array::from_fn(|_| AtomicGestureSlot::empty())),
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+        }
+    }
+
+    /// Push one gesture from the audio thread. Returns `false` if full (drops
+    /// cleanly without blocking or allocating).
+    fn push(&self, gesture: ParamGesture) -> bool {
+        let head = self.head.load(Ordering::Relaxed);
+        let tail = self.tail.load(Ordering::Acquire);
+        if head.wrapping_sub(tail) >= GESTURE_CAP {
+            return false;
+        }
+        let slot = &self.slots[head & GESTURE_MASK];
+        match gesture {
+            ParamGesture::Begin { id } => {
+                slot.id.store(id, Ordering::Relaxed);
+                slot.kind.store(KIND_BEGIN, Ordering::Relaxed);
+            }
+            ParamGesture::End { id } => {
+                slot.id.store(id, Ordering::Relaxed);
+                slot.kind.store(KIND_END, Ordering::Relaxed);
+            }
+            ParamGesture::Adjust { id, value, was } => {
+                slot.id.store(id, Ordering::Relaxed);
+                slot.value_bits.store(value.to_bits(), Ordering::Relaxed);
+                match was {
+                    Some(w) => {
+                        slot.was_bits.store(w.to_bits(), Ordering::Relaxed);
+                        slot.has_was.store(true, Ordering::Relaxed);
+                    }
+                    None => slot.has_was.store(false, Ordering::Relaxed),
+                }
+                slot.kind.store(KIND_ADJUST, Ordering::Relaxed);
+            }
+        }
+        self.head.store(head.wrapping_add(1), Ordering::Release);
+        true
+    }
+
+    /// Drain all pending gestures on the main thread.
+    fn drain(&self, mut f: impl FnMut(ParamGesture)) {
+        let mut tail = self.tail.load(Ordering::Relaxed);
+        let head = self.head.load(Ordering::Acquire);
+        while tail != head {
+            let slot = &self.slots[tail & GESTURE_MASK];
+            let id = slot.id.load(Ordering::Relaxed);
+            let gesture = match slot.kind.load(Ordering::Relaxed) {
+                KIND_BEGIN => Some(ParamGesture::Begin { id }),
+                KIND_END => Some(ParamGesture::End { id }),
+                KIND_ADJUST => {
+                    let value = f64::from_bits(slot.value_bits.load(Ordering::Relaxed));
+                    let was = slot
+                        .has_was
+                        .load(Ordering::Relaxed)
+                        .then(|| f64::from_bits(slot.was_bits.load(Ordering::Relaxed)));
+                    Some(ParamGesture::Adjust { id, value, was })
+                }
+                _ => None,
+            };
+            tail = tail.wrapping_add(1);
+            if let Some(g) = gesture {
+                f(g);
+            }
+        }
+        self.tail.store(tail, Ordering::Release);
+    }
+}
+
 /// One plugin instance and the thread that runs its blocks.
 struct Instance {
     region: Arc<Region>,
     plugin: Arc<Mutex<HostedPlugin>>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
-    /// The CLAP id of each parameter, by index: the engine names a
-    /// parameter by its index.
-    ids: Vec<u32>,
+    /// Lock-free SPSC queue carrying gestures from the audio thread to the main thread.
+    gestures: Arc<GestureQueue>,
+    /// CLAP parameter id -> 0-based parameter index for O(1) lookup on gestures & presets.
+    id_to_index: HashMap<u32, usize>,
     /// When each of the plugin's timers is next due.
     timers: HashMap<u32, Instant>,
     /// The plugin's main-thread half: used without `plugin`, so that nothing
@@ -295,23 +407,18 @@ impl Instance {
     }
 }
 
-/// What a plugin did on its own, from the thread of an instance to the
-/// main thread.
-type Did = (u32, Vec<ParamGesture>);
-
 /// How many frames a plugin's sound may be broken before it is given up: a
 /// tenth of a second at 48 kHz.
 const LOST_AFTER: usize = 4800;
 
 /// Run blocks of one instance as the engine posts them, until told to stop.
-/// The gestures the plugin makes go to the main thread, which tells the
-/// engine.
+/// The gestures the plugin makes go to the main thread via `gesture_queue`
+/// without allocating or locking on the audio thread.
 fn run(
-    n: u32,
     region: Arc<Region>,
     plugin: Arc<Mutex<HostedPlugin>>,
     stop: Arc<AtomicBool>,
-    did: Sender<Did>,
+    gesture_queue: Arc<GestureQueue>,
 ) {
     let mut gestures: Vec<ParamGesture> = Vec::with_capacity(256);
     let mut made: Vec<HostedEvent> = Vec::with_capacity(oj_wire::MAX_EVENTS);
@@ -425,9 +532,10 @@ fn run(
         plugin.drain_param_gestures(&mut gestures);
         plugin.drain_output_events(&mut made);
         // Before the plugin is let go of: whoever holds it next knows that
-        // everything this block did has been said.
-        if !gestures.is_empty() {
-            let _ = did.send((n, std::mem::replace(&mut gestures, Vec::with_capacity(256))));
+        // everything this block did has been said. Wait-free, zero-alloc push
+        // into the per-instance SPSC ring buffer.
+        for gesture in gestures.drain(..) {
+            let _ = gesture_queue.push(gesture);
         }
         drop(plugin);
         for (channel, buffer) in outs.iter().enumerate() {
@@ -549,7 +657,6 @@ fn serve() -> i32 {
     });
     let (requests, asked) = std::sync::mpsc::channel();
     std::thread::spawn(move || read_requests(requests));
-    let (did, done) = std::sync::mpsc::channel::<Did>();
     let mut known: HashMap<(String, String), PluginDescriptor> = HashMap::new();
     let mut instances: HashMap<u32, Instance> = HashMap::new();
     let mut answers = answers();
@@ -568,9 +675,9 @@ fn serve() -> i32 {
         };
         let mut said: Vec<u8> = Vec::new();
         if let Some(request) = request {
-            said = answer(request, &mut known, &mut instances, &regions, &did);
+            said = answer(request, &mut known, &mut instances, &regions);
         }
-        said.extend(main_thread_work(&mut instances, &done));
+        said.extend(main_thread_work(&mut instances));
         if said.is_empty() {
             continue;
         }
@@ -613,7 +720,6 @@ fn answer(
     known: &mut HashMap<(String, String), PluginDescriptor>,
     instances: &mut HashMap<u32, Instance>,
     regions: &Arc<Mutex<Vec<Arc<Region>>>>,
-    did: &Sender<Did>,
 ) -> Vec<u8> {
     let words = match request {
         Request::State(n, bytes) => {
@@ -637,7 +743,7 @@ fn answer(
     match words.as_slice() {
         ["open", n, rate, block, region, id, file] => {
             let n: u32 = n.parse().unwrap_or(0);
-            match open(known, n, rate, block, region, id, file, did) {
+            match open(known, rate, block, region, id, file) {
                 Ok(instance) => {
                     let latency = instance.region.latency();
                     regions
@@ -745,7 +851,7 @@ fn state_answer(n: &str, bytes: &[u8]) -> Vec<u8> {
 
 /// The main-thread work of every instance, and the lines that tell the
 /// engine what the plugins did.
-fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>) -> Vec<u8> {
+fn main_thread_work(instances: &mut HashMap<u32, Instance>) -> Vec<u8> {
     let mut said = String::new();
     let now = Instant::now();
     for instance in instances.values_mut() {
@@ -794,39 +900,37 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>
             preset.push(*n);
         }
     }
-    while let Ok((n, gestures)) = done.try_recv() {
-        let Some(instance) = instances.get(&n) else {
-            continue;
-        };
-        let index = |id: u32| instance.ids.iter().position(|known| *known == id);
-        for gesture in gestures {
-            match gesture {
-                ParamGesture::Begin { id } | ParamGesture::End { id } => {
-                    let Some(at) = index(id) else { continue };
-                    let what = match gesture {
-                        ParamGesture::Begin { .. } => "begin",
-                        _ => "end",
-                    };
-                    said.push_str(&format!("gesture\t{n}\t{what}\t{at}\n"));
-                }
-                ParamGesture::Adjust { id, value, was } => {
-                    let Some(at) = index(id) else { continue };
-                    if value.is_finite() {
-                        said.push_str(&format!("param\t{n}\t{at}\t{value}"));
-                        let was = was.or_else(|| instance.main.moved(id, value));
-                        if let Some(was) = was.filter(|was| was.is_finite()) {
-                            said.push_str(&format!("\t{was}"));
-                        }
-                        said.push('\n');
+    for (n, instance) in instances.iter() {
+        instance.gestures.drain(|gesture| match gesture {
+            ParamGesture::Begin { id } | ParamGesture::End { id } => {
+                let Some(&at) = instance.id_to_index.get(&id) else {
+                    return;
+                };
+                let what = match gesture {
+                    ParamGesture::Begin { .. } => "begin",
+                    _ => "end",
+                };
+                said.push_str(&format!("gesture\t{n}\t{what}\t{at}\n"));
+            }
+            ParamGesture::Adjust { id, value, was } => {
+                let Some(&at) = instance.id_to_index.get(&id) else {
+                    return;
+                };
+                if value.is_finite() {
+                    said.push_str(&format!("param\t{n}\t{at}\t{value}"));
+                    let was = was.or_else(|| instance.main.moved(id, value));
+                    if let Some(was) = was.filter(|was| was.is_finite()) {
+                        said.push_str(&format!("\t{was}"));
                     }
+                    said.push('\n');
                 }
             }
-        }
+        });
     }
     for n in preset {
         let instance = &instances[&n];
         for (id, value, new) in instance.main.values() {
-            let Some(at) = instance.ids.iter().position(|known| *known == id) else {
+            let Some(&at) = instance.id_to_index.get(&id) else {
                 continue;
             };
             if value.is_finite() {
@@ -905,16 +1009,13 @@ fn ready(_fds: &[(i32, u32)]) -> Vec<(i32, u32)> {
 }
 
 /// Load a plugin, activate it and start the thread that runs its blocks.
-#[allow(clippy::too_many_arguments)]
 fn open(
     known: &mut HashMap<(String, String), PluginDescriptor>,
-    n: u32,
     rate: &str,
     block: &str,
     region: &str,
     id: &str,
     file: &str,
-    did: &Sender<Did>,
 ) -> Result<Instance, String> {
     let rate: f32 = rate.parse().map_err(|_| "bad rate".to_string())?;
     let block: usize = block.parse().map_err(|_| "bad block".to_string())?;
@@ -948,13 +1049,22 @@ fn open(
     let region = Arc::new(region);
     let plugin = Arc::new(Mutex::new(plugin));
     let stop = Arc::new(AtomicBool::new(false));
-    let ids = desc.params.iter().map(|p| p.id).collect();
+    let gestures = Arc::new(GestureQueue::new());
+    // First-seen index wins (matching `Vec::iter().position(...)`).
+    let mut id_to_index = HashMap::with_capacity(desc.params.len());
+    for (idx, param) in desc.params.iter().enumerate() {
+        id_to_index.entry(param.id).or_insert(idx);
+    }
     let thread = {
-        let (region, plugin, stop) = (Arc::clone(&region), Arc::clone(&plugin), Arc::clone(&stop));
-        let did = did.clone();
+        let (region, plugin, stop, gestures) = (
+            Arc::clone(&region),
+            Arc::clone(&plugin),
+            Arc::clone(&stop),
+            Arc::clone(&gestures),
+        );
         std::thread::Builder::new()
             .name("oj-plughost-audio".into())
-            .spawn(move || run(n, region, plugin, stop, did))
+            .spawn(move || run(region, plugin, stop, gestures))
             .map_err(|e| e.to_string())?
     };
     Ok(Instance {
@@ -962,7 +1072,8 @@ fn open(
         plugin,
         stop,
         thread: Some(thread),
-        ids,
+        gestures,
+        id_to_index,
         timers: HashMap::new(),
         main,
         place: None,
@@ -987,5 +1098,58 @@ mod tests {
         );
         assert!(said.ends_with('\n') && said.lines().count() == 1);
         assert_eq!(state_answer("3", b"ab"), b"state\t3\t2\nab\n");
+    }
+
+    #[test]
+    fn gesture_queue_roundtrips_variants_wraps_and_drops_overflow_without_blocking() {
+        let q = GestureQueue::new();
+        assert!(q.push(ParamGesture::Begin { id: 7 }));
+        assert!(q.push(ParamGesture::Adjust {
+            id: 7,
+            value: 0.75,
+            was: Some(0.25),
+        }));
+        assert!(q.push(ParamGesture::Adjust {
+            id: 9,
+            value: 0.5,
+            was: None,
+        }));
+        assert!(q.push(ParamGesture::End { id: 7 }));
+
+        let mut out = Vec::new();
+        q.drain(|g| out.push(g));
+        assert_eq!(
+            out,
+            vec![
+                ParamGesture::Begin { id: 7 },
+                ParamGesture::Adjust {
+                    id: 7,
+                    value: 0.75,
+                    was: Some(0.25),
+                },
+                ParamGesture::Adjust {
+                    id: 9,
+                    value: 0.5,
+                    was: None,
+                },
+                ParamGesture::End { id: 7 },
+            ]
+        );
+
+        // Fill to capacity, verify overflow returns false, drain, and wrap cleanly.
+        for i in 0..GESTURE_CAP {
+            assert!(q.push(ParamGesture::Begin { id: i as u32 }));
+        }
+        assert!(!q.push(ParamGesture::End { id: 9999 }));
+        let mut drained = 0usize;
+        q.drain(|g| {
+            assert_eq!(g, ParamGesture::Begin { id: drained as u32 });
+            drained += 1;
+        });
+        assert_eq!(drained, GESTURE_CAP);
+        assert!(q.push(ParamGesture::End { id: 42 }));
+        let mut tail = Vec::new();
+        q.drain(|g| tail.push(g));
+        assert_eq!(tail, vec![ParamGesture::End { id: 42 }]);
     }
 }
