@@ -1392,6 +1392,71 @@ impl Sandbox {
             };
             program.nodes.len()
         ];
+        let silent_kinds: Vec<SilentKind> = targets
+            .iter()
+            .enumerate()
+            .map(|(kind_idx, &target)| {
+                let Target::Wasm(k) = target else {
+                    return SilentKind::None;
+                };
+                let found = &library.kinds[&program.kinds[kind_idx]];
+                if found.spec.job || found.written() || found.frozen() || found.is_sig() {
+                    return SilentKind::None;
+                }
+                let loaded = &self.wasm.loaded[k];
+                let ins = &loaded.from.spec.ins;
+                let outs = &loaded.from.spec.outs;
+                let matches_shipped = |oj: &str, rs: &str| {
+                    found.manifest() == oj && found.body_text().is_some_and(|s| s == rs)
+                };
+                match loaded.from.kind.as_str() {
+                    "audio.mix"
+                        if loaded.state_bytes == 0
+                            && ins.len() == 2
+                            && ins[0].name == "a"
+                            && ins[1].name == "b"
+                            && outs.len() == 1
+                            && outs[0].name == "audio"
+                            && matches_shipped(
+                                include_str!("../../kinds/audio.mix/kind.oj"),
+                                include_str!("../../kinds/audio.mix/kind.rs"),
+                            ) =>
+                    {
+                        SilentKind::Mix
+                    }
+                    "audio.gain"
+                        if loaded.state_bytes == 8
+                            && ins.len() == 3
+                            && ins[0].name == "audio"
+                            && ins[1].name == "gain"
+                            && ins[2].name == "glide"
+                            && outs.len() == 1
+                            && outs[0].name == "audio"
+                            && matches_shipped(
+                                include_str!("../../kinds/audio.gain/kind.oj"),
+                                include_str!("../../kinds/audio.gain/kind.rs"),
+                            ) =>
+                    {
+                        SilentKind::Gain
+                    }
+                    "audio.pan"
+                        if loaded.state_bytes == 12
+                            && ins.len() == 2
+                            && ins[0].name == "audio"
+                            && ins[1].name == "pan"
+                            && outs.len() == 1
+                            && outs[0].name == "audio"
+                            && matches_shipped(
+                                include_str!("../../kinds/audio.pan/kind.oj"),
+                                include_str!("../../kinds/audio.pan/kind.rs"),
+                            ) =>
+                    {
+                        SilentKind::Pan
+                    }
+                    _ => SilentKind::None,
+                }
+            })
+            .collect();
         for step in program.all_steps() {
             let target = targets[step.kind as usize];
             let state = match target {
@@ -1399,52 +1464,7 @@ impl Sandbox {
                 _ => 0,
             };
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
-            let silent = match target {
-                Target::Wasm(k) if !job => {
-                    let loaded = &self.wasm.loaded[k];
-                    if loaded.from.written {
-                        SilentKind::None
-                    } else {
-                        let ins = &loaded.from.spec.ins;
-                        let outs = &loaded.from.spec.outs;
-                        match loaded.from.kind.as_str() {
-                            "audio.mix"
-                                if loaded.state_bytes == 0
-                                    && ins.len() == 2
-                                    && ins[0].name == "a"
-                                    && ins[1].name == "b"
-                                    && outs.len() == 1
-                                    && outs[0].name == "audio" =>
-                            {
-                                SilentKind::Mix
-                            }
-                            "audio.gain"
-                                if loaded.state_bytes == 8
-                                    && ins.len() == 3
-                                    && ins[0].name == "audio"
-                                    && ins[1].name == "gain"
-                                    && ins[2].name == "glide"
-                                    && outs.len() == 1
-                                    && outs[0].name == "audio" =>
-                            {
-                                SilentKind::Gain
-                            }
-                            "audio.pan"
-                                if loaded.state_bytes == 12
-                                    && ins.len() == 2
-                                    && ins[0].name == "audio"
-                                    && ins[1].name == "pan"
-                                    && outs.len() == 1
-                                    && outs[0].name == "audio" =>
-                            {
-                                SilentKind::Pan
-                            }
-                            _ => SilentKind::None,
-                        }
-                    }
-                }
-                _ => SilentKind::None,
-            };
+            let silent = silent_kinds[step.kind as usize];
             // One that failed waits on, unless its kind changed.
             let waits = self
                 .fallen

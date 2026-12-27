@@ -1114,12 +1114,16 @@ fn build_shard_wave(
                 Slot::Value(v) => {
                     let src = next_value;
                     next_value += 1;
+                    // Seed with the engine's held output value so kinds that only
+                    // write conditionally preserve their last value across blocks/swaps.
+                    copy_in.push(CopyIn::Value { src: v, dst: src });
                     copy_out.push(CopyOut::Value { src, dst: v });
                     Slot::Value(src)
                 }
                 Slot::Colour(c) => {
                     let src = next_value;
                     next_value += 4;
+                    copy_in.push(CopyIn::Colour { src: c, dst: src });
                     copy_out.push(CopyOut::Colour { src, dst: c });
                     Slot::Colour(src)
                 }

@@ -624,6 +624,12 @@ impl Found {
             None => read_source(&dir.join(self.body())),
         }
     }
+
+    /// Read the kind's source body if it is backed by a folder or held source.
+    pub(crate) fn body_text(&self) -> Option<String> {
+        let dir = self.dir.as_deref()?;
+        self.source(dir).ok()
+    }
 }
 
 /// The text of a kind's source file now.
