@@ -408,10 +408,15 @@ const SOUNDS_WITH = 20;
 /** "trumpets": all there is of one instrument. */
 const single = (word: string) => plain(word).replace(/(?<=[a-z]{3})s$/, '');
 
+/** The words are the whole name of a command that can be done now. */
+const callsOne = (text: string, ctx: ActionCtx): boolean =>
+    queryActions(ctx, { surface: 'palette' }).some((action) => !action.disabledReason && !action.away && waysToSay(text).some((words) => isNamed(words, action)));
+
 /** What the words make the search smaller to: the name of a group of things ("settings", "brass"), or many of one instrument ("trumpets"). */
 export function scopeOf(text: string, ctx: ActionCtx): Scoped | undefined {
     const said = scopeSaid(text);
-    if (said) return said;
+    // "quantize notes" is what a command is called, and none of the notes.
+    if (said) return said.rest && !sectionsIn(said, ctx).length && callsOne(text, ctx) ? undefined : said;
     const one = single(text);
     if (one === plain(text)) return undefined;
     const meant = queryActions(ctx, { surface: 'palette' }).find((action) => !action.away && placeIn(action).startsWith('instruments/') && isNamed(one, action));

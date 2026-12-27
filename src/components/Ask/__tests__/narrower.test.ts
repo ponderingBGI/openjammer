@@ -54,6 +54,17 @@ describe('the words that make it smaller', () => {
         expect(scopeOf('trumpet', ctx)).toBeUndefined();
     });
 
+    it('are no group where all of them are the name of a command', () => {
+        registerAll([{ id: 'note.quantize', title: 'Quantize notes', group: 'Song', aka: ['tighten notes'], targets: ['global'], run: () => {} }]);
+        for (const words of ['quantize notes', 'Quantize selected notes', 'tighten notes']) {
+            expect(scopeOf(words, ctx), words).toBeUndefined();
+            expect(fittingCommands(words, ctx).map(({ action, named }) => [action.title, named]), words).toEqual([['Quantize notes', true]]);
+        }
+        expect(scopeOf('quantize notes please', ctx)).toBeUndefined();
+        expect(scopeOf('notes arp', ctx)).toMatchObject({ rest: 'arp' });
+        expect(scopeOf('settings nothing', ctx)).toMatchObject({ rest: 'nothing' });
+    });
+
     it('show instruments and effects by what they are, and plugins after what comes with the app', () => {
         const [first] = found('instruments');
         expect(first).toEqual(['Keyboards', ['Piano', 'Electric piano', 'Electric grand', 'Organ', 'Pipe organ', 'Harpsichord']]);
