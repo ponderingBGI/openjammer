@@ -25,12 +25,28 @@ export function decodeUtf8(bytes: Uint8Array): string {
     return decodeUtf8Plain(bytes);
 }
 
+const DECODE_CHUNK = 4096;
+
 /** {@link encodeUtf8} without the platform's encoder: exported for tests. */
 export function encodeUtf8Plain(text: string): Uint8Array {
-    const out: number[] = [];
-    for (let i = 0; i < text.length; i++) {
+    const len = text.length;
+    if (len === 0) return new Uint8Array(0);
+    let out = new Uint8Array(len);
+    let at = 0;
+    const ensure = (extra: number) => {
+        if (at + extra <= out.length) return;
+        const grown = new Uint8Array(Math.max(out.length * 2, at + extra + 64));
+        grown.set(out.subarray(0, at));
+        out = grown;
+    };
+    for (let i = 0; i < len; i++) {
         let code = text.charCodeAt(i);
-        if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+        if (code < 0x80) {
+            ensure(1);
+            out[at++] = code;
+            continue;
+        }
+        if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
             const next = text.charCodeAt(i + 1);
             if (next >= 0xdc00 && next <= 0xdfff) {
                 code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
@@ -38,12 +54,24 @@ export function encodeUtf8Plain(text: string): Uint8Array {
             }
         }
         if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
-        if (code < 0x80) out.push(code);
-        else if (code < 0x800) out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
-        else if (code < 0x10000) out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
-        else out.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+        if (code < 0x800) {
+            ensure(2);
+            out[at++] = 0xc0 | (code >> 6);
+            out[at++] = 0x80 | (code & 0x3f);
+        } else if (code < 0x10000) {
+            ensure(3);
+            out[at++] = 0xe0 | (code >> 12);
+            out[at++] = 0x80 | ((code >> 6) & 0x3f);
+            out[at++] = 0x80 | (code & 0x3f);
+        } else {
+            ensure(4);
+            out[at++] = 0xf0 | (code >> 18);
+            out[at++] = 0x80 | ((code >> 12) & 0x3f);
+            out[at++] = 0x80 | ((code >> 6) & 0x3f);
+            out[at++] = 0x80 | (code & 0x3f);
+        }
     }
-    return Uint8Array.from(out);
+    return at === out.length ? out : out.slice(0, at);
 }
 
 /**
@@ -52,17 +80,27 @@ export function encodeUtf8Plain(text: string): Uint8Array {
  * Exported for tests.
  */
 export function decodeUtf8Plain(bytes: Uint8Array): string {
+    const len = bytes.length;
+    if (len === 0) return '';
     let out = '';
     let code = 0;
     let needed = 0;
     let seen = 0;
     let lower = 0x80;
     let upper = 0xbf;
-    for (let i = 0; i < bytes.length; i++) {
+    for (let i = 0; i < len; i++) {
         const byte = bytes[i]!;
         if (needed === 0) {
-            if (byte < 0x80) out += String.fromCharCode(byte);
-            else if (byte >= 0xc2 && byte <= 0xdf) {
+            if (byte < 0x80) {
+                const start = i;
+                const limit = start + DECODE_CHUNK < len ? start + DECODE_CHUNK : len;
+                let end = start + 1;
+                while (end < limit && bytes[end]! < 0x80) end++;
+                out += String.fromCharCode.apply(null, bytes.subarray(start, end) as unknown as number[]);
+                i = end - 1;
+                continue;
+            }
+            if (byte >= 0xc2 && byte <= 0xdf) {
                 needed = 1;
                 code = byte & 0x1f;
             } else if (byte >= 0xe0 && byte <= 0xef) {
