@@ -2,6 +2,8 @@ import { buildDenseEdit, buildFirstLight, buildHundredTracks, buildPathological 
 import { buildPaperSketchForCore } from '../song/songs/paperSketch';
 import type { Arrangement } from '../song/types';
 import { useArrangementStore } from '../store/arrangementStore';
+import { useCoreLibraryPanel } from '../core/coreLibraryPanel';
+import { useFolderStore, type Folder, type Said } from '../store/folderStore';
 import { useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useGraphStore } from '../store/graphStore';
 import { useEditingContextStore } from '../store/editingContextStore';
@@ -14,6 +16,9 @@ type FixtureName = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'paperSketch' 
 
 interface E2EBridge {
     setFixture(name: FixtureName): void;
+    setArrangement(arrangement: Arrangement): void;
+    setLibraryFolders(folders: Record<string, Folder>, said?: Record<string, Said>): void;
+    openLibrary(): void;
     snapshot(): Arrangement | null;
     verbLog(): EditVerb[];
     history(): { cursor: number; entries: number; scopes: string[] };
@@ -54,6 +59,15 @@ export function installE2EBridge(): void {
     const bridge: E2EBridge = {
         setFixture(name) {
             useArrangementStore.getState().setArrangement(fixtures[name]());
+        },
+        setArrangement(arrangement) {
+            useArrangementStore.getState().setArrangement(arrangement);
+        },
+        setLibraryFolders(folders, said) {
+            useFolderStore.setState({ folders, ...(said ? { said } : {}) });
+        },
+        openLibrary() {
+            useCoreLibraryPanel.getState().show();
         },
         snapshot: () => clone(useArrangementStore.getState().arrangement),
         verbLog: () => {

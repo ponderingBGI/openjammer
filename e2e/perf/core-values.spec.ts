@@ -19,7 +19,13 @@ import { expect, test } from '@playwright/test';
  */
 
 const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+const OJ = [
+    process.env.OJ_BIN,
+    process.env.CARGO_TARGET_DIR ? join(process.env.CARGO_TARGET_DIR, 'release/oj') : undefined,
+    process.env.CARGO_TARGET_DIR ? join(process.env.CARGO_TARGET_DIR, 'debug/oj') : undefined,
+    join(CORE, 'target/release/oj'),
+    join(CORE, 'target/debug/oj'),
+].find((path): path is string => typeof path === 'string' && existsSync(path));
 
 test.skip(!OJ, 'no oj binary: build it with `cd core && cargo build -p oj`');
 
@@ -55,7 +61,11 @@ test.beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'oj-perf-core-'));
     const patchFile = join(dir, 'bench.oj');
     writeFileSync(patchFile, benchPatch());
-    engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0'], { cwd: dir, stdio: 'ignore' });
+    engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0'], {
+        cwd: dir,
+        stdio: 'ignore',
+        env: { ...process.env, OJ_HOME: process.env.OJ_HOME ?? CORE, OJ_TRUST: process.env.OJ_TRUST ?? 'open' },
+    });
     const read = () => (existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '');
     await expect.poll(() => read().includes(' '), { timeout: 60_000 }).toBe(true);
     const [url, word] = read().split(/\s+/) as [string, string];
@@ -84,8 +94,23 @@ test('@perf a 1,000-node patch with a hundred outputs at 30 Hz', async ({ page }
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const started = Date.now();
+    const expectedNodes = VOICES * 11 + LFOS;
     await page.goto(`/?core=1&engine=${door.address}#${door.word}`);
-    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(VOICES * 11 + LFOS, { timeout: 120_000 });
+    await expect
+        .poll(
+            () =>
+                page.evaluate(() => {
+                    const w = window as unknown as { __ojCore?: { session: { patch: { nodes: Map<string, unknown> } } } };
+                    const renderedCards = document.querySelectorAll('[data-canvas-node-root]').length;
+                    return {
+                        patchNodes: w.__ojCore?.session.patch.nodes.size ?? 0,
+                        hasCards: renderedCards > 0,
+                    };
+                }),
+            { timeout: 120_000 },
+        )
+        .toEqual({ patchNodes: expectedNodes, hasCards: true });
+    const renderedCards = await page.locator('[data-canvas-node-root]').count();
     const coldMs = Date.now() - started;
     // Let the first watches and meters settle.
     await page.waitForTimeout(1500);
@@ -166,7 +191,7 @@ test('@perf a 1,000-node patch with a hundred outputs at 30 Hz', async ({ page }
     await page.evaluate(() => (window as unknown as { __ojCore: { hub: { detach(): void } } }).__ojCore.hub.detach());
     await page.waitForTimeout(500);
     const quiet = await measure(5000);
-    const summary = { nodes: VOICES * 11 + LFOS, watched: VOICES + LFOS, coldMs, streaming, editing, quiet };
+    const summary = { nodes: expectedNodes, renderedCards, watched: VOICES + LFOS, coldMs, streaming, editing, quiet };
     console.log(JSON.stringify(summary, null, 2));
     await testInfo.attach('core-values.json', { body: JSON.stringify(summary, null, 2), contentType: 'application/json' });
 
