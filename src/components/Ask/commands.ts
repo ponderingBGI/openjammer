@@ -460,13 +460,32 @@ const SOME = 2000;
 
 const soundAction = (sound: ShelfRow, place: (sound: ShelfRow, ctx: ActionCtx) => void): Action => ({ id: `mine.${sound.id}`, title: sound.name, group: 'Sounds', targets: ['global'], run: (ctx) => place(sound, ctx!) });
 
-/** What fitted last: with a letter more it is some of those. */
-let last: { rows: readonly ShelfRow[]; said: string; fits: readonly ShelfRow[] } | null = null;
+/** Recent prefix matches on the same rows list: typing past a word boundary or non-key/non-numeric token narrows the smaller subset. */
+const FITTING_CACHE_MAX = 6;
+let fittingCache: { rows: readonly ShelfRow[]; entries: Array<{ said: string; fits: readonly ShelfRow[] }> } | null = null;
+
+function isMonotonicPrefix(prev: string, next: string): boolean {
+    if (!prev || !next.startsWith(prev)) return false;
+    if (/\s$/.test(prev) || next[prev.length] === ' ') return true;
+    const space = prev.lastIndexOf(' ');
+    const tail = space >= 0 ? prev.slice(space + 1) : prev;
+    // Short tokens that could be musical keys ("Am", "C") or BPM ranges ("120-126") may widen when extended.
+    return tail.length >= 2 && !/\d/.test(tail) && !/^[A-G][#b]?m?$/.test(tail);
+}
+
 function fitting(said: string, rows: readonly ShelfRow[]): readonly ShelfRow[] {
-    // Short words are keys too ("am"), and those of numbers a tempo: more of them is not less.
-    const goesOn = last?.rows === rows && said.startsWith(last.said) && /\p{L}{3}$/u.test(last.said);
-    const fits = searched(goesOn ? last!.fits : rows, { words: said, tags: [] });
-    last = { rows, said, fits };
+    if (fittingCache?.rows !== rows) fittingCache = { rows, entries: [] };
+    let base: readonly ShelfRow[] = rows;
+    for (let i = fittingCache.entries.length - 1; i >= 0; i--) {
+        const entry = fittingCache.entries[i]!;
+        if (entry.said === said) return entry.fits;
+        if (isMonotonicPrefix(entry.said, said) && entry.fits.length < base.length) {
+            base = entry.fits;
+        }
+    }
+    const fits = searched(base, { words: said, tags: [] });
+    if (fittingCache.entries.length >= FITTING_CACHE_MAX) fittingCache.entries.shift();
+    fittingCache.entries.push({ said, fits });
     return fits;
 }
 
@@ -477,13 +496,42 @@ export function soundsFor(words: string, rows: readonly ShelfRow[], place: (soun
     const named = fitting(said, rows);
     const fits = asks ? named.filter(asks) : named;
     const most = alone ? SOUNDS_ALL : SOUNDS_BESIDE;
-    const best: ShelfRow[][] = [[], [], [], []];
-    for (const row of fits) {
-        const name = said ? row.name.toLowerCase() : '';
-        const at = name === said ? 0 : name.startsWith(said) ? 1 : name.includes(said) ? 2 : 3;
-        if (best[at]!.length < most) best[at]!.push(row);
-        if (best[0]!.length === most) break;
+    const b0: ShelfRow[] = [];
+    const b1: ShelfRow[] = [];
+    const b2: ShelfRow[] = [];
+    const b3: ShelfRow[] = [];
+    if (!said) {
+        const take = Math.min(most, fits.length);
+        for (let i = 0; i < take; i++) b0.push(fits[i]!);
+    } else {
+        const lower = said.toLowerCase();
+        const lowerLen = lower.length;
+        const canLengthGuard = !lower.includes('\u0307');
+        for (let i = 0; i < fits.length; i++) {
+            const row = fits[i]!;
+            const needMoreThanExact = b0.length + b1.length < most;
+            if (!needMoreThanExact) {
+                // Once exact+prefix buckets already have `most` rows, only exact-length matches can beat them.
+                if ((!canLengthGuard || row.name.length === lowerLen) && row.name.toLowerCase() === lower) {
+                    b0.push(row);
+                    if (b0.length === most) break;
+                }
+                continue;
+            }
+            const name = row.name.toLowerCase();
+            if (name.length === lowerLen && name === lower) {
+                b0.push(row);
+                if (b0.length === most) break;
+            } else if (name.startsWith(lower)) {
+                b1.push(row);
+            } else if (b0.length + b1.length + b2.length < most && name.includes(lower)) {
+                b2.push(row);
+            } else if (b0.length + b1.length + b2.length + b3.length < most) {
+                b3.push(row);
+            }
+        }
     }
+    const best = [b0, b1, b2, b3];
     const things = best.flatMap((some, at) => some.map((sound) => ({ action: soundAction(sound, place), named: at < 2, sound }))).slice(0, most);
     if (!things.length) return undefined;
     const [all] = SCOPES.filter(({ id }) => id === 'sounds');

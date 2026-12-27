@@ -18,7 +18,8 @@ import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
-import { commandNamed, firstCommands, fittingCommands, pickCommand, whyOf } from '../commands';
+import type { ShelfRow } from '../../Library/shelf';
+import { commandNamed, firstCommands, fittingCommands, pickCommand, soundsFor, whyOf } from '../commands';
 
 const run = vi.fn();
 const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; goodFor?: Record<string, number>; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
@@ -780,5 +781,44 @@ describe('the parts of the app, by the names people have for them', () => {
         });
         expect(parts).toEqual([undefined, 'sound', 'keys', 'app', 'app']);
         useSettingsPanel.getState().close();
+    });
+});
+
+describe('soundsFor incremental ranking', () => {
+    const row = (id: string, name: string, more: Partial<ShelfRow> = {}): ShelfRow => ({
+        id,
+        name,
+        tags: [],
+        groups: ['Vault'],
+        keys: new Set(['vault']),
+        found: `${name} ${more.found ?? ''}`.toLowerCase(),
+        ...more,
+    });
+
+    it('ranks exact matches above earlier prefix matches and stays exact across incremental typing', () => {
+        const rows: ShelfRow[] = [
+            row('1', 'Warm Lead 1'),
+            row('2', 'Warm Lead 2'),
+            row('3', 'Warm Lead 3'),
+            row('4', 'Warm Lead 4'),
+            row('5', 'Warm'),
+            row('6', 'Ambient Pad', { key: 'Cm' }),
+            row('7', 'House Bass', { key: 'Am', bpm: 124 }),
+            row('8', 'Warm Pad Deep'),
+        ];
+        const noop = () => {};
+        // Exact match ("Warm") later in the array must still beat 4 earlier prefix matches when most=3.
+        const warm = soundsFor('warm', rows, noop, false)!;
+        expect(warm.things.slice(0, 3).map(({ action }) => action.title)).toEqual(['Warm', 'Warm Lead 1', 'Warm Lead 2']);
+
+        // Multi-word incremental typing narrows cleanly across spaces and 2-char tails.
+        expect(soundsFor('warm ', rows, noop, false)?.count).toBe(6);
+        expect(soundsFor('warm p', rows, noop, false)?.count).toBe(1);
+        expect(soundsFor('warm pa', rows, noop, false)?.count).toBe(1);
+        expect(soundsFor('warm pad', rows, noop, false)?.things.map(({ action }) => action.title)).toEqual(['Warm Pad Deep']);
+
+        // Typing a short musical key ("Am") then extending to "Ambient" must NOT drop "Ambient Pad".
+        expect(soundsFor('Am', rows, noop, false)?.things.map(({ action }) => action.title)).toEqual(['Ambient Pad']);
+        expect(soundsFor('Amb', rows, noop, false)?.things.map(({ action }) => action.title)).toEqual(['Ambient Pad']);
     });
 });
