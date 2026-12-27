@@ -1680,14 +1680,36 @@ impl Sandbox {
                 _ => None,
             })
             .collect();
-        self.parallel
-            .prepare(program, &self.watched, &mut self.wasm, &wasm_kind_of)?;
+        self.parallel.prepare(
+            program,
+            &self.watched,
+            &mut self.wasm,
+            &wasm_kind_of,
+            self.live,
+        )?;
+        self.sync_reclaimed_states();
         Ok(())
+    }
+
+    /// Refresh `Plan::state` offsets for every `Target::Wasm` node currently
+    /// residing in `self.wasm` (after migrating state back from workers).
+    fn sync_reclaimed_states(&mut self) {
+        for (idx, plan) in self.plan.iter_mut().enumerate() {
+            if matches!(plan.target, Target::Wasm(_))
+                && let Some(node) = self.node_ids.get(idx)
+                && let Some(at) = self.wasm.state_offset(node)
+            {
+                plan.state = at;
+            }
+        }
     }
 
     /// Enable or disable wave-parallel WASM execution across worker threads.
     pub fn set_parallel(&mut self, enabled: bool) {
         self.parallel.set_enabled(enabled, &mut self.wasm);
+        if !enabled {
+            self.sync_reclaimed_states();
+        }
     }
 
     /// In a live sandbox, have the nodes that make or read pictures run
@@ -1918,13 +1940,32 @@ impl Runner for Sandbox {
     }
 
     fn run_wave(&mut self, steps: &[Step], io: &mut Io<'_>) -> usize {
+        if self.live {
+            if self.parallel.is_active() {
+                self.parallel.reclaim_all_to_main(&mut self.wasm);
+                self.sync_reclaimed_states();
+            }
+            return 0;
+        }
         if !self.parallel.is_active() || io.frames == 0 {
             return 0;
         }
-        let n = self.parallel.wave_len(steps);
-        if n == 0 {
-            return 0;
-        }
+        let (wave_idx, n) = match self.parallel.wave_status(steps) {
+            crate::parallel::WaveStatus::None => return 0,
+            crate::parallel::WaveStatus::Truncated(wave_idx) => {
+                // A dynamic tap/watch split this wave after prepare; migrate every
+                // worker-owned node's live state back into `self.wasm` so sequential
+                // fallback continues seamlessly without losing state.
+                let updated = self.parallel.reclaim_wave_to_main(wave_idx, &mut self.wasm);
+                for (node, at) in updated {
+                    if let Some(plan) = self.plan.get_mut(node as usize) {
+                        plan.state = at;
+                    }
+                }
+                return 0;
+            }
+            crate::parallel::WaveStatus::Ready(wave_idx, n) => (wave_idx, n),
+        };
         let since = self.costs.is_some().then(Instant::now);
         // Apply any song automation / hand aims before copying inputs to workers.
         for step in &steps[..n] {
@@ -1944,6 +1985,14 @@ impl Runner for Sandbox {
         }
         if !failures.is_empty() {
             let faults: Vec<(u32, String)> = failures.to_vec();
+            // Migrate healthy sibling nodes' live state back to `self.wasm`
+            // before subsequent blocks fall back to sequential execution.
+            let updated = self.parallel.reclaim_wave_to_main(wave_idx, &mut self.wasm);
+            for (node, at) in updated {
+                if let Some(plan) = self.plan.get_mut(node as usize) {
+                    plan.state = at;
+                }
+            }
             for (node, reason) in faults {
                 if let Some(step) = steps[..n].iter().find(|s| s.node == node) {
                     self.fault(step, io, &reason);
@@ -2121,6 +2170,17 @@ impl Sandbox {
         if plan.job {
             return self.run_job(plan, step, io);
         }
+        let plan = if let Some(wave_idx) = self.parallel.worker_wave(step.node) {
+            let updated = self.parallel.reclaim_wave_to_main(wave_idx, &mut self.wasm);
+            for (node, at) in updated {
+                if let Some(p) = self.plan.get_mut(node as usize) {
+                    p.state = at;
+                }
+            }
+            self.plan[step.node as usize]
+        } else {
+            plan
+        };
         if !self.fresh && io.frames > 0 && self.try_silent_bypass(step, io) {
             return;
         }

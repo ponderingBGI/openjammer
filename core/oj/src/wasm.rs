@@ -650,6 +650,11 @@ impl Wasm {
         }
         Ok(at)
     }
+    /// Current byte offset of `node`'s state in this store, if present.
+    pub(crate) fn state_offset(&self, node: &str) -> Option<usize> {
+        self.states.get(node).map(|&(_, at)| at)
+    }
+
     /// Read a node's raw state bytes, if present in this store.
     pub(crate) fn read_state_bytes(&self, node: &str) -> Option<(Arc<Source>, Vec<u8>)> {
         let &(k, at) = self.states.get(node)?;

@@ -169,3 +169,85 @@ fn swap_preserves_state_across_sequential_and_parallel_waves() {
         player.sandbox.output.clear();
     }
 }
+
+#[test]
+fn tap_mid_wave_and_live_fallback_preserve_state_bit_for_bit() {
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let library = Library::discover(&[core.join("kinds"), core.join("oj/host")]);
+    let text = make_voices_patch(128);
+    let patch = oj_core::Patch::parse(&text).unwrap();
+    let specs = library.specs();
+    let p_seq = oj_core::compile(&patch, &specs).unwrap();
+    let p_par = oj_core::compile(&patch, &specs).unwrap();
+
+    let mut seq = Player::new(p_seq, &library, 48_000).unwrap();
+    seq.sandbox.set_parallel(false);
+    seq.prime();
+
+    let mut par = Player::new(p_par, &library, 48_000).unwrap();
+    par.sandbox.set_parallel(true);
+    par.prime();
+
+    // Advance 8 blocks in parallel so worker-owned oscillators build non-zero phase.
+    for _ in 0..8 {
+        seq.advance(BLOCK, &mut |_, _| {});
+        par.advance(BLOCK, &mut |_, _| {});
+        assert_eq!(seq.sandbox.output, par.sandbox.output);
+        seq.sandbox.output.clear();
+        par.sandbox.output.clear();
+    }
+
+    // Attach a Tap to a mid-wave oscillator (`o64`) — this truncates Engine::next_wave_end
+    // inside the prepared wave without re-calling prepare(). Worker states must be
+    // reclaimed seamlessly so output remains bit-for-bit identical to sequential.
+    let o64 = par
+        .engine()
+        .program()
+        .nodes
+        .iter()
+        .position(|n| n == "o64")
+        .unwrap() as u32;
+    assert!(par.listen(o64, 0, false).is_some());
+
+    for block_idx in 0..8 {
+        seq.advance(BLOCK, &mut |_, _| {});
+        par.advance(BLOCK, &mut |_, _| {});
+        for (i, (&a, &b)) in seq
+            .sandbox
+            .output
+            .iter()
+            .zip(par.sandbox.output.iter())
+            .enumerate()
+        {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "post-tap block {block_idx} sample {i}: seq={a} vs par={b}"
+            );
+        }
+        seq.sandbox.output.clear();
+        par.sandbox.output.clear();
+    }
+
+    // Switching to live mode must reclaim any remaining worker states and run lock-free.
+    par.sandbox.live = true;
+    for block_idx in 0..8 {
+        seq.advance(BLOCK, &mut |_, _| {});
+        par.advance(BLOCK, &mut |_, _| {});
+        for (i, (&a, &b)) in seq
+            .sandbox
+            .output
+            .iter()
+            .zip(par.sandbox.output.iter())
+            .enumerate()
+        {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "post-live block {block_idx} sample {i}: seq={a} vs par={b}"
+            );
+        }
+        seq.sandbox.output.clear();
+        par.sandbox.output.clear();
+    }
+}

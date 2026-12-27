@@ -406,14 +406,29 @@ fn worker_loop(barrier: Arc<SharedBarrier>, inner: Arc<Mutex<WorkerState>>) {
     }
 }
 
+/// Lookup status for a wave starting at `steps[0]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaveStatus {
+    /// No active prepared wave starts here.
+    None,
+    /// A prepared wave starts here and fits within `steps.len()`.
+    Ready(usize, usize),
+    /// A prepared wave starts here, but `steps` was truncated (e.g. a dynamic
+    /// tap/watch landed inside the wave); caller must reclaim worker states
+    /// before falling back to sequential execution.
+    Truncated(usize),
+}
+
 /// Metadata for one prepared parallel wave.
 struct WaveMeta {
     /// First step's `node` id (used to match `steps[0].node` in O(1)).
     first_node: u32,
     /// Number of consecutive steps in `program.steps` covered by this wave.
     len: usize,
-    /// Whether this wave is still valid (cleared if a node in it fails).
+    /// Whether this wave is still valid (cleared if a node in it fails or is reclaimed).
     valid: bool,
+    /// All `(node_id, node_name)` entries owned by background workers in this wave.
+    worker_nodes: Vec<(u32, String)>,
     /// Shard 0 (runs on the main thread concurrently with background workers).
     main: ShardWave,
 }
@@ -430,6 +445,10 @@ pub(crate) struct Pool {
     next_shard: usize,
     /// Map from `first_node` to index in `waves` for O(1) lookup in `run_wave`.
     wave_by_first_node: Vec<Option<usize>>,
+    /// Map from worker-owned `node` id to its prepared wave index, so any
+    /// direct sequential `run_step` (e.g. a tap on step 0 or 1 bypassing
+    /// `run_wave`) reclaims worker state in O(1) before running on `main_wasm`.
+    worker_wave_of_node: Vec<Option<usize>>,
     waves: Vec<WaveMeta>,
     /// Pre-allocated scratch buffer for reporting failed nodes back to `Sandbox`.
     failures: Vec<(u32, String)>,
@@ -470,6 +489,7 @@ impl Pool {
             owner: HashMap::new(),
             next_shard: 0,
             wave_by_first_node: Vec::new(),
+            worker_wave_of_node: Vec::new(),
             waves: Vec::new(),
             failures: Vec::new(),
             gen_id: 0,
@@ -481,28 +501,84 @@ impl Pool {
         self.threads = if enabled { cpus.min(MAX_THREADS) } else { 1 };
         self.enabled = enabled && self.threads >= 2;
         if !self.enabled {
-            self.clear_waves();
-            let owned: Vec<(String, usize)> = self
-                .owner
-                .iter()
-                .filter(|(_, shard)| **shard > 0)
-                .map(|(node, shard)| (node.clone(), *shard))
-                .collect();
-            for (node, shard) in owned {
-                let migrated = self.workers.get(shard - 1).and_then(|worker| {
-                    let mut inner = worker.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    let state = inner.wasm.read_state_bytes(&node);
-                    inner.wasm.remove_state(&node);
-                    state
-                });
-                if let Some((src, bytes)) = migrated
-                    && let Some(main_k) = main_wasm.of(&src.kind)
-                {
-                    let _ = main_wasm.write_state_bytes(&node, main_k, &bytes);
-                }
-                self.owner.insert(node, 0);
-            }
+            self.reclaim_all_to_main(main_wasm);
         }
+    }
+
+    /// Reclaim every worker-owned node's live state back into `main_wasm` and
+    /// clear all prepared waves.
+    pub(crate) fn reclaim_all_to_main(&mut self, main_wasm: &mut Wasm) {
+        self.clear_waves();
+        let owned: Vec<(String, usize)> = self
+            .owner
+            .iter()
+            .filter(|(_, shard)| **shard > 0)
+            .map(|(node, shard)| (node.clone(), *shard))
+            .collect();
+        for (node, shard) in owned {
+            let migrated = self.workers.get(shard - 1).and_then(|worker| {
+                let mut inner = worker.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let state = inner.wasm.read_state_bytes(&node);
+                inner.wasm.remove_state(&node);
+                state
+            });
+            if let Some((src, bytes)) = migrated
+                && let Some(main_k) = main_wasm.of(&src.kind)
+            {
+                let _ = main_wasm.write_state_bytes(&node, main_k, &bytes);
+            }
+            self.owner.insert(node, 0);
+        }
+    }
+
+    /// Reclaim every worker-owned node in `wave_idx` back into `main_wasm`,
+    /// invalidate that wave, and return `(node_id, new_main_state_offset)` pairs
+    /// so the caller can refresh `Plan::state` before sequential fallback.
+    pub(crate) fn reclaim_wave_to_main(
+        &mut self,
+        wave_idx: usize,
+        main_wasm: &mut Wasm,
+    ) -> Vec<(u32, usize)> {
+        let mut updated = Vec::new();
+        let Some(wave) = self.waves.get_mut(wave_idx) else {
+            return updated;
+        };
+        wave.valid = false;
+        let nodes = std::mem::take(&mut wave.worker_nodes);
+        for (node_id, node_name) in nodes {
+            let Some(&shard) = self.owner.get(&node_name) else {
+                continue;
+            };
+            if shard == 0 {
+                continue;
+            }
+            let migrated = self.workers.get(shard - 1).and_then(|worker| {
+                let mut inner = worker.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let state = inner.wasm.read_state_bytes(&node_name);
+                inner.wasm.remove_state(&node_name);
+                state
+            });
+            if let Some((src, bytes)) = migrated
+                && let Some(main_k) = main_wasm.of(&src.kind)
+                && let Ok(at) = main_wasm.write_state_bytes(&node_name, main_k, &bytes)
+            {
+                updated.push((node_id, at));
+            }
+            if let Some(entry) = self.worker_wave_of_node.get_mut(node_id as usize) {
+                *entry = None;
+            }
+            self.owner.insert(node_name, 0);
+        }
+        updated
+    }
+
+    /// If `node` currently lives on a background worker shard, return its wave index.
+    #[inline]
+    pub(crate) fn worker_wave(&self, node: u32) -> Option<usize> {
+        self.worker_wave_of_node
+            .get(node as usize)
+            .copied()
+            .flatten()
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -512,6 +588,7 @@ impl Pool {
     fn clear_waves(&mut self) {
         self.waves.clear();
         self.wave_by_first_node.clear();
+        self.worker_wave_of_node.clear();
         for worker in &self.workers {
             let mut inner = worker.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.waves.clear();
@@ -577,16 +654,22 @@ impl Pool {
 
     /// Build wave plans for `program.steps` and ensure every worker has the
     /// required module instances and pre-allocated node states.
+    ///
+    /// Parallel waves use blocking worker synchronization and are therefore
+    /// disabled in live real-time audio mode (`live == true`) so live audio
+    /// callbacks take zero locks and never block on OS threads.
     pub(crate) fn prepare(
         &mut self,
         program: &Program,
         watched: &Watched,
         main_wasm: &mut Wasm,
         wasm_kind_of: &[Option<usize>],
+        live: bool,
     ) -> Result<(), String> {
         self.clear_waves();
         self.wave_by_first_node = vec![None; program.nodes.len()];
-        if !self.enabled || program.steps.len() < MIN_WAVE_STEPS {
+        self.worker_wave_of_node = vec![None; program.nodes.len()];
+        if live || !self.enabled || program.steps.len() < MIN_WAVE_STEPS {
             // Reclaim any nodes that previously lived on worker shards.
             for step in &program.steps {
                 if let Some(k) = wasm_kind_of[step.node as usize] {
@@ -781,12 +864,20 @@ impl Pool {
                 worker_waves[w].push(shard_wave);
             }
 
+            let mut worker_nodes = Vec::new();
+            for shard_steps in &per_shard[1..] {
+                for step in shard_steps {
+                    self.worker_wave_of_node[step.node as usize] = Some(wave_idx);
+                    worker_nodes.push((step.node, program.nodes[step.node as usize].clone()));
+                }
+            }
             let first_node = steps[start].node;
             self.wave_by_first_node[first_node as usize] = Some(wave_idx);
             self.waves.push(WaveMeta {
                 first_node,
                 len: end - start,
                 valid: true,
+                worker_nodes,
                 main: main_shard,
             });
         }
@@ -801,20 +892,23 @@ impl Pool {
         Ok(())
     }
 
-    /// Length of the prepared wave starting at `steps[0]`, or `0` if none fits.
+    /// Status of any prepared wave starting at `steps[0]`.
     #[inline]
-    pub(crate) fn wave_len(&self, steps: &[Step]) -> usize {
+    pub(crate) fn wave_status(&self, steps: &[Step]) -> WaveStatus {
         let Some(first) = steps.first() else {
-            return 0;
+            return WaveStatus::None;
         };
         let Some(&Some(wave_idx)) = self.wave_by_first_node.get(first.node as usize) else {
-            return 0;
+            return WaveStatus::None;
         };
         let wave = &self.waves[wave_idx];
-        if !wave.valid || wave.len > steps.len() || wave.first_node != first.node {
-            return 0;
+        if !wave.valid || wave.first_node != first.node {
+            return WaveStatus::None;
         }
-        wave.len
+        if wave.len > steps.len() {
+            return WaveStatus::Truncated(wave_idx);
+        }
+        WaveStatus::Ready(wave_idx, wave.len)
     }
 
     /// Execute the wave starting at `steps[0]` if one is prepared and fits
