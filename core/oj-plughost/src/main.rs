@@ -384,6 +384,7 @@ enum RunnerHandle {
     Pooled {
         door: Arc<Door>,
         lane: usize,
+        state: Arc<LaneState>,
         stopped: Arc<AtomicBool>,
     },
     Dedicated(std::thread::JoinHandle<()>),
@@ -408,18 +409,18 @@ struct PoolSlot {
 const LANE_CAP: usize = 64;
 const LANE_MASK: usize = LANE_CAP - 1;
 
-/// Lock-free, zero-allocation SPSC ring buffer transferring newly opened
-/// [`PoolSlot`]s from the single main thread to one sharded audio worker lane.
+/// Lock-free, zero-allocation SPSC ring buffer transferring [`PoolSlot`]s
+/// between the single main thread and one sharded audio worker lane.
 struct SlotQueue<T> {
     cells: Box<[UnsafeCell<Option<T>>; LANE_CAP]>,
     head: AtomicUsize,
     tail: AtomicUsize,
 }
 
-// SAFETY: `SlotQueue` is strictly single-producer (`WorkerPool::add` on the
-// main thread) and single-consumer (`run_lane` on its lane thread); each slot
-// index is exclusively owned by producer or consumer as synchronized by
-// Acquire/Release ordering on `head` and `tail`.
+// SAFETY: Each `SlotQueue` is strictly single-producer and single-consumer
+// (main -> lane for `inbox`, lane -> main for `retired`); each slot index is
+// exclusively owned by producer or consumer as synchronized by Acquire/Release
+// ordering on `head` and `tail`.
 unsafe impl<T: Send> Sync for SlotQueue<T> {}
 
 impl<T> SlotQueue<T> {
@@ -468,10 +469,26 @@ impl<T> SlotQueue<T> {
 }
 
 struct LaneState {
+    /// Main thread -> audio lane: newly opened slots.
     inbox: SlotQueue<PoolSlot>,
-    /// Number of instances currently queued or live in this lane (capped at
-    /// `LANE_CAP` so the audio worker's pre-allocated `Vec` never reallocates).
+    /// Audio lane -> main thread: stopped slots returned for main-thread drop
+    /// so the audio worker never frees `Vec`s or `Arc`s.
+    retired: SlotQueue<PoolSlot>,
+    /// Total instances across `inbox + active + retired` (capped at `LANE_CAP`
+    /// so neither the audio worker's `slots` Vec nor `retired` ever overflows).
     active: AtomicUsize,
+}
+
+impl LaneState {
+    /// Drain retired slots on the main thread, marking each stopped and
+    /// releasing its `Vec`/`Arc` memory off the audio thread.
+    fn drain_retired(&self) {
+        while let Some(slot) = self.retired.try_pop() {
+            slot.stopped.store(true, Ordering::Release);
+            self.active.fetch_sub(1, Ordering::AcqRel);
+            drop(slot);
+        }
+    }
 }
 
 /// Bounded audio worker pool sharded by `instance % lanes`.
@@ -497,6 +514,7 @@ impl WorkerPool {
         for lane in 0..count {
             let state = Arc::new(LaneState {
                 inbox: SlotQueue::new(),
+                retired: SlotQueue::new(),
                 active: AtomicUsize::new(0),
             });
             let (d, s, st) = (Arc::clone(&door), Arc::clone(&stop), Arc::clone(&state));
@@ -522,6 +540,7 @@ impl WorkerPool {
     fn try_add(&self, instance: u32, slot: PoolSlot) -> Result<RunnerHandle, PoolSlot> {
         let lane = self.door.lane_for(instance);
         let state = &self.lanes[lane];
+        state.drain_retired();
         if state.active.load(Ordering::Acquire) >= LANE_CAP {
             return Err(slot);
         }
@@ -535,6 +554,7 @@ impl WorkerPool {
         Ok(RunnerHandle::Pooled {
             door: Arc::clone(&self.door),
             lane,
+            state: Arc::clone(state),
             stopped,
         })
     }
@@ -544,6 +564,9 @@ impl WorkerPool {
         self.door.ring_all();
         for thread in self.threads {
             let _ = thread.join();
+        }
+        for state in &self.lanes {
+            state.drain_retired();
         }
     }
 }
@@ -585,11 +608,16 @@ impl Instance {
             Some(RunnerHandle::Pooled {
                 door,
                 lane,
+                state,
                 stopped,
             }) => {
                 door.ring_lane(lane);
                 let deadline = Instant::now() + Duration::from_secs(5);
-                while !stopped.load(Ordering::Acquire) && Instant::now() < deadline {
+                loop {
+                    state.drain_retired();
+                    if stopped.load(Ordering::Acquire) || Instant::now() >= deadline {
+                        break;
+                    }
                     std::thread::sleep(Duration::from_micros(100));
                 }
             }
@@ -773,8 +801,9 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
                 guard.stop_processing();
                 drop(guard);
                 let slot = slots.swap_remove(idx);
-                slot.stopped.store(true, Ordering::Release);
-                state.active.fetch_sub(1, Ordering::AcqRel);
+                // Return slot to main thread for Drop so no Vec/Arc deallocation runs on the audio lane.
+                // `active <= LANE_CAP` guarantees `retired` has room.
+                let _ = state.retired.try_push(slot);
                 did_work = true;
                 continue;
             }
@@ -840,8 +869,7 @@ fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .stop_processing();
-        slot.stopped.store(true, Ordering::Release);
-        state.active.fetch_sub(1, Ordering::AcqRel);
+        let _ = state.retired.try_push(slot);
     }
 }
 
