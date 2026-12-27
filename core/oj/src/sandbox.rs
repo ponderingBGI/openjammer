@@ -813,6 +813,14 @@ fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept], resume: bool) {
     }
 }
 
+/// Where an `audio.out` node writes its samples in a block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutRoute {
+    Main,
+    Bus(usize),
+    Cue,
+}
+
 /// The sandbox: a [`Runner`] for the core's engine.
 pub struct Sandbox {
     watched: Watched,
@@ -868,6 +876,9 @@ pub struct Sandbox {
     /// of each bus that runs first in a block.
     out_bus: HashMap<u32, usize>,
     bus_first: Vec<Option<u32>>,
+    /// Pre-resolved output routing indexed directly by `step.node` for O(1)
+    /// audio-thread dispatch without HashMap or Vec scans.
+    out_route: Vec<OutRoute>,
     /// What `ctl.probe` nodes read: the node and its four inputs, one entry
     /// per tick, in order.
     pub probed: Vec<(u32, [f32; 4])>,
@@ -1050,6 +1061,7 @@ impl Sandbox {
             buses: Vec::new(),
             out_bus: HashMap::new(),
             bus_first: Vec::new(),
+            out_route: Vec::new(),
             outlets: HashMap::new(),
             input: crate::input::Block::default(),
             inlets: HashMap::new(),
@@ -1722,6 +1734,8 @@ impl Sandbox {
         self.out_bus.clear();
         self.first_out = None;
         self.bus_first = vec![None; self.buses.len()];
+        self.out_route.clear();
+        self.out_route.resize(self.node_ids.len(), OutRoute::Main);
         // A block of each bus is made on the engine's thread: room for it
         // is made here, between blocks, never while one is made.
         for bus in &mut self.buses {
@@ -1737,10 +1751,14 @@ impl Sandbox {
                 Some(&bus) => {
                     self.out_bus.insert(node, bus);
                     self.bus_first[bus].get_or_insert(node);
+                    self.out_route[node as usize] = OutRoute::Bus(bus);
                 }
-                None if self.cues.contains(&node) => {}
+                None if self.cues.contains(&node) => {
+                    self.out_route[node as usize] = OutRoute::Cue;
+                }
                 None => {
                     self.first_out.get_or_insert(node);
+                    self.out_route[node as usize] = OutRoute::Main;
                 }
             }
         }
@@ -1828,13 +1846,18 @@ impl Sandbox {
                 // instead of to what the main output plays, and a cue without
                 // one is heard nowhere.
                 let wide = self.channels;
-                let (output, first) = match self.out_bus.get(&step.node) {
-                    Some(&bus) => (&mut self.buses[bus], self.bus_first[bus]),
-                    None if self.cues.contains(&step.node) => {
+                let route = self
+                    .out_route
+                    .get(step.node as usize)
+                    .copied()
+                    .unwrap_or(OutRoute::Main);
+                let (output, first) = match route {
+                    OutRoute::Bus(bus) => (&mut self.buses[bus], self.bus_first[bus]),
+                    OutRoute::Cue => {
                         self.unheard.clear();
                         (&mut self.unheard, Some(step.node))
                     }
-                    None => (&mut self.output, self.first_out),
+                    OutRoute::Main => (&mut self.output, self.first_out),
                 };
                 if first == Some(step.node) {
                     let more = output.len() + io.frames * wide;

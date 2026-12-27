@@ -184,13 +184,13 @@ impl Layout {
             match input.slot {
                 Slot::Stream(_) => {
                     // Channels lie one after another, each `frames` long.
+                    let frames = io.frames;
                     for channel in 0..input.channels as usize {
-                        for (bytes, sample) in data[at + channel * io.frames * 4..]
-                            .as_chunks_mut::<4>()
-                            .0
-                            .iter_mut()
-                            .zip(io.channel(input, channel))
-                        {
+                        let src = io.channel(input, channel);
+                        let n = src.len().min(frames);
+                        let start = at + channel * frames * 4;
+                        let dst = data[start..start + n * 4].as_chunks_mut::<4>().0;
+                        for (bytes, &sample) in dst.iter_mut().zip(&src[..n]) {
                             *bytes = sample.to_le_bytes();
                         }
                     }
@@ -367,15 +367,16 @@ impl Layout {
                 Slot::Stream(_) => {
                     let frames = io.frames;
                     for channel in 0..step.channels[port] as usize {
+                        let out = io.channel_out(step, port, channel);
+                        let n = out.len().min(frames);
+                        let start = at + channel * frames * 4;
+                        let src = data[start..start + n * 4].as_chunks::<4>().0;
                         let mut numbers = frames == 0;
-                        for (sample, bytes) in io
-                            .channel_out(step, port, channel)
-                            .iter_mut()
-                            .zip(data[at + channel * frames * 4..].as_chunks::<4>().0)
-                        {
+                        for (sample, bytes) in out[..n].iter_mut().zip(src) {
                             let made = f32::from_le_bytes(*bytes);
-                            numbers |= made.is_finite();
-                            *sample = if made.is_finite() { made } else { 0.0 };
+                            let ok = made.is_finite();
+                            numbers |= ok;
+                            *sample = if ok { made } else { 0.0 };
                         }
                         lost |= !numbers;
                     }

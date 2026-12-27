@@ -759,7 +759,9 @@ impl Wasm {
                 );
             }
         };
-        if self.lost(k, state, lost, io.frames) as f32 <= LOST_AFTER * io.sample_rate {
+        if (!lost && self.loaded[k].lost.is_empty())
+            || self.lost(k, state, lost, io.frames) as f32 <= LOST_AFTER * io.sample_rate
+        {
             return Ok(());
         }
         // What broke it is in its state.

@@ -106,6 +106,9 @@ impl Pasts {
 
     /// The speaker `node` plays a block.
     pub(crate) fn hear(&mut self, node: &str, step: &Step, io: &Io<'_>) {
+        if self.rate.is_none() {
+            return;
+        }
         if let Some(Held::Here(past)) = self.nodes.get_mut(node) {
             past.step(step, io);
         }

@@ -154,26 +154,67 @@ impl Outlet {
         let start = self.gain;
         let has = input.channels.max(1) as usize;
         let wide = wide.max(1);
+        let metered = has.min(2);
+        // A steady muted outlet adds nothing to the output or meter.
+        if start == 0.0 && target == 0.0 {
+            if let Some(level) = self.meter.end(io.frames, has, io.sample_rate) {
+                publish(&level, step, 0, io);
+            }
+            return;
+        }
         for channel in 0..wide {
-            let samples = io.channel(input, channel.min(has - 1));
+            let src_ch = channel.min(has - 1);
+            let samples = io.channel(input, src_ch);
             // Most outputs of a long song are silent at any one time.
             if silent(samples) {
                 continue;
             }
+            let meter_this = channel < metered;
             // A fader that rests is one number for the whole block.
             if start == target {
-                for (frame, sample) in heard.chunks_exact_mut(wide).zip(samples) {
-                    frame[channel] += faded(*sample, target);
+                if meter_this {
+                    let mut peak = self.meter.peak[channel];
+                    let mut squares = 0.0f64;
+                    for (frame, &raw) in heard.chunks_exact_mut(wide).zip(samples) {
+                        let sample = faded(raw, target);
+                        frame[channel] += sample;
+                        let finite = if sample.is_finite() { sample } else { 0.0 };
+                        peak = peak.max(finite.abs());
+                        squares += finite as f64 * finite as f64;
+                    }
+                    self.meter.peak[channel] = peak;
+                    self.meter.squares[channel] += squares;
+                } else {
+                    for (frame, &raw) in heard.chunks_exact_mut(wide).zip(samples) {
+                        frame[channel] += faded(raw, target);
+                    }
                 }
                 continue;
             }
             let mut gain = start;
-            for (frame, sample) in heard.chunks_exact_mut(wide).zip(samples) {
-                gain = toward(gain, target, pace);
-                frame[channel] += faded(*sample, gain);
+            if meter_this {
+                let mut peak = self.meter.peak[channel];
+                let mut squares = 0.0f64;
+                for (frame, &raw) in heard.chunks_exact_mut(wide).zip(samples) {
+                    gain = toward(gain, target, pace);
+                    let sample = faded(raw, gain);
+                    frame[channel] += sample;
+                    let finite = if sample.is_finite() { sample } else { 0.0 };
+                    peak = peak.max(finite.abs());
+                    squares += finite as f64 * finite as f64;
+                }
+                self.meter.peak[channel] = peak;
+                self.meter.squares[channel] += squares;
+            } else {
+                for (frame, &raw) in heard.chunks_exact_mut(wide).zip(samples) {
+                    gain = toward(gain, target, pace);
+                    frame[channel] += faded(raw, gain);
+                }
             }
         }
-        for channel in 0..has.min(2) {
+        // If output is narrower than stereo (e.g. mono card with stereo outlet),
+        // meter remaining channels not visited in the mix loop above.
+        for channel in wide..metered {
             let samples = io.channel(input, channel);
             if silent(samples) {
                 continue;
@@ -181,14 +222,14 @@ impl Outlet {
             if start == target {
                 let samples = samples.iter().map(|sample| faded(*sample, target));
                 self.meter.take(channel, samples);
-                continue;
+            } else {
+                let mut gain = start;
+                let samples = samples.iter().map(|sample| {
+                    gain = toward(gain, target, pace);
+                    faded(*sample, gain)
+                });
+                self.meter.take(channel, samples);
             }
-            let mut gain = start;
-            let samples = samples.iter().map(|sample| {
-                gain = toward(gain, target, pace);
-                faded(*sample, gain)
-            });
-            self.meter.take(channel, samples);
         }
         if start != target {
             for _ in 0..io.frames {
