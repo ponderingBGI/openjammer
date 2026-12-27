@@ -237,4 +237,15 @@ it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoice
     expect(canUseAsciiFastCompare(new Intl.Collator('da-DK', { numeric: true, sensitivity: 'base' }))).toBe(false);
     expect(canUseAsciiFastCompare(new Intl.Collator('hu-HU', { numeric: true, sensitivity: 'base' }))).toBe(false);
     expect(canUseAsciiFastCompare(new Intl.Collator('de-DE-u-co-phonebk', { numeric: true, sensitivity: 'base' }))).toBe(false);
+
+    // Mixed ASCII + Unicode fullwidth digits must preserve transitive Intl.Collator ordering.
+    const mixedDigits: Folder = {
+        id: 'mixd',
+        name: 'MixedDigits',
+        place: { files: 'none' },
+        sounds: [sound('Hit 20.wav'), sound('Hit 3\uFF10.wav'), sound('Hit \uFF125.wav')],
+    };
+    const mixedRows = shelfRows([], [mixedDigits], {});
+    const expectedMixed = [...mixedRows].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(mixedRows.map(({ name }) => name)).toEqual(expectedMixed.map(({ name }) => name));
 });

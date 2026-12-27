@@ -289,6 +289,11 @@ function compareNames(a: string, b: string): number {
                 if (c < 48 || c > 57) break;
                 eb++;
             }
+            // If either ASCII digit run continues into a non-ASCII/control char (e.g. Unicode fullwidth digit '3０'),
+            // defer to Intl.Collator so mixed ASCII/Unicode numeric runs remain transitive.
+            if ((ea < al && (a.charCodeAt(ea) < 32 || a.charCodeAt(ea) >= 127)) || (eb < bl && (b.charCodeAt(eb) < 32 || b.charCodeAt(eb) >= 127))) {
+                return names.compare(a, b);
+            }
             const la = ea - za;
             const lb = eb - zb;
             if (la !== lb) return la - lb;
