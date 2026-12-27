@@ -55,3 +55,11 @@ opt-level = "s"
 # Mostly song parsing, checking, and take journals; keep the page module small.
 [profile.release.package.oj-timeline]
 opt-level = "s"
+
+# Event routing (no audio sample DSP): keep the page module small.
+[profile.release.package.oj-notes]
+opt-level = "s"
+
+# Keep hot audio loops vectorized while avoiding opt-level=3 code bloat in patch/compile/sync.
+[profile.release.package.oj-core]
+opt-level = 2

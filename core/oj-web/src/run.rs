@@ -233,12 +233,13 @@ struct Going {
     outs: BTreeMap<String, Vec<(String, String)>>,
     /// Which of its clocks another engine runs.
     split: split::Split,
-    /// Map from node id to `(clock, step_index, node_u32)` for O(1) in-place
-    /// parameter updates.
-    node_step: HashMap<String, (u32, usize, u32)>,
-    /// Value/colour slot indices that are driven by a wire or MIDI hand and
-    /// therefore cannot be mutated as plain unwired constants.
-    wired_values: HashSet<u32>,
+    /// Map from node id to node index (reuses `HashMap<String, usize>`).
+    node_idx: HashMap<String, usize>,
+    /// Per-node `(clock, step_index)` for O(1) in-place parameter updates.
+    step_of: Vec<(u32, usize)>,
+    /// Dense flags for value/colour slots driven by a wire or MIDI hand that
+    /// cannot be mutated as plain unwired constants.
+    wired_values: Vec<bool>,
 }
 
 /// The kinds a page loaded and the patch it runs with them.
@@ -787,9 +788,9 @@ impl Stage {
             .filter_map(|step| Some(step.ins.first()?.channels as usize))
             .max()
             .unwrap_or(0);
-        let mut node_step: HashMap<String, (u32, usize, u32)> =
-            HashMap::with_capacity(program.nodes.len());
-        let mut wired_values: HashSet<u32> = HashSet::new();
+        let mut node_idx: HashMap<String, usize> = HashMap::with_capacity(program.nodes.len());
+        let mut step_of: Vec<(u32, usize)> = vec![(u32::MAX, 0); program.nodes.len()];
+        let mut wired_values: Vec<bool> = vec![false; program.values.len()];
         for (clock, steps_slice) in [
             (AUDIO, program.steps.as_slice()),
             (MAIN, program.main.as_slice()),
@@ -803,19 +804,27 @@ impl Stage {
                 .map(|(k, c)| (k as u32 + 2, c.steps.as_slice())),
         ) {
             for (step_idx, step) in steps_slice.iter().enumerate() {
-                node_step
-                    .entry(program.nodes[step.node as usize].clone())
-                    .or_insert((clock, step_idx, step.node));
+                let n = step.node as usize;
+                if step_of[n].0 == u32::MAX {
+                    step_of[n] = (clock, step_idx);
+                    node_idx.insert(program.nodes[n].clone(), n);
+                }
                 for out in &step.outs {
-                    if let Slot::Value(v) | Slot::Colour(v) = out {
-                        wired_values.insert(*v);
+                    if let Slot::Value(v) | Slot::Colour(v) = out
+                        && let Some(flag) = wired_values.get_mut(*v as usize)
+                    {
+                        *flag = true;
                     }
                 }
             }
         }
         for &(own, wire) in &program.parted {
-            wired_values.insert(own);
-            wired_values.insert(wire);
+            if let Some(flag) = wired_values.get_mut(own as usize) {
+                *flag = true;
+            }
+            if let Some(flag) = wired_values.get_mut(wire as usize) {
+                *flag = true;
+            }
         }
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         self.stock(&mut engine, &split);
@@ -836,7 +845,8 @@ impl Stage {
                     primed: going.primed,
                     outs,
                     split,
-                    node_step,
+                    node_idx,
+                    step_of,
                     wired_values,
                 }));
             }
@@ -849,7 +859,8 @@ impl Stage {
                     primed: false,
                     outs,
                     split,
-                    node_step,
+                    node_idx,
+                    step_of,
                     wired_values,
                 }));
             }
@@ -870,27 +881,37 @@ impl Stage {
             return None;
         }
         let going = self.going.as_ref()?;
-        let &(clock, step_index, node_u32) = going.node_step.get(node)?;
+        let &n = going.node_idx.get(node)?;
+        let (clock, step_index) = *going.step_of.get(n)?;
+        let node_u32 = n as u32;
         let step = going.engine.schedule(clock).get(step_index)?;
         let inp = step.ins.get(input_index)?;
         if inp.offset.is_some() {
             return None;
         }
         match (is_colour, inp.slot) {
-            (false, Slot::Value(v)) if !going.wired_values.contains(&v) => Some(FastTarget {
-                clock,
-                step_index,
-                node: node_u32,
-                input_index,
-                slot: inp.slot,
-            }),
-            (true, Slot::Colour(c)) if !going.wired_values.contains(&c) => Some(FastTarget {
-                clock,
-                step_index,
-                node: node_u32,
-                input_index,
-                slot: inp.slot,
-            }),
+            (false, Slot::Value(v))
+                if !going.wired_values.get(v as usize).copied().unwrap_or(true) =>
+            {
+                Some(FastTarget {
+                    clock,
+                    step_index,
+                    node: node_u32,
+                    input_index,
+                    slot: inp.slot,
+                })
+            }
+            (true, Slot::Colour(c))
+                if !going.wired_values.get(c as usize).copied().unwrap_or(true) =>
+            {
+                Some(FastTarget {
+                    clock,
+                    step_index,
+                    node: node_u32,
+                    input_index,
+                    slot: inp.slot,
+                })
+            }
             _ => None,
         }
     }

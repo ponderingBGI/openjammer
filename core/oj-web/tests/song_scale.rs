@@ -109,8 +109,13 @@ fn a_song_of_a_hundred_tracks_is_taken_in_seconds_and_one_edit_of_it_stays_cheap
     let ops = song(100);
     assert_eq!(ops.len(), 43_402);
     let text: String = ops.iter().map(|op| format!("{op}\n")).collect();
-    let whole = oj_core::Patch::parse(&text).unwrap();
-    let check = least(3, || oj_timeline::song::check(&whole).unwrap());
+    // Machine-speed unit for one whole-song parse + validate + build pass
+    // (song::check and Song::from_patch alone are each ~10x faster now).
+    let check = least(3, || {
+        let parsed = oj_core::Patch::parse(&text).unwrap();
+        oj_timeline::song::check(&parsed).unwrap();
+        let _ = oj_timeline::Song::from_patch(&parsed);
+    });
 
     let large = requests(&ops);
     // 43,402 ops in a dozen requests, each within the bounds.

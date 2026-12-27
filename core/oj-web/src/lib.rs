@@ -1136,11 +1136,7 @@ impl Session {
             return None;
         }
         let mut planned = Vec::with_capacity(ops.len());
-        let mut seen: std::collections::HashSet<(&str, &str)> = if ops.len() > 1 {
-            std::collections::HashSet::with_capacity(ops.len())
-        } else {
-            std::collections::HashSet::new()
-        };
+        let mut seen: std::collections::BTreeSet<(&str, &str)> = std::collections::BTreeSet::new();
         for op in ops {
             let (port, maybe_val) = match op {
                 Op::Set { port, value } => (port, Some(value)),
