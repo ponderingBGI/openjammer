@@ -22,6 +22,19 @@ const saysOf = (action: Action): string[] => [
     ...(action.setting?.about ? [action.setting.about] : []), ...(action.keywords ?? []).filter(saysSomething),
 ];
 
+/** Reuse the same `Thing[]` reference while the visible action list has not changed, so the worker does not re-index on every keystroke. */
+let cachedActions: readonly Action[] = [];
+let cachedThings: readonly Thing[] = [];
+
+function thingsFor(visible: readonly Action[]): readonly Thing[] {
+    if (visible.length === cachedActions.length && visible.every((action, i) => action === cachedActions[i])) {
+        return cachedThings;
+    }
+    cachedActions = visible;
+    cachedThings = visible.map((action): Thing => ({ id: action.id, says: saysOf(action) }));
+    return cachedThings;
+}
+
 export async function relatedTo(text: string, ctx: ActionCtx): Promise<Fitting[]> {
     const scoped = scopeOf(text, ctx);
     const words = (scoped ? scoped.rest : text).trim();
@@ -32,7 +45,7 @@ export async function relatedTo(text: string, ctx: ActionCtx): Promise<Fitting[]
     const actions = new Map(queryActions(ctx, { surface: 'palette' })
         .filter((action) => !action.disabledReason && !action.away && (within === undefined || placeIn(action).startsWith(within)))
         .map((action) => [action.id, action]));
-    const things = [...actions].map(([id, action]): Thing => ({ id, says: saysOf(action) }));
+    const things = thingsFor([...actions.values()]);
     const known = new Set(shown.map(({ action }) => action.id));
     return (await meant(words, things)).filter(({ id }) => !known.has(id)).slice(0, Math.max(OWN, ALL - shown.length)).map(({ id }) => ({ action: actions.get(id)!, named: false }));
 }
