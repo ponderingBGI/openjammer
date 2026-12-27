@@ -600,6 +600,8 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
     }
 
     // Build combined 128-bit trigram filter mask from all mandatory text terms of length >= 3.
+    // Note: JS bitwise `&` yields signed int32; test `(~s & q) !== 0` so MSB bits (31/63/95/127)
+    // compare identically to 0 without signed/unsigned mismatch.
     let q0 = 0;
     let q1 = 0;
     let q2 = 0;
@@ -614,11 +616,7 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
             q3 |= w3;
         }
     }
-    const m0 = q0 >>> 0;
-    const m1 = q1 >>> 0;
-    const m2 = q2 >>> 0;
-    const m3 = q3 >>> 0;
-    const hasMask = (m0 | m1 | m2 | m3) !== 0;
+    const hasMask = (q0 | q1 | q2 | q3) !== 0;
     const trigrams = hasMask ? trigramsOf(rows, index) : null;
     const out: ShelfRow[] = [];
 
@@ -627,7 +625,7 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
             const { s0, s1, s2, s3 } = trigrams;
             outer: for (let c = 0; c < candidates.length; c++) {
                 const i = candidates[c]!;
-                if ((s0[i]! & m0) !== m0 || (s1[i]! & m1) !== m1 || (s2[i]! & m2) !== m2 || (s3[i]! & m3) !== m3) continue;
+                if (((~s0[i]! & q0) | (~s1[i]! & q1) | (~s2[i]! & q2) | (~s3[i]! & q3)) !== 0) continue;
                 const row = rows[i]!;
                 for (let t = 0; t < tags.length; t++) if (!row.keys.has(tags[t]!)) continue outer;
                 for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
@@ -644,7 +642,7 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
     } else if (trigrams) {
         const { s0, s1, s2, s3 } = trigrams;
         outer: for (let i = 0; i < rows.length; i++) {
-            if ((s0[i]! & m0) !== m0 || (s1[i]! & m1) !== m1 || (s2[i]! & m2) !== m2 || (s3[i]! & m3) !== m3) continue;
+            if (((~s0[i]! & q0) | (~s1[i]! & q1) | (~s2[i]! & q2) | (~s3[i]! & q3)) !== 0) continue;
             const row = rows[i]!;
             for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
             out.push(row);

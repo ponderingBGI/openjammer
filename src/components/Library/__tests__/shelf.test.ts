@@ -199,4 +199,35 @@ it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoice
     const top = tagChoices(rowsList, ['techno'], new Set(['vault']));
     expect(top[0]).toEqual({ key: 'techno', name: 'techno', pressed: true });
     expect(top.some(({ key, name }) => key === 'vault' && name === 'Vault')).toBe(true);
+
+    // Regression: ensure trigrams hashing to all 4 word MSBs (bits 31, 63, 95, 127) match cleanly.
+    const msbTrigrams: Record<number, string> = {};
+    const trigramBit = (s: string) => Math.imul((s.charCodeAt(0) * 131 + s.charCodeAt(1)) * 131 + s.charCodeAt(2), 0x9e3779b1) >>> 25;
+    for (let a = 97; a <= 122 && Object.keys(msbTrigrams).length < 4; a++) {
+        for (let b = 97; b <= 122 && Object.keys(msbTrigrams).length < 4; b++) {
+            for (let c = 97; c <= 122 && Object.keys(msbTrigrams).length < 4; c++) {
+                const tri = String.fromCharCode(a, b, c);
+                const bit = trigramBit(tri);
+                if ((bit === 31 || bit === 63 || bit === 95 || bit === 127) && !msbTrigrams[bit]) msbTrigrams[bit] = tri;
+            }
+        }
+    }
+    expect(Object.keys(msbTrigrams)).toHaveLength(4);
+    const msbFolder: Folder = {
+        id: 'msb',
+        name: 'MsbVault',
+        place: { files: 'none' },
+        sounds: [
+            ...Object.entries(msbTrigrams).map(([bit, tri]) => sound(`Drums/hit_${bit}_${tri}.wav`)),
+            ...Array.from({ length: 300 }, (_, n) => sound(`Drums/filler_${n}.wav`)),
+        ],
+    };
+    const msbRows = shelfRows([], [msbFolder], {});
+    for (const [bit, tri] of Object.entries(msbTrigrams)) {
+        const expected = msbRows.filter((row) => row.found.includes(tri));
+        expect(expected.length).toBeGreaterThan(0);
+        expect(searched(msbRows, { words: tri, tags: [] }).map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+        expect(searched(msbRows, { words: tri, tags: ['drums'] }).map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+        expect(expected.some(({ name }) => name === `hit_${bit}_${tri}`)).toBe(true);
+    }
 });
