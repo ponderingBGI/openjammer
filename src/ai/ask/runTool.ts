@@ -13,7 +13,7 @@ import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport }
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
-import { partsOfDeed, useHistoryStore } from '../../store/historyStore';
+import { partsOfDeed, useHistoryStore, type HistoryEntry } from '../../store/historyStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { sendsOf } from '../../core/sends';
@@ -102,15 +102,17 @@ export async function runAskTool(name: string, args: unknown, place: ToolPlace =
     const given = args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : null;
     if (!given) return no(`${name}: the arguments are not an object.`);
     const before = new Set(useHistoryStore.getState().entries);
+    /** What a command it took made, which has the name of the command. */
+    const taken = new Set<HistoryEntry>();
     try {
-        const answer = await run(binding, name, given, place);
+        const answer = await run(binding, name, given, place, (made) => made.forEach((entry) => taken.add(entry)));
         return answer.text.length > MOST_TEXT ? { ...answer, text: `${answer.text.slice(0, MOST_TEXT)}\n(the rest is left out: ask for less)` } : answer;
     } catch (error) {
         return no(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
         // What the person did meanwhile is their own step.
         const ours = (label: string) => label === (place.label ?? 'Ask') || label === EDIT_SONG || label.startsWith(WRITE);
-        const those = useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && ours(entry.label));
+        const those = useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && (taken.has(entry) || ours(entry.label)));
         partsOfDeed(those, place);
         madeBy(place.label ?? 'Ask', those);
     }
@@ -130,7 +132,7 @@ export function mendingOf(binding: CoreGraphBinding, asked: string, place: ToolP
     };
 }
 
-async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolName>[0], args: Record<string, unknown>, place: ToolPlace): Promise<ToolAnswer> {
+async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolName>[0], args: Record<string, unknown>, place: ToolPlace, taken: (made: readonly HistoryEntry[]) => void): Promise<ToolAnswer> {
     switch (name) {
         case 'edit':
             return edit(binding, typeof args.lines === 'string' ? args.lines : '', place);
@@ -160,7 +162,7 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
         case 'export_song':
             return said(await exportSong(binding, args));
         case 'find':
-            return said(await runFind(binding, args));
+            return said(await runFind(binding, args, taken));
         case 'settings':
             return said(await runSettings(args));
         case 'addons':

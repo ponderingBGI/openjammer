@@ -10,7 +10,7 @@ import type { Kind } from '../../../core/protocol';
 import { _resetForTests, registerAll, type Action } from '../../../store/commandRegistry';
 import { runFind, THEIRS } from '../find';
 
-const binding = { session: { blobs: async () => [], patch: { nodes: new Map() }, kinds: new Map() } } as unknown as CoreGraphBinding;
+const binding = { idle: async () => {}, session: { blobs: async () => [], patch: { nodes: new Map() }, kinds: new Map() } } as unknown as CoreGraphBinding;
 const say = async (words: string, take?: string) => runFind(binding, { words, take });
 const done = vi.fn();
 

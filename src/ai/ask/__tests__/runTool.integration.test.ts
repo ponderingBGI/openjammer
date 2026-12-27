@@ -226,6 +226,21 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(history().cursor).toBe(0);
     }, 30_000);
 
+    it('takes back what a command did that it took from the search, and not what the person did before', async () => {
+        const { useGraphStore } = await import('../../../store/graphStore');
+        await edit('node lp audio.lowpass', 'wire osc.audio -> lp.audio', 'wire lp.audio -> out.audio');
+        history().clear();
+        useGraphStore.getState().updateNodeData('osc', { level: 0.3 });
+        useGraphStore.getState().selectNodes(['osc', 'lp']);
+        expect(await runAskTool('find', { words: 'group selection', take: 'node.group.core' }, { label: 'one of them' })).toMatchObject({ ok: true });
+        expect(patchNow().nodes.has('lp')).toBe(false);
+        expect(await runAskTool('edit', { lines: 'undo' }, { label: 'one of them' })).toMatchObject({ ok: true });
+        expect([...patchNow().nodes.keys()].sort()).toEqual(['clock', 'lp', 'osc', 'out']);
+        expect(patchNow().nodes.get('osc')?.sets.get('level')).toBe('0.3');
+        expect(await runAskTool('edit', { lines: 'undo' }, { label: 'one of them' })).toMatchObject({ ok: false });
+        await edit('del lp', 'wire osc.audio -> out.audio');
+    }, 30_000);
+
     it('puts nodes together into one, works inside it, gives it a port, and takes it apart', async () => {
         await edit('node lp audio.lowpass cutoff=700', 'wire osc.audio -> lp.audio', 'wire lp.audio -> out.audio');
         history().clear();
