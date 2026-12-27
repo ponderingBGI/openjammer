@@ -63,6 +63,7 @@ use oj_core::order::{gathered, sort_by};
 use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch, ON};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// The ticks a beat has when a song does not say.
 pub const PPQ: f64 = 960.0;
@@ -257,7 +258,9 @@ pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
             }
         }
     }
-    if let Err(errors) = compile(song, &song_kinds()) {
+    // Read once: each edit of a song comes through here.
+    static KINDS: LazyLock<Kinds> = LazyLock::new(song_kinds);
+    if let Err(errors) = compile(song, &KINDS) {
         problems.extend(errors.iter().map(|e| {
             let text = e.to_string();
             match text.contains("unknown kind") {

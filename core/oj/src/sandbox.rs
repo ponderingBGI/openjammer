@@ -1981,10 +1981,11 @@ impl Sandbox {
     }
 
     /// Play another song from the next block on, its lanes moving the
-    /// inputs they name. Not called while a block runs.
-    pub fn set_song(&mut self, song: crate::timeline::Song) {
-        self.timeline.set_song(song);
+    /// inputs they name. Gives the one before. Not called while a block runs.
+    pub fn set_song(&mut self, song: crate::timeline::Song) -> crate::timeline::Song {
+        let before = self.timeline.set_song(song);
         self.aims.aim(self.timeline.lanes(), self.timeline.coming());
+        before
     }
 
     /// Have `song` come in place of the one that plays on a beat, or nothing.
