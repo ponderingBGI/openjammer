@@ -408,4 +408,67 @@ describe('agent edit & validation scaling', () => {
             expect(sources).toContain('k2.notes');
         }
     });
+
+    it('plans insert-filter and set-only edits accurately and fast on a 401-node patch', async () => {
+        const { planAll } = await import('../levels');
+        const kinds = new Map([
+            ['audio.poly', { id: 'audio.poly', dir: '', in: [{ name: 'notes', flow: 'event' as const, type: 'note' }], out: [{ name: 'audio', flow: 'stream' as const, type: 'audio' }] }],
+            ['audio.lowpass', { id: 'audio.lowpass', dir: '', in: [{ name: 'audio', flow: 'stream' as const, type: 'audio' }, { name: 'cutoff', flow: 'value' as const, type: 'number', default: 1000, min: 20, max: 20000 }], out: [{ name: 'audio', flow: 'stream' as const, type: 'audio' }] }],
+            ['audio.gain', { id: 'audio.gain', dir: '', in: [{ name: 'audio', flow: 'stream' as const, type: 'audio' }, { name: 'gain', flow: 'value' as const, type: 'number', default: 1, min: 0, max: 2 }], out: [{ name: 'audio', flow: 'stream' as const, type: 'audio' }] }],
+            ['audio.out', { id: 'audio.out', dir: '', in: [{ name: 'audio', flow: 'stream' as const, type: 'audio' }], out: [] }],
+        ]);
+        const nodes = new Map<string, { kind: string; sets: Map<string, string> }>();
+        const wires = new Map<string, string>();
+        const layoutNodes = new Map<string, { kind: string; sets: Map<string, string> }>();
+        const pos = new Map<string, { x: number; y: number }>();
+        nodes.set('out', { kind: 'audio.out', sets: new Map() });
+        layoutNodes.set('out', { kind: 'place', sets: new Map([['x', '2000'], ['y', '0']]) });
+        pos.set('out', { x: 2000, y: 0 });
+        for (let i = 0; i < 200; i++) {
+            nodes.set(`inst_${i}`, { kind: 'audio.poly', sets: new Map() });
+            layoutNodes.set(`inst_${i}`, { kind: 'place', sets: new Map([['x', '0'], ['y', String(i * 160)]]) });
+            pos.set(`inst_${i}`, { x: 0, y: i * 160 });
+            nodes.set(`g_${i}`, { kind: 'audio.gain', sets: new Map() });
+            layoutNodes.set(`g_${i}`, { kind: 'place', sets: new Map([['x', '320'], ['y', String(i * 160)]]) });
+            pos.set(`g_${i}`, { x: 320, y: i * 160 });
+            wires.set(`g_${i}.audio`, `inst_${i}.audio`);
+        }
+        const model = {
+            patch: { nodes, wires },
+            kinds,
+            layout: { nodes: layoutNodes, wires: new Map() },
+            song: { nodes: new Map(), wires: new Map() },
+        };
+        const place = () => ({ placeOf: (id: string) => pos.get(id) });
+
+        // Insert a lowpass between inst_0 and g_0: should place lp, push g_0, and detect gaveWay on inst_0 -> g_0.
+        const inserted = planAll(
+            model as unknown as Parameters<typeof planAll>[0],
+            new Map(),
+            new Set(nodes.keys()),
+            'node lp audio.lowpass cutoff=900\nwire inst_0.audio -> lp.audio\nwire lp.audio -> g_0.audio\nset g_0.gain 0.8',
+            place,
+        );
+        expect('refused' in inserted).toBe(false);
+        if (!('refused' in inserted)) {
+            expect(inserted.added).toEqual(['lp']);
+            expect(inserted.gaveWay).toEqual([{ from: 'inst_0.audio', to: 'g_0.audio' }]);
+            expect(inserted.lines.some((l) => l.startsWith('layout node lp place '))).toBe(true);
+            expect(inserted.lines.some((l) => l.startsWith('layout set g_0.x '))).toBe(true);
+        }
+
+        // Pure set-only edit should produce zero layout lines and zero gaveWay.
+        const setOnly = planAll(
+            model as unknown as Parameters<typeof planAll>[0],
+            new Map(),
+            new Set(nodes.keys()),
+            'set g_0.gain 0.7\nset g_1.gain 0.6',
+            place,
+        );
+        expect('refused' in setOnly).toBe(false);
+        if (!('refused' in setOnly)) {
+            expect(setOnly.lines).toEqual(['set g_0.gain 0.7', 'set g_1.gain 0.6']);
+            expect(setOnly.gaveWay).toEqual([]);
+        }
+    });
 });
