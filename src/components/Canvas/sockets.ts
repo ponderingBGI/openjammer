@@ -69,6 +69,31 @@ export class Sockets {
         return true;
     }
 
+    /** Refresh mounted card roots when viewport culling mounts or unmounts cards without changing the graph map. */
+    mounted(): boolean {
+        const before = this.#roots;
+        this.#roots = null;
+        const after = this.#cards();
+        let changed = !before || before.size !== after.size;
+        if (!changed && before) {
+            for (const [id, el] of after) {
+                if (before.get(id) !== el) {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (!changed) return false;
+        for (const [id, el] of after) {
+            if (before?.get(id) !== el) {
+                this.#from.delete(id);
+                this.#boxes.delete(id);
+            }
+        }
+        this.#watch();
+        return true;
+    }
+
     /** The sockets of these cards may be elsewhere on them, or those of all. */
     forget(cards?: Iterable<string>): void {
         if (!cards) {
@@ -204,6 +229,9 @@ export function useSockets(level: RefObject<HTMLElement | null>, cards: Cards, c
         void document.fonts?.ready.then(() => { if (!gone) forget(); });
         return () => { gone = true; };
     }, [forget]);
+    const syncMounted = useCallback(() => {
+        if (sockets.mounted()) again();
+    }, [sockets]);
     const at = useCallback((nodeId: string, portId: string): Position | null => {
         const card = cards.get(nodeId);
         return card ? sockets.at(card, portId) ?? reckoned(card, portId) : null;
@@ -211,5 +239,5 @@ export function useSockets(level: RefObject<HTMLElement | null>, cards: Cards, c
     }, [sockets, cards, turn]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- as `at`
     const boxes = useCallback(() => sockets.boxes(cards), [sockets, cards, turn]);
-    return { at, boxes, forget, again };
+    return { at, boxes, forget, again, syncMounted };
 }

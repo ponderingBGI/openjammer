@@ -13,17 +13,20 @@ import type {
 const keyCollator = new Intl.Collator();
 
 function notePrefixOf(id: string): { prefix: string; index: number } | null {
-    const dot = id.lastIndexOf('.n');
-    if (dot <= 0) return null;
-    const start = dot + 2;
-    if (start >= id.length) return null;
-    if (id.length - start > 1 && id.charCodeAt(start) === 48) return null;
-    let num = 0;
-    for (let k = start; k < id.length; k++) {
-        const d = id.charCodeAt(k) - 48;
-        if (d < 0 || d > 9) return null;
-        num = num * 10 + d;
+    const len = id.length;
+    if (len < 4) return null;
+    const last = id.charCodeAt(len - 1) - 48;
+    if (last < 0 || last > 9) return null;
+    let start = len - 1;
+    while (start > 2) {
+        const d = id.charCodeAt(start - 1) - 48;
+        if (d < 0 || d > 9) break;
+        start--;
     }
+    if (id.charCodeAt(start - 1) !== 110 || id.charCodeAt(start - 2) !== 46) return null;
+    if (len - start > 1 && id.charCodeAt(start) === 48) return null;
+    let num = 0;
+    for (let k = start; k < len; k++) num = num * 10 + (id.charCodeAt(k) - 48);
     return { prefix: id.slice(0, start), index: num };
 }
 
@@ -50,10 +53,16 @@ class IdMint {
     private readonly seen = new Set<string>();
     private readonly noteRanges = new Map<string, number>();
     private readonly seenNotePrefixes = new Set<string>();
+    private trackPrefixes = true;
     private counter: number;
 
     constructor(counter = 0) {
         this.counter = Math.max(0, Math.floor(counter));
+    }
+
+    /** After all sources are normalized, no further note ranges will be reserved. */
+    finishSources(): void {
+        this.trackPrefixes = false;
     }
 
     private has(id: string): boolean {
@@ -67,8 +76,10 @@ class IdMint {
 
     private record(id: string): void {
         this.seen.add(id);
-        const parsed = notePrefixOf(id);
-        if (parsed) this.seenNotePrefixes.add(parsed.prefix);
+        if (this.trackPrefixes) {
+            const parsed = notePrefixOf(id);
+            if (parsed) this.seenNotePrefixes.add(parsed.prefix);
+        }
     }
 
     /** Reserve canonical `${sourceId}.n0..count-1` in O(1) when no prior id shares that prefix. */
@@ -273,6 +284,8 @@ export function normalizeArrangement(arr: Arrangement): Arrangement {
             sourceCount++;
         }
     }
+
+    mint.finishSources();
 
     const tracks = new Array<ArrangementTrack>(arr.tracks.length);
     for (let i = 0; i < arr.tracks.length; i++) {

@@ -913,7 +913,7 @@ export function NodeCanvas() {
     }, [collabActive, publishSelection]);
 
     /** Where the sockets are, for the cables that end in them. */
-    const { at: getPortPosition, boxes: cardBoxes, forget: forgetSockets, again: drawAgain } = useSockets(contentRef, nodes, connections.size);
+    const { at: getPortPosition, boxes: cardBoxes, forget: forgetSockets, again: drawAgain, syncMounted } = useSockets(contentRef, nodes, connections.size);
 
     /*
      * The canvas moves under the hand without this component: nothing is drawn
@@ -1498,6 +1498,20 @@ export function NodeCanvas() {
         }
         return cullCanvasNodes(nodes, cullBounds, pinned) ?? Array.from(nodes.values());
     }, [cullBounds, nodes, pinnedSelection, pinnedOpen, pinnedRoom, into, connectingFrom, bundleInHand, connections]);
+
+    // When viewport culling mounts previously off-screen cards without changing `nodes`,
+    // refresh Sockets.#roots (and ResizeObserver) + card zoom styling immediately.
+    const mountedReady = useRef(false);
+    useLayoutEffect(() => {
+        if (!mountedReady.current) {
+            mountedReady.current = true;
+            return;
+        }
+        if (largePatch) {
+            syncMounted();
+            turning.current?.meet();
+        }
+    }, [visibleNodes, largePatch, syncMounted]);
 
     // Merge canvas ref with scroll capture ref
     const mergedCanvasRef = useCallback((node: HTMLDivElement | null) => {

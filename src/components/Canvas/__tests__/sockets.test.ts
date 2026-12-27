@@ -119,5 +119,32 @@ describe('where the sockets are', () => {
             querySpy.mockRestore();
         }
     });
+
+    it('refreshes roots and measures newly mounted culled cards when mounted() is called without changing the cards map', () => {
+        const { level } = page();
+        const sockets = new Sockets(() => level);
+        const fx = card('fx', 100, 40);
+        const culled = card('far', 400, 120);
+        const cards = patch(fx, culled);
+        sockets.drawn(cards);
+        // `far` is initially unmounted (culled off-screen), so its socket cannot be measured yet.
+        expect(sockets.at(culled, 'out')).toBeNull();
+        expect(sockets.mounted()).toBe(false);
+
+        // Panning brings `far` into the viewport and mounts its DOM root without changing `cards`.
+        const farRoot = document.createElement('div');
+        farRoot.dataset.canvasNodeRoot = 'far';
+        rect(farRoot, () => [10 + 400 / 2, 120 / 2, 60, 40]);
+        const farSocket = document.createElement('div');
+        farSocket.dataset.nodeId = 'far';
+        farSocket.dataset.portId = 'out';
+        rect(farSocket, () => [10 + 520 / 2 - 3, 160 / 2 - 3, 6, 6]);
+        farRoot.appendChild(farSocket);
+        level.appendChild(farRoot);
+
+        expect(sockets.mounted()).toBe(true);
+        expect(sockets.mounted()).toBe(false);
+        expect(sockets.at(culled, 'out')).toEqual({ x: 520, y: 160 });
+    });
 });
 
