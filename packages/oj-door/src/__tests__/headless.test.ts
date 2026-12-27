@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -87,20 +87,25 @@ describe('CLI global flags and patch initialization', () => {
         while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
     });
 
-    it('parses --patch, --oj, --kinds before tool commands', () => {
+    it('parses --patch, --oj, --kinds, --samples before tool commands', () => {
         const prev = process.env.OPENJAMMER_PATCH;
+        const prevSamples = process.env.OPENJAMMER_SAMPLES;
         delete process.env.OPENJAMMER_PATCH;
+        delete process.env.OPENJAMMER_SAMPLES;
         try {
-            const parsed = parseGlobalFlags(['--patch', 'song.oj', '--oj=/usr/local/bin/oj', '--kinds', './k', 'look', 'patch']);
+            const parsed = parseGlobalFlags(['--patch', 'song.oj', '--oj=/usr/local/bin/oj', '--kinds', './k', '--samples', './lib', 'look', 'patch']);
             expect(parsed).toEqual({
                 patch: 'song.oj',
                 ojBin: '/usr/local/bin/oj',
                 kindsDirs: ['./k'],
+                sampleDirs: ['./lib'],
                 words: ['look', 'patch'],
             });
             expect(parseGlobalFlags(['--patch'])).toContain('--patch needs a path');
+            expect(parseGlobalFlags(['--samples'])).toContain('--samples needs a directory');
         } finally {
             if (prev !== undefined) process.env.OPENJAMMER_PATCH = prev;
+            if (prevSamples !== undefined) process.env.OPENJAMMER_SAMPLES = prevSamples;
         }
     });
 
@@ -176,6 +181,57 @@ describe('HeadlessPages on CoreSession', () => {
             expect(afterUndo.text).toContain('no music on the timeline');
         } finally {
             await headless.close();
+        }
+    });
+
+    it('finds kinds by musical synonyms and filters local --samples libraries by BPM, key, and loop', async () => {
+        const sampleRoot = mkdtempSync(join(tmpdir(), 'oj-headless-samples-'));
+        try {
+            mkdirSync(join(sampleRoot, 'Pads'), { recursive: true });
+            mkdirSync(join(sampleRoot, 'Drums'), { recursive: true });
+            writeFileSync(join(sampleRoot, 'Pads', 'Warm_Analog_Pad_124bpm_Am_Loop.wav'), '');
+            writeFileSync(join(sampleRoot, 'Pads', 'Cold_Glass_Pad_90bpm_Dm_Loop.wav'), '');
+            writeFileSync(join(sampleRoot, 'Drums', 'Punchy_Kick_OneShot.wav'), '');
+
+            const engine = new FakeEngine(['node clock ctl.transport bpm=120 autoplay=0', 'node out audio.out']);
+            engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+            const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+            const headless = new HeadlessPages('/tmp/fake-find.oj', {
+                sampleDirs: [sampleRoot],
+                engine: {
+                    patchPath: '/tmp/fake-find.oj',
+                    session,
+                    owned: false,
+                    close: async () => session.close(),
+                },
+            });
+
+            try {
+                // Musical synonym "echo" finds audio.delay
+                const echoRes = await headless.call('find', { what: 'echo' });
+                expect(echoRes.ok, echoRes.text).toBe(true);
+                expect(echoRes.text).toContain('audio.delay');
+
+                // Scoped effects search returns effects only
+                const fxRes = await headless.call('find', { what: 'effects reverb' });
+                expect(fxRes.ok, fxRes.text).toBe(true);
+                expect(fxRes.text).toContain('audio.reverb');
+
+                // Sample library faceted search: BPM range + key + loop + text
+                const padRes = await headless.call('find', { what: 'sounds warm pad 120-128 Am loop' });
+                expect(padRes.ok, padRes.text).toBe(true);
+                expect(padRes.text).toContain('Warm_Analog_Pad_124bpm_Am_Loop');
+                expect(padRes.text).not.toContain('Cold_Glass_Pad_90bpm_Dm_Loop');
+                expect(padRes.text).not.toContain('Punchy_Kick_OneShot');
+
+                // Empty query fails cleanly with guidance
+                const empty = await headless.call('find', { what: '' });
+                expect(empty.ok).toBe(false);
+            } finally {
+                await headless.close();
+            }
+        } finally {
+            rmSync(sampleRoot, { recursive: true, force: true });
         }
     });
 });

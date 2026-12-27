@@ -61,6 +61,7 @@ import {
 import { firstNoOp, KINDS_LEGEND, printKinds, type PlannedEdit } from '../../../src/ai/ask/patchText';
 import { barsAsked, barsOfSections } from '../../../src/ai/ask/sectionBars';
 import { ASK_TOOLS, type AskTool } from '../../../src/ai/ask/toolbox';
+import { runHeadlessFind, SampleIndex } from './headlessFind';
 import { openHeadlessEngine, type HeadlessEngine } from './ojProcess';
 import type { Answer } from './pages';
 import { decodeWav } from './wav';
@@ -93,6 +94,7 @@ interface UndoStep {
 export interface HeadlessOptions {
     ojBin?: string;
     kindsDirs?: readonly string[];
+    sampleDirs?: readonly string[];
     timeoutMs?: number;
     /** Optional pre-connected engine (used in tests). */
     engine?: HeadlessEngine;
@@ -105,6 +107,7 @@ export class HeadlessPages {
 
     readonly #patchPath: string;
     readonly #opts: HeadlessOptions;
+    readonly #samples = new SampleIndex();
     #engine: HeadlessEngine | null = null;
     #ready: Promise<HeadlessEngine> | null = null;
     #names: SongNames = new Map();
@@ -253,9 +256,10 @@ export class HeadlessPages {
                 return this.#transport(session, args);
             case 'addons':
                 return this.#addons(session, args);
+            case 'find':
+                return this.#find(session, args);
             case 'devices':
                 return { ok: true, text: 'Running headless on the offline clock (no audio/MIDI devices).' };
-            case 'find':
             case 'settings':
             case 'write_node':
                 return { ok: false, text: `${tool} requires the desktop/browser Openjammer UI and is not available in headless --patch mode.` };
@@ -798,6 +802,25 @@ export class HeadlessPages {
         return {
             ok: true,
             text: addons.map((a) => `${a.id} (${a.on ? 'there' : 'not there'}): ${a.says || a.title}`).join('\n') || 'No add-ons listed.',
+        };
+    }
+
+    async #find(session: CoreSession, args: Record<string, unknown>): Promise<Answer> {
+        const query = String(args.what ?? args.for ?? '').trim();
+        if (!query) {
+            return { ok: false, text: 'find: pass words to search for, e.g. `warm pad`, `echo`, `drums`, `effects`, or `sounds 120-128 Am`.' };
+        }
+        const { addons } = await session.addons().catch(() => ({ addons: [] }));
+        const sampleDirs = this.#opts.sampleDirs ?? [];
+        const samples = sampleDirs.length ? this.#samples.entries(sampleDirs) : [];
+        return {
+            ok: true,
+            text: runHeadlessFind({
+                query,
+                kinds: session.kinds,
+                addons,
+                samples,
+            }),
         };
     }
 }

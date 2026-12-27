@@ -86,5 +86,6 @@ oj render song.oj --song --from 4 --until 32 --only low --tail 1.5 --bits 24 --o
 ## Notes for cloud containers
 
 - Pass `--oj /path/to/oj` or set `OJ_BIN=/path/to/oj` if `oj` is not on `PATH`.
+- Pass `--samples /path/to/samples` (repeatable) or set `OPENJAMMER_SAMPLES` to enable headless `find` over local `.wav`/`.flac`/`.ogg`/`.mp3` libraries (supports BPM ranges like `120-128`, musical keys like `Am`, `loop`, and timbre synonyms like `warm pad` or `echo`).
 - Set `OPENJAMMER_LISTEN_OUT=/path/to/dir` if you want headless `listen` calls to also save their rendered WAV files to disk.
 - Headless `openjammer-agent` automatically sets `OJ_FOREGROUND=1` so offline renders and kind compilation are not starved at `nice +19` on shared cloud/CI hosts.

@@ -35,7 +35,8 @@ Stop it in Openjammer, or remove it from your agent: in Claude Desktop under Set
 Pass `--patch <song.oj>` (or set `OPENJAMMER_PATCH=<song.oj>`) to run `openjammer-agent` directly against a local `.oj` file via headless `oj serve` — no browser, GUI, or audio hardware required:
 
 ```bash
-# One-shot CLI authoring, offline listening analysis, and export
+# One-shot CLI authoring, discovery, offline listening analysis, and export
+openjammer-agent --patch song.oj --samples ~/Samples find 'warm pad 120-128 Am'
 openjammer-agent --patch song.oj edit - < song.txt
 openjammer-agent --patch song.oj look song
 openjammer-agent --patch song.oj listen
@@ -45,7 +46,7 @@ openjammer-agent --patch song.oj export_song format=wav bits=24
 openjammer-agent --patch song.oj
 ```
 
-Pass `--oj /path/to/oj` (or `OJ_BIN`) when `oj` is not on `PATH`. If `<song.oj>.ws` is already served by a running `oj serve`, `openjammer-agent` attaches to it automatically.
+Pass `--oj /path/to/oj` (or `OJ_BIN`) when `oj` is not on `PATH`, and `--samples <dir>` (or `OPENJAMMER_SAMPLES`) to index local sample folders for headless `find`. If `<song.oj>.ws` is already served by a running `oj serve`, `openjammer-agent` attaches to it automatically.
 
 ## Work on it
 

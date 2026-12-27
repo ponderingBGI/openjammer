@@ -21,7 +21,7 @@ if (typeof parsed === 'string') {
     process.exit(1);
 }
 
-const { patch, ojBin, kindsDirs, words } = parsed;
+const { patch, ojBin, kindsDirs, sampleDirs, words } = parsed;
 
 const readPiped = async () => {
     const parts: Buffer[] = [];
@@ -31,7 +31,7 @@ const readPiped = async () => {
 
 if (patch) {
     const { HeadlessPages } = await import('./headless');
-    const headless = new HeadlessPages(patch, { ojBin, kindsDirs });
+    const headless = new HeadlessPages(patch, { ojBin, kindsDirs, sampleDirs });
 
     if (words.length) {
         const { ok, text } = await runCommand(words, headless, readPiped);

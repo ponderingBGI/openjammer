@@ -14,14 +14,16 @@ export interface GlobalFlags {
     patch?: string;
     ojBin?: string;
     kindsDirs: string[];
+    sampleDirs: string[];
     words: string[];
 }
 
-/** Extract leading `--patch`, `--oj`, and `--kinds` flags before the tool name. */
+/** Extract leading `--patch`, `--oj`, `--kinds`, and `--samples` flags before the tool name. */
 export function parseGlobalFlags(argv: readonly string[]): GlobalFlags | string {
     let patch: string | undefined;
     let ojBin: string | undefined;
     const kindsDirs: string[] = [];
+    const sampleDirs: string[] = [];
     let i = 0;
     while (i < argv.length) {
         const arg = argv[i]!;
@@ -46,14 +48,29 @@ export function parseGlobalFlags(argv: readonly string[]): GlobalFlags | string 
         } else if (arg.startsWith('--kinds=')) {
             kindsDirs.push(arg.slice('--kinds='.length));
             i += 1;
+        } else if (arg === '--samples') {
+            if (!argv[i + 1]) return '--samples needs a directory path.';
+            sampleDirs.push(argv[i + 1]!);
+            i += 2;
+        } else if (arg.startsWith('--samples=')) {
+            sampleDirs.push(arg.slice('--samples='.length));
+            i += 1;
         } else {
             break;
         }
+    }
+    const envSamples = (process.env.OPENJAMMER_SAMPLES ?? '')
+        .split(process.platform === 'win32' ? ';' : ':')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    for (const dir of envSamples) {
+        if (!sampleDirs.includes(dir)) sampleDirs.push(dir);
     }
     return {
         patch: patch || process.env.OPENJAMMER_PATCH || undefined,
         ojBin,
         kindsDirs,
+        sampleDirs,
         words: argv.slice(i),
     };
 }
