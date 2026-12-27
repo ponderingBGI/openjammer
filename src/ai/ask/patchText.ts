@@ -252,10 +252,38 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
 
     const lines: string[] = [];
     const touched = new Set<string>();
-    let after: CoreDoc = model.patch;
+    let after: CoreDoc = { ...model.patch, nodes: new Map(model.patch.nodes), wires: new Map(model.patch.wires) };
+    const applyInPlace = (more: readonly string[]) => {
+        for (const line of more) {
+            let parsed: CoreOp | null = null;
+            try {
+                parsed = parseOp(line);
+            } catch {
+                continue;
+            }
+            if (!parsed) continue;
+            if (parsed.op === 'node') after.nodes.set(parsed.id, { kind: parsed.kind, sets: new Map(parsed.sets) });
+            else if (parsed.op === 'wire') after.wires.set(parsed.to, parsed.from);
+            else if (parsed.op === 'unwire') after.wires.delete(parsed.to);
+            else if (parsed.op === 'set' || parsed.op === 'unset') {
+                const [id, port] = splitRef(parsed.ref);
+                const node = after.nodes.get(id);
+                if (!node) continue;
+                const sets = new Map(node.sets);
+                if (parsed.op === 'set') sets.set(port, parsed.value);
+                else sets.delete(port);
+                after.nodes.set(id, { ...node, sets });
+            } else if (parsed.op === 'del') {
+                after.nodes.delete(parsed.id);
+                for (const [to, from] of after.wires) if (splitRef(to)[0] === parsed.id || splitRef(from)[0] === parsed.id) after.wires.delete(to);
+            } else if (parsed.op === 'kind') {
+                after = patchAfter(after, [line], model.kinds);
+            }
+        }
+    };
     const say = (...more: string[]) => {
         lines.push(...more);
-        after = patchAfter(after, more, model.kinds);
+        applyInPlace(more);
     };
     /** `more`, and what it leaves over of wires that added up in one input. */
     const pull = (...more: string[]) => say(...more, ...tidyLines(after, more, [], undefined, model.kinds));
@@ -267,6 +295,20 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
         const id = freeName(model, base, taken);
         taken.add(id);
         return id;
+    };
+    const wireOps = ops.filter((one): one is Extract<CoreOp, { op: 'wire' }> => one.op === 'wire');
+    let wiresByTarget: Map<string, Extract<CoreOp, { op: 'wire' }>[]> | null = null;
+    const wiresIntoTarget = (to: string) => {
+        if (!wiresByTarget) {
+            wiresByTarget = new Map();
+            for (const w of wireOps) {
+                const target = end(w.to);
+                const list = wiresByTarget.get(target);
+                if (list) list.push(w);
+                else wiresByTarget.set(target, [w]);
+            }
+        }
+        return wiresByTarget.get(to) ?? [];
     };
     for (const [i, op] of ops.entries()) {
         switch (op.op) {
@@ -280,10 +322,17 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 const to = end(op.to);
                 const from = start(op.from);
                 // What the edit itself wires there stays beside it.
-                const asked = new Set(ops.flatMap((one) => (one.op === 'wire' && end(one.to) === to ? [start(one.from)] : [])));
+                const asked = new Set<string>();
+                for (const one of wiresIntoTarget(to)) asked.add(start(one.from));
                 say(...wireLines(after, model.kinds, from, to, mint, (other) => asked.has(other)));
                 touch(to);
                 touch(from);
+                // Connecting a timeline.track or backstage strip/joint can change where throughTrack() resolves subsequent targets.
+                const fromKind = after.nodes.get(splitRef(from)[0])?.kind ?? '';
+                const toKind = after.nodes.get(splitRef(to)[0])?.kind ?? '';
+                if (fromKind === 'timeline.track' || toKind === 'timeline.track' || JOINT_KINDS.has(fromKind) || JOINT_KINDS.has(toKind)) {
+                    wiresByTarget = null;
+                }
                 break;
             }
             case 'unwire': {
@@ -293,7 +342,10 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 // Past a group of tracks, which the text does not show, it is known by the wire the canvas would pull.
                 const wires = straight.length || !op.from ? straight : [...seenCables(after)].filter(([, cable]) => cable.from === named(op.from!) && cable.to === named(op.to)).map(([wire]) => wire);
                 for (const wire of wires) pull(`unwire ${wire}`);
-                if (wires.length) touch(to);
+                if (wires.length) {
+                    touch(to);
+                    wiresByTarget = null;
+                }
                 break;
             }
             case 'set': {
@@ -317,11 +369,13 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 }
                 pull(printOp({ ...op, id }));
                 touched.add(id);
+                wiresByTarget = null;
                 break;
             }
             case 'del':
                 if (!model.patch.nodes.has(op.id)) return { refused: `there is no node ${op.id}` };
                 pull(...deleteLines({ ...model, patch: after }, [op.id]));
+                wiresByTarget = null;
                 break;
         }
     }
@@ -339,12 +393,25 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     lines.push(...placeLines(model, after, { placed, pushed }, place, given.size > 0 || keepPlaces));
     for (const [id, name] of given) lines.push(`layout set ${id}.text ${quoteText(name)}`);
     // Asked for, a wire that goes is no news.
-    const askedOff = (from: string, to: string) => ops.some((op) => (op.op === 'unwire' && named(op.to) === to && (!op.from || named(op.from) === from)) || (op.op === 'kind' && [from, to].some((ref) => splitRef(ref)[0] === (names.get(op.id) ?? op.id))));
+    const unwiredInputs = new Set<string>();
+    const unwiredPairs = new Set<string>();
+    const rekindedNodes = new Set<string>();
+    for (const op of ops) {
+        if (op.op === 'unwire') {
+            const to = named(op.to);
+            if (op.from) unwiredPairs.add(`${named(op.from)} ${to}`);
+            else unwiredInputs.add(to);
+        } else if (op.op === 'kind') {
+            rekindedNodes.add(names.get(op.id) ?? op.id);
+        }
+    }
+    const askedOff = (from: string, to: string, source: string, target: string) =>
+        unwiredInputs.has(to) || unwiredPairs.has(`${from} ${to}`) || rekindedNodes.has(source) || rekindedNodes.has(target);
     const still = new Set(wiresAsRead(after).map(({ from, to }) => `${from} ${to}`));
     const gaveWay = wiresAsRead(model.patch).filter(({ from, to }) => {
         const [[source], [target, port]] = [splitRef(from), splitRef(to)];
         const kind = model.kinds.get(after.nodes.get(target)?.kind ?? '');
-        return !still.has(`${from} ${to}`) && after.nodes.has(source) && kind?.in.some((one) => one.name === port && isSound(one)) && !askedOff(from, to);
+        return !still.has(`${from} ${to}`) && after.nodes.has(source) && kind?.in.some((one) => one.name === port && isSound(one)) && !askedOff(from, to, source, target);
     });
     return { lines, added, gaveWay, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
 }
@@ -438,14 +505,40 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         }
     }
     const joins = joinsSeen(after);
+    const joinsByFrom = new Map<string, string[]>();
+    const joinsByTo = new Map<string, string[]>();
+    for (const { from, to } of joins) {
+        let out = joinsByFrom.get(from);
+        if (!out) {
+            out = [];
+            joinsByFrom.set(from, out);
+        }
+        out.push(to);
+        let into = joinsByTo.get(to);
+        if (!into) {
+            into = [];
+            joinsByTo.set(to, into);
+        }
+        into.push(from);
+    }
     const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
     const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
     for (const group of groupsOf(added, joins)) {
         const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, sizeOf(id)])));
         // The place of the whole group that puts one of its nodes beside one that is there.
         const beside = (inside: string, x: number, y: number) => ({ x: x - spots.get(inside)!.x, y: y - spots.get(inside)!.y });
-        const heard = joins.flatMap(({ from, to }) => (spots.has(to) && boxes.has(from) ? [{ to, box: boxes.get(from)! }] : []));
-        const fed = joins.flatMap(({ from, to }) => (spots.has(from) && boxes.has(to) ? [{ from, to, box: boxes.get(to)! }] : []));
+        const heard: { to: string; box: CardBox }[] = [];
+        const fed: { from: string; to: string; box: CardBox }[] = [];
+        for (const id of group) {
+            for (const from of joinsByTo.get(id) ?? []) {
+                const box = boxes.get(from);
+                if (box) heard.push({ to: id, box });
+            }
+            for (const to of joinsByFrom.get(id) ?? []) {
+                const box = boxes.get(to);
+                if (box) fed.push({ from: id, to, box });
+            }
+        }
         const wishes = heard.length
             ? heard.map(({ to, box }) => beside(to, box.x + box.width + JOINED, box.y))
             : fed.map(({ from, box }) => beside(from, box.x - JOINED - spots.get(from)!.width, box.y));
@@ -576,6 +669,7 @@ type Join = { from: string; to: string };
 
 /** The new nodes, those that are wired to each other together. */
 function groupsOf(added: readonly string[], joins: readonly Join[]): string[][] {
+    const order = new Map(added.map((id, i) => [id, i]));
     const group = new Map(added.map((id) => [id, [id]]));
     for (const { from, to } of joins) {
         const [a, b] = [group.get(from), group.get(to)];
@@ -584,7 +678,7 @@ function groupsOf(added: readonly string[], joins: readonly Join[]): string[][] 
         for (const id of b) group.set(id, a);
     }
     // In the order they were written, whichever cable came first: deck A stands over deck B.
-    return [...new Set(group.values())].map((ids) => added.filter((id) => ids.includes(id)));
+    return [...new Set(group.values())].map((ids) => ids.sort((a, b) => order.get(a)! - order.get(b)!));
 }
 
 /** How high a cable is that goes past a column: from the top of the card it leaves to under its socket. */
