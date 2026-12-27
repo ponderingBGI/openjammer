@@ -2536,7 +2536,6 @@ struct Node {
     /// hand in the plugin's window.
     moved: Option<Instant>,
     events: Vec<WireEvent>,
-    scratch: Vec<f32>,
     /// Blocks run, and blocks that were late.
     blocks: u64,
     late: u64,
@@ -2913,7 +2912,6 @@ impl Hosts {
                     moved: None,
                     loose: vec![true; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
-                    scratch: vec![0.0; self.max_block],
                     blocks: 0,
                     late: 0,
                     latency: 0,
@@ -3838,64 +3836,10 @@ impl Hosts {
         if heard != Heard::Plugin {
             silence(step, io);
         }
-        self.give_notes(node, step, io, heard);
-        let Some(n) = self.nodes.get_mut(node).filter(|_| self.live) else {
-            return;
-        };
-        let covers = n.heard == Heard::Covered;
-        let heard = match heard {
-            // Late for longer than that.
-            Heard::Covered if (covers && n.cover.is_over()) || n.heard == Heard::Instead => {
-                Heard::Instead
-            }
-            heard => heard,
-        };
-        if n.heard != heard {
-            n.cover.begin();
-            n.heard = heard;
-        }
-        for frame in 0..io.frames.min(self.max_block) {
-            for channel in 0..n.cover.channels {
-                let out = io.channel_out(step, 0, channel).get_mut(frame);
-                let ready = (out.as_deref().copied()).filter(|_| heard != Heard::Covered);
-                let sample = n.cover.sample(channel, ready);
-                if let Some(out) = out {
-                    *out = sample;
-                }
-            }
-        }
-    }
-
-    /// Give the notes of a node for this block: those its plugin made. While
-    /// it has none, those that it was played go through, so that a keyboard is
-    /// not silent for want of its chords.
-    fn give_notes(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>, heard: Heard) {
         let Some(n) = self.nodes.get_mut(node) else {
             return;
         };
-        let Some(out) = n.ports.made.map(|at| step.outs[at]) else {
-            return;
-        };
-        n.made.end_owed(io, out);
-        let through = match heard {
-            Heard::Covered => return,
-            Heard::Plugin => false,
-            Heard::Instead => true,
-        };
-        if through != n.made.through {
-            n.made.end_all(io, out);
-            n.made.through = through;
-        }
-        match (&n.region, n.ports.notes) {
-            (Some(region), _) if !through => n.made.take(io, out, region, None),
-            (_, Some(at)) if through => {
-                for i in 0..io.events(&step.ins[at]).len() {
-                    let event = io.events(&step.ins[at])[i];
-                    n.made.give(io, out, event);
-                }
-            }
-            _ => {}
-        }
+        even_out_node(n, self.live, self.max_block, step, io, heard);
     }
 
     /// Run one block of a plugin node.
@@ -3922,61 +3866,73 @@ impl Hosts {
     }
 
     fn posted(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) -> Post {
-        let Some(n) = self.nodes.get(node) else {
-            return Post::Quiet;
-        };
-        let instance = n.instance;
-        let opened = match n.status {
-            Status::Running => Ok(()),
-            Status::Fresh if self.live => match self.open_later(node, io.sample_rate) {
-                Ok(()) => return Post::Quiet,
-                Err(why) => Err(why),
-            },
-            Status::Fresh => self.open(node, io.sample_rate),
-            Status::Opening => match self.answered(node, Asked::Open(instance)) {
-                Some(answer) => self.opened(node, answer),
-                None => return Post::Quiet,
-            },
-            Status::Stopped(_) | Status::Missing | Status::Held => return Post::Quiet,
-        };
-        if let Err(why) = opened {
-            self.fail_open(node, why);
-            return Post::Quiet;
-        }
-        // A state it was given while the patch played on.
-        if self.nodes[node].status == Status::Running && self.nodes[node].since.is_some() {
-            let Some(answer) = self.answered(node, Asked::Given(instance)) else {
-                return Post::SatOut;
+        // Fast path: steady running node with no pending state handshake and unchanged state blob.
+        let needs_lifecycle = {
+            let Some(n) = self.nodes.get(node) else {
+                return Post::Quiet;
             };
-            if let Err(why) = self.gave(node, answer)
-                && !self.not_given(node, &why)
-            {
+            if n.status != Status::Running || n.since.is_some() {
+                true
+            } else {
+                let given = io.blob(&step.ins[n.ports.state]);
+                !n.state.as_ref().is_some_and(|had| Blob::ptr_eq(had, given))
+            }
+        };
+        if needs_lifecycle {
+            let n = &self.nodes[node];
+            let instance = n.instance;
+            let opened = match n.status {
+                Status::Running => Ok(()),
+                Status::Fresh if self.live => match self.open_later(node, io.sample_rate) {
+                    Ok(()) => return Post::Quiet,
+                    Err(why) => Err(why),
+                },
+                Status::Fresh => self.open(node, io.sample_rate),
+                Status::Opening => match self.answered(node, Asked::Open(instance)) {
+                    Some(answer) => self.opened(node, answer),
+                    None => return Post::Quiet,
+                },
+                Status::Stopped(_) | Status::Missing | Status::Held => return Post::Quiet,
+            };
+            if let Err(why) = opened {
+                self.fail_open(node, why);
                 return Post::Quiet;
             }
-        }
-        // The state the patch gives the plugin, when it changed.
-        let n = &self.nodes[node];
-        let given = io.blob(&step.ins[n.ports.state]);
-        let same = n.state.as_ref().is_some_and(|had| Blob::ptr_eq(had, given));
-        if !same {
-            let given = given.clone();
-            let n = self.nodes.get_mut(node).expect("known");
-            let takes = takes(&mut n.state, &mut n.own, &given);
-            let gave = match takes {
-                true => Some(self.give_state(node, &given)),
-                false => None,
-            };
-            if let Some(n) = self.nodes.get_mut(node) {
-                n.first = false;
-            }
-            if let Some(gave) = gave {
-                if let Err(why) = gave
+            // A state it was given while the patch played on.
+            if self.nodes[node].status == Status::Running && self.nodes[node].since.is_some() {
+                let Some(answer) = self.answered(node, Asked::Given(instance)) else {
+                    return Post::SatOut;
+                };
+                if let Err(why) = self.gave(node, answer)
                     && !self.not_given(node, &why)
                 {
                     return Post::Quiet;
                 }
-                if self.nodes[node].since.is_some() {
-                    return Post::SatOut;
+            }
+            // The state the patch gives the plugin, when it changed.
+            let n = &self.nodes[node];
+            let given = io.blob(&step.ins[n.ports.state]);
+            let same = n.state.as_ref().is_some_and(|had| Blob::ptr_eq(had, given));
+            if !same {
+                let given = given.clone();
+                let n = self.nodes.get_mut(node).expect("known");
+                let takes = takes(&mut n.state, &mut n.own, &given);
+                let gave = match takes {
+                    true => Some(self.give_state(node, &given)),
+                    false => None,
+                };
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.first = false;
+                }
+                if let Some(gave) = gave {
+                    if let Err(why) = gave
+                        && !self.not_given(node, &why)
+                    {
+                        return Post::Quiet;
+                    }
+                    if self.nodes[node].since.is_some() {
+                        return Post::SatOut;
+                    }
                 }
             }
         }
@@ -4208,25 +4164,36 @@ impl Hosts {
     /// Fetch what the plugin of a node made of the block it was handed. One
     /// that is not done in time is let go for this block.
     pub fn collect(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
-        let (deadline, until) = (self.deadline, self.until);
-        // Its host may have been ended for another node's block meanwhile.
-        let running = |n: &&Node| n.status == Status::Running;
-        let Some(n) = self.nodes.get(node).filter(running) else {
-            return self.even_out(node, step, io, Heard::Instead);
+        let (deadline, until, live, max_block) =
+            (self.deadline, self.until, self.live, self.max_block);
+        let frames = io.frames.min(max_block);
+        // Fast path: single HashMap lookup when the plugin is running and already done
+        // (common for parallel plugins #2..N that finished while #1 was collected).
+        let Some(n) = self.nodes.get_mut(node) else {
+            silence(step, io);
+            return;
         };
-        let Some(region) = &n.region else {
-            return self.even_out(node, step, io, Heard::Instead);
-        };
-        let (seq, frames) = (n.seq, io.frames.min(self.max_block));
-        let done = match self.live {
-            true => {
-                let patient = n.posted + deadline;
-                let began = Instant::now();
-                let done = region.wait_done(seq, until.map_or(patient, |until| until.min(patient)));
-                self.waited += began.elapsed();
-                done
-            }
-            false => loop {
+        if n.status != Status::Running || n.region.is_none() {
+            silence(step, io);
+            even_out_node(n, live, max_block, step, io, Heard::Instead);
+            return;
+        }
+        let seq = n.seq;
+        let already_done = n.region.as_ref().is_some_and(|r| r.done() == seq);
+        let done = if already_done {
+            true
+        } else if live {
+            let patient = n.posted + deadline;
+            let began = Instant::now();
+            let done = n
+                .region
+                .as_ref()
+                .expect("checked")
+                .wait_done(seq, until.map_or(patient, |until| until.min(patient)));
+            self.waited += began.elapsed();
+            done
+        } else {
+            loop {
                 let slice = Instant::now() + Duration::from_millis(50);
                 let region = self.nodes[node].region.as_ref();
                 if region.is_some_and(|r| r.wait_done(seq, slice)) {
@@ -4237,13 +4204,14 @@ impl Hosts {
                     self.stop_file(&file, &why);
                     return self.even_out(node, step, io, Heard::Instead);
                 }
-            },
+            }
         };
         let n = self.nodes.get_mut(node).expect("known");
         if !done {
             n.waiting = true;
             n.late += 1;
-            self.even_out(node, step, io, Heard::Covered);
+            silence(step, io);
+            even_out_node(n, live, max_block, step, io, Heard::Covered);
             if let Err(why) = self.alive(node) {
                 let file = self.nodes[node].plugin.file.clone().expect("running");
                 self.stop_file(&file, &why);
@@ -4251,20 +4219,91 @@ impl Hosts {
             return;
         }
         let region = n.region.as_ref().expect("running");
+        // Single-copy output transfer with branchless SIMD-friendly non-finite scan.
         for channel in 0..n.plugin.main_out as usize {
-            let scratch = &mut n.scratch[..frames];
-            region.read_out(channel, scratch);
             let out = io.channel_out(step, 0, channel);
-            for (to, from) in out.iter_mut().zip(scratch.iter()) {
-                *to = if from.is_finite() { *from } else { 0.0 };
+            let n_out = out.len().min(frames);
+            let slice = &mut out[..n_out];
+            region.read_out(channel, slice);
+            let mut non_finite = false;
+            for &s in slice.iter() {
+                non_finite |= (s.to_bits() & 0x7f80_0000) == 0x7f80_0000;
+            }
+            if non_finite {
+                for s in slice.iter_mut() {
+                    if !s.is_finite() {
+                        *s = 0.0;
+                    }
+                }
             }
         }
         let lost = region.status() == oj_wire::LOST;
-        self.even_out(node, step, io, Heard::Plugin);
+        even_out_node(n, live, max_block, step, io, Heard::Plugin);
         if lost {
-            let n = &self.nodes[node];
             let file = n.plugin.file.clone().expect("running");
             self.stop_file(&file, "its sound broke: it gave no numbers any more");
+        }
+    }
+}
+
+fn give_notes_node(n: &mut Node, step: &Step, io: &mut oj_core::Io<'_>, heard: Heard) {
+    let Some(out) = n.ports.made.map(|at| step.outs[at]) else {
+        return;
+    };
+    n.made.end_owed(io, out);
+    let through = match heard {
+        Heard::Covered => return,
+        Heard::Plugin => false,
+        Heard::Instead => true,
+    };
+    if through != n.made.through {
+        n.made.end_all(io, out);
+        n.made.through = through;
+    }
+    match (&n.region, n.ports.notes) {
+        (Some(region), _) if !through => n.made.take(io, out, region, None),
+        (_, Some(at)) if through => {
+            for i in 0..io.events(&step.ins[at]).len() {
+                let event = io.events(&step.ins[at])[i];
+                n.made.give(io, out, event);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn even_out_node(
+    n: &mut Node,
+    live: bool,
+    max_block: usize,
+    step: &Step,
+    io: &mut oj_core::Io<'_>,
+    heard: Heard,
+) {
+    give_notes_node(n, step, io, heard);
+    if !live {
+        return;
+    }
+    let covers = n.heard == Heard::Covered;
+    let heard = match heard {
+        // Late for longer than that.
+        Heard::Covered if (covers && n.cover.is_over()) || n.heard == Heard::Instead => {
+            Heard::Instead
+        }
+        heard => heard,
+    };
+    if n.heard != heard {
+        n.cover.begin();
+        n.heard = heard;
+    }
+    for frame in 0..io.frames.min(max_block) {
+        for channel in 0..n.cover.channels {
+            let out = io.channel_out(step, 0, channel).get_mut(frame);
+            let ready = (out.as_deref().copied()).filter(|_| heard != Heard::Covered);
+            let sample = n.cover.sample(channel, ready);
+            if let Some(out) = out {
+                *out = sample;
+            }
         }
     }
 }
