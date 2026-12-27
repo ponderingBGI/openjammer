@@ -39,13 +39,15 @@ const loudness = (page: Page) =>
 
 type Read = { lines: Array<{ head: string; rest: string }> };
 
-/** What the engine holds inside a group's kind, a line each. */
-const inside = (page: Page, kind: string) =>
+const asked = (page: Page, line: string) =>
     page.evaluate(
         (request) =>
             (window as unknown as { __ojCore: { session: { request(line: string): Promise<Read> } } }).__ojCore.session.request(request).then((answer) => answer.lines.map((line) => line.rest)),
-        `inside ${kind}`,
+        line,
     );
+/** What the engine holds inside a group's kind, a line each, and at the top. */
+const inside = (page: Page, kind: string) => asked(page, `inside ${kind}`);
+const patch = (page: Page) => asked(page, 'patch');
 
 /** Every edit is answered and on disk, and none was refused. */
 const saved = async (page: Page) =>
@@ -64,12 +66,22 @@ async function openWobble(page: Page) {
     for (const id of WOBBLE) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
 }
 
+/** The group as the engine holds it, with what its knobs are at. */
+const outside = async (page: Page) => (await patch(page)).find((line) => line.startsWith('node group ')) ?? '';
+
+/** A group is named as it is made: until that is done the keys write its name. */
+async function leaveName(page: Page) {
+    await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused();
+    await page.keyboard.press('Enter');
+}
+
 /** Two nodes made a group, from the ring on them: the saw and the filter, unless others are named. */
 async function groupTwo(page: Page, one = 'osc', other = 'lp') {
     await header(page, one).click();
     await header(page, other).click({ modifiers: ['Shift'] });
     await header(page, other).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Group' }).click();
+    await leaveName(page);
 }
 
 test('two nodes are made a group, gone into, changed inside, left, kept across a reload, and undone', async ({ page }, testInfo) => {
@@ -97,7 +109,8 @@ test('two nodes are made a group, gone into, changed inside, left, kept across a
     const level = node(page, 'group/osc').getByRole('slider', { name: 'level' });
     await level.focus();
     await level.press('Home');
-    await expect.poll(async () => (await inside(page, 'group.1')).find((line) => line.startsWith('node osc '))).toContain('level=0');
+    // It is on the group's front too, so it is turned there.
+    await expect.poll(() => outside(page)).toContain('osc=0');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
 
     // Out again, and a reload: the group, and what was changed in it, are there.
@@ -105,21 +118,22 @@ test('two nodes are made a group, gone into, changed inside, left, kept across a
     await page.keyboard.press('q');
     await expect(node(page, 'out')).toBeVisible();
     await expect(node(page, 'group/osc')).toHaveCount(0);
-    const held = await inside(page, 'group.1');
+    const [held, front] = [await inside(page, 'group.1'), await outside(page)];
     await saved(page);
     await page.reload();
     await expect(node(page, 'group')).toBeVisible({ timeout: 30_000 });
     expect(await inside(page, 'group.1')).toEqual(held);
+    expect(await outside(page)).toBe(front);
 
     // The group that came back is changed like any other, and undo takes the change back from inside it.
     await header(page, 'group').click();
     await page.keyboard.press('e');
     await level.focus();
     await level.press('End');
-    await expect.poll(async () => (await inside(page, 'group.1')).find((line) => line.startsWith('node osc '))).toContain('level=1');
+    await expect.poll(() => outside(page)).toContain('osc=1');
     await level.blur();
     await page.keyboard.press('Control+z');
-    await expect.poll(() => inside(page, 'group.1')).toEqual(held);
+    await expect.poll(() => outside(page)).toBe(front);
     expect(errors).toEqual([]);
 });
 
@@ -149,6 +163,7 @@ test('Ctrl+G makes the chosen cards one, and Ctrl+Shift+G its cards again', asyn
     await header(page, 'lp').click({ modifiers: ['Shift'] });
     await page.keyboard.press('Control+g');
     await expect(node(page, 'group')).toBeVisible();
+    await leaveName(page);
     for (const id of ['osc', 'lp']) await expect(node(page, id)).toHaveCount(0);
     await page.keyboard.press('Control+Shift+g');
     await expect(node(page, 'group')).toHaveCount(0);
@@ -157,6 +172,7 @@ test('Ctrl+G makes the chosen cards one, and Ctrl+Shift+G its cards again', asyn
     // It is another group than the one before, which can still come back.
     await page.keyboard.press('Control+g');
     await expect(node(page, 'group2')).toBeVisible();
+    await leaveName(page);
     await page.keyboard.press('Control+z');
     await expect(node(page, 'osc')).toBeVisible();
     await page.keyboard.press('Control+Shift+z');

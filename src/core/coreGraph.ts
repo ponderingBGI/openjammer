@@ -149,6 +149,7 @@ import {
     leadConnectionId,
     leadInLines,
     leadOutLines,
+    frontOf,
     PANEL_IN,
     PANEL_OUT,
     parseLeadConnection,
@@ -1671,6 +1672,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 delete fields.displayName;
                 if (!Object.keys(fields).length) return;
             }
+            // One that is on the front of the group around it is turned there, or it would not be heard.
+            for (const [input, value] of Object.entries(fields)) {
+                const front = frontOf(model(), session.insides, nodeId, input);
+                if (!front) continue;
+                store.getState().updateNodeData(front.node, { [front.port]: value }, options);
+                delete fields[input];
+            }
+            if (!Object.keys(fields).length) return;
             const shown = overlayOf(key);
             // A dial that a fader holds or listens to sets the fader (`morph.ts`), from where the fader is now.
             const { listening } = useListening.getState();

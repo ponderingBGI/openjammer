@@ -100,10 +100,20 @@ export function groupsFlow(home: GroupsHome): void {
         expect(useCanvasNavigationStore.getState().currentViewNodeId).toBe('group');
         expect(useCanvasNavigationStore.getState().getCurrentPath().map((node) => node.data.displayName)).toEqual(['Wobbly']);
 
+        store().updateNodeData('group/osc', { freq: 220 });
+        await settle();
+        expect(inner().nodes.get('osc')?.sets.get('freq')).toBe('220');
+        // The knob on the front is the same as the one inside: it is turned from both.
         store().updateNodeData('group/osc', { level: 0.2 });
         await settle();
-        expect(inner().nodes.get('osc')?.sets.get('level')).toBe('0.2');
-        expect(store().nodes.get('group/osc')?.data).toMatchObject({ level: 0.2 });
+        expect(patch().nodes.get('group')?.sets.get('osc')).toBe('0.2');
+        expect(inner().nodes.get('osc')?.sets.get('level')).toBe('0.4');
+        for (const [id, port] of [['group', 'osc'], ['group/osc', 'level']] as const) expect(store().nodes.get(id)?.data).toMatchObject({ [port]: 0.2 });
+        store().updateNodeData('group', { osc: 0.3 });
+        await settle();
+        expect(store().nodes.get('group/osc')?.data).toMatchObject({ level: 0.3 });
+        store().updateNodeData('group/osc', { freq: 110 });
+        await settle();
 
         const added = await binding.addKind('ctl.lfo', { x: 40, y: 400 });
         await settle();
