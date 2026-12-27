@@ -7,7 +7,7 @@ import { useFolderStore, type Folder, type FolderSound } from '../../../store/fo
 import { useHistoryStore } from '../../../store/historyStore';
 import { useLibraryStore } from '../../../store/libraryStore';
 import { recordLibraryEdit } from '../../../store/libraryVerbs';
-import { EVERYTHING, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, tagOfFolder, wordsOfRows } from '../shelf';
+import { canUseAsciiFastCompare, EVERYTHING, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, tagOfFolder, wordsOfRows } from '../shelf';
 
 vi.mock('idb-keyval', () => ({ createStore: () => ({}), get: async () => undefined, set: async () => undefined, getMany: async () => [], keys: async () => [], delMany: async () => undefined }));
 
@@ -144,4 +144,108 @@ it('is quick with twenty thousand files', () => {
     tagChoices(found, [], new Set());
     expect(found.length).toBeGreaterThan(100);
     expect(performance.now() - since).toBeLessThan(2000);
+});
+
+it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoices on large indexed libraries', () => {
+    const keys = ['Am', 'Cm', 'Dm', 'Em', ''];
+    const big: Folder = {
+        id: 'big',
+        name: 'Vault',
+        place: { files: 'none' },
+        sounds: [
+            sound('Cafe/Cafe.wav'),
+            sound('Cafe/Cafe\u0301.wav'),
+            sound('Cafe/Café.wav'),
+            ...Array.from({ length: 600 }, (_, n) => sound(
+                `01 - ${n % 2 === 0 ? 'Deep House' : 'Techno'}/${n % 3 === 0 ? 'Pads' : n % 3 === 1 ? 'Kicks' : 'Leads'}/Track ${(n * 37) % 600}_${115 + (n % 25)}bpm.wav`,
+                { bpm: 115 + (n % 25), key: keys[n % keys.length] },
+            )),
+        ],
+    };
+    const rowsList = shelfRows([], [big], {});
+    // Verify ordering matches Intl.Collator exactly, including NFD/NFC combining marks.
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const expectedOrder = [...rowsList].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(rowsList.map(({ id }) => id)).toEqual(expectedOrder.map(({ id }) => id));
+
+    // Verify indexed searched() matches naive scan across all query forms (short/long text, BPM range, musical key, #prefix, pressed tags).
+    const naiveSearch = (list: typeof rowsList, words: string, tags: string[]) => {
+        const parts = words.split(/\s+/).filter(Boolean);
+        return list.filter((row) => tags.every((tag) => row.keys.has(tag)) && parts.every((raw) => {
+            if (raw === 'Am' || raw === 'Cm' || raw === 'Dm' || raw === 'Em') return row.key === raw;
+            const word = raw.toLowerCase();
+            if (word.startsWith('#')) return [...row.keys].some((t) => t.startsWith(word.slice(1)));
+            const [, lo, hi] = /^(\d{2,3})-(\d{2,3})$/.exec(word) ?? [];
+            return row.found.includes(word) || (Boolean(lo && row.bpm) && row.bpm! >= Number(lo) && row.bpm! <= Number(hi));
+        }));
+    };
+
+    for (const [words, tags] of [
+        ['track 12', []],
+        ['deep pad 120-128 Am', []],
+        ['#pa 125-135', ['deep-house']],
+        ['#tec', []],
+        ['#nonexistent', []],
+        ['cafe', []],
+        ['track 599', []],
+        ['130-135', ['techno']],
+    ] as [string, string[]][]) {
+        const got = searched(rowsList, { words, tags });
+        const expected = naiveSearch(rowsList, words, tags);
+        expect(got.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+    }
+
+    // Verify tagChoices preserves exact counts and ordering on indexed lists.
+    const top = tagChoices(rowsList, ['techno'], new Set(['vault']));
+    expect(top[0]).toEqual({ key: 'techno', name: 'techno', pressed: true });
+    expect(top.some(({ key, name }) => key === 'vault' && name === 'Vault')).toBe(true);
+
+    // Regression: ensure trigrams hashing to all 4 word MSBs (bits 31, 63, 95, 127) match cleanly.
+    const msbTrigrams: Record<number, string> = {};
+    const trigramBit = (s: string) => Math.imul((s.charCodeAt(0) * 131 + s.charCodeAt(1)) * 131 + s.charCodeAt(2), 0x9e3779b1) >>> 25;
+    for (let a = 97; a <= 122 && Object.keys(msbTrigrams).length < 4; a++) {
+        for (let b = 97; b <= 122 && Object.keys(msbTrigrams).length < 4; b++) {
+            for (let c = 97; c <= 122 && Object.keys(msbTrigrams).length < 4; c++) {
+                const tri = String.fromCharCode(a, b, c);
+                const bit = trigramBit(tri);
+                if ((bit === 31 || bit === 63 || bit === 95 || bit === 127) && !msbTrigrams[bit]) msbTrigrams[bit] = tri;
+            }
+        }
+    }
+    expect(Object.keys(msbTrigrams)).toHaveLength(4);
+    const msbFolder: Folder = {
+        id: 'msb',
+        name: 'MsbVault',
+        place: { files: 'none' },
+        sounds: [
+            ...Object.entries(msbTrigrams).map(([bit, tri]) => sound(`Drums/hit_${bit}_${tri}.wav`)),
+            ...Array.from({ length: 300 }, (_, n) => sound(`Drums/filler_${n}.wav`)),
+        ],
+    };
+    const msbRows = shelfRows([], [msbFolder], {});
+    for (const [bit, tri] of Object.entries(msbTrigrams)) {
+        const expected = msbRows.filter((row) => row.found.includes(tri));
+        expect(expected.length).toBeGreaterThan(0);
+        expect(searched(msbRows, { words: tri, tags: [] }).map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+        expect(searched(msbRows, { words: tri, tags: ['drums'] }).map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+        expect(expected.some(({ name }) => name === `hit_${bit}_${tri}`)).toBe(true);
+    }
+
+    // Locale-contraction gate: disable ASCII fast path for locales like Czech (`ch` > `h`), Danish (`aa`), Hungarian, or custom collations.
+    expect(canUseAsciiFastCompare(new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' }))).toBe(true);
+    expect(canUseAsciiFastCompare(new Intl.Collator('cs-CZ', { numeric: true, sensitivity: 'base' }))).toBe(false);
+    expect(canUseAsciiFastCompare(new Intl.Collator('da-DK', { numeric: true, sensitivity: 'base' }))).toBe(false);
+    expect(canUseAsciiFastCompare(new Intl.Collator('hu-HU', { numeric: true, sensitivity: 'base' }))).toBe(false);
+    expect(canUseAsciiFastCompare(new Intl.Collator('de-DE-u-co-phonebk', { numeric: true, sensitivity: 'base' }))).toBe(false);
+
+    // Mixed ASCII + Unicode fullwidth digits must preserve transitive Intl.Collator ordering.
+    const mixedDigits: Folder = {
+        id: 'mixd',
+        name: 'MixedDigits',
+        place: { files: 'none' },
+        sounds: [sound('Hit 20.wav'), sound('Hit 3\uFF10.wav'), sound('Hit \uFF125.wav')],
+    };
+    const mixedRows = shelfRows([], [mixedDigits], {});
+    const expectedMixed = [...mixedRows].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(mixedRows.map(({ name }) => name)).toEqual(expectedMixed.map(({ name }) => name));
 });
