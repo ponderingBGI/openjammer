@@ -491,27 +491,37 @@ interface TrigramSigs {
 }
 
 interface ShelfIndex {
-    byTag: Map<string, Int32Array>;
-    byKey: Map<string, Int32Array>;
+    byTag: Map<string, Int32Array> | null;
+    byKey: Map<string, Int32Array> | null;
     trigrams: TrigramSigs | null;
 }
 
 const INDEX_MIN = 256;
+/** Only build full-table trigrams when scanning at least this many rows without an already-built trigram table. */
+const TRIGRAM_SCAN_MIN = 2_048;
 const shelfIndexes = new WeakMap<readonly ShelfRow[], ShelfIndex>();
+/** Ephemeral subset arrays returned by `searched()` — never worth indexing because callers narrow and discard them. */
+const derivedSubsets = new WeakSet<readonly ShelfRow[]>();
 
 function indexOfRows(rows: readonly ShelfRow[]): ShelfIndex {
     let index = shelfIndexes.get(rows);
-    if (index) return index;
-    const n = rows.length;
+    if (!index) {
+        index = { byTag: null, byKey: null, trigrams: null };
+        shelfIndexes.set(rows, index);
+    }
+    return index;
+}
+
+function byTagOf(rows: readonly ShelfRow[], index: ShelfIndex): Map<string, Int32Array> {
+    if (index.byTag) return index.byTag;
     const tagLists = new Map<string, number[]>();
-    const keyLists = new Map<string, number[]>();
     const keysToTags = new Map<ReadonlySet<string>, string[]>();
-    for (let i = 0; i < n; i++) {
-        const row = rows[i]!;
-        let tags = keysToTags.get(row.keys);
+    for (let i = 0; i < rows.length; i++) {
+        const keys = rows[i]!.keys;
+        let tags = keysToTags.get(keys);
         if (!tags) {
-            tags = [...row.keys];
-            keysToTags.set(row.keys, tags);
+            tags = [...keys];
+            keysToTags.set(keys, tags);
         }
         for (let t = 0; t < tags.length; t++) {
             const tag = tags[t]!;
@@ -522,22 +532,30 @@ function indexOfRows(rows: readonly ShelfRow[]): ShelfIndex {
             }
             list.push(i);
         }
-        if (row.key) {
-            let list = keyLists.get(row.key);
-            if (!list) {
-                list = [];
-                keyLists.set(row.key, list);
-            }
-            list.push(i);
-        }
     }
     const byTag = new Map<string, Int32Array>();
     for (const [tag, list] of tagLists) byTag.set(tag, Int32Array.from(list));
+    index.byTag = byTag;
+    return byTag;
+}
+
+function byKeyOf(rows: readonly ShelfRow[], index: ShelfIndex): Map<string, Int32Array> {
+    if (index.byKey) return index.byKey;
+    const keyLists = new Map<string, number[]>();
+    for (let i = 0; i < rows.length; i++) {
+        const key = rows[i]!.key;
+        if (!key) continue;
+        let list = keyLists.get(key);
+        if (!list) {
+            list = [];
+            keyLists.set(key, list);
+        }
+        list.push(i);
+    }
     const byKey = new Map<string, Int32Array>();
     for (const [key, list] of keyLists) byKey.set(key, Int32Array.from(list));
-    index = { byTag, byKey, trigrams: null };
-    shelfIndexes.set(rows, index);
-    return index;
+    index.byKey = byKey;
+    return byKey;
 }
 
 function trigramsOf(rows: readonly ShelfRow[], index: ShelfIndex): TrigramSigs {
@@ -549,13 +567,17 @@ function trigramsOf(rows: readonly ShelfRow[], index: ShelfIndex): TrigramSigs {
     const s3 = new Uint32Array(n);
     for (let i = 0; i < n; i++) {
         const text = rows[i]!.found;
+        const len = text.length;
+        if (len < 3) continue;
         let w0 = 0;
         let w1 = 0;
         let w2 = 0;
         let w3 = 0;
-        const len = text.length - 2;
-        for (let c = 0; c < len; c++) {
-            const h = Math.imul((text.charCodeAt(c) * 131 + text.charCodeAt(c + 1)) * 131 + text.charCodeAt(c + 2), 0x9e3779b1) >>> 25;
+        let c0 = text.charCodeAt(0);
+        let c1 = text.charCodeAt(1);
+        for (let c = 2; c < len; c++) {
+            const c2 = text.charCodeAt(c);
+            const h = Math.imul((c0 * 131 + c1) * 131 + c2, 0x9e3779b1) >>> 25;
             if (h < 64) {
                 if (h < 32) w0 |= 1 << h;
                 else w1 |= 1 << (h - 32);
@@ -564,6 +586,8 @@ function trigramsOf(rows: readonly ShelfRow[], index: ShelfIndex): TrigramSigs {
             } else {
                 w3 |= 1 << (h - 96);
             }
+            c0 = c1;
+            c1 = c2;
         }
         s0[i] = w0 >>> 0;
         s1[i] = w1 >>> 0;
@@ -585,36 +609,60 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
     if (!rawWords.length && !tags.length) return rows;
     const terms = rawWords.map(parseTerm);
 
-    if (rows.length < INDEX_MIN) {
+    // Small arrays and ephemeral subsets returned by prior `searched()` calls run the tight
+    // pre-parsed loop directly without building/caching inverted or trigram indices.
+    if (rows.length < INDEX_MIN || derivedSubsets.has(rows)) {
         const out: ShelfRow[] = [];
-        outer: for (let i = 0; i < rows.length; i++) {
-            const row = rows[i]!;
-            for (let t = 0; t < tags.length; t++) if (!row.keys.has(tags[t]!)) continue outer;
-            for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
-            out.push(row);
+        if (tags.length === 0 && terms.length === 1 && terms[0]!.kind === 'text') {
+            const w0 = terms[0]!.word;
+            for (let i = 0; i < rows.length; i++) {
+                const row = rows[i]!;
+                if (row.found.includes(w0)) out.push(row);
+            }
+        } else if (tags.length === 0 && terms.length === 2 && terms[0]!.kind === 'text' && terms[1]!.kind === 'text') {
+            const a = terms[0]!.word.length >= terms[1]!.word.length ? terms[0]!.word : terms[1]!.word;
+            const b = a === terms[0]!.word ? terms[1]!.word : terms[0]!.word;
+            for (let i = 0; i < rows.length; i++) {
+                const row = rows[i]!;
+                const f = row.found;
+                if (f.includes(a) && f.includes(b)) out.push(row);
+            }
+        } else {
+            outer: for (let i = 0; i < rows.length; i++) {
+                const row = rows[i]!;
+                for (let t = 0; t < tags.length; t++) if (!row.keys.has(tags[t]!)) continue outer;
+                for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
+                out.push(row);
+            }
         }
+        derivedSubsets.add(out);
         return out;
     }
 
     const index = indexOfRows(rows);
-    // Pick the smallest exact posting list across pressed tags and musical key filters.
+    // Pick the smallest exact posting list across pressed tags and musical key filters,
+    // building `byTag` / `byKey` only when the query actually uses them.
     let candidates: Int32Array | null = null;
-    for (let t = 0; t < tags.length; t++) {
-        const list = index.byTag.get(tags[t]!);
-        if (!list) return [];
-        if (candidates === null || list.length < candidates.length) candidates = list;
+    if (tags.length > 0) {
+        const byTag = byTagOf(rows, index);
+        for (let t = 0; t < tags.length; t++) {
+            const list = byTag.get(tags[t]!);
+            if (!list) return [];
+            if (candidates === null || list.length < candidates.length) candidates = list;
+        }
     }
     for (let w = 0; w < terms.length; w++) {
         const term = terms[w]!;
         if (term.kind === 'key') {
-            const list = index.byKey.get(term.key);
+            const list = byKeyOf(rows, index).get(term.key);
             if (!list) return [];
             if (candidates === null || list.length < candidates.length) candidates = list;
         } else if (term.kind === 'tagPrefix') {
+            const byTag = byTagOf(rows, index);
             // If exactly one indexed tag starts with this prefix, use its exact posting list.
             let matched: Int32Array | null = null;
             let count = 0;
-            for (const [tag, list] of index.byTag) {
+            for (const [tag, list] of byTag) {
                 if (tag.startsWith(term.prefix)) {
                     matched = list;
                     count++;
@@ -644,7 +692,8 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
         }
     }
     const hasMask = (q0 | q1 | q2 | q3) !== 0;
-    const trigrams = hasMask ? trigramsOf(rows, index) : null;
+    const scanLen = candidates !== null ? candidates.length : rows.length;
+    const trigrams = hasMask && (index.trigrams !== null || scanLen >= TRIGRAM_SCAN_MIN) ? trigramsOf(rows, index) : null;
     const out: ShelfRow[] = [];
 
     if (candidates !== null) {
@@ -681,6 +730,7 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
             out.push(row);
         }
     }
+    derivedSubsets.add(out);
     return out;
 }
 

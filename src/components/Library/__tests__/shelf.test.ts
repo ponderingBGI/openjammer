@@ -248,4 +248,11 @@ it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoice
     const mixedRows = shelfRows([], [mixedDigits], {});
     const expectedMixed = [...mixedRows].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
     expect(mixedRows.map(({ name }) => name)).toEqual(expectedMixed.map(({ name }) => name));
+
+    // Derived subsets returned by searched() narrow cleanly (matching full-table search) across multi-word & faceted queries.
+    const step1 = searched(rowsList, { words: 'track', tags: [] });
+    const step2 = searched(step1, { words: 'track deep', tags: [] });
+    const step3 = searched(step2, { words: 'track deep Am', tags: [] });
+    expect(step2.map(({ id }) => id)).toEqual(searched(rowsList, { words: 'track deep', tags: [] }).map(({ id }) => id));
+    expect(step3.map(({ id }) => id)).toEqual(searched(rowsList, { words: 'track deep Am', tags: [] }).map(({ id }) => id));
 });
