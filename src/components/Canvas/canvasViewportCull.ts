@@ -12,7 +12,7 @@ import type { CablePoint } from '@openjammer/oj-ui';
 import type { GraphNode, Position } from '../../engine/types';
 
 /** Patches at or below this size mount every card and cable without culling. */
-export const CULL_NODE_THRESHOLD = 120;
+export const CULL_NODE_THRESHOLD = 240;
 /** Screen-space pan quantization step: panning inside a bucket causes zero React re-renders. */
 const CULL_BUCKET_PX = 256;
 /** Screen-space overscan margin (> `CardInSight`'s 260px so cards are mounted before activation). */

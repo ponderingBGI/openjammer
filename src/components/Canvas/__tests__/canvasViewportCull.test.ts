@@ -64,7 +64,7 @@ describe('canvasViewportCull', () => {
     });
 
     it('keeps tall measured cards and always-open port panels mounted when their bottom extends into the viewport', () => {
-        const big = makeGridNodes(150);
+        const big = makeGridNodes(CULL_NODE_THRESHOLD + 50);
         // Card starts at y = 0 (far above viewport minY ~ 1500), but measured height is 2000px so its bottom reaches y = 2000.
         big.set('tall', { id: 'tall', type: 'effect', position: { x: 400, y: 0 }, data: {}, ports: [] } as unknown as GraphNode);
         big.set('panel-in', { id: 'panel-in', type: 'input-panel', position: { x: -5000, y: -5000 }, data: {}, ports: [] } as unknown as GraphNode);
