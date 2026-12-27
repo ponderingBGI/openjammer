@@ -82,7 +82,12 @@ pub struct Voice {
     started: u32,
     /// Chunks it has sounded in: 0 before its first.
     begun: u32,
+    /// 1 while left and right oscillator/filter states are identical.
+    mono: u32,
     velocity: f32,
+    hit_vel: f32,
+    hit_touch: f32,
+    hit_val: f32,
     seconds: f32,
     loud: Envelope,
     bright: Envelope,
@@ -137,27 +142,32 @@ const KNOBS: usize = 17;
 const TAPS: usize = 32;
 
 pub struct State {
-    voices: [Voice; VOICES],
-    started: u32,
-    pedal: u32,
-    keys: [Key; HELD],
-    down: u32,
-    knobs: [f32; KNOBS],
-    /// The knobs are where they are set.
-    set: u32,
-    dice: u32,
+    /// Bit `i` is set while `voices[i].stage != IDLE`. Kept at the front of
+    /// `State` so idle nodes touch a single cache line.
+    active: u32,
     /// Frames until the last of a sound has left the filter below.
     tail: u32,
+    /// What is taken off each side so that it rests at zero.
+    rest: [f32; 2],
+    /// 0 while `even[1]`, `odd[1]`, and `rest[1]` mirror side 0 lazily.
+    stereo_out: u32,
+    /// The knobs are where they are set.
+    set: u32,
+    pedal: u32,
+    started: u32,
+    last_key: u32,
+    down: u32,
+    dice: u32,
+    knobs: [f32; KNOBS],
+    keys: [Key; HELD],
     /// Every other sample of the sum, for each side, and those between.
     even: [[f32; TAPS + CHUNK]; 2],
     odd: [[f32; TAPS + CHUNK]; 2],
-    /// What is taken off each side so that it rests at zero.
-    rest: [f32; 2],
-    /// The sum of the voices, by the same four lanes as `pairs`.
+    voices: [Voice; VOICES],
+    /// Per-chunk scratch buffers kept at the tail of `State` so idle nodes never
+    /// touch them and active chunks avoid stack zero-initialization.
     mix: [v128; TWICE],
     hiss: [[f32; TWICE]; 2],
-    /// The oscillators of the four voices that are filtered side by side, two
-    /// and two: left and right of one, then of the other.
     pairs: [[v128; TWICE]; 2],
 }
 
@@ -189,13 +199,38 @@ pub fn process(state: &mut State, p: &Ports) {
     }
     state.pedal = pedal;
     let (left, right) = (p.output_channel(OUT_AUDIO, 0), p.output_channel(OUT_AUDIO, 1));
-    let rests = state.tail == 0 && state.rest.iter().all(|x| abs(*x) < 1.0e-6);
-    if events.is_empty() && rests && state.voices.iter().all(|v| v.stage == IDLE) {
-        // Nothing sounds and nothing starts: silence, for next to no work.
+    if events.is_empty() && state.active == 0 && state.tail == 0 {
+        let rest_l = state.rest[0];
+        let rest_r = if state.stereo_out == 0 { rest_l } else { state.rest[1] };
+        if abs(rest_l) < 1.0e-6 && abs(rest_r) < 1.0e-6 {
+            // Nothing sounds and nothing starts: silence, for next to no work.
+            state.set = 0;
+            state.rest = [0.0; 2];
+            state.stereo_out = 0;
+            left.fill(0.0);
+            right.fill(0.0);
+            return;
+        }
+        // Only the DC blocker tail remains: decay without running the FIR.
         state.set = 0;
-        state.rest = [0.0; 2];
-        left.fill(0.0);
-        right.fill(0.0);
+        let keep = 1.0 - 40.0 / p.sample_rate;
+        let mut r0 = rest_l;
+        for x in left.iter_mut() {
+            r0 *= keep;
+            *x = -r0;
+        }
+        state.rest[0] = if r0.is_finite() { r0 } else { 0.0 };
+        if state.stereo_out == 0 {
+            right.copy_from_slice(left);
+            state.rest[1] = state.rest[0];
+        } else {
+            let mut r1 = rest_r;
+            for x in right.iter_mut() {
+                r1 *= keep;
+                *x = -r1;
+            }
+            state.rest[1] = if r1.is_finite() { r1 } else { 0.0 };
+        }
         return;
     }
     let s = Settings {
@@ -238,6 +273,7 @@ pub fn process(state: &mut State, p: &Ports) {
         state.set = 1;
         state.knobs = goal;
     }
+    let mut cached_shared: Option<(usize, Shared)> = None;
     let (mut from, mut next) = (0, 0);
     while from < p.frames {
         while next < events.len() && events[next].frame as usize <= from {
@@ -250,11 +286,16 @@ pub fn process(state: &mut State, p: &Ports) {
         if next < events.len() {
             to = to.min(events[next].frame as usize);
         }
-        let toward = 1.0 - exp2(-300.0 * (to - from) as f32 / s.rate);
-        for (knob, goal) in state.knobs.iter_mut().zip(goal) {
-            *knob += (goal - *knob) * toward;
+        let len = to - from;
+        let settled = state.knobs == goal;
+        if !settled {
+            let toward = 1.0 - exp2(-300.0 * len as f32 / s.rate);
+            for (knob, goal) in state.knobs.iter_mut().zip(goal) {
+                *knob += (goal - *knob) * toward;
+            }
+            cached_shared = None;
         }
-        chunk(state, &s, &mut left[from..to], &mut right[from..to]);
+        chunk(state, &s, &mut cached_shared, &mut left[from..to], &mut right[from..to]);
         from = to;
     }
 }
@@ -272,7 +313,11 @@ fn hear(state: &mut State, s: &Settings, note: Note) {
             forget(state, |held| held.key == key && held.channel == channel);
         }
         let below = state.down.checked_sub(1).map(|top| state.keys[top as usize]);
-        for voice in state.voices.iter_mut() {
+        let mut mask = state.active;
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let voice = &mut state.voices[i];
             if voice.stage != PLAYING || voice.key != key || voice.channel != channel {
                 continue;
             }
@@ -301,7 +346,20 @@ fn hear(state: &mut State, s: &Settings, note: Note) {
         }
         state.keys[state.down as usize] = Key { key, channel, up: 0 };
         state.down += 1;
-        if let Some(voice) = state.voices.iter_mut().filter(|v| sounds(v)).max_by_key(|v| v.started) {
+        let mut best: Option<usize> = None;
+        let mut best_started = 0u32;
+        let mut mask = state.active;
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let v = &state.voices[i];
+            if sounds(v) && (best.is_none() || v.started > best_started) {
+                best = Some(i);
+                best_started = v.started;
+            }
+        }
+        if let Some(i) = best {
+            let voice = &mut state.voices[i];
             if voice.stage == PLAYING {
                 // One key after the other without a gap: it goes there.
                 voice.turn_to(key, channel, s.glide);
@@ -316,19 +374,28 @@ fn hear(state: &mut State, s: &Settings, note: Note) {
         }
     } else {
         state.down = 0;
-        let same = |v: &&mut Voice| sounds(v) && v.key == key && v.channel == channel;
-        if let Some(voice) = state.voices.iter_mut().find(same) {
-            // It rises again from where it is, as an analogue one does.
-            return strike(voice);
+        let mut mask = state.active;
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let voice = &mut state.voices[i];
+            if sounds(voice) && voice.key == key && voice.channel == channel {
+                // It rises again from where it is, as an analogue one does.
+                return strike(voice);
+            }
         }
     }
-    let slot = free(&mut state.voices);
-    let last = state.voices.iter().max_by_key(|v| v.started).map(|v| (v.started, v.key));
+    let slot = free(&mut state.voices, state.active);
+    let prev = (state.started > 0).then_some(state.last_key);
     state.started += 1;
+    state.last_key = key;
     let started = state.started;
+    state.active |= 1u32 << slot;
     let voice = &mut state.voices[slot];
     voice.started = started;
     voice.begun = 0;
+    voice.mono = 1;
+    voice.hit_touch = -1.0;
     voice.seconds = 0.0;
     voice.loud.level = 0.0;
     voice.bright.level = 0.0;
@@ -337,16 +404,18 @@ fn hear(state: &mut State, s: &Settings, note: Note) {
     voice.was = 0.0;
     // Alone, an oscillator starts where its wave crosses zero, each time the
     // same. Many start anywhere, or they would all rise as one.
-    for (lane, phase) in voice.phase.iter_mut().enumerate() {
-        *phase = match (s.unison, lane) {
-            (1, 3) => 0xd000_0000,
-            (1, _) | (_, 0) => 1 << 31,
-            _ => scatter(started * 16 + lane as u32),
-        };
+    if s.unison == 1 {
+        voice.phase = [1 << 31; LANES];
+        voice.phase[3] = 0xd000_0000;
+    } else {
+        voice.phase[0] = 1 << 31;
+        for lane in 1..LANES {
+            voice.phase[lane] = scatter(started * 16 + lane as u32);
+        }
     }
     strike(voice);
     voice.turn_to(key, channel, 0.0);
-    if let Some((1.., from)) = last {
+    if let Some(from) = prev {
         if !s.mono && s.glide > 0.0 {
             voice.pitch = from as f32;
             voice.turn_to(key, channel, s.glide);
@@ -380,7 +449,11 @@ fn forget(state: &mut State, gone: impl Fn(&Key) -> bool) {
 /// The pedal goes up: what only it held is let go.
 fn lift(state: &mut State) {
     forget(state, |held| held.up == 1);
-    for voice in state.voices.iter_mut() {
+    let mut mask = state.active;
+    while mask != 0 {
+        let i = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        let voice = &mut state.voices[i];
         if voice.stage == PLAYING && voice.held == 1 {
             voice.stage = RELEASING;
         }
@@ -389,8 +462,20 @@ fn lift(state: &mut State) {
 
 /// A place for a new voice. When all sound, the quietest of those that die
 /// away goes, or else the oldest.
-fn free(voices: &mut [Voice; VOICES]) -> usize {
-    let sounding = voices.iter().filter(|v| v.stage == PLAYING || v.stage == RELEASING).count();
+fn free(voices: &mut [Voice; VOICES], active: u32) -> usize {
+    if active != u32::MAX && active.count_ones() < NOTES as u32 {
+        return (!active).trailing_zeros() as usize;
+    }
+    let mut sounding = 0usize;
+    let mut mask = active;
+    while mask != 0 {
+        let i = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        let s = voices[i].stage;
+        if s == PLAYING || s == RELEASING {
+            sounding += 1;
+        }
+    }
     if sounding >= NOTES {
         let quiet = voices.iter_mut().filter(|v| v.stage == RELEASING).min_by(|a, b| a.was.total_cmp(&b.was));
         let goes = match quiet {
@@ -402,6 +487,9 @@ fn free(voices: &mut [Voice; VOICES]) -> usize {
             voice.loud.level = voice.was;
             voice.seconds = 0.0;
         }
+    }
+    if active != u32::MAX {
+        return (!active).trailing_zeros() as usize;
     }
     let rank = |v: &Voice| if v.stage == STOLEN { v.was } else { f32::MAX };
     let mut best = 0;
@@ -419,6 +507,7 @@ fn free(voices: &mut [Voice; VOICES]) -> usize {
 /// What all voices of a chunk share.
 struct Shared {
     seconds: f32,
+    main: Four,
     /// How much sine, triangle, saw and second saw make each oscillator, by
     /// four lanes; the second saw makes the square.
     shape: [[Four; 4]; 4],
@@ -432,6 +521,8 @@ struct Shared {
     into: f32,
     back: f32,
     out: f32,
+    filter_toward: f32,
+    sings: f32,
     loud: Pace,
     bright: Pace,
     ends: Pace,
@@ -440,82 +531,408 @@ struct Shared {
 type Four = [f32; 4];
 
 /// Work out up to `CHUNK` frames.
-fn chunk(state: &mut State, s: &Settings, left: &mut [f32], right: &mut [f32]) {
+fn chunk(
+    state: &mut State,
+    s: &Settings,
+    cached_shared: &mut Option<(usize, Shared)>,
+    left: &mut [f32],
+    right: &mut [f32],
+) {
     let frames = left.len();
     let twice = frames * 2;
-    let k = state.knobs;
-    let seconds = frames as f32 / s.rate;
-    let shared = share(&k, s, seconds);
-    if k[NOISE] > 1.0e-4 {
-        hiss(&mut state.hiss, &mut state.dice, k[NOISE], k[SPREAD]);
-    }
     let mut going = [0usize; VOICES];
     let mut count = 0;
-    for (i, voice) in state.voices.iter().enumerate() {
-        if voice.stage != IDLE {
-            going[count] = i;
-            count += 1;
+    let mut mask = state.active;
+    while mask != 0 {
+        let i = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        going[count] = i;
+        count += 1;
+    }
+    if count == 0 {
+        if state.tail == 0 {
+            let keep = 1.0 - 40.0 / s.rate;
+            let mut r0 = state.rest[0];
+            for x in left.iter_mut() {
+                r0 *= keep;
+                *x = -r0;
+            }
+            state.rest[0] = if r0.is_finite() { r0 } else { 0.0 };
+            if state.stereo_out == 0 {
+                right.copy_from_slice(left);
+                state.rest[1] = state.rest[0];
+            } else {
+                let mut r1 = state.rest[1];
+                for x in right.iter_mut() {
+                    r1 *= keep;
+                    *x = -r1;
+                }
+                state.rest[1] = if r1.is_finite() { r1 } else { 0.0 };
+            }
+            return;
+        }
+        state.tail = state.tail.saturating_sub(frames as u32);
+        let slip = 40.0 / s.rate;
+        let sides = if state.stereo_out == 0 { 1 } else { 2 };
+        for side in 0..sides {
+            let out = if side == 0 { &mut *left } else { &mut *right };
+            let (even, odd) = (&mut state.even[side], &mut state.odd[side]);
+            even[TAPS..TAPS + frames].fill(0.0);
+            odd[TAPS..TAPS + frames].fill(0.0);
+            down(even, odd, out);
+            even.copy_within(frames..frames + TAPS, 0);
+            odd.copy_within(frames..frames + TAPS, 0);
+            let mut rest = state.rest[side];
+            for x in out.iter_mut() {
+                rest += (*x - rest) * slip;
+                *x -= rest;
+            }
+            state.rest[side] = if rest.is_finite() { rest } else { 0.0 };
+        }
+        if sides == 1 {
+            right.copy_from_slice(left);
+            state.rest[1] = state.rest[0];
+        }
+        return;
+    }
+
+    let k = state.knobs;
+    let seconds = frames as f32 / s.rate;
+    let shared = match cached_shared {
+        Some((len, cached)) if *len == frames => cached,
+        slot => {
+            *slot = Some((frames, share(&k, s, seconds)));
+            &slot.as_ref().unwrap().1
+        }
+    };
+    let has_noise = k[NOISE] > 1.0e-4;
+    let is_mono_knobs = (s.unison == 1 || k[SPREAD] == 0.0)
+        && (k[WOBBLE] == 0.0 || k[SPREAD] == 0.0)
+        && (!has_noise || k[SPREAD] == 0.0);
+    let mut all_mono = is_mono_knobs;
+    if !is_mono_knobs {
+        for &i in &going[..count] {
+            state.voices[i].mono = 0;
+        }
+    } else {
+        for &i in &going[..count] {
+            if state.voices[i].mono == 0 {
+                all_mono = false;
+                break;
+            }
         }
     }
-    let nothing = f32x4_splat(0.0);
-    state.mix = [nothing; TWICE];
-    for some in going[..count].chunks(4) {
-        let mut filters = [Filter::new(), Filter::new()];
-        for (at, &i) in some.iter().enumerate() {
-            let (pair, filter, at) = (&mut state.pairs[at / 2][..twice], &mut filters[at / 2], at % 2);
-            if at == 0 {
-                pair.fill(nothing);
-            }
+    let lanes = shared.lanes;
+
+    // Fast path for a single active mono-symmetric voice: zero v128 scratch
+    // arrays, direct oscillator -> scalar ladder -> even/odd output.
+    if all_mono && count == 1 {
+        let i = going[0];
+        let mut osc_buf = [0.0f32; TWICE];
+        let (tuned, gain);
+        {
             let voice = &mut state.voices[i];
-            let gain = control(voice, s, &shared, &k);
+            gain = control(voice, s, shared, &k);
+            if voice.stage == IDLE {
+                state.active &= !(1u32 << i);
+            }
             let mut step = [0.0f32; LANES];
-            let key = turns_of(voice, s, &shared, &k, &mut step);
-            let toward = if voice.begun == 0 { 1.0 } else { 0.1 };
-            for (own, shared) in voice.gain.iter_mut().zip(&shared.gain) {
-                for (own, goal) in own.iter_mut().zip(shared) {
-                    *own += (goal - *own) * toward;
+            let key = turns_of(voice, s, shared, &k, &mut step);
+            if voice.begun == 0 {
+                voice.gain[0][..lanes].copy_from_slice(&shared.gain[0][..lanes]);
+                voice.gain[1][..lanes].copy_from_slice(&shared.gain[0][..lanes]);
+            } else {
+                for l in 0..lanes {
+                    let g = voice.gain[0][l] + (shared.gain[0][l] - voice.gain[0][l]) * 0.1;
+                    voice.gain[0][l] = g;
+                    voice.gain[1][l] = g;
                 }
             }
-            for four in 0..shared.lanes.div_ceil(4) {
-                oscillate(voice, four, &step, &shared.shape[four], k[WIDTH], pair, at);
+            if lanes == 2 && voice.gain[0][0] == 0.0 {
+                waves_single(
+                    &mut voice.phase[1],
+                    step[1],
+                    &shared.main,
+                    k[WIDTH],
+                    voice.gain[0][1],
+                    &mut osc_buf[..twice],
+                );
+            } else {
+                let mut tmp = [f32x4_splat(0.0); TWICE];
+                for four in 0..lanes.div_ceil(4) {
+                    oscillate(voice, four, &step, &shared.shape[four], k[WIDTH], &mut tmp[..twice], 0);
+                }
+                for (dst, v) in osc_buf[..twice].iter_mut().zip(&tmp[..twice]) {
+                    *dst = f32x4_extract_lane::<0>(*v);
+                }
             }
-            if k[NOISE] > 1.0e-4 {
-                add_hiss(pair, &state.hiss, at);
+            if has_noise {
+                let scale = k[NOISE] / 2_147_483_648.0;
+                let mut dice = state.dice;
+                for dst in osc_buf[..twice].iter_mut() {
+                    dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let a = dice as i32 as f32 * scale;
+                    // Keep LCG cadence identical to `hiss` (two rolls per sample).
+                    dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    *dst += a;
+                }
+                state.dice = dice;
             }
-            let tuned = tune(voice, s, &shared, &k, key);
-            filter.take(voice, at, tuned, gain, frames);
+            tuned = tune_mono(voice, s, shared, &k, key);
             voice.begun = 1;
         }
-        let mix = &mut state.mix[..twice];
-        if some.len() > 2 {
-            ladder(&mut filters, &state.pairs, &shared, mix);
-        } else {
-            let ([one, _], [pair, _]) = (&mut filters, &state.pairs);
-            ladder(core::array::from_mut(one), core::array::from_ref(pair), &shared, mix);
+        let voice = &mut state.voices[i];
+        ladder_one_mono(
+            voice,
+            &osc_buf[..twice],
+            tuned,
+            gain,
+            frames,
+            shared,
+            &mut state.even[0][TAPS..TAPS + frames],
+            &mut state.odd[0][TAPS..TAPS + frames],
+        );
+        state.tail = TAPS as u32;
+        if state.stereo_out == 0 {
+            let (even, odd) = (&mut state.even[0], &mut state.odd[0]);
+            down(even, odd, left);
+            even.copy_within(frames..frames + TAPS, 0);
+            odd.copy_within(frames..frames + TAPS, 0);
+            let slip = 40.0 / s.rate;
+            let mut rest = state.rest[0];
+            for x in left.iter_mut() {
+                rest += (*x - rest) * slip;
+                *x -= rest;
+            }
+            state.rest[0] = if rest.is_finite() { rest } else { 0.0 };
+            state.rest[1] = state.rest[0];
+            right.copy_from_slice(left);
+            return;
         }
-        for (at, &i) in some.iter().enumerate() {
-            filters[at / 2].give(&mut state.voices[i], at % 2);
-        }
+        let [e0, e1] = &mut state.even;
+        e1[TAPS..TAPS + frames].copy_from_slice(&e0[TAPS..TAPS + frames]);
+        let [o0, o1] = &mut state.odd;
+        o1[TAPS..TAPS + frames].copy_from_slice(&o0[TAPS..TAPS + frames]);
+        finish_stereo(state, s, frames, left, right);
+        return;
     }
-    state.tail = if count > 0 { TAPS as u32 } else { state.tail.saturating_sub(frames as u32) };
-    for (side, out) in [left, right].into_iter().enumerate() {
-        let (even, odd) = (&mut state.even[side], &mut state.odd[side]);
+
+    if has_noise {
+        hiss(&mut state.hiss, &mut state.dice, k[NOISE], k[SPREAD]);
+    }
+    let nothing = f32x4_splat(0.0);
+
+    if all_mono {
+        let mut osc_buf = [0.0f32; TWICE];
+        let mut first_batch = true;
+        for some in going[..count].chunks(8) {
+            let mut filters = [Filter::new(), Filter::new()];
+            for (at, &i) in some.iter().enumerate() {
+                let (pair, filter, lane) = (&mut state.pairs[at / 4][..twice], &mut filters[at / 4], at % 4);
+                let voice = &mut state.voices[i];
+                let gain = control(voice, s, shared, &k);
+                if voice.stage == IDLE {
+                    state.active &= !(1u32 << i);
+                }
+                let mut step = [0.0f32; LANES];
+                let key = turns_of(voice, s, shared, &k, &mut step);
+                if voice.begun == 0 {
+                    voice.gain[0][..lanes].copy_from_slice(&shared.gain[0][..lanes]);
+                    voice.gain[1][..lanes].copy_from_slice(&shared.gain[0][..lanes]);
+                } else {
+                    for l in 0..lanes {
+                        let g = voice.gain[0][l] + (shared.gain[0][l] - voice.gain[0][l]) * 0.1;
+                        voice.gain[0][l] = g;
+                        voice.gain[1][l] = g;
+                    }
+                }
+                if lanes == 2 && voice.gain[0][0] == 0.0 {
+                    waves_single(
+                        &mut voice.phase[1],
+                        step[1],
+                        &shared.main,
+                        k[WIDTH],
+                        voice.gain[0][1],
+                        &mut osc_buf[..twice],
+                    );
+                    if has_noise {
+                        for (o, &n) in osc_buf[..twice].iter_mut().zip(&state.hiss[0][..twice]) {
+                            *o += n;
+                        }
+                    }
+                    put_mono_lane(pair, &osc_buf[..twice], lane);
+                } else {
+                    let mut tmp = [nothing; TWICE];
+                    for four in 0..lanes.div_ceil(4) {
+                        oscillate(voice, four, &step, &shared.shape[four], k[WIDTH], &mut tmp[..twice], 0);
+                    }
+                    for (t, v) in tmp[..twice].iter().enumerate() {
+                        let mut sample = f32x4_extract_lane::<0>(*v);
+                        if has_noise {
+                            sample += state.hiss[0][t];
+                        }
+                        osc_buf[t] = sample;
+                    }
+                    put_mono_lane(pair, &osc_buf[..twice], lane);
+                }
+                let tuned = tune_mono(voice, s, shared, &k, key);
+                filter.take_mono(voice, lane, tuned, gain, frames);
+                voice.begun = 1;
+            }
+            let mix = &mut state.mix[..twice];
+            if some.len() > 4 {
+                ladder(&mut filters, &state.pairs, shared, mix, first_batch);
+            } else {
+                let ([one, _], [pair, _]) = (&mut filters, &state.pairs);
+                ladder(core::array::from_mut(one), core::array::from_ref(pair), shared, mix, first_batch);
+            }
+            first_batch = false;
+            for (at, &i) in some.iter().enumerate() {
+                filters[at / 4].give_mono(&mut state.voices[i], at % 4);
+            }
+        }
+        state.tail = TAPS as u32;
+        if state.stereo_out == 0 {
+            let (even, odd) = (&mut state.even[0], &mut state.odd[0]);
+            for (i, two) in state.mix[..twice].as_chunks::<2>().0.iter().enumerate() {
+                let a = store(two[0]);
+                let b = store(two[1]);
+                even[TAPS + i] = (a[0] + a[1]) + (a[2] + a[3]);
+                odd[TAPS + i] = (b[0] + b[1]) + (b[2] + b[3]);
+            }
+            down(even, odd, left);
+            even.copy_within(frames..frames + TAPS, 0);
+            odd.copy_within(frames..frames + TAPS, 0);
+            let slip = 40.0 / s.rate;
+            let mut rest = state.rest[0];
+            for x in left.iter_mut() {
+                rest += (*x - rest) * slip;
+                *x -= rest;
+            }
+            state.rest[0] = if rest.is_finite() { rest } else { 0.0 };
+            state.rest[1] = state.rest[0];
+            right.copy_from_slice(left);
+            return;
+        }
+        for (i, two) in state.mix[..twice].as_chunks::<2>().0.iter().enumerate() {
+            let a = store(two[0]);
+            let b = store(two[1]);
+            let ev = (a[0] + a[1]) + (a[2] + a[3]);
+            let od = (b[0] + b[1]) + (b[2] + b[3]);
+            state.even[0][TAPS + i] = ev;
+            state.even[1][TAPS + i] = ev;
+            state.odd[0][TAPS + i] = od;
+            state.odd[1][TAPS + i] = od;
+        }
+    } else {
+        if state.stereo_out == 0 {
+            state.even[1] = state.even[0];
+            state.odd[1] = state.odd[0];
+            state.rest[1] = state.rest[0];
+            state.stereo_out = 1;
+        }
+        let mut first_batch = true;
+        for some in going[..count].chunks(4) {
+            let mut filters = [Filter::new(), Filter::new()];
+            for (at, &i) in some.iter().enumerate() {
+                let (pair, filter, at) = (&mut state.pairs[at / 2][..twice], &mut filters[at / 2], at % 2);
+                if at == 0 {
+                    pair.fill(nothing);
+                }
+                let voice = &mut state.voices[i];
+                let gain = control(voice, s, shared, &k);
+                if voice.stage == IDLE {
+                    state.active &= !(1u32 << i);
+                }
+                let mut step = [0.0f32; LANES];
+                let key = turns_of(voice, s, shared, &k, &mut step);
+                if voice.begun == 0 {
+                    voice.gain[0][..lanes].copy_from_slice(&shared.gain[0][..lanes]);
+                    voice.gain[1][..lanes].copy_from_slice(&shared.gain[1][..lanes]);
+                } else {
+                    for side in 0..2 {
+                        for l in 0..lanes {
+                            voice.gain[side][l] += (shared.gain[side][l] - voice.gain[side][l]) * 0.1;
+                        }
+                    }
+                }
+                for four in 0..lanes.div_ceil(4) {
+                    oscillate(voice, four, &step, &shared.shape[four], k[WIDTH], pair, at);
+                }
+                if has_noise {
+                    add_hiss(pair, &state.hiss, at);
+                }
+                let tuned = tune(voice, s, shared, &k, key);
+                filter.take(voice, at, tuned, gain, frames);
+                voice.begun = 1;
+            }
+            let mix = &mut state.mix[..twice];
+            if some.len() > 2 {
+                ladder(&mut filters, &state.pairs, shared, mix, first_batch);
+            } else {
+                let ([one, _], [pair, _]) = (&mut filters, &state.pairs);
+                ladder(core::array::from_mut(one), core::array::from_ref(pair), shared, mix, first_batch);
+            }
+            first_batch = false;
+            for (at, &i) in some.iter().enumerate() {
+                filters[at / 2].give(&mut state.voices[i], at % 2);
+            }
+        }
+        state.tail = TAPS as u32;
         for (i, two) in state.mix[..twice].as_chunks::<2>().0.iter().enumerate() {
             let [a, b] = two.map(store);
-            even[TAPS + i] = a[side] + a[side + 2];
-            odd[TAPS + i] = b[side] + b[side + 2];
+            state.even[0][TAPS + i] = a[0] + a[2];
+            state.odd[0][TAPS + i] = b[0] + b[2];
+            state.even[1][TAPS + i] = a[1] + a[3];
+            state.odd[1][TAPS + i] = b[1] + b[3];
         }
+    }
+
+    finish_stereo(state, s, frames, left, right);
+}
+
+#[inline(always)]
+fn finish_stereo(state: &mut State, s: &Settings, frames: usize, left: &mut [f32], right: &mut [f32]) {
+    let slip = 40.0 / s.rate;
+    for (side, out) in [left, right].into_iter().enumerate() {
+        let (even, odd) = (&mut state.even[side], &mut state.odd[side]);
         down(even, odd, out);
         even.copy_within(frames..frames + TAPS, 0);
         odd.copy_within(frames..frames + TAPS, 0);
         // A pulse that is not half and half pushes the filter to one side.
-        let slip = 40.0 / s.rate;
         let mut rest = state.rest[side];
         for x in out.iter_mut() {
             rest += (*x - rest) * slip;
             *x -= rest;
         }
         state.rest[side] = if rest.is_finite() { rest } else { 0.0 };
+    }
+}
+
+/// Write a single mono voice's oversampled buffer into `lane` of `pair`.
+#[inline(always)]
+fn put_mono_lane(pair: &mut [v128], vals: &[f32], lane: usize) {
+    match lane {
+        0 => {
+            for (dst, &v) in pair.iter_mut().zip(vals) {
+                *dst = f32x4(v, 0.0, 0.0, 0.0);
+            }
+        }
+        1 => {
+            for (dst, &v) in pair.iter_mut().zip(vals) {
+                *dst = f32x4_replace_lane::<1>(*dst, v);
+            }
+        }
+        2 => {
+            for (dst, &v) in pair.iter_mut().zip(vals) {
+                *dst = f32x4_replace_lane::<2>(*dst, v);
+            }
+        }
+        _ => {
+            for (dst, &v) in pair.iter_mut().zip(vals) {
+                *dst = f32x4_replace_lane::<3>(*dst, v);
+            }
+        }
     }
 }
 
@@ -551,55 +968,69 @@ fn share(k: &[f32; KNOBS], s: &Settings, seconds: f32) -> Shared {
         (wave - 1.0).clamp(0.0, 1.0) * trim,
         square * trim,
     ];
+    let has_second = k[SECOND] > 1.0e-4;
+    let lanes = 1 + PLACED[s.unison - 1][has_second as usize];
     // The sub is a triangle.
     let sub = [0.0, if k[SUB] > 1.0e-4 { 1.0 } else { main[1] }, 0.0, 0.0];
     let mut shape = [[[0.0; 4]; 4]; 4];
-    for (four, shape) in shape.iter_mut().enumerate() {
-        for (part, lanes) in shape.iter_mut().enumerate() {
-            *lanes = [main[part]; 4];
+    for (four, shape) in shape[..lanes.div_ceil(4)].iter_mut().enumerate() {
+        for (part, lane_arr) in shape.iter_mut().enumerate() {
+            *lane_arr = [main[part]; 4];
             if four == 0 {
-                lanes[0] = sub[part];
+                lane_arr[0] = sub[part];
             }
         }
     }
-    // One in the middle is louder than those beside it, so that they never
-    // cancel each other out.
-    let many = s.unison as f32;
-    let odd = s.unison > 1 && s.unison % 2 == 1;
-    let each = if odd { root((1.0 - 1.7 / many) / (many - 1.0)) } else { 1.0 / root(many) };
     let mut off = [1.0; LANES];
-    let second = exp2(k[INTERVAL] / 12.0);
+    let second = if has_second { exp2(k[INTERVAL] / 12.0) } else { 1.0 };
     let mut gain = [[0.0; LANES]; 2];
     gain[0][0] = k[SUB];
     gain[1][0] = k[SUB];
-    for n in 0..s.unison {
-        let (at, side) = (PLACES[s.unison - 1][n], SIDES[s.unison - 1][n] * k[SPREAD]);
-        // The second leans the other way.
-        let [one, two] = PLACED[n];
-        off[one] = exp2(at * k[DETUNE] / 2400.0);
-        off[two] = second * exp2(-at * k[DETUNE] / 2400.0);
-        let each = if odd && n == 0 { root(1.7 / many) } else { each };
-        for (lane, side, level) in [(one, side, each * k[FIRST]), (two, -side, each * k[SECOND])] {
-            // Equal power from side to side, 1 on both in the middle.
-            gain[0][lane] = level * root(1.0 - side);
-            gain[1][lane] = level * root(1.0 + side);
+    if s.unison == 1 {
+        off[3] = second;
+        gain[0][1] = k[FIRST];
+        gain[1][1] = k[FIRST];
+        gain[0][3] = k[SECOND];
+        gain[1][3] = k[SECOND];
+    } else {
+        // One in the middle is louder than those beside it, so that they never
+        // cancel each other out.
+        let many = s.unison as f32;
+        let odd = s.unison % 2 == 1;
+        let each = if odd { root((1.0 - 1.7 / many) / (many - 1.0)) } else { 1.0 / root(many) };
+        for n in 0..s.unison {
+            let (at, side) = (PLACES[s.unison - 1][n], SIDES[s.unison - 1][n] * k[SPREAD]);
+            // The second leans the other way.
+            let [one, two] = PLACED[n];
+            off[one] = exp2(at * k[DETUNE] / 2400.0);
+            off[two] = second * exp2(-at * k[DETUNE] / 2400.0);
+            let each = if odd && n == 0 { root(1.7 / many) } else { each };
+            for (lane, side, level) in [(one, side, each * k[FIRST]), (two, -side, each * k[SECOND])] {
+                // Equal power from side to side, 1 on both in the middle.
+                gain[0][lane] = level * root(1.0 - side);
+                gain[1][lane] = level * root(1.0 + side);
+            }
         }
     }
     // Low resonance thins the bass of a ladder; some of it is given back.
     let back = 4.15 * k[RESONANCE];
     let given = 1.0 + 0.15 * back;
+    let r = k[RESONANCE];
     Shared {
         seconds,
+        main,
         shape,
-        lanes: 1 + PLACED[s.unison - 1][(k[SECOND] > 1.0e-4) as usize],
+        lanes,
         off,
         gain,
         into: k[DRIVE] * given,
         back,
         out: given * (1.0 + k[DRIVE]) / (1.5 * k[DRIVE]),
+        filter_toward: 1.0 - exp2(-2000.0 * seconds),
+        sings: 1.0 + 0.11 * r * r * r,
         loud: Pace::new(seconds, s.attack, s.decay, s.sustain),
         bright: Pace::new(seconds, s.filter_attack, s.filter_decay, s.filter_sustain),
-        ends: Pace::new(seconds, 1.0, s.release, 0.0),
+        ends: Pace { attack: 0.0, decay: exp2(-6.644 * seconds / s.release), sustain: 0.0 },
     }
 }
 
@@ -631,14 +1062,18 @@ fn control(voice: &mut Voice, s: &Settings, shared: &Shared, k: &[f32; KNOBS]) -
     voice.pitch = if abs(move_by) >= abs(away) { goal } else { voice.pitch + move_by };
     voice.slow += s.slow * (1.0 + 0.05 * odds(voice.started, 3)) * seconds;
     voice.slow -= voice.slow as i32 as f32;
-    // Loudness goes with the logarithm of the velocity, as it is heard.
-    let hit = exp2(1.2 * s.touch * log2(voice.velocity.max(0.008) / MIDDLE * 128.0) - 8.4 * s.touch);
     let ends = voice.loud.rising == 0 && voice.loud.level < SILENCE;
     if ends && (voice.stage == RELEASING || s.sustain < SILENCE) {
         voice.stage = IDLE;
         return 0.0;
     }
-    let goal = voice.loud.level * hit * k[LEVEL] * shared.out;
+    // Loudness goes with the logarithm of the velocity, as it is heard.
+    if voice.hit_vel != voice.velocity || voice.hit_touch != s.touch {
+        voice.hit_vel = voice.velocity;
+        voice.hit_touch = s.touch;
+        voice.hit_val = exp2(1.2 * s.touch * log2(voice.velocity.max(0.008) / MIDDLE * 128.0) - 8.4 * s.touch);
+    }
+    let goal = voice.loud.level * voice.hit_val * k[LEVEL] * shared.out;
     // A key struck again may be harder: over a few chunks, not at once.
     if voice.begun == 0 { goal } else { voice.was + (goal - voice.was) * 0.7 }
 }
@@ -650,13 +1085,19 @@ fn turns_of(voice: &Voice, s: &Settings, shared: &Shared, k: &[f32; KNOBS], step
     let (own, time) = (voice.started, voice.seconds);
     let walk = sine(time * (0.11 + 0.05 * odds(own, 1)) + 0.5 + 0.5 * odds(own, 2));
     let drift = 0.006 * odds(own, 0) + 0.006 * walk;
-    let grown = if s.onset > 0.0 { (time / s.onset).min(1.0) } else { 1.0 };
-    let key = voice.pitch + k[TUNE] + drift + k[VIBRATO] * grown * grown * sine(voice.slow);
+    let vib = if k[VIBRATO] != 0.0 {
+        let grown = if s.onset > 0.0 { (time / s.onset).min(1.0) } else { 1.0 };
+        k[VIBRATO] * grown * grown * sine(voice.slow)
+    } else {
+        0.0
+    };
+    let key = voice.pitch + k[TUNE] + drift + vib;
     let turns = key_hz(key) / (2.0 * s.rate);
-    for (step, off) in step.iter_mut().zip(shared.off) {
-        *step = (turns * off).clamp(1.0e-6, 0.24);
-    }
     step[0] = 0.5 * turns;
+    let limit = shared.lanes.div_ceil(4) * 4;
+    for l in 1..limit {
+        step[l] = (turns * shared.off[l]).clamp(1.0e-6, 0.24);
+    }
     key
 }
 
@@ -669,18 +1110,23 @@ fn tune(voice: &mut Voice, s: &Settings, shared: &Shared, k: &[f32; KNOBS], key:
         + k[SWEEP] * voice.bright.level * hit
         + 1.6 * s.touch * over
         + 0.03 * odds(voice.started, 4);
+    let toward = if voice.begun == 0 { 1.0 } else { shared.filter_toward };
+    let pi_over_2r = core::f32::consts::PI / (2.0 * s.rate);
+    let max_hz = 0.45 * s.rate;
     let mut tuned = [0.0; 2];
     for (side, tuned) in tuned.iter_mut().enumerate() {
         // The right side's slow wave is a quarter turn off, as far as spread
         // goes, so that the sound moves from side to side.
-        let slow = voice.slow + side as f32 * 0.25 * k[SPREAD];
-        let goal = middle + k[WOBBLE] * sine(slow);
-        let toward = if voice.begun == 0 { 1.0 } else { 1.0 - exp2(-2000.0 * shared.seconds) };
+        let wobble = if k[WOBBLE] != 0.0 {
+            k[WOBBLE] * sine(voice.slow + side as f32 * 0.25 * k[SPREAD])
+        } else {
+            0.0
+        };
+        let goal = middle + wobble;
         voice.open[side] += (goal - voice.open[side]) * toward;
         // The bends slow a ladder that sings: a little higher puts it right.
-        let sings = 1.0 + 0.11 * k[RESONANCE] * k[RESONANCE] * k[RESONANCE];
-        let hz = (exp2(voice.open[side].clamp(4.0, 14.4)) * sings).min(0.45 * s.rate);
-        *tuned = tan(core::f32::consts::PI * hz / (2.0 * s.rate));
+        let hz = (exp2(voice.open[side].clamp(4.0, 14.4)) * shared.sings).min(max_hz);
+        *tuned = tan(pi_over_2r * hz);
         if voice.begun == 0 {
             voice.tuned[side] = *tuned;
         }
@@ -688,8 +1134,30 @@ fn tune(voice: &mut Voice, s: &Settings, shared: &Shared, k: &[f32; KNOBS], key:
     tuned
 }
 
-/// Two voices' filters, as they go through a chunk: lanes 0 and 1 are the
-/// first voice's left and right, 2 and 3 the second's.
+/// Mono-symmetric filter tuning: computes side 0 and mirrors to side 1.
+fn tune_mono(voice: &mut Voice, s: &Settings, shared: &Shared, k: &[f32; KNOBS], key: f32) -> f32 {
+    let over = voice.velocity - MIDDLE;
+    let hit = (1.0 + 1.2 * s.touch * over).max(0.0);
+    let wobble = if k[WOBBLE] != 0.0 { k[WOBBLE] * sine(voice.slow) } else { 0.0 };
+    let goal = k[CUTOFF]
+        + s.follow * (key - 60.0) / 12.0
+        + k[SWEEP] * voice.bright.level * hit
+        + 1.6 * s.touch * over
+        + 0.03 * odds(voice.started, 4)
+        + wobble;
+    let toward = if voice.begun == 0 { 1.0 } else { shared.filter_toward };
+    voice.open[0] += (goal - voice.open[0]) * toward;
+    voice.open[1] = voice.open[0];
+    let hz = (exp2(voice.open[0].clamp(4.0, 14.4)) * shared.sings).min(0.45 * s.rate);
+    let tuned = tan(core::f32::consts::PI * hz / (2.0 * s.rate));
+    if voice.begun == 0 {
+        voice.tuned = [tuned; 2];
+    }
+    tuned
+}
+
+/// Two voices' filters (stereo) or four voices' filters (mono), as they go
+/// through a chunk.
 struct Filter {
     tuned: Four,
     tuning: Four,
@@ -720,6 +1188,19 @@ impl Filter {
         voice.was = gain;
     }
 
+    fn take_mono(&mut self, voice: &mut Voice, lane: usize, tuned: f32, gain: f32, frames: usize) {
+        let part = 0.5 / frames as f32;
+        self.tuned[lane] = voice.tuned[0];
+        self.tuning[lane] = (tuned - voice.tuned[0]) * part;
+        self.gain[lane] = voice.was;
+        self.slope[lane] = (gain - voice.was) * part;
+        for (held, own) in self.held.iter_mut().zip(voice.ladder[0]) {
+            held[lane] = own;
+        }
+        voice.tuned = [tuned; 2];
+        voice.was = gain;
+    }
+
     fn give(&self, voice: &mut Voice, at: usize) {
         for side in 0..2 {
             for (own, held) in voice.ladder[side].iter_mut().zip(self.held) {
@@ -729,12 +1210,23 @@ impl Filter {
             }
         }
     }
+
+    fn give_mono(&self, voice: &mut Voice, lane: usize) {
+        for (idx, held) in self.held.iter().enumerate() {
+            let x = held[lane];
+            let v = if abs(x) < 30.0 { x } else { 0.0 };
+            voice.ladder[0][idx] = v;
+            voice.ladder[1][idx] = v;
+        }
+    }
 }
 
+#[inline(always)]
 fn load(x: &[f32; 4]) -> v128 {
-    f32x4(x[0], x[1], x[2], x[3])
+    unsafe { v128_load(x.as_ptr() as *const v128) }
 }
 
+#[inline(always)]
 fn store(x: v128) -> [f32; 4] {
     [
         f32x4_extract_lane::<0>(x),
@@ -755,11 +1247,103 @@ fn bent(x: v128) -> (v128, v128) {
     (over, under)
 }
 
+#[inline(always)]
+fn bent1(x: f32) -> (f32, f32) {
+    let a = x * x;
+    ((a + 105.0) * a + 945.0, (a * 15.0 + 420.0) * a + 945.0)
+}
+
 /// One over `a` and one over `b`, for the price of one division.
 #[inline(always)]
 fn under_one(a: v128, b: v128) -> (v128, v128) {
     let both = f32x4_div(f32x4_splat(1.0), f32x4_mul(a, b));
     (f32x4_mul(both, b), f32x4_mul(both, a))
+}
+
+#[inline(always)]
+fn under_one1(a: f32, b: f32) -> (f32, f32) {
+    let both = 1.0 / (a * b);
+    (both * b, both * a)
+}
+
+/// Single-voice mono ladder: packs the 4 filter stages `[a, b, c, d]` across
+/// the 4 SIMD lanes so all 4 transistor bends and all 4 stage reciprocals
+/// execute in one `bent()` + one `f32x4_div`.
+#[inline(never)]
+fn ladder_one_mono(
+    voice: &mut Voice,
+    osc: &[f32],
+    tuned: f32,
+    gain_to: f32,
+    frames: usize,
+    shared: &Shared,
+    even: &mut [f32],
+    odd: &mut [f32],
+) {
+    let part = 0.5 / frames as f32;
+    let mut f = voice.tuned[0];
+    let tuning = (tuned - f) * part;
+    let mut gain = voice.was;
+    let slope = (gain_to - gain) * part;
+    let [a0, b0, c0, d0_s, mut last] = voice.ladder[0];
+    let mut st = f32x4(a0, b0, c0, d0_s);
+    let (into, back) = (shared.into, shared.back);
+    let one = f32x4_splat(1.0);
+
+    for (idx, pair) in osc.as_chunks::<2>().0.iter().enumerate() {
+        for (sub_i, &raw) in pair.iter().enumerate() {
+            f += tuning;
+            gain += slope;
+            let f_v = f32x4_splat(f);
+            let x = raw * into;
+            let d = f32x4_extract_lane::<3>(st);
+            let between = 0.5 * (x + last);
+            let (n0, d0) = bent1(between - back * d);
+            // All four stage bends and reciprocals in one SIMD pass.
+            let (n_v, d_v) = bent(st);
+            let inv_v = f32x4_div(one, f32x4_add(d_v, f32x4_mul(f_v, n_v)));
+            let ng_v = f32x4_mul(n_v, inv_v);
+            let i4 = f32x4_extract_lane::<3>(inv_v);
+            let d4 = f32x4_extract_lane::<3>(d_v);
+            let g1 = f32x4_extract_lane::<0>(ng_v);
+            let g2 = f32x4_extract_lane::<1>(ng_v);
+            let g3 = f32x4_extract_lane::<2>(ng_v);
+            let g4 = d4 * i4;
+            let n4_i4 = f32x4_extract_lane::<3>(ng_v);
+            let (f1, f2, f3, f4) = (f * g1, f * g2, f * g3, f * g4);
+            let a = f32x4_extract_lane::<0>(st);
+            let b = f32x4_extract_lane::<1>(st);
+            let c = f32x4_extract_lane::<2>(st);
+            let kept = g3 * c + f3 * (g2 * b + f2 * (g1 * a));
+            let kept = f4 * kept + g4 * d;
+            let through = (f1 * f2) * (f3 * f4) * n0;
+            let (i0, whole) = under_one1(d0, d0 + back * through);
+            let y4 = (kept * d0 + through * x) * whole;
+            let x0 = (n0 * i0) * (x - back * y4);
+            let y1 = g1 * (a + f * x0);
+            let y2 = g2 * (b + f * y1);
+            let y3 = g3 * (c + f * y2);
+            let y5 = n4_i4 * (d + f * y3);
+            let in_v = f32x4(x0, y1, y2, y3);
+            let out_v = f32x4(y1, y2, y3, y5);
+            st = f32x4_add(st, f32x4_mul(f32x4_add(f_v, f_v), f32x4_sub(in_v, out_v)));
+            last = x;
+            let out_s = y4 * gain;
+            if sub_i == 0 {
+                even[idx] = out_s;
+            } else {
+                odd[idx] = out_s;
+            }
+        }
+    }
+
+    let [a, b, c, d] = store(st);
+    let clamp = |x: f32| if abs(x) < 30.0 { x } else { 0.0 };
+    let next = [clamp(a), clamp(b), clamp(c), clamp(d), clamp(last)];
+    voice.ladder[0] = next;
+    voice.ladder[1] = next;
+    voice.tuned = [tuned; 2];
+    voice.was = gain_to;
 }
 
 /// What a ladder holds from one sample to the next: its coefficient, its
@@ -814,10 +1398,17 @@ fn climb(rung: &mut Rung, x: v128, tuning: v128, slope: v128, into: v128, back: 
     mul(y4, gain)
 }
 
-/// `N` pairs of voices through their ladders, added to `mix`. Two pairs at
-/// once take little longer than one: each waits for its own last sample.
+/// `N` groups of voices through their ladders, added to `mix` (or written when
+/// `overwrite` is true). Two groups at once take little longer than one: each
+/// waits for its own last sample.
 #[inline(never)]
-fn ladder<const N: usize>(filters: &mut [Filter; N], pairs: &[[v128; TWICE]; N], shared: &Shared, mix: &mut [v128]) {
+fn ladder<const N: usize>(
+    filters: &mut [Filter; N],
+    pairs: &[[v128; TWICE]; N],
+    shared: &Shared,
+    mix: &mut [v128],
+    overwrite: bool,
+) {
     let (into, back) = (f32x4_splat(shared.into), f32x4_splat(shared.back));
     let mut rungs: [Rung; N] = core::array::from_fn(|n| {
         let [a, b, c, d, last] = filters[n].held.map(|x| load(&x));
@@ -825,15 +1416,114 @@ fn ladder<const N: usize>(filters: &mut [Filter; N], pairs: &[[v128; TWICE]; N],
     });
     let tuning: [v128; N] = core::array::from_fn(|n| load(&filters[n].tuning));
     let slope: [v128; N] = core::array::from_fn(|n| load(&filters[n].slope));
+    let zero = f32x4_splat(0.0);
     for (i, mix) in mix.iter_mut().enumerate() {
+        let mut sum = if overwrite { zero } else { *mix };
         for n in 0..N {
-            *mix = f32x4_add(*mix, climb(&mut rungs[n], pairs[n][i], tuning[n], slope[n], into, back));
+            sum = f32x4_add(sum, climb(&mut rungs[n], pairs[n][i], tuning[n], slope[n], into, back));
         }
+        *mix = sum;
     }
     for (filter, rung) in filters.iter_mut().zip(rungs) {
         let [a, b, c, d] = rung.held;
         filter.held = [a, b, c, d, rung.last].map(store);
     }
+}
+
+/// A single active oscillator (unison=1, second=0, sub=0), evaluated four
+/// consecutive oversampled frames at a time in one SIMD vector.
+#[inline(never)]
+fn waves_single(phase: &mut u32, step: f32, main: &Four, width: f32, gain: f32, out: &mut [f32]) {
+    let (add, sub, mul) = (f32x4_add, f32x4_sub, f32x4_mul);
+    let c = f32x4_splat;
+    let turn = 4_294_967_296.0f32;
+    let s = (step * turn) as u32;
+    let p0 = *phase;
+    let mut ph = u32x4(
+        p0,
+        p0.wrapping_add(s),
+        p0.wrapping_add(s.wrapping_mul(2)),
+        p0.wrapping_add(s.wrapping_mul(3)),
+    );
+    let step4 = u32x4_splat(s.wrapping_mul(4));
+    let near = c(1.0 / step);
+    let g = c(gain);
+    let turns = |p: v128| mul(f32x4_convert_i32x4(u32x4_shr(p, 8)), c(1.0 / 16_777_216.0));
+    let len = out.len();
+    // Pure saw (the default wave=2): tight branch-free SIMD loop.
+    if main[0] == 0.0 && main[1] == 0.0 && main[3] == 0.0 {
+        let saws_g = c(main[2] * gain);
+        let mut i = 0;
+        while i < len {
+            let val = mul(saws_g, saw(turns(ph), near));
+            if i + 4 <= len {
+                unsafe { v128_store(out.as_mut_ptr().add(i) as *mut v128, val) };
+            } else {
+                let arr = store(val);
+                for (dst, &src) in out[i..].iter_mut().zip(&arr) {
+                    *dst = src;
+                }
+            }
+            ph = i32x4_add(ph, step4);
+            i += 4;
+        }
+        *phase = p0.wrapping_add(s.wrapping_mul(len as u32));
+        return;
+    }
+    let shift = u32x4_splat((width * turn) as u32);
+    let (sines, triangles, saws, squares) = (c(main[0]), c(main[1]), c(main[2]), c(main[3]));
+    let has_sine = main[0] > 0.0;
+    let has_tri = main[1] > 0.0;
+    let has_saw = main[2] > 0.0;
+    let has_sq = main[3] > 0.0;
+    let corner = c(step * 8.0);
+    let zero = c(0.0);
+    let mut i = 0;
+    while i < len {
+        let p = turns(ph);
+        let mut sum = zero;
+        if has_saw {
+            sum = mul(saws, saw(p, near));
+        }
+        if has_sq {
+            sum = sub(sum, mul(squares, saw(turns(i32x4_sub(ph, shift)), near)));
+        }
+        if has_sine || has_tri {
+            let from_middle = sub(p, c(0.5));
+            let sign = v128_and(from_middle, c(-0.0));
+            let b = sub(c(0.25), f32x4_abs(sub(f32x4_abs(from_middle), c(0.25))));
+            let mut upside = zero;
+            if has_tri {
+                let away = mul(sub(c(0.25), b), near);
+                upside = mul(b, c(4.0));
+                if v128_any_true(f32x4_lt(away, c(2.0))) {
+                    upside = sub(upside, mul(corner, rounded(away)));
+                }
+                upside = mul(triangles, upside);
+            }
+            if has_sine {
+                let x = mul(b, c(core::f32::consts::TAU));
+                let x2 = mul(x, x);
+                let poly = add(c(-1.0 / 5040.0), mul(x2, c(1.0 / 362_880.0)));
+                let poly = add(c(1.0 / 120.0), mul(x2, poly));
+                let poly = add(c(-1.0 / 6.0), mul(x2, poly));
+                upside = add(upside, mul(sines, mul(x, add(c(1.0), mul(x2, poly)))));
+            }
+            sum = sub(sum, v128_xor(upside, sign));
+        }
+        let val = mul(sum, g);
+        if i + 4 <= len {
+            unsafe { v128_store(out.as_mut_ptr().add(i) as *mut v128, val) };
+        } else {
+            let arr = store(val);
+            for (dst, &src) in out[i..].iter_mut().zip(&arr) {
+                *dst = src;
+            }
+        }
+        ph = i32x4_add(ph, step4);
+        i += 4;
+    }
+    *phase = p0.wrapping_add(s.wrapping_mul(len as u32));
 }
 
 /// Four of a voice's oscillators, with the waves they are made of and no
@@ -1006,14 +1696,33 @@ fn add_hiss(pair: &mut [v128], hiss: &[[f32; TWICE]; 2], at: usize) {
 /// leaves nothing above half of it (15 frames, 0.3 ms, late).
 #[inline(never)]
 fn down(even: &[f32; TAPS + CHUNK], odd: &[f32; TAPS + CHUNK], out: &mut [f32]) {
-    for (i, out) in out.iter_mut().enumerate() {
-        let past = &odd[i + 1..i + 1 + TAPS];
-        let mut sum = f32x4_splat(0.0);
-        for (x, h) in past.as_chunks::<4>().0.iter().zip(HALF.as_chunks::<4>().0) {
-            sum = f32x4_add(sum, f32x4_mul(load(x), load(h)));
+    let n = out.len();
+    let n4 = n & !3;
+    let half_c = f32x4_splat(0.5);
+    let even_ptr = even.as_ptr();
+    let odd_ptr = odd.as_ptr();
+    let out_ptr = out.as_mut_ptr();
+    let mut i = 0;
+    while i < n4 {
+        // SAFETY: `i + 3 < n <= CHUNK`, so all offsets stay within `TAPS + CHUNK`.
+        unsafe {
+            let mut acc = f32x4_mul(half_c, v128_load(even_ptr.add(i + TAPS - 15) as *const v128));
+            for k in 0..TAPS / 2 {
+                let a = v128_load(odd_ptr.add(i + 1 + k) as *const v128);
+                let b = v128_load(odd_ptr.add(i + TAPS - k) as *const v128);
+                acc = f32x4_add(acc, f32x4_mul(f32x4_add(a, b), f32x4_splat(HALF[k])));
+            }
+            v128_store(out_ptr.add(i) as *mut v128, acc);
         }
-        let [a, b, c, d] = store(sum);
-        *out = 0.5 * even[i + TAPS - 15] + a + b + c + d;
+        i += 4;
+    }
+    while i < n {
+        let mut sum = 0.5 * even[i + TAPS - 15];
+        for k in 0..TAPS / 2 {
+            sum += (odd[i + 1 + k] + odd[i + TAPS - k]) * HALF[k];
+        }
+        out[i] = sum;
+        i += 1;
     }
 }
 
