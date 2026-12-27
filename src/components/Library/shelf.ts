@@ -799,11 +799,13 @@ interface ShelfIndex {
     byTag: Map<string, Int32Array> | null;
     byKey: Map<string, Int32Array> | null;
     trigrams: TrigramSigs | null;
+    recent: Array<{ tagsKey: string; rawWords: string; words: string; rows: readonly ShelfRow[] }>;
 }
 
 const INDEX_MIN = 256;
-/** Only build full-table trigrams when scanning at least this many rows without an already-built trigram table. */
-const TRIGRAM_SCAN_MIN = 2_048;
+/** Only build full-table trigrams when scanning >= 32k rows without an existing trigram table (direct scan beats trigram build at <= 10k). */
+const TRIGRAM_SCAN_MIN = 32_768;
+const RECENT_SEARCH_MAX = 6;
 const shelfIndexes = new WeakMap<readonly ShelfRow[], ShelfIndex>();
 /** Ephemeral subset arrays returned by `searched()` — never worth indexing because callers narrow and discard them. */
 const derivedSubsets = new WeakSet<readonly ShelfRow[]>();
@@ -811,10 +813,54 @@ const derivedSubsets = new WeakSet<readonly ShelfRow[]>();
 function indexOfRows(rows: readonly ShelfRow[]): ShelfIndex {
     let index = shelfIndexes.get(rows);
     if (!index) {
-        index = { byTag: null, byKey: null, trigrams: null };
+        index = { byTag: null, byKey: null, trigrams: null, recent: [] };
         shelfIndexes.set(rows, index);
     }
     return index;
+}
+
+/**
+ * True iff every row matching `next` is mathematically guaranteed to have matched `prev`:
+ * either `next` only appends complete new tokens after whitespace, or the extended trailing
+ * token keeps the same monotonic kind (`text` -> `text` or `tagPrefix` -> `tagPrefix`).
+ */
+function isMonotonicSearchPrefix(prev: string, next: string): boolean {
+    if (!prev || !next.startsWith(prev)) return false;
+    if (/\s$/.test(prev) || next[prev.length] === ' ') return true;
+    const space = prev.lastIndexOf(' ');
+    const prevTail = space >= 0 ? prev.slice(space + 1) : prev;
+    const nextSpace = next.indexOf(' ', space + 1);
+    const nextTail = nextSpace >= 0 ? next.slice(space + 1, nextSpace) : next.slice(space + 1);
+    const prevKind = parseTerm(prevTail).kind;
+    const nextKind = parseTerm(nextTail).kind;
+    return (prevKind === 'text' && nextKind === 'text') || (prevKind === 'tagPrefix' && nextKind === 'tagPrefix');
+}
+
+function directSearchRows(rows: readonly ShelfRow[], terms: readonly QueryTerm[], tags: readonly string[]): ShelfRow[] {
+    const out: ShelfRow[] = [];
+    if (tags.length === 0 && terms.length === 1 && terms[0]!.kind === 'text') {
+        const w0 = terms[0]!.word;
+        for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]!;
+            if (row.found.includes(w0)) out.push(row);
+        }
+    } else if (tags.length === 0 && terms.length === 2 && terms[0]!.kind === 'text' && terms[1]!.kind === 'text') {
+        const a = terms[0]!.word.length >= terms[1]!.word.length ? terms[0]!.word : terms[1]!.word;
+        const b = a === terms[0]!.word ? terms[1]!.word : terms[0]!.word;
+        for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]!;
+            const f = row.found;
+            if (f.includes(a) && f.includes(b)) out.push(row);
+        }
+    } else {
+        outer: for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]!;
+            for (let t = 0; t < tags.length; t++) if (!row.keys.has(tags[t]!)) continue outer;
+            for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
+            out.push(row);
+        }
+    }
+    return out;
 }
 
 function byTagOf(rows: readonly ShelfRow[], index: ShelfIndex): Map<string, Int32Array> {
@@ -917,34 +963,44 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
     // Small arrays and ephemeral subsets returned by prior `searched()` calls run the tight
     // pre-parsed loop directly without building/caching inverted or trigram indices.
     if (rows.length < INDEX_MIN || derivedSubsets.has(rows)) {
-        const out: ShelfRow[] = [];
-        if (tags.length === 0 && terms.length === 1 && terms[0]!.kind === 'text') {
-            const w0 = terms[0]!.word;
-            for (let i = 0; i < rows.length; i++) {
-                const row = rows[i]!;
-                if (row.found.includes(w0)) out.push(row);
-            }
-        } else if (tags.length === 0 && terms.length === 2 && terms[0]!.kind === 'text' && terms[1]!.kind === 'text') {
-            const a = terms[0]!.word.length >= terms[1]!.word.length ? terms[0]!.word : terms[1]!.word;
-            const b = a === terms[0]!.word ? terms[1]!.word : terms[0]!.word;
-            for (let i = 0; i < rows.length; i++) {
-                const row = rows[i]!;
-                const f = row.found;
-                if (f.includes(a) && f.includes(b)) out.push(row);
-            }
-        } else {
-            outer: for (let i = 0; i < rows.length; i++) {
-                const row = rows[i]!;
-                for (let t = 0; t < tags.length; t++) if (!row.keys.has(tags[t]!)) continue outer;
-                for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
-                out.push(row);
-            }
-        }
+        const out = directSearchRows(rows, terms, tags);
         derivedSubsets.add(out);
         return out;
     }
 
     const index = indexOfRows(rows);
+    const normalizedWords = rawWords.join(' ');
+    const tagsKey = tags.length ? tags.join('\0') : '';
+    const recordRecent = (out: readonly ShelfRow[]) => {
+        const recent = index.recent;
+        for (let i = 0; i < recent.length; i++) {
+            if (recent[i]!.tagsKey === tagsKey && recent[i]!.words === normalizedWords) {
+                recent[i]!.rawWords = words;
+                recent[i]!.rows = out;
+                return;
+            }
+        }
+        if (recent.length >= RECENT_SEARCH_MAX) recent.shift();
+        recent.push({ tagsKey, rawWords: words, words: normalizedWords, rows: out });
+    };
+
+    // Incremental monotonic prefix narrowing across consecutive keystrokes in Library / Ctrl+K.
+    let bestPrefix: readonly ShelfRow[] | null = null;
+    for (let i = index.recent.length - 1; i >= 0; i--) {
+        const entry = index.recent[i]!;
+        if (entry.tagsKey !== tagsKey) continue;
+        if (entry.words === normalizedWords && entry.rawWords !== words) return entry.rows;
+        if (entry.words.length < normalizedWords.length && isMonotonicSearchPrefix(entry.words, normalizedWords) && (bestPrefix === null || entry.rows.length < bestPrefix.length)) {
+            bestPrefix = entry.rows;
+        }
+    }
+    if (bestPrefix !== null && bestPrefix.length < rows.length) {
+        const out = directSearchRows(bestPrefix, terms, tags);
+        derivedSubsets.add(out);
+        recordRecent(out);
+        return out;
+    }
+
     // Pick the smallest exact posting list across pressed tags and musical key filters,
     // building `byTag` / `byKey` only when the query actually uses them.
     let candidates: Int32Array | null = null;
@@ -999,9 +1055,10 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
     const hasMask = (q0 | q1 | q2 | q3) !== 0;
     const scanLen = candidates !== null ? candidates.length : rows.length;
     const trigrams = hasMask && (index.trigrams !== null || scanLen >= TRIGRAM_SCAN_MIN) ? trigramsOf(rows, index) : null;
-    const out: ShelfRow[] = [];
+    let out: ShelfRow[];
 
     if (candidates !== null) {
+        out = [];
         if (trigrams) {
             const { s0, s1, s2, s3 } = trigrams;
             outer: for (let c = 0; c < candidates.length; c++) {
@@ -1021,6 +1078,7 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
             }
         }
     } else if (trigrams) {
+        out = [];
         const { s0, s1, s2, s3 } = trigrams;
         outer: for (let i = 0; i < rows.length; i++) {
             if (((~s0[i]! & q0) | (~s1[i]! & q1) | (~s2[i]! & q2) | (~s3[i]! & q3)) !== 0) continue;
@@ -1029,13 +1087,10 @@ export function searched(rows: readonly ShelfRow[], { words, tags }: Search): re
             out.push(row);
         }
     } else {
-        outer: for (let i = 0; i < rows.length; i++) {
-            const row = rows[i]!;
-            for (let w = 0; w < terms.length; w++) if (!matchesTerm(row, terms[w]!)) continue outer;
-            out.push(row);
-        }
+        out = directSearchRows(rows, terms, tags);
     }
     derivedSubsets.add(out);
+    recordRecent(out);
     return out;
 }
 

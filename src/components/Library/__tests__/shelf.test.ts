@@ -297,4 +297,29 @@ it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoice
     const expectedMerged2 = [...merged2].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
     expect(merged2.length).toBe(merged1.length + 1);
     expect(merged2.map(({ id }) => id)).toEqual(expectedMerged2.map(({ id }) => id));
+
+    // Incremental typing in searched() must stay exact across monotonic prefixes and non-monotonic key/BPM transitions.
+    const typingFolder: Folder = {
+        id: 'typ',
+        name: 'Typing',
+        place: { files: 'none' },
+        sounds: [
+            ...Array.from({ length: 300 }, (_, n) => sound(`Synths/Warm Pad ${n}.wav`, { bpm: 120 + (n % 10), key: n % 2 === 0 ? 'Cm' : 'Dm' })),
+            sound('Drums/Kick 01.ogg', { bpm: 124, key: 'Am' }),
+            sound('Atmosphere/Ambient Drone.wav', { bpm: 90, key: 'Cm' }),
+        ],
+    };
+    const typingRows = shelfRows([], [typingFolder], {});
+    // Monotonic typing sequence: "w" -> "wa" -> "war" -> "warm" -> "warm " -> "warm p" -> "warm pad".
+    for (const q of ['w', 'wa', 'war', 'warm', 'warm ', 'warm p', 'warm pa', 'warm pad']) {
+        const expected = typingRows.filter((r) => q.trim().split(/\s+/).every((w) => r.found.includes(w.toLowerCase())));
+        expect(searched(typingRows, { words: q, tags: [] }).map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+    }
+    // Non-monotonic transitions: "A" (text) -> "Am" (key matching "Kick 01" which has no 'a') -> "Amb" (text matching "Ambient").
+    expect(searched(typingRows, { words: 'A', tags: [] }).some(({ name }) => name === 'Kick 01')).toBe(false);
+    expect(searched(typingRows, { words: 'Am', tags: [] }).map(({ name }) => name)).toEqual(['Kick 01']);
+    expect(searched(typingRows, { words: 'Amb', tags: [] }).map(({ name }) => name)).toEqual(['Ambient Drone']);
+    // Non-monotonic BPM transition: "120-12" (text, 0 matches) -> "120-128" (BPM range, matches > 0).
+    expect(searched(typingRows, { words: '120-12', tags: [] })).toEqual([]);
+    expect(searched(typingRows, { words: '120-128', tags: [] }).length).toBeGreaterThan(200);
 });
