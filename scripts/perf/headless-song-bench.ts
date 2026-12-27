@@ -143,13 +143,14 @@ export function analyzeWavBuffer(buf: Buffer): { rmsDb: number; peakDb: number; 
 
 function findOjBinary(repoRoot: string): string | null {
     const candidates = [
-        process.env.OJ_BIN,
+        process.env.OJ_BIN ? resolve(process.env.OJ_BIN) : undefined,
         process.env.CARGO_TARGET_DIR ? join(resolve(repoRoot, 'core', process.env.CARGO_TARGET_DIR), 'release', 'oj') : undefined,
         process.env.CARGO_TARGET_DIR ? join(resolve(repoRoot, 'core', process.env.CARGO_TARGET_DIR), 'debug', 'oj') : undefined,
         join(repoRoot, 'core', 'target', 'release', 'oj'),
         join(repoRoot, 'core', 'target', 'debug', 'oj'),
     ].filter((p): p is string => Boolean(p));
-    return candidates.find((p) => existsSync(p)) ?? null;
+    const found = candidates.find((p) => existsSync(p));
+    return found ? resolve(found) : null;
 }
 
 function parsePositiveIntList(raw: string, flag: string): number[] {

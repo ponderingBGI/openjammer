@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Arrangement, ArrangementClip, ArrangementNote, Source } from '../../src/song/types';
 import type { FolderSound, Said } from '../../src/store/folderStore';
@@ -30,9 +30,9 @@ const LARGE_LIBRARY = Number(process.env.OJ_PERF_LARGE_LIBRARY ?? '50000');
 const CORE_DIR = join(process.cwd(), 'core');
 const HAS_PAGE_CORE = existsSync(join(process.cwd(), 'public', 'core-web', 'index.json'));
 const OJ_BINARY = [
-    process.env.OJ_BIN,
-    process.env.CARGO_TARGET_DIR ? join(process.env.CARGO_TARGET_DIR, 'release/oj') : undefined,
-    process.env.CARGO_TARGET_DIR ? join(process.env.CARGO_TARGET_DIR, 'debug/oj') : undefined,
+    process.env.OJ_BIN ? resolve(process.env.OJ_BIN) : undefined,
+    process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR, 'release/oj') : undefined,
+    process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR, 'debug/oj') : undefined,
     join(CORE_DIR, 'target/release/oj'),
     join(CORE_DIR, 'target/debug/oj'),
 ].find((path): path is string => typeof path === 'string' && existsSync(path));
