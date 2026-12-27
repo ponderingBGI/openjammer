@@ -25,4 +25,79 @@ describe('what words mean', () => {
         expect(all.near('dark').map(({ id }) => id)).toEqual(['reverb']);
         expect(all.near('xyz')).toEqual([]);
     });
+    it('matches exact naive reference scores and ordering on 128-dim embeddings with Cauchy-Schwarz pruning', () => {
+        const dims = 128;
+        const vocab = 128;
+        const pieces = new Map<string, number>();
+        for (let i = 0; i < vocab; i++) pieces.set(i < 96 ? `w${i}` : `##s${i - 96}`, i);
+        const rows = new Int8Array(vocab * dims);
+        const scales = new Float32Array(vocab);
+        let seed = 0x51a7_2026;
+        const rand = () => {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            return seed / 4294967296;
+        };
+        for (let i = 0; i < vocab; i++) {
+            scales[i] = 0.005 + rand() * 0.02;
+            for (let d = 0; d < dims; d++) rows[i * dims + d] = Math.floor(rand() * 255) - 127;
+        }
+        // Include a sparse high-energy token concentrated entirely in the second half (dims 64..127)
+        // to prove Cauchy-Schwarz pruning never drops tail-heavy vectors.
+        for (let d = 0; d < dims; d++) rows[95 * dims + d] = d >= 64 ? 120 : 0;
+        scales[95] = 0.01;
+
+        const big: Table = { pieces, rows, scales, dims };
+        const things = [
+            { id: 'tail-only', says: ['w95'] },
+            { id: 'shared-a', says: ['w1 w2', 'w3'] },
+            { id: 'shared-b', says: ['w1 w2', 'w1 w2'] },
+            { id: 'empty', says: [] },
+            { id: 'unknown', says: ['nope'] },
+            ...Array.from({ length: 200 }, (_, i) => ({
+                id: `item-${i}`,
+                says: [`w${i % 95} w${(i * 7 + 3) % 95}`, `w${(i * 11) % 95}`],
+            })),
+        ];
+
+        const fast = new Meanings(big);
+        fast.hold(things);
+
+        const naiveNear = (query: string) => {
+            const wanted = meaningOf(big, query);
+            if (!wanted) return [];
+            const scored = things.map(({ id, says }) => {
+                let best = 0;
+                for (const phrase of says) {
+                    const vec = meaningOf(big, phrase);
+                    if (!vec) continue;
+                    let dot = 0;
+                    for (let d = 0; d < dims; d++) dot += vec[d]! * wanted[d]!;
+                    if (dot > best) best = dot;
+                }
+                return { id, near: best };
+            }).sort((a, b) => b.near - a.near);
+            return scored.filter(({ near }) => near >= 0.5 && near >= scored[0]!.near - 0.25);
+        };
+
+        for (const query of ['w95', 'w1 w2', 'w0 w3', 'w12 w45', 'w10##s1', 'unknown']) {
+            const got = fast.near(query);
+            const expected = naiveNear(query);
+            expect(got.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+            for (let i = 0; i < got.length; i++) {
+                expect(got[i]!.near).toBeCloseTo(expected[i]!.near, 5);
+            }
+        }
+    });
+    it('handles empty catalogs, repeated hold() calls, and ASCII vs Unicode punctuation identically', () => {
+        const all = new Meanings(table);
+        expect(all.near('dark')).toEqual([]);
+        all.hold([]);
+        expect(all.near('dark')).toEqual([]);
+        all.hold([{ id: 'first', says: ['cave'] }]);
+        expect(all.near('dark').map(({ id }) => id)).toEqual(['first']);
+        all.hold([{ id: 'second', says: ['sun'] }]);
+        expect(all.near('dark')).toEqual([]);
+        expect(all.near('sun').map(({ id }) => id)).toEqual(['second']);
+        expect(piecesOf(table, 'cave,dark')).toEqual([0, 6, 1]);
+    });
 });

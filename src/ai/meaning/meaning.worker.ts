@@ -8,6 +8,8 @@ export type Answer = { ask: number; meant: Meant[] };
 const port = globalThis as unknown as { onmessage: (event: MessageEvent<Ask>) => void; postMessage: (answer: Answer) => void };
 
 let ready: Promise<Meanings | null> = Promise.resolve(null);
+/** Latest catalog queued while the table is still loading, so startup indexes only once. */
+let pendingHold: readonly Thing[] | null = null;
 
 async function read(from: string): Promise<Meanings | null> {
     try {
@@ -17,7 +19,9 @@ async function read(from: string): Promise<Meanings | null> {
             if (!answer.ok || answer.headers.get('content-type')?.includes('text/html')) throw new Error(`there is no ${file}`);
             return answer.arrayBuffer();
         }));
-        const pieces = new Map(new TextDecoder().decode(words).split('\n').map((piece, n) => [piece, n]));
+        const list = new TextDecoder().decode(words!).split('\n');
+        const pieces = new Map<string, number>();
+        for (let n = 0; n < list.length; n++) pieces.set(list[n]!, n);
         return new Meanings({ pieces, scales: new Float32Array(scales!), rows: new Int8Array(rows!), dims: rows!.byteLength / pieces.size });
     } catch {
         // Without it the search finds by name alone.
@@ -27,6 +31,15 @@ async function read(from: string): Promise<Meanings | null> {
 
 port.onmessage = ({ data }) => {
     if ('from' in data) ready = read(data.from);
-    else if ('hold' in data) ready = ready.then((all) => { all?.hold(data.hold); return all; });
-    else void ready.then((all) => port.postMessage({ ask: data.ask, meant: all?.near(data.words) ?? [] }));
+    else if ('hold' in data) {
+        const next = data.hold;
+        pendingHold = next;
+        ready = ready.then((all) => {
+            if (all && pendingHold === next) {
+                pendingHold = null;
+                all.hold(next);
+            }
+            return all;
+        });
+    } else void ready.then((all) => port.postMessage({ ask: data.ask, meant: all?.near(data.words) ?? [] }));
 };
