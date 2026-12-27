@@ -90,6 +90,21 @@ describe('scalable look summaries and filtering', () => {
         expect(trackSection).toMatchObject({ mode: 'filter', bars: [9, 16] });
         if ('mode' in trackSection && trackSection.mode === 'filter') expect(trackSection.tracks?.map((t) => t.id)).toEqual(['lead', 'bass']);
 
+        // Numbered track names ("Inst 2") alone, with a single bar, and with a bar range.
+        const numberedOnly = parseSongLook('Inst 2', song);
+        expect(numberedOnly).toMatchObject({ mode: 'filter' });
+        if ('mode' in numberedOnly && numberedOnly.mode === 'filter') {
+            expect(numberedOnly.bars).toBeUndefined();
+            expect(numberedOnly.tracks?.map((t) => t.id)).toEqual(['track-2']);
+        }
+        const numberedOneBar = parseSongLook('Inst 2 5', song);
+        expect(numberedOneBar).toMatchObject({ mode: 'filter', bars: [5, 5] });
+        if ('mode' in numberedOneBar && numberedOneBar.mode === 'filter') expect(numberedOneBar.tracks?.map((t) => t.id)).toEqual(['track-2']);
+
+        const numberedRange = parseSongLook('Inst 2 5 8', song);
+        expect(numberedRange).toMatchObject({ mode: 'filter', bars: [5, 8] });
+        if ('mode' in numberedRange && numberedRange.mode === 'filter') expect(numberedRange.tracks?.map((t) => t.id)).toEqual(['track-2']);
+
         // Unknown section preserves "no section <name>" wording for compatibility.
         const bad = parseSongLook('Bridge', song);
         expect('error' in bad && bad.error).toContain('no section Bridge');

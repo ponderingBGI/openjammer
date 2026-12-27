@@ -5,7 +5,7 @@
  */
 
 import { backstage, throughCables } from '../../core/backstage';
-import { isGroupKind } from '../../core/coreGroups';
+import { isGroupKind, PANEL_IN, PANEL_OUT } from '../../core/coreGroups';
 import type { CoreInside } from '../../core/CoreSession';
 import { givenName, type CoreModel } from '../../core/projection';
 import { splitRef } from '../../core/protocol';
@@ -16,9 +16,8 @@ import { sectionSpans } from '../../song/sections';
 import { linePoints } from '../../song/tempoChanges';
 import { arrangementLengthTicks, barOf, barStart, meterAt, timebase, type Timebase } from '../../song/time';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
-import { printLevels } from './levels';
 import { isCalled, printMusic } from './music';
-import { wordsOf } from './patchText';
+import { printPatch, wordsOf } from './patchText';
 import { barsAsked, barsOfSections } from './sectionBars';
 
 /** Tracks shown per page in summary views. */
@@ -77,55 +76,57 @@ export function parseSongLook(of: string, song: Arrangement): SongLookQuery {
     const directBars = barsAsked(raw, sections);
     if (typeof directBars !== 'string') return { mode: 'filter', bars: directBars };
 
-    // Otherwise check if `of` specifies track name(s), optionally followed by a bar range or section name.
-    // Supported shapes: "lead", "lead, bass", "lead 5 8", "lead, bass 5-8", "lead Chorus", "lead, bass Chorus".
-    let bars: [number, number] | undefined;
-    let trackPart = raw;
-
-    // Check trailing bar range: "... 5 8" or "... 5-8" or "... 5 to 8" or "... 5"
-    const trailingRange = /^(.+?)\s+([1-9]\d{0,4}(?:\s*(?:-|to|\s)\s*[1-9]\d{0,4})?)$/.exec(raw);
-    if (trailingRange) {
-        const candidateBars = barsAsked(trailingRange[2]!, sections);
-        if (typeof candidateBars !== 'string') {
-            bars = candidateBars;
-            trackPart = trailingRange[1]!.trim();
+    const matchTracks = (part: string): { matched: ArrangementTrack[]; unknown: string[] } => {
+        const tokens = part.split(',').map((s) => s.trim()).filter(Boolean);
+        const matched: ArrangementTrack[] = [];
+        const seen = new Set<ArrangementTrack>();
+        const unknown: string[] = [];
+        for (const token of tokens) {
+            const track = findTrackToken(song, token);
+            if (track) {
+                if (!seen.has(track)) {
+                    seen.add(track);
+                    matched.push(track);
+                }
+            } else {
+                unknown.push(token);
+            }
         }
+        return { matched, unknown };
+    };
+
+    // 1. Try matching the entire string as track name(s) first (handles numbered names like "Inst 2" or "Track 1, Track 2").
+    const wholeTracks = matchTracks(raw);
+    if (wholeTracks.matched.length && !wholeTracks.unknown.length) return { mode: 'filter', tracks: wholeTracks.matched };
+
+    // 2. Try stripping a trailing two-bar range ("Inst 2 5 8", "lead, bass 5-8", "lead 5 to 8") or single bar ("Inst 2 5").
+    const rangePatterns = [
+        /^(.+)\s+([1-9]\d{0,4}\s*(?:-|to|\s)\s*[1-9]\d{0,4})$/,
+        /^(.+)\s+([1-9]\d{0,4})$/,
+    ];
+    for (const pattern of rangePatterns) {
+        const m = pattern.exec(raw);
+        if (!m) continue;
+        const candidateBars = barsAsked(m[2]!, sections);
+        if (typeof candidateBars === 'string') continue;
+        const { matched, unknown } = matchTracks(m[1]!.replace(/,\s*$/, '').trim());
+        if (matched.length && !unknown.length) return { mode: 'filter', bars: candidateBars, tracks: matched };
     }
 
-    // Check trailing section name (if no bar range matched yet)
-    if (!bars && sections.length) {
+    // 3. Try stripping a trailing section name ("lead, bass Chorus", "Inst 2 Verse").
+    if (sections.length) {
         const words = raw.split(/\s+/);
         for (let take = 1; take < words.length; take++) {
             const tail = words.slice(words.length - take).join(' ');
             const candidate = barsAsked(tail, sections);
-            if (typeof candidate !== 'string') {
-                bars = candidate;
-                trackPart = words.slice(0, words.length - take).join(' ').replace(/,\s*$/, '').trim();
-                break;
-            }
+            if (typeof candidate === 'string') continue;
+            const { matched, unknown } = matchTracks(words.slice(0, words.length - take).join(' ').replace(/,\s*$/, '').trim());
+            if (matched.length && !unknown.length) return { mode: 'filter', bars: candidate, tracks: matched };
         }
     }
 
-    const tokens = trackPart.split(',').map((s) => s.trim()).filter(Boolean);
-    const matched: ArrangementTrack[] = [];
-    const seen = new Set<ArrangementTrack>();
-    const unknown: string[] = [];
-    for (const token of tokens) {
-        const track = findTrackToken(song, token);
-        if (track) {
-            if (!seen.has(track)) {
-                seen.add(track);
-                matched.push(track);
-            }
-        } else {
-            unknown.push(token);
-        }
-    }
-
-    if (matched.length && !unknown.length) return { mode: 'filter', ...(bars ? { bars } : {}), tracks: matched };
-
-    if (matched.length && unknown.length) {
-        return { error: `there is no track ${unknown.join(', ')} (matched: ${matched.map((t) => songId(nameOf(t))).join(', ')})` };
+    if (wholeTracks.matched.length && wholeTracks.unknown.length) {
+        return { error: `there is no track ${wholeTracks.unknown.join(', ')} (matched: ${wholeTracks.matched.map((t) => songId(nameOf(t))).join(', ')})` };
     }
 
     // Neither a valid bar/section nor a valid track: keep the original section error text for compatibility.
@@ -368,18 +369,31 @@ export function printPatchFiltered(
         out.push(`# ...and ${wireLines.length - MAX_SEARCH_NODES * 2} more wires`);
     }
 
-    // If a matched node is a group, show its inside patch.
+    // If a matched node is a group, print its inside patch directly without rebuilding the full top-level patch.
+    const seenKinds = new Map<string, string>();
     for (const id of matchedIds) {
         const node = model.patch.nodes.get(id);
-        if (node && isGroupKind(model.kinds.get(node.kind))) {
-            const sub = printLevels(model, insides);
-            const marker = `# inside ${id}`;
-            const idx = sub.indexOf(marker);
-            if (idx !== -1) {
-                const next = sub.indexOf('\n# inside ', idx + marker.length);
-                out.push(next === -1 ? sub.slice(idx) : sub.slice(idx, next));
-            }
+        const groupKind = node && model.kinds.get(node.kind);
+        if (!node || !groupKind || !isGroupKind(groupKind)) continue;
+        const inside = insides.get(node.kind);
+        if (!inside) continue;
+        const twin = seenKinds.get(node.kind);
+        if (twin) {
+            out.push(`# inside ${id} is the same as inside ${twin}, and changes with it`);
+            continue;
         }
+        seenKinds.set(node.kind, id);
+        const prefix = `${id}/`;
+        const leads = [
+            ...groupKind.in.flatMap((port) => (port.inside ?? []).map((lead) => `wire ${PANEL_IN}.${port.name} -> ${lead}`)),
+            ...groupKind.out.flatMap((port) => (port.inside ?? []).map((lead) => `wire ${lead} -> ${PANEL_OUT}.${port.name}`)),
+        ];
+        const innerLines = [printPatch({ patch: inside.patch, layout: inside.layout }), ...leads]
+            .join('\n')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => line.replace(/^node /, `node ${prefix}`).replace(/^wire (\S+) -> (\S+)$/, `wire ${prefix}$1 -> ${prefix}$2`));
+        out.push([`# inside ${id}`, ...innerLines].join('\n'));
     }
 
     if (song && matchedTracks.length) {
