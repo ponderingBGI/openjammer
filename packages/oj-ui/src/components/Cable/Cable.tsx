@@ -58,7 +58,7 @@ const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
         draw: (look) => drawCable(look, group.current, hit.current, glow.current, wire.current),
         lend(look, far) {
             lendCable(look, group.current, hit.current);
-            return [strokeOf('glow', look.wire, look.signal), strokeOf('wire', look.wire, look.signal, far)];
+            return [strokeOf('glow', look.curve, look.signal), strokeOf('wire', look.curve, look.signal, far)];
         },
         get root() { return group.current; },
     }), []);

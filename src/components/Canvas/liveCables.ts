@@ -13,7 +13,7 @@
  * that is pointed at, chosen, held or parted. All of them can be pressed there.
  */
 
-import type { CableHandle, CableLook, CableProps } from '@openjammer/oj-ui';
+import type { CableCurve, CableHandle, CableLook, CableProps } from '@openjammer/oj-ui';
 import { useCanvasStore } from '../../store/canvasStore';
 import { inFlight } from './flight';
 
@@ -80,6 +80,24 @@ export function putBack(): void {
     paint();
 }
 
+/** Lay a curve on the canvas as `cablePath` and `smoothPath` write it. */
+function trace(on: CanvasRenderingContext2D, curve: CableCurve): void {
+    on.beginPath();
+    if (!(curve instanceof Float64Array)) {
+        const { start, a, b, end } = curve;
+        on.moveTo(start.x, start.y);
+        on.bezierCurveTo(a.x, a.y, b.x, b.y, end.x, end.y);
+        return;
+    }
+    on.moveTo(curve[0]!, curve[1]!);
+    const last = curve.length - 2;
+    for (let i = 2; i < last; i += 2) {
+        const [x, y, nextX, nextY] = [curve[i]!, curve[i + 1]!, curve[i + 2]!, curve[i + 3]!];
+        if (i + 2 === last) on.quadraticCurveTo(x, y, nextX, nextY);
+        else on.quadraticCurveTo(x, y, (x + nextX) / 2, (y + nextY) / 2);
+    }
+}
+
 function paint(): void {
     if (!canvas || !context) return;
     canvas.hidden = !live.size;
@@ -106,11 +124,19 @@ function paint(): void {
             continue;
         }
         context.strokeStyle = colours[kind];
-        for (const { d, width, opacity } of cable.lend(look, wider)) {
+        let traced: CableCurve | null = null;
+        for (const { line, width, opacity } of cable.lend(look, wider)) {
             if (opacity === 0) continue;
             context.globalAlpha = opacity;
             context.lineWidth = width;
-            context.stroke(new Path2D(d));
+            if (typeof line === 'string') {
+                context.stroke(new Path2D(line));
+                continue;
+            }
+            // Its glow lies along the same line as the cable: that is laid once.
+            if (line !== traced) trace(context, line);
+            traced = line;
+            context.stroke();
         }
     }
 }

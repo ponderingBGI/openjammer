@@ -57,6 +57,24 @@ const B = { x: 300, y: 0 };
 const FAR = { x: 300, y: 200 };
 
 describe('CableMotion', () => {
+    it('is not drawn again while what is in it stands still', () => {
+        const { motion, looks, look } = cable();
+        const { source, say } = feed();
+        motion.to(A, B);
+        motion.follow([source]);
+        run(2000);
+        say({ carries: 'sound', peak: 0.5, wave: [0, 1, 0, -1, 0] });
+        run(48);
+        const { wire, line } = look();
+        expect(wire).not.toBe(line);
+        const drawn = looks.length;
+        motion.step(now / 1000, 0, false, 1);
+        const once = looks.length;
+        motion.step(now / 1000, 0, false, 1);
+        expect(once - drawn).toBeLessThan(2);
+        expect(looks.length).toBe(once);
+    });
+
     it('is not drawn at every frame where a wave would be a hair wide: it says how much it carries in a few steps', () => {
         useCanvasStore.setState({ zoom: 0.12 });
         const { motion, looks, look } = cable();

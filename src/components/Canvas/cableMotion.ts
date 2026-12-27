@@ -15,7 +15,7 @@
  * they say it with their weight and light only, a few times a second.
  */
 
-import { cableAlong, cableHang, cablePath, cablePoint, sameWay, smoothPath, type CableHang, type CableLook, type CablePoint } from '@openjammer/oj-ui';
+import { cableAlong, cableHang, cablePath, cablePoint, sameWay, smoothPath, type CableCurve, type CableHang, type CableLook, type CablePoint } from '@openjammer/oj-ui';
 import { nextLive } from '../../motion/live';
 import { FIRST_STEP, prefersReducedMotion, stepSpring } from '../../motion/spring';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -107,6 +107,8 @@ export class CableMotion {
     private end: CablePoint | null = null;
     private way: readonly CablePoint[] | undefined;
     private rest: CableHang | null = null;
+    /** The rope as it lies at rest, worked out once: most have something in them for long and hang still. */
+    private still: Rope | null = null;
     private settling: Settling | null = null;
     private readonly swings = { a: { x: swing(), y: swing() }, b: { x: swing(), y: swing() } };
     private feeds: readonly CableFeed[] = [];
@@ -135,6 +137,7 @@ export class CableMotion {
         this.end = end;
         this.way = way;
         this.rest = cableHang(start, end, way);
+        this.still = null;
         this.drawn = null;
         const calm = prefersReducedMotion();
         const swings = inSight && !calm;
@@ -286,39 +289,88 @@ export class CableMotion {
     private show(now: number, calm: boolean, zoom: number, moves: boolean): void {
         const { start, end } = this;
         if (!start || !end) return;
-        const hang = this.hang();
-        const line = cablePath(start, end, hang);
+        const rope = this.loose ? ropeOf(start, end, this.hang()) : (this.still ??= ropeOf(start, end, this.rest!));
+        const { hang, line, curve, middle } = rope;
         const far = zoom < WAVES_FROM;
         const level = Math.max(0, ...this.signals.map((of) => (calm ? of.steadyLevel(now) : of.level(now))));
         const signal = far ? Math.ceil(level * FAR_STEPS) / FAR_STEPS : level;
         const out = calm || far ? [] : this.signals.filter((of) => of.out);
-        const wire = out.length ? wavePath(start, end, hang, out, now, zoom) : line;
+        const wave = out.length ? waveOf(rope, out, now, zoom) : null;
         const { drawn } = this;
-        if (drawn && drawn.line === line && drawn.wire === wire && drawn.signal === signal) return;
-        this.drawn = { line, wire, signal, hang, middle: cablePoint(start, end, hang, 0.5) };
+        if (drawn && drawn.line === line && drawn.signal === signal && sameCurve(drawn.curve, wave ?? curve)) return;
+        this.drawn = {
+            line,
+            // Written only where it is asked for: on the canvas nobody reads it.
+            get wire() { return wave ? smoothPath(pointsOf(wave)) : line; },
+            curve: wave ?? curve,
+            signal,
+            hang,
+            middle,
+        };
         this.draw(this.drawn, moves);
     }
 }
 
-/** The cable's line with what travels in it: it stays in both sockets, and swings out between them. */
-function wavePath(start: CablePoint, end: CablePoint, hang: CableHang, signals: readonly CableSignal[], now: number, zoom: number): string {
-    const length = longOf(start, end, hang);
-    if (length * zoom < STEP * 4) return cablePath(start, end, hang);
+/** A cable as it hangs now, without what is in it. */
+interface Rope {
+    start: CablePoint;
+    end: CablePoint;
+    hang: CableHang;
+    line: string;
+    curve: CableCurve;
+    middle: CablePoint;
+    length: number;
+    /** For each point of a wave between its ends: where it is with nothing in the cable, and which way and how far it goes for each pixel out. */
+    places: Float64Array | null;
+}
+
+function ropeOf(start: CablePoint, end: CablePoint, hang: CableHang): Rope {
+    const { a, b, along } = hang;
+    const curve = along ? Float64Array.from([start, ...along.slice(1, -1), end].flatMap(({ x, y }) => [x, y])) : { start, end, a, b };
+    return { start, end, hang, line: cablePath(start, end, hang), curve, middle: cablePoint(start, end, hang, 0.5), length: longOf(start, end, hang), places: null };
+}
+
+/** The cable's line with what travels in it: it stays in both sockets, and swings out between them. None on one too short to show it. */
+function waveOf(rope: Rope, signals: readonly CableSignal[], now: number, zoom: number): Float64Array | null {
+    const { start, end, length } = rope;
+    if (length * zoom < STEP * 4) return null;
     const points = Math.min(MOST_POINTS, Math.ceil((length * Math.min(1, zoom)) / STEP));
+    if (rope.places?.length !== (points - 1) * 4) rope.places = placesOn(rope, points);
+    const { places } = rope;
+    const wave = new Float64Array((points + 1) * 2);
+    wave.set([start.x, start.y]);
+    for (let i = 1; i < points; i++) {
+        let off = 0;
+        for (const signal of signals) off += signal.offset(i / points, length, now);
+        const at = (i - 1) * 4;
+        wave[i * 2] = places[at]! + places[at + 2]! * off;
+        wave[i * 2 + 1] = places[at + 1]! + places[at + 3]! * off;
+    }
+    wave.set([end.x, end.y], points * 2);
+    return wave;
+}
+
+function placesOn({ start, end, hang, length }: Rope, points: number): Float64Array {
     const near = Math.min(0.5, 28 / length);
-    const line = [start];
+    const places = new Float64Array((points - 1) * 4);
     for (let i = 1; i < points; i++) {
         const along = i / points;
         const at = cablePoint(start, end, hang, along);
         const free = Math.sin((Math.min(1, along / near, (1 - along) / near) * Math.PI) / 2);
-        let off = 0;
-        for (const signal of signals) off += signal.offset(along, length, now);
         // The normal points down on a cable that runs to the right; on one that runs back it is turned, so up stays up.
-        off *= free * (at.ny < 0 ? -1 : 1);
-        line.push({ x: at.x + at.nx * off, y: at.y + at.ny * off });
+        const by = free * (at.ny < 0 ? -1 : 1);
+        places.set([at.x, at.y, at.nx * by, at.ny * by], (i - 1) * 4);
     }
-    return smoothPath([...line, end]);
+    return places;
 }
+
+/** Whether two are one line: a wave is laid out anew for each frame, also when it stands still. */
+function sameCurve(a: CableCurve, b: CableCurve): boolean {
+    if (a === b) return true;
+    return a instanceof Float64Array && b instanceof Float64Array && a.length === b.length && a.every((at, i) => at === b[i]);
+}
+
+const pointsOf = (wave: Float64Array): CablePoint[] => Array.from({ length: wave.length / 2 }, (_, i) => ({ x: wave[i * 2]!, y: wave[i * 2 + 1]! }));
 
 /** Nearly how long a cable is. */
 function longOf(start: CablePoint, end: CablePoint, { a, b, along }: CableHang): number {
