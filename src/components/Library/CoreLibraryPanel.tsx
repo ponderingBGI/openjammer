@@ -95,6 +95,17 @@ const PAST = 4;
 const close = () => useCoreLibraryPanel.getState().close();
 const NOBODY: ReadonlySet<string> = new Set();
 const EMPTY_ROWS: readonly ShelfRow[] = [];
+const ROW_STYLE_CACHE_MAX = 4096;
+const rowStyleCache = new Map<number, { top: number }>();
+function rowStyle(top: number): { top: number } {
+    let style = rowStyleCache.get(top);
+    if (!style) {
+        if (rowStyleCache.size >= ROW_STYLE_CACHE_MAX) rowStyleCache.clear();
+        style = { top };
+        rowStyleCache.set(top, style);
+    }
+    return style;
+}
 /** What else the + takes: lists of songs, and exports. */
 const LIST_ACCEPT = '.m3u,.m3u8,.pls,.xspf,.csv,.tsv,.txt,.json,.html,.zip';
 /** So many lists stand among the tags; the others are found by their names. */
@@ -507,7 +518,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
                     chosen={chosen.has(row.id)}
                     into={n === at && !row.lacks ? into : null}
                     said={refusal?.id === row.id ? refusal.words : null}
-                    style={{ top: n * ROW }}
+                    style={rowStyle(n * ROW)}
                     onPress={onPress}
                     onUse={onUse}
                     onHold={onHold}
