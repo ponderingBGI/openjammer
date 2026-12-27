@@ -7,7 +7,7 @@ import { useFolderStore, type Folder, type FolderSound } from '../../../store/fo
 import { useHistoryStore } from '../../../store/historyStore';
 import { useLibraryStore } from '../../../store/libraryStore';
 import { recordLibraryEdit } from '../../../store/libraryVerbs';
-import { EVERYTHING, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, tagOfFolder, wordsOfRows } from '../shelf';
+import { canUseAsciiFastCompare, EVERYTHING, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, tagOfFolder, wordsOfRows } from '../shelf';
 
 vi.mock('idb-keyval', () => ({ createStore: () => ({}), get: async () => undefined, set: async () => undefined, getMany: async () => [], keys: async () => [], delMany: async () => undefined }));
 
@@ -230,4 +230,11 @@ it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoice
         expect(searched(msbRows, { words: tri, tags: ['drums'] }).map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
         expect(expected.some(({ name }) => name === `hit_${bit}_${tri}`)).toBe(true);
     }
+
+    // Locale-contraction gate: disable ASCII fast path for locales like Czech (`ch` > `h`), Danish (`aa`), Hungarian, or custom collations.
+    expect(canUseAsciiFastCompare(new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' }))).toBe(true);
+    expect(canUseAsciiFastCompare(new Intl.Collator('cs-CZ', { numeric: true, sensitivity: 'base' }))).toBe(false);
+    expect(canUseAsciiFastCompare(new Intl.Collator('da-DK', { numeric: true, sensitivity: 'base' }))).toBe(false);
+    expect(canUseAsciiFastCompare(new Intl.Collator('hu-HU', { numeric: true, sensitivity: 'base' }))).toBe(false);
+    expect(canUseAsciiFastCompare(new Intl.Collator('de-DE-u-co-phonebk', { numeric: true, sensitivity: 'base' }))).toBe(false);
 });

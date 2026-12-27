@@ -226,6 +226,27 @@ const madeOf = (size: number, sound: FolderSound): boolean =>
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+/** Languages whose default UCA collation has no ASCII digraph contractions or ASCII letter reorders. */
+const ASCII_SAFE_LANGS = new Set(['en', 'de', 'fr', 'it', 'pt', 'nl', 'ja', 'ko', 'zh']);
+
+/** Whether `collator` uses standard ASCII ordering without locale contractions (e.g. Czech `ch`, Danish `aa`, Welsh `dd`). */
+export function canUseAsciiFastCompare(collator: Intl.Collator): boolean {
+    const { locale, collation } = collator.resolvedOptions();
+    if (collation && collation !== 'default') return false;
+    const lang = locale.toLowerCase().split(/[-_]/)[0] ?? '';
+    if (!ASCII_SAFE_LANGS.has(lang)) return false;
+    return (
+        collator.compare('ch', 'd') < 0 &&
+        collator.compare('aa', 'b') < 0 &&
+        collator.compare('ll', 'm') < 0 &&
+        collator.compare('dd', 'e') < 0 &&
+        collator.compare('ij', 'j') < 0 &&
+        collator.compare('y', 'j') > 0
+    );
+}
+
+const ASCII_FAST_OK = canUseAsciiFastCompare(names);
+
 /** Exact printable-ASCII base-sensitivity rank table derived once from `names`, avoiding slow UCA calls in hot sorts. */
 const ASCII_RANK = (() => {
     const order = Array.from({ length: 128 }, (_, code) => code).sort((a, b) => names.compare(String.fromCharCode(a), String.fromCharCode(b)));
@@ -238,8 +259,9 @@ const ASCII_RANK = (() => {
     return table;
 })();
 
-/** Natural case-insensitive comparison matching `names.compare` for printable ASCII, falling back to `names.compare` on non-ASCII or control chars. */
+/** Natural case-insensitive comparison matching `names.compare` for printable ASCII, falling back to `names.compare` on non-ASCII, control chars, or locales with ASCII contractions. */
 function compareNames(a: string, b: string): number {
+    if (!ASCII_FAST_OK) return names.compare(a, b);
     const al = a.length;
     const bl = b.length;
     let ia = 0;
