@@ -55,10 +55,13 @@ it('reports crest factor, stereo width, phase cancellation, L/R imbalance, and l
     expect(sub.notes.some((n) => n.includes('heavy low end'))).toBe(true);
 
     // Inter-sample peak above -0.1 dBTP without sample clipping (>= 1.0):
-    // Fs/4 sine at phase pi/4 has sample values ±(1.30 * sqrt(2)/2) ≈ ±0.919 (< 1.0), while true peak is ~1.30 (+2.3 dBTP).
-    const isp = Float32Array.from({ length: RATE / 4 }, (_, i) => 1.3 * Math.sin(Math.PI / 4 + (Math.PI / 2) * i));
+    // Fs/4 (12 kHz @ 48 kHz) sine at amplitude 1.05 & phase pi/4 has sample peaks ±0.742 (< 1.0),
+    // while true peak is +0.42 dBTP; band-limited 4x12 polyphase FIR must detect >= +0.3 dBTP and warn.
+    const isp = Float32Array.from({ length: RATE }, (_, i) => 1.05 * Math.sin(Math.PI / 4 + (Math.PI / 2) * i));
     const ispAnalysis = analyzeAudio([isp], RATE);
     expect(ispAnalysis.clippedSamples).toBe(0);
-    expect(ispAnalysis.truePeakDb).toBeGreaterThan(ispAnalysis.peakDb + 0.5);
+    expect(ispAnalysis.peakDb).toBeLessThan(-2.0);
+    expect(ispAnalysis.truePeakDb).toBeGreaterThanOrEqual(0.3);
+    expect(ispAnalysis.truePeakDb).toBeLessThan(0.6);
     expect(ispAnalysis.notes.some((n) => n.includes('inter-sample peak'))).toBe(true);
 });

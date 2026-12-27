@@ -158,26 +158,53 @@ export interface AudioAnalysis {
     notes: string[];
 }
 
-/** Estimate 4x inter-sample true peak using cubic Catmull-Rom interpolation near hot samples. */
+/**
+ * 4x oversampling 12-tap polyphase Kaiser-sinc FIR coefficients (beta = 5.0)
+ * for fractional phases t = 0.25, 0.50, 0.75 (phase 0 is the exact sample).
+ * Unity DC gain per phase (error <= 0.015 dB at Fs/4 = 12 kHz).
+ */
+const TP_P1 = Float64Array.of(
+    -0.004879555, 0.014719555, -0.034300832, 0.072401957, -0.163447096, 0.897775454,
+    0.290083687, -0.106084276, 0.050049278, -0.022932814, 0.008885806, -0.002271165,
+);
+const TP_P2 = Float64Array.of(
+    -0.00484387, 0.016329487, -0.039836273, 0.08515047, -0.184445326, 0.627645512,
+    0.627645512, -0.184445326, 0.08515047, -0.039836273, 0.016329487, -0.00484387,
+);
+const TP_P3 = Float64Array.of(
+    -0.002271165, 0.008885806, -0.022932814, 0.050049278, -0.106084276, 0.290083687,
+    0.897775454, -0.163447096, 0.072401957, -0.034300832, 0.014719555, -0.004879555,
+);
+const TP_PHASES = [TP_P1, TP_P2, TP_P3] as const;
+
+/** Estimate 4x inter-sample true peak using a band-limited 4x12 polyphase FIR filter near hot samples. */
 function estimateTruePeak(sides: readonly Float32Array[], samplePeak: number): number {
     let tp = samplePeak;
-    const threshold = samplePeak * 0.7;
+    const threshold = samplePeak * 0.6;
     for (const side of sides) {
         const n = side.length;
-        for (let i = 1; i + 2 < n; i++) {
-            const y1 = side[i]!;
-            const y2 = side[i + 1]!;
-            if (Math.abs(y1) < threshold && Math.abs(y2) < threshold) continue;
-            const y0 = side[i - 1]!;
-            const y3 = side[i + 2]!;
-            const a = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
-            const b = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3;
-            const c = -0.5 * y0 + 0.5 * y2;
-            const d = y1;
-            for (let q = 1; q <= 3; q++) {
-                const t = q * 0.25;
-                const v = Math.abs(((a * t + b) * t + c) * t + d);
-                if (v > tp) tp = v;
+        for (let i = 0; i + 1 < n; i++) {
+            if (Math.abs(side[i]!) < threshold && Math.abs(side[i + 1]!) < threshold) continue;
+            const base = i - 5;
+            if (base >= 0 && base + 12 <= n) {
+                for (let p = 0; p < 3; p++) {
+                    const taps = TP_PHASES[p]!;
+                    let acc = 0;
+                    for (let k = 0; k < 12; k++) acc += taps[k]! * side[base + k]!;
+                    const v = Math.abs(acc);
+                    if (v > tp) tp = v;
+                }
+            } else {
+                for (let p = 0; p < 3; p++) {
+                    const taps = TP_PHASES[p]!;
+                    let acc = 0;
+                    for (let k = 0; k < 12; k++) {
+                        const idx = base + k;
+                        if (idx >= 0 && idx < n) acc += taps[k]! * side[idx]!;
+                    }
+                    const v = Math.abs(acc);
+                    if (v > tp) tp = v;
+                }
             }
         }
     }
