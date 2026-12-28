@@ -230,11 +230,19 @@ pub struct Loaded {
     room: usize,
     mebibytes: u32,
     /// Seconds one run of a node may take.
-    seconds: f32,
+    pub(crate) seconds: f32,
     /// The states whose sound holds no numbers now, and for how many frames.
     lost: Vec<(usize, usize)>,
     /// Bytes of `memory` already touched and backed by RAM.
     faulted: usize,
+}
+
+impl Loaded {
+    /// Whether this kind exports `oj_sound` (e.g. a looper whose state is read
+    /// directly by the host).
+    pub(crate) fn has_sound(&self) -> bool {
+        self.sound.is_some()
+    }
 }
 
 /// A sound a node holds in its state, as its kind says (`pub fn sound`).
@@ -642,12 +650,72 @@ impl Wasm {
         }
         Ok(at)
     }
+    /// Current byte offset of `node`'s state in this store, if present.
+    pub(crate) fn state_offset(&self, node: &str) -> Option<usize> {
+        self.states.get(node).map(|&(_, at)| at)
+    }
+
+    /// Read a node's raw state bytes, if present in this store.
+    pub(crate) fn read_state_bytes(&self, node: &str) -> Option<(Arc<Source>, Vec<u8>)> {
+        let &(k, at) = self.states.get(node)?;
+        let loaded = &self.loaded[k];
+        let bytes = loaded.memory.data(&self.store)[at..at + loaded.state_bytes].to_vec();
+        Some((loaded.from.clone(), bytes))
+    }
+
+    /// Remove a node's state entry from this store and return its state slot
+    /// to the kind's free list (used when migrating ownership to another store).
+    pub(crate) fn remove_state(&mut self, node: &str) {
+        if let Some((k, at)) = self.states.remove(node) {
+            let loaded = &mut self.loaded[k];
+            let range = at..at + loaded.state_bytes;
+            loaded.memory.data_mut(&mut self.store)[range].fill(0);
+            loaded.free.push(at);
+        }
+    }
+
+    /// Read-only view of a node's raw state bytes inside `self.loaded[k]`.
+    #[inline]
+    pub(crate) fn state_slice(&self, k: usize, at: usize) -> &[u8] {
+        let loaded = &self.loaded[k];
+        &loaded.memory.data(&self.store)[at..at + loaded.state_bytes]
+    }
+
+    /// Copy `bytes` into `node`'s state (creating it first if needed) when its
+    /// size matches, for same-source ownership migration between worker and main stores.
+    pub(crate) fn write_state_bytes(
+        &mut self,
+        node: &str,
+        kind: usize,
+        bytes: &[u8],
+    ) -> Result<usize, String> {
+        let at = self.state_for(node, kind)?;
+        let loaded = &self.loaded[kind];
+        if bytes.len() == loaded.state_bytes {
+            loaded.memory.data_mut(&mut self.store)[at..at + loaded.state_bytes]
+                .copy_from_slice(bytes);
+        }
+        Ok(at)
+    }
+
     /// Run one node of a loaded kind: lay out its inputs, call it, and check
     /// and publish what it wrote. The outputs of a `fresh` run start clean.
     /// When it fails it says why, and has published nothing it may not. In
     /// a `hurry`, as where the sound waits for it, a large blob it reads is
     /// copied over several runs and is empty until then.
     pub fn run(
+        &mut self,
+        (k, state): (usize, usize),
+        (fresh, hurry): (bool, bool),
+        step: &Step,
+        io: &mut Io<'_>,
+    ) -> Result<(), String> {
+        oj_wire::tiny::as_zero(|| self.run_in_as_zero((k, state), (fresh, hurry), step, io))
+    }
+
+    /// Same as [`Wasm::run`], assuming the caller has already entered
+    /// [`oj_wire::tiny::as_zero`] for the enclosing batch of WASM calls.
+    pub(crate) fn run_in_as_zero(
         &mut self,
         (k, state): (usize, usize),
         (fresh, hurry): (bool, bool),
@@ -721,7 +789,7 @@ impl Wasm {
             io.frames as i32,
             io.sample_rate,
         );
-        let ran = oj_wire::tiny::as_zero(|| loaded.process.call(&mut self.store, call));
+        let ran = loaded.process.call(&mut self.store, call);
         if let Err(trap) = ran {
             let trapped = trap.downcast_ref::<wasmtime::Trap>();
             self.overran = matches!(trapped, Some(wasmtime::Trap::Interrupt));
@@ -749,8 +817,8 @@ impl Wasm {
         let bytes = |start: usize, len: usize| data.get(start..start.checked_add(len)?);
         // Nothing of a call is published unless all of it fits: an output
         // that holds its value on failure holds the last good one.
-        let read = (loaded.layout.fits(step, data, 0, &bytes))
-            .then(|| loaded.layout.read_outputs(step, io, data, 0, fresh, &bytes));
+        let fits = !loaded.layout.publishes_blobs || loaded.layout.fits(step, data, 0, &bytes);
+        let read = fits.then(|| loaded.layout.read_outputs(step, io, data, 0, fresh, &bytes));
         let lost = match read {
             Some(read) if !read.outside => read.lost,
             _ => {
@@ -759,7 +827,9 @@ impl Wasm {
                 );
             }
         };
-        if self.lost(k, state, lost, io.frames) as f32 <= LOST_AFTER * io.sample_rate {
+        if (!lost && self.loaded[k].lost.is_empty())
+            || self.lost(k, state, lost, io.frames) as f32 <= LOST_AFTER * io.sample_rate
+        {
             return Ok(());
         }
         // What broke it is in its state.

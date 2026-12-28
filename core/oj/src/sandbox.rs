@@ -133,12 +133,32 @@ const RISES_SLOW: [u64; 2] = [500, 30_000];
 /// A node that ran this long since it was started again is well.
 const WELL: Duration = Duration::from_secs(60);
 
+/// Shipped unmodified pure-audio kinds whose silent-input behavior is
+/// bit-exact without crossing into WebAssembly once any fader glide has settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SilentKind {
+    None,
+    Mix,
+    Gain,
+    Pan,
+}
+
 #[derive(Clone, Copy)]
 struct Plan {
     target: Target,
     state: usize,
     /// A job runs only when its inputs have changed.
     job: bool,
+    silent: SilentKind,
+    /// Whether the last WASM run left fader state bytes unchanged for the
+    /// current `(last_param, last_glide, last_rate)`, proving exact convergence.
+    silent_settled: bool,
+    /// Last observed `gain` or `pan` bit pattern for settled-fader tracking.
+    last_param: u32,
+    /// Last observed `glide` bit pattern for `audio.gain` settled-fader tracking.
+    last_glide: u32,
+    /// Last observed sample rate bit pattern for settled-fader tracking.
+    last_rate: u32,
 }
 
 /// A kind run by a worker program, which is started when it is first needed.
@@ -813,6 +833,14 @@ fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept], resume: bool) {
     }
 }
 
+/// Where an `audio.out` node writes its samples in a block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutRoute {
+    Main,
+    Bus(usize),
+    Cue,
+}
+
 /// The sandbox: a [`Runner`] for the core's engine.
 pub struct Sandbox {
     watched: Watched,
@@ -821,6 +849,8 @@ pub struct Sandbox {
     pub looker: Looker,
     /// The kinds that run on the engine's thread.
     wasm: Wasm,
+    /// Persistent worker pool for wave-parallel audio-clock WASM execution.
+    parallel: crate::parallel::Pool,
     /// The nodes whose pictures are made beside the engine, in a live
     /// sandbox.
     beside: crate::beside::Beside,
@@ -868,6 +898,9 @@ pub struct Sandbox {
     /// of each bus that runs first in a block.
     out_bus: HashMap<u32, usize>,
     bus_first: Vec<Option<u32>>,
+    /// Pre-resolved output routing indexed directly by `step.node` for O(1)
+    /// audio-thread dispatch without HashMap or Vec scans.
+    out_route: Vec<OutRoute>,
     /// What `ctl.probe` nodes read: the node and its four inputs, one entry
     /// per tick, in order.
     pub probed: Vec<(u32, [f32; 4])>,
@@ -1035,6 +1068,7 @@ impl Sandbox {
         let watched = Watched::new()?;
         Ok(Sandbox {
             wasm: Wasm::new(&watched, max_block),
+            parallel: crate::parallel::Pool::new(max_block),
             beside: Default::default(),
             looker: Looker::new(watched.engine.clone()),
             watched,
@@ -1050,6 +1084,7 @@ impl Sandbox {
             buses: Vec::new(),
             out_bus: HashMap::new(),
             bus_first: Vec::new(),
+            out_route: Vec::new(),
             outlets: HashMap::new(),
             input: crate::input::Block::default(),
             inlets: HashMap::new(),
@@ -1136,6 +1171,7 @@ impl Sandbox {
     /// state, or as the plugin it is, its window open.
     pub(crate) fn rename(&mut self, from: &str, to: &str) {
         self.wasm.rename(from, to);
+        self.parallel.rename(from, to);
         self.plugins.rename(from, to);
         self.pasts.rename(from, to);
         self.songs.rename(from, to);
@@ -1349,9 +1385,79 @@ impl Sandbox {
                 target: Target::Faulted,
                 state: 0,
                 job: false,
+                silent: SilentKind::None,
+                silent_settled: false,
+                last_param: 0,
+                last_glide: 0,
+                last_rate: 0,
             };
             program.nodes.len()
         ];
+        let silent_kinds: Vec<SilentKind> = targets
+            .iter()
+            .enumerate()
+            .map(|(kind_idx, &target)| {
+                let Target::Wasm(k) = target else {
+                    return SilentKind::None;
+                };
+                let found = &library.kinds[&program.kinds[kind_idx]];
+                if found.spec.job || found.written() || found.frozen() || found.is_sig() {
+                    return SilentKind::None;
+                }
+                let loaded = &self.wasm.loaded[k];
+                let ins = &loaded.from.spec.ins;
+                let outs = &loaded.from.spec.outs;
+                let matches_shipped = |oj: &str, rs: &str| {
+                    found.manifest() == oj && found.body_text().is_some_and(|s| s == rs)
+                };
+                match loaded.from.kind.as_str() {
+                    "audio.mix"
+                        if loaded.state_bytes == 0
+                            && ins.len() == 2
+                            && ins[0].name == "a"
+                            && ins[1].name == "b"
+                            && outs.len() == 1
+                            && outs[0].name == "audio"
+                            && matches_shipped(
+                                include_str!("../../kinds/audio.mix/kind.oj"),
+                                include_str!("../../kinds/audio.mix/kind.rs"),
+                            ) =>
+                    {
+                        SilentKind::Mix
+                    }
+                    "audio.gain"
+                        if loaded.state_bytes == 8
+                            && ins.len() == 3
+                            && ins[0].name == "audio"
+                            && ins[1].name == "gain"
+                            && ins[2].name == "glide"
+                            && outs.len() == 1
+                            && outs[0].name == "audio"
+                            && matches_shipped(
+                                include_str!("../../kinds/audio.gain/kind.oj"),
+                                include_str!("../../kinds/audio.gain/kind.rs"),
+                            ) =>
+                    {
+                        SilentKind::Gain
+                    }
+                    "audio.pan"
+                        if loaded.state_bytes == 12
+                            && ins.len() == 2
+                            && ins[0].name == "audio"
+                            && ins[1].name == "pan"
+                            && outs.len() == 1
+                            && outs[0].name == "audio"
+                            && matches_shipped(
+                                include_str!("../../kinds/audio.pan/kind.oj"),
+                                include_str!("../../kinds/audio.pan/kind.rs"),
+                            ) =>
+                    {
+                        SilentKind::Pan
+                    }
+                    _ => SilentKind::None,
+                }
+            })
+            .collect();
         for step in program.all_steps() {
             let target = targets[step.kind as usize];
             let state = match target {
@@ -1359,13 +1465,23 @@ impl Sandbox {
                 _ => 0,
             };
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
+            let silent = silent_kinds[step.kind as usize];
             // One that failed waits on, unless its kind changed.
             let waits = self
                 .fallen
                 .get(&program.nodes[step.node as usize])
                 .is_some_and(|fallen| fallen.waits_as(&target));
             let target = if waits { Target::Faulted } else { target };
-            self.plan[step.node as usize] = Plan { target, state, job };
+            self.plan[step.node as usize] = Plan {
+                target,
+                state,
+                job,
+                silent,
+                silent_settled: false,
+                last_param: 0,
+                last_glide: 0,
+                last_rate: 0,
+            };
             // Said each time the patch is prepared while it waits, so that
             // whoever shows the node knows why it is quiet.
             if let Target::Unallowed(r) = target {
@@ -1379,6 +1495,7 @@ impl Sandbox {
         let here: std::collections::HashSet<&str> =
             program.nodes.iter().map(String::as_str).collect();
         self.wasm.keep(&here);
+        self.parallel.keep(&here);
         self.seen.retain(|node, _| here.contains(node.as_str()));
         self.fallen.retain(|node, _| here.contains(node.as_str()));
         self.previews.retain(|node, _| here.contains(node.as_str()));
@@ -1483,13 +1600,21 @@ impl Sandbox {
             player.then(|| program.nodes[step.node as usize].as_str())
         });
         self.songs.prepare(players, program);
+        let mut node_index: HashMap<&str, usize> = HashMap::with_capacity(program.nodes.len());
+        for (at, node) in program.nodes.iter().enumerate() {
+            node_index.entry(node.as_str()).or_insert(at);
+        }
+        let mut step_by_node: Vec<Option<&Step>> = vec![None; program.nodes.len()];
+        for step in program.all_steps() {
+            step_by_node[step.node as usize].get_or_insert(step);
+        }
         let tracks = crate::timeline::tracks(
             program,
             &|kind| matches!(targets[kind as usize], Target::Track(_)),
             &|kind| matches!(targets[kind as usize], Target::Transport),
         );
         for (node, _, connected) in &tracks {
-            if let Some(at) = program.nodes.iter().position(|n| n == node)
+            if let Some(&at) = node_index.get(node.as_str())
                 && let Some(plan) = self.plan.get_mut(at)
             {
                 plan.target = Target::Track(*connected);
@@ -1497,9 +1622,8 @@ impl Sandbox {
         }
         self.track_arms = (tracks.iter())
             .filter_map(|(node, transport, _)| {
-                let step = program
-                    .all_steps()
-                    .find(|step| program.nodes[step.node as usize] == *node)?;
+                let &at = node_index.get(node.as_str())?;
+                let step = step_by_node[at]?;
                 Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
             })
             .collect();
@@ -1537,8 +1661,9 @@ impl Sandbox {
             .filter(|step| matches!(targets[step.kind as usize], Target::Out))
             .map(|step| (program.nodes[step.node as usize].as_str(), is_cue(step)))
             .collect();
+        let out_set: HashSet<&str> = outs.iter().map(|(out, _)| *out).collect();
         self.outlets
-            .retain(|node, _| outs.iter().any(|(out, _)| out == node));
+            .retain(|node, _| out_set.contains(node.as_str()));
         // What only the headphones hear is not kept.
         self.pasts
             .prepare(outs.iter().filter(|(_, cue)| !cue).map(|(node, _)| *node));
@@ -1557,7 +1682,8 @@ impl Sandbox {
             recorder.then(|| (program.nodes[step.node as usize].as_str(), hears_input()))
         });
         self.recorders.prepare(recorders);
-        self.inlets.retain(|node, _| ins.contains(&node.as_str()));
+        let in_set: HashSet<&str> = ins.iter().copied().collect();
+        self.inlets.retain(|node, _| in_set.contains(node.as_str()));
         for node in ins {
             self.inlets.entry(node.to_string()).or_default();
         }
@@ -1571,7 +1697,44 @@ impl Sandbox {
         self.cues = cues.map(|step| step.node).collect();
         self.place_outs();
         self.set_beside(program);
+        let wasm_kind_of: Vec<Option<usize>> = self
+            .plan
+            .iter()
+            .map(|p| match p.target {
+                Target::Wasm(k) if !p.job && p.silent == SilentKind::None => Some(k),
+                _ => None,
+            })
+            .collect();
+        self.parallel.prepare(
+            program,
+            &self.watched,
+            &mut self.wasm,
+            &wasm_kind_of,
+            self.live,
+        )?;
+        self.sync_reclaimed_states();
         Ok(())
+    }
+
+    /// Refresh `Plan::state` offsets for every `Target::Wasm` node currently
+    /// residing in `self.wasm` (after migrating state back from workers).
+    fn sync_reclaimed_states(&mut self) {
+        for (idx, plan) in self.plan.iter_mut().enumerate() {
+            if matches!(plan.target, Target::Wasm(_))
+                && let Some(node) = self.node_ids.get(idx)
+                && let Some(at) = self.wasm.state_offset(node)
+            {
+                plan.state = at;
+            }
+        }
+    }
+
+    /// Enable or disable wave-parallel WASM execution across worker threads.
+    pub fn set_parallel(&mut self, enabled: bool) {
+        self.parallel.set_enabled(enabled, &mut self.wasm);
+        if !enabled {
+            self.sync_reclaimed_states();
+        }
     }
 
     /// In a live sandbox, have the nodes that make or read pictures run
@@ -1713,6 +1876,8 @@ impl Sandbox {
         self.out_bus.clear();
         self.first_out = None;
         self.bus_first = vec![None; self.buses.len()];
+        self.out_route.clear();
+        self.out_route.resize(self.node_ids.len(), OutRoute::Main);
         // A block of each bus is made on the engine's thread: room for it
         // is made here, between blocks, never while one is made.
         for bus in &mut self.buses {
@@ -1728,10 +1893,14 @@ impl Sandbox {
                 Some(&bus) => {
                     self.out_bus.insert(node, bus);
                     self.bus_first[bus].get_or_insert(node);
+                    self.out_route[node as usize] = OutRoute::Bus(bus);
                 }
-                None if self.cues.contains(&node) => {}
+                None if self.cues.contains(&node) => {
+                    self.out_route[node as usize] = OutRoute::Cue;
+                }
                 None => {
                     self.first_out.get_or_insert(node);
+                    self.out_route[node as usize] = OutRoute::Main;
                 }
             }
         }
@@ -1794,6 +1963,71 @@ impl Runner for Sandbox {
         self.run_step(step, io);
         self.cost(step, since);
     }
+
+    fn run_wave(&mut self, steps: &[Step], io: &mut Io<'_>) -> usize {
+        if self.live {
+            if self.parallel.is_active() {
+                self.parallel.reclaim_all_to_main(&mut self.wasm);
+                self.sync_reclaimed_states();
+            }
+            return 0;
+        }
+        if !self.parallel.is_active() || io.frames == 0 {
+            return 0;
+        }
+        let (wave_idx, n) = match self.parallel.wave_status(steps) {
+            crate::parallel::WaveStatus::None => return 0,
+            crate::parallel::WaveStatus::Truncated(wave_idx) => {
+                // A dynamic tap/watch split this wave after prepare; migrate every
+                // worker-owned node's live state back into `self.wasm` so sequential
+                // fallback continues seamlessly without losing state.
+                let updated = self.parallel.reclaim_wave_to_main(wave_idx, &mut self.wasm);
+                for (node, at) in updated {
+                    if let Some(plan) = self.plan.get_mut(node as usize) {
+                        plan.state = at;
+                    }
+                }
+                return 0;
+            }
+            crate::parallel::WaveStatus::Ready(wave_idx, n) => (wave_idx, n),
+        };
+        let since = self.costs.is_some().then(Instant::now);
+        // Apply any song automation / hand aims before copying inputs to workers.
+        for step in &steps[..n] {
+            (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
+        }
+        let hurry = self.live && !self.fresh;
+        let (done, failures) = self
+            .parallel
+            .run_wave(&steps[..n], io, &mut self.wasm, hurry);
+        if let (Some(costs), Some(since)) = (&mut self.costs, since)
+            && done > 0
+        {
+            let per_step = since.elapsed() / done as u32;
+            for step in &steps[..done] {
+                costs.worked_duration(step.node, per_step);
+            }
+        }
+        if !failures.is_empty() {
+            let faults: Vec<(u32, String)> = failures.to_vec();
+            // Migrate healthy sibling nodes' live state back to `self.wasm`
+            // before subsequent blocks fall back to sequential execution.
+            let updated = self.parallel.reclaim_wave_to_main(wave_idx, &mut self.wasm);
+            for (node, at) in updated {
+                if let Some(plan) = self.plan.get_mut(node as usize) {
+                    plan.state = at;
+                }
+            }
+            for (node, reason) in faults {
+                if let Some(step) = steps[..n].iter().find(|s| s.node == node) {
+                    // ShardWave::execute already applied `oj_core::silence` using
+                    // its un-aliased staged inputs and published the result.
+                    self.record_fault(step, &reason);
+                }
+            }
+        }
+        done
+    }
 }
 
 impl Sandbox {
@@ -1819,13 +2053,18 @@ impl Sandbox {
                 // instead of to what the main output plays, and a cue without
                 // one is heard nowhere.
                 let wide = self.channels;
-                let (output, first) = match self.out_bus.get(&step.node) {
-                    Some(&bus) => (&mut self.buses[bus], self.bus_first[bus]),
-                    None if self.cues.contains(&step.node) => {
+                let route = self
+                    .out_route
+                    .get(step.node as usize)
+                    .copied()
+                    .unwrap_or(OutRoute::Main);
+                let (output, first) = match route {
+                    OutRoute::Bus(bus) => (&mut self.buses[bus], self.bus_first[bus]),
+                    OutRoute::Cue => {
                         self.unheard.clear();
                         (&mut self.unheard, Some(step.node))
                     }
-                    None => (&mut self.output, self.first_out),
+                    OutRoute::Main => (&mut self.output, self.first_out),
                 };
                 if first == Some(step.node) {
                     let more = output.len() + io.frames * wide;
@@ -1958,7 +2197,107 @@ impl Sandbox {
         if plan.job {
             return self.run_job(plan, step, io);
         }
+        let plan = if let Some(wave_idx) = self.parallel.worker_wave(step.node) {
+            let updated = self.parallel.reclaim_wave_to_main(wave_idx, &mut self.wasm);
+            for (node, at) in updated {
+                if let Some(p) = self.plan.get_mut(node as usize) {
+                    p.state = at;
+                }
+            }
+            self.plan[step.node as usize]
+        } else {
+            plan
+        };
+        if !self.fresh && io.frames > 0 && self.try_silent_bypass(step, io) {
+            return;
+        }
+        let check_settle = !self.fresh
+            && io.frames > 0
+            && matches!(plan.silent, SilentKind::Gain | SilentKind::Pan);
+        let mut before = [0u8; 12];
+        let mut before_len = 0usize;
+        if check_settle {
+            let slice = self.wasm.state_slice(k, plan.state);
+            before_len = slice.len().min(before.len());
+            before[..before_len].copy_from_slice(&slice[..before_len]);
+        }
         self.run_wasm(k, plan, step, io);
+        if check_settle && before_len > 0 {
+            let after = self.wasm.state_slice(k, plan.state);
+            let unchanged = after.len() == before_len
+                && after == &before[..before_len]
+                && after.iter().any(|&b| b != 0);
+            if unchanged {
+                self.plan[step.node as usize].silent_settled = true;
+            }
+        }
+    }
+
+    /// Skip the WebAssembly boundary for shipped unmodified `audio.mix`,
+    /// `audio.gain`, and `audio.pan` when input streams are guaranteed silent
+    /// (and any internal fader glide has already reached exact fixed-point state).
+    #[inline]
+    fn try_silent_bypass(&mut self, step: &Step, io: &mut Io<'_>) -> bool {
+        let plan = &mut self.plan[step.node as usize];
+        match plan.silent {
+            SilentKind::None => false,
+            SilentKind::Mix => {
+                let a_silent = io.is_stream_silent(&step.ins[0]);
+                let b_silent = io.is_stream_silent(&step.ins[1]);
+                if a_silent && b_silent {
+                    io.silence_stream_out(step, 0);
+                    true
+                } else if a_silent {
+                    io.pass(step, 1, 0);
+                    true
+                } else if b_silent {
+                    io.pass(step, 0, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+            SilentKind::Gain => {
+                let to = io.value(&step.ins[1]);
+                let glide = io.value(&step.ins[2]);
+                let bits = to.to_bits();
+                let glide_bits = glide.to_bits();
+                let rate_bits = io.sample_rate.to_bits();
+                if plan.last_param != bits
+                    || plan.last_glide != glide_bits
+                    || plan.last_rate != rate_bits
+                {
+                    plan.silent_settled = false;
+                    plan.last_param = bits;
+                    plan.last_glide = glide_bits;
+                    plan.last_rate = rate_bits;
+                    return false;
+                }
+                if plan.silent_settled && io.is_stream_silent(&step.ins[0]) {
+                    io.silence_stream_out(step, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+            SilentKind::Pan => {
+                let pan = io.value(&step.ins[1]);
+                let bits = pan.to_bits();
+                let rate_bits = io.sample_rate.to_bits();
+                if plan.last_param != bits || plan.last_rate != rate_bits {
+                    plan.silent_settled = false;
+                    plan.last_param = bits;
+                    plan.last_rate = rate_bits;
+                    return false;
+                }
+                if plan.silent_settled && io.is_stream_silent(&step.ins[0]) {
+                    io.silence_stream_out(step, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
     }
 }
 
@@ -3975,7 +4314,10 @@ impl Sandbox {
             return None;
         }
         if fallen.times > 1 {
-            self.wasm.forget(&self.node_ids[node as usize]);
+            let id = &self.node_ids[node as usize];
+            self.wasm.forget(id);
+            self.parallel.forget(id);
+            self.plan[node as usize].silent_settled = false;
         }
         self.plan[node as usize].target = fallen.target;
         Some(k)
@@ -4015,7 +4357,9 @@ impl Sandbox {
     /// and in a render, it is stopped until the patch is edited. A job only
     /// loses this run: it is a function of its inputs, so it runs again when
     /// they change.
-    fn fault(&mut self, step: &Step, io: &mut Io<'_>, reason: &str) {
+    /// Record a node failure (fault log, silenced/ended tracking, and restart
+    /// scheduling) without touching `io` outputs.
+    fn record_fault(&mut self, step: &Step, reason: &str) {
         let rises = !self.plan[step.node as usize].job && self.rises(step.node);
         let node = &self.node_ids[step.node as usize];
         let plan = &mut self.plan[step.node as usize];
@@ -4037,6 +4381,10 @@ impl Sandbox {
         if self.once {
             self.ended_badly.insert(node.clone());
         }
+    }
+
+    fn fault(&mut self, step: &Step, io: &mut Io<'_>, reason: &str) {
+        self.record_fault(step, reason);
         silence(step, io);
     }
 }

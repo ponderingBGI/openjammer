@@ -294,7 +294,7 @@ impl Patch {
     /// [`Patch::apply_all`], with what undoes each op by itself, in the
     /// order of the ops.
     fn apply_each(&mut self, ops: &[Op]) -> Result<Vec<Vec<Op>>, (usize, Error)> {
-        let mut batch = Batch::new(self);
+        let mut batch = Batch::for_ops(self, ops);
         let mut undos = Vec::with_capacity(ops.len());
         for (at, op) in ops.iter().enumerate() {
             match batch.apply(op) {
@@ -397,6 +397,42 @@ impl<'p> Batch<'p> {
             wires: None,
             keep: true,
         }
+    }
+
+    /// Build a batch pre-indexed only for the node IDs referenced by `ops`
+    /// when a small batch targets a large patch (avoiding cloning every node
+    /// id in a 100k-node song into a full `BTreeMap`).
+    fn for_ops(patch: &'p mut Patch, ops: &[Op]) -> Batch<'p> {
+        let mut batch = Batch::new(patch);
+        if ops.len() >= 2 && ops.len().saturating_mul(16) < batch.patch.nodes.len() {
+            let mut wanted: alloc::collections::BTreeSet<&str> =
+                alloc::collections::BTreeSet::new();
+            for op in ops {
+                match op {
+                    Op::Node { id, .. } | Op::Del { id } | Op::Kind { id, .. } => {
+                        wanted.insert(id.as_str());
+                    }
+                    Op::Set { port, .. } | Op::Unset { port } => {
+                        wanted.insert(port.node.as_str());
+                    }
+                    Op::Wire(wire) => {
+                        wanted.insert(wire.from.node.as_str());
+                        wanted.insert(wire.to.node.as_str());
+                    }
+                    Op::Unwire { to } => {
+                        wanted.insert(to.node.as_str());
+                    }
+                }
+            }
+            let mut places = BTreeMap::new();
+            for (at, node) in batch.patch.nodes.iter().enumerate() {
+                if wanted.contains(node.id.as_str()) {
+                    places.insert(node.id.clone(), at);
+                }
+            }
+            batch.places = Some(places);
+        }
+        batch
     }
 
     fn is_dead(&self, at: usize) -> bool {
@@ -1099,5 +1135,57 @@ wire lp.audio -> out.audio
         assert_eq!(undo.len(), count);
         // The last deleted is made again first.
         assert_eq!(undo[0].to_string(), format!("node n{} k a=1", count - 1));
+    }
+
+    #[test]
+    fn a_small_batch_on_a_large_patch_indexes_only_touched_nodes() {
+        let count = 50_000;
+        let mut patch = Patch::default();
+        patch.nodes.reserve(count);
+        for i in 0..count {
+            patch.nodes.push(Node {
+                id: format!("n{i}"),
+                kind: "note".into(),
+                sets: vec![("key".into(), Const::Number(60.0))],
+            });
+        }
+        // 50 ops touching existing nodes + creating/updating/deleting a new node.
+        let mut ops = Vec::with_capacity(53);
+        for i in 0..50 {
+            ops.push(Op::Set {
+                port: PortRef {
+                    node: format!("n{}", i * 997),
+                    port: "key".into(),
+                },
+                value: Const::Number(64.0),
+            });
+        }
+        ops.push(Op::Node {
+            id: "fresh".into(),
+            kind: "note".into(),
+            sets: vec![("key".into(), Const::Number(72.0))],
+        });
+        ops.push(Op::Del { id: "fresh".into() });
+        ops.push(Op::Node {
+            id: "fresh".into(),
+            kind: "note".into(),
+            sets: vec![("key".into(), Const::Number(74.0))],
+        });
+        let undo = patch.apply_all(&ops).unwrap();
+        assert_eq!(patch.nodes.len(), count + 1);
+        assert_eq!(patch.node("n997").unwrap().sets[0].1, Const::Number(64.0));
+        assert_eq!(patch.node("fresh").unwrap().sets[0].1, Const::Number(74.0));
+        // Rollback via undo restores exact initial state.
+        patch.apply_all(&undo).unwrap();
+        assert_eq!(patch.nodes.len(), count);
+        assert_eq!(patch.node("n997").unwrap().sets[0].1, Const::Number(60.0));
+        assert!(patch.node("fresh").is_none());
+        // Failed batch leaves patch untouched.
+        let mut bad = ops[..20].to_vec();
+        bad.push(Op::Del {
+            id: "missing".into(),
+        });
+        assert!(patch.apply_all(&bad).is_err());
+        assert_eq!(patch.node("n997").unwrap().sets[0].1, Const::Number(60.0));
     }
 }

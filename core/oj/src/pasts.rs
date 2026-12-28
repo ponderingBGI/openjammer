@@ -51,8 +51,9 @@ impl Pasts {
     /// it played.
     pub fn prepare<'a>(&mut self, nodes: impl Iterator<Item = &'a str>) {
         let nodes: Vec<&str> = nodes.collect();
+        let keep: std::collections::HashSet<&str> = nodes.iter().copied().collect();
         let gone: Vec<Held> = (self.nodes)
-            .extract_if(|node, _| !nodes.contains(&node.as_str()))
+            .extract_if(|node, _| !keep.contains(node.as_str()))
             .map(|(_, held)| held)
             .collect();
         // Memory of a minute of sound goes back to the system on a thread.
@@ -105,6 +106,9 @@ impl Pasts {
 
     /// The speaker `node` plays a block.
     pub(crate) fn hear(&mut self, node: &str, step: &Step, io: &Io<'_>) {
+        if self.rate.is_none() {
+            return;
+        }
         if let Some(Held::Here(past)) = self.nodes.get_mut(node) {
             past.step(step, io);
         }

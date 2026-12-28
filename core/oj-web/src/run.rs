@@ -13,7 +13,7 @@
 //! trust runs this in a worker thread, which it can end.
 
 use oj_core::abi::{self, Layout, Placed, Shelf, PICTURE_HEAD, RGBA8};
-use oj_core::{Beat, Blob, Const, Engine, Io, Kinds, Program, Slot, Step, AUDIO};
+use oj_core::{Beat, Blob, Const, Engine, Io, Kinds, Program, Slot, Step, AUDIO, MAIN};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[path = "arriving.rs"]
@@ -203,6 +203,22 @@ enum Phase {
     Blobs,
 }
 
+/// Target of an O(1) in-place constant parameter update on a running stage.
+pub(crate) struct FastTarget {
+    pub clock: u32,
+    pub step_index: usize,
+    pub node: u32,
+    pub input_index: usize,
+    pub slot: Slot,
+}
+
+/// New constant value for an O(1) in-place parameter update.
+#[derive(Clone, Copy)]
+pub(crate) enum FastValue {
+    Number(f32),
+    Colour([f32; 4]),
+}
+
 /// What is running.
 struct Going {
     engine: Engine,
@@ -217,6 +233,13 @@ struct Going {
     outs: BTreeMap<String, Vec<(String, String)>>,
     /// Which of its clocks another engine runs.
     split: split::Split,
+    /// Map from node id to node index (reuses `HashMap<String, usize>`).
+    node_idx: HashMap<String, usize>,
+    /// Per-node `(clock, step_index)` for O(1) in-place parameter updates.
+    step_of: Vec<(u32, usize)>,
+    /// Dense flags for value/colour slots driven by a wire or MIDI hand that
+    /// cannot be mutated as plain unwired constants.
+    wired_values: Vec<bool>,
 }
 
 /// The kinds a page loaded and the patch it runs with them.
@@ -765,6 +788,44 @@ impl Stage {
             .filter_map(|step| Some(step.ins.first()?.channels as usize))
             .max()
             .unwrap_or(0);
+        let mut node_idx: HashMap<String, usize> = HashMap::with_capacity(program.nodes.len());
+        let mut step_of: Vec<(u32, usize)> = vec![(u32::MAX, 0); program.nodes.len()];
+        let mut wired_values: Vec<bool> = vec![false; program.values.len()];
+        for (clock, steps_slice) in [
+            (AUDIO, program.steps.as_slice()),
+            (MAIN, program.main.as_slice()),
+        ]
+        .into_iter()
+        .chain(
+            program
+                .ticks
+                .iter()
+                .enumerate()
+                .map(|(k, c)| (k as u32 + 2, c.steps.as_slice())),
+        ) {
+            for (step_idx, step) in steps_slice.iter().enumerate() {
+                let n = step.node as usize;
+                if step_of[n].0 == u32::MAX {
+                    step_of[n] = (clock, step_idx);
+                    node_idx.insert(program.nodes[n].clone(), n);
+                }
+                for out in &step.outs {
+                    if let Slot::Value(v) | Slot::Colour(v) = out
+                        && let Some(flag) = wired_values.get_mut(*v as usize)
+                    {
+                        *flag = true;
+                    }
+                }
+            }
+        }
+        for &(own, wire) in &program.parted {
+            if let Some(flag) = wired_values.get_mut(own as usize) {
+                *flag = true;
+            }
+            if let Some(flag) = wired_values.get_mut(wire as usize) {
+                *flag = true;
+            }
+        }
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         self.stock(&mut engine, &split);
         match self.going.take() {
@@ -784,6 +845,9 @@ impl Stage {
                     primed: going.primed,
                     outs,
                     split,
+                    node_idx,
+                    step_of,
+                    wired_values,
                 }));
             }
             None => {
@@ -795,11 +859,99 @@ impl Stage {
                     primed: false,
                     outs,
                     split,
+                    node_idx,
+                    step_of,
+                    wired_values,
                 }));
             }
         }
         // One of its recorders may be read now that was not.
         self.want_takes();
+    }
+
+    /// Check whether `(node, input_index)` can be updated in place as an
+    /// unwired constant number or colour input without recompiling the patch.
+    pub(crate) fn plan_fast_set(
+        &self,
+        node: &str,
+        input_index: usize,
+        is_colour: bool,
+    ) -> Option<FastTarget> {
+        if self.half != Half::Both || self.stale || self.at.is_some() {
+            return None;
+        }
+        let going = self.going.as_ref()?;
+        let &n = going.node_idx.get(node)?;
+        let (clock, step_index) = *going.step_of.get(n)?;
+        let node_u32 = n as u32;
+        let step = going.engine.schedule(clock).get(step_index)?;
+        let inp = step.ins.get(input_index)?;
+        if inp.offset.is_some() {
+            return None;
+        }
+        match (is_colour, inp.slot) {
+            (false, Slot::Value(v))
+                if !going.wired_values.get(v as usize).copied().unwrap_or(true) =>
+            {
+                Some(FastTarget {
+                    clock,
+                    step_index,
+                    node: node_u32,
+                    input_index,
+                    slot: inp.slot,
+                })
+            }
+            (true, Slot::Colour(c))
+                if !going.wired_values.get(c as usize).copied().unwrap_or(true) =>
+            {
+                Some(FastTarget {
+                    clock,
+                    step_index,
+                    node: node_u32,
+                    input_index,
+                    slot: inp.slot,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Apply a previously validated O(1) constant parameter update in place.
+    pub(crate) fn commit_fast_set(
+        &mut self,
+        target: &FastTarget,
+        port_key: &str,
+        value: FastValue,
+        given: bool,
+    ) {
+        let Some(going) = self.going.as_mut() else {
+            return;
+        };
+        match value {
+            FastValue::Number(v) => {
+                going.engine.set_value_in_place(
+                    target.clock,
+                    target.step_index,
+                    target.input_index,
+                    target.slot,
+                    v,
+                    given,
+                );
+                self.aims
+                    .set_constant(port_key, target.node, target.slot, v);
+            }
+            FastValue::Colour(c) => {
+                going.engine.set_colour_in_place(
+                    target.clock,
+                    target.step_index,
+                    target.input_index,
+                    target.slot,
+                    c,
+                    given,
+                );
+            }
+        }
+        self.seam.changed();
     }
 
     /// The module a node runs in and the address of its state there, once it

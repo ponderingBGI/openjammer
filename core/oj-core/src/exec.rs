@@ -34,6 +34,17 @@ pub trait Runner {
 
     /// Write the outputs of a node that was begun.
     fn finish(&mut self, _step: &Step, _io: &mut Io<'_>) {}
+
+    /// Optionally run a prefix of `steps` (at least 1, at most `steps.len()`)
+    /// in a single batch (for example across worker threads), returning how
+    /// many steps were completed. Returning `0` falls back to [`Runner::begin`]
+    /// for `steps[0]`.
+    ///
+    /// Called only when no `beside` steps are in flight and none of `steps`
+    /// has engine-side delays, taps, or held-note tracking.
+    fn run_wave(&mut self, _steps: &[Step], _io: &mut Io<'_>) -> usize {
+        0
+    }
 }
 
 /// The most events one output can carry in one block. More are dropped.
@@ -61,13 +72,61 @@ pub struct Io<'a> {
     pub sample_rate: f32,
     block: usize,
     streams: &'a mut [f32],
+    /// Per-stream-buffer dirty flag: when `false`, every sample in that
+    /// buffer (`0..block`) is guaranteed to be `+0.0`.
+    dirty: &'a mut [bool],
     values: &'a mut [f32],
     events: &'a mut [Event],
     counts: &'a mut [u32],
     blobs: &'a mut [Blob],
 }
 
+impl<'a> Io<'a> {
+    /// Build a view over caller-owned buffers for running a sub-batch of steps
+    /// (for example on a worker thread in a parallel runner).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        frames: usize,
+        sample_rate: f32,
+        block: usize,
+        streams: &'a mut [f32],
+        dirty: &'a mut [bool],
+        values: &'a mut [f32],
+        events: &'a mut [Event],
+        counts: &'a mut [u32],
+        blobs: &'a mut [Blob],
+    ) -> Io<'a> {
+        Io {
+            frames,
+            sample_rate,
+            block,
+            streams,
+            dirty,
+            values,
+            events,
+            counts,
+            blobs,
+        }
+    }
+}
+
 impl Io<'_> {
+    /// Whether every channel of a stream input is guaranteed all-zero for this block.
+    #[inline]
+    pub fn is_stream_silent(&self, input: &Input) -> bool {
+        match input.slot {
+            Slot::Stream(SILENCE) => true,
+            Slot::Stream(b) => {
+                let start = b as usize;
+                let end = start + input.channels.max(1) as usize;
+                self.dirty
+                    .get(start..end)
+                    .is_some_and(|flags| flags.iter().all(|&d| !d))
+            }
+            _ => true,
+        }
+    }
+
     /// Samples of a stream input.
     pub fn stream(&self, input: &Input) -> &[f32] {
         self.channel(input, 0)
@@ -133,6 +192,7 @@ impl Io<'_> {
     pub fn stream_out(&mut self, slot: Slot) -> &mut [f32] {
         match slot {
             Slot::Stream(b) if b != SILENCE => {
+                self.dirty[b as usize] = true;
                 &mut self.streams[b as usize * self.block..][..self.frames.min(self.block)]
             }
             _ => &mut [],
@@ -145,12 +205,138 @@ impl Io<'_> {
         let frames = self.frames.min(self.block);
         match step.outs.get(out) {
             Some(Slot::Stream(b)) if *b != SILENCE && channel < step.channels[out] as usize => {
-                &mut self.streams[(*b as usize + channel) * self.block..][..frames]
+                let idx = *b as usize + channel;
+                self.dirty[idx] = true;
+                &mut self.streams[idx * self.block..][..frames]
             }
             _ => &mut [],
         }
     }
 
+    /// Ensure one channel of a step's stream output is all-zero and mark it
+    /// clean (`!dirty`). When already clean, performs zero memory writes.
+    #[inline]
+    pub fn silence_channel_out(&mut self, step: &Step, out: usize, channel: usize) {
+        if let Some(Slot::Stream(b)) = step.outs.get(out)
+            && *b != SILENCE
+            && channel < step.channels[out] as usize
+        {
+            let idx = *b as usize + channel;
+            if self.dirty[idx] {
+                self.streams[idx * self.block..][..self.block].fill(0.0);
+                self.dirty[idx] = false;
+            }
+        }
+    }
+
+    /// Ensure every channel of a step's stream output is all-zero and mark it
+    /// clean (`!dirty`). When already clean, performs zero memory writes.
+    #[inline]
+    pub fn silence_stream_out(&mut self, step: &Step, out: usize) {
+        if let Some(Slot::Stream(b)) = step.outs.get(out)
+            && *b != SILENCE
+        {
+            for channel in 0..step.channels[out] as usize {
+                let idx = *b as usize + channel;
+                if self.dirty[idx] {
+                    self.streams[idx * self.block..][..self.block].fill(0.0);
+                    self.dirty[idx] = false;
+                }
+            }
+        }
+    }
+
+    /// Maximum frames per block this `Io` is backed for.
+    #[inline]
+    pub fn block_size(&self) -> usize {
+        self.block
+    }
+
+    /// Whether one channel of a stream buffer slot is guaranteed all-zero.
+    #[inline]
+    pub fn is_raw_stream_silent(&self, buffer: u32, channel: usize) -> bool {
+        if buffer == SILENCE {
+            true
+        } else {
+            !self
+                .dirty
+                .get(buffer as usize + channel)
+                .copied()
+                .unwrap_or(true)
+        }
+    }
+
+    /// Ensure one channel of a raw stream buffer slot is all-zero and mark it clean.
+    #[inline]
+    pub fn silence_raw_stream(&mut self, buffer: u32, channel: usize) {
+        if buffer != SILENCE {
+            let idx = buffer as usize + channel;
+            if self.dirty.get(idx).copied().unwrap_or(false) {
+                self.streams[idx * self.block..][..self.block].fill(0.0);
+                self.dirty[idx] = false;
+            }
+        }
+    }
+
+    /// Read one channel of a stream buffer slot (`buffer` is the base slot id).
+    #[inline]
+    pub fn raw_stream(&self, buffer: u32, channel: usize) -> &[f32] {
+        let frames = self.frames.min(self.block);
+        if buffer == SILENCE {
+            &self.streams[..frames]
+        } else {
+            &self.streams[(buffer as usize + channel) * self.block..][..frames]
+        }
+    }
+
+    /// Mutable slice of one channel of a stream buffer slot.
+    #[inline]
+    pub fn raw_stream_mut(&mut self, buffer: u32, channel: usize) -> &mut [f32] {
+        let frames = self.frames.min(self.block);
+        if buffer == SILENCE {
+            &mut []
+        } else {
+            let idx = buffer as usize + channel;
+            self.dirty[idx] = true;
+            &mut self.streams[idx * self.block..][..frames]
+        }
+    }
+
+    /// Raw colour held in a `Slot::Colour` slot.
+    #[inline]
+    pub fn raw_colour(&self, slot: Slot) -> [f32; 4] {
+        match slot {
+            Slot::Colour(c) => {
+                let c = c as usize;
+                [
+                    self.values[c],
+                    self.values[c + 1],
+                    self.values[c + 2],
+                    self.values[c + 3],
+                ]
+            }
+            _ => [0.0; 4],
+        }
+    }
+
+    /// Read all events currently in event list `list`.
+    #[inline]
+    pub fn raw_events(&self, list: u32) -> &[Event] {
+        let count = self.counts[list as usize] as usize;
+        &self.events[list as usize * EVENTS_PER_BLOCK..][..count]
+    }
+
+    /// Replace event list `list` with `src` (already sorted in frame order).
+    #[inline]
+    pub fn copy_events(&mut self, list: u32, src: &[Event]) {
+        if list == NO_EVENTS {
+            return;
+        }
+        let n = src.len().min(EVENTS_PER_BLOCK);
+        let dst = &mut self.events[list as usize * EVENTS_PER_BLOCK..][..n];
+        dst.copy_from_slice(&src[..n]);
+        self.counts[list as usize] = n as u32;
+    }
     /// Copy a stream input of a step to one of its stream outputs, as a node
     /// that lets its sound through untouched does. When the output has more
     /// channels than the input, the input's last channel fills the rest.
@@ -167,12 +353,22 @@ impl Io<'_> {
         let frames = self.frames.min(self.block);
         for channel in 0..step.channels[out] as usize {
             let of = channel.min(from.channels.max(1) as usize - 1);
-            let from = match source {
+            let src_idx = match source {
                 SILENCE => 0,
-                b => (b as usize + of) * self.block,
+                b => b as usize + of,
             };
-            let to = (*to as usize + channel) * self.block;
-            self.streams.copy_within(from..from + frames, to);
+            let dst_idx = *to as usize + channel;
+            if !self.dirty[src_idx] {
+                if self.dirty[dst_idx] {
+                    self.streams[dst_idx * self.block..][..self.block].fill(0.0);
+                    self.dirty[dst_idx] = false;
+                }
+                continue;
+            }
+            let from_at = src_idx * self.block;
+            let to_at = dst_idx * self.block;
+            self.streams.copy_within(from_at..from_at + frames, to_at);
+            self.dirty[dst_idx] = true;
         }
     }
 
@@ -313,7 +509,9 @@ impl Delay {
                 for channel in 0..self.channels {
                     let line = &mut self.line[channel * length..][..length];
                     let from = (from as usize + channel) * block;
-                    let to = (to as usize + channel) * block;
+                    let to_idx = to as usize + channel;
+                    io.dirty[to_idx] = true;
+                    let to = to_idx * block;
                     let mut at = self.at;
                     for i in 0..frames {
                         let sample = io.streams[from + i];
@@ -372,6 +570,7 @@ pub struct Engine {
     sample_rate: f32,
     block: usize,
     streams: Vec<f32>,
+    stream_dirty: Vec<bool>,
     values: Vec<f32>,
     events: Vec<Event>,
     counts: Vec<u32>,
@@ -413,6 +612,7 @@ impl Engine {
         let mut engine = Engine {
             held: Held::new(&program),
             streams: vec![0.0; program.streams as usize * max_block],
+            stream_dirty: vec![false; program.streams as usize],
             values: program.values.clone(),
             events: vec![Event::default(); program.events as usize * EVENTS_PER_BLOCK],
             counts: vec![0; program.events as usize],
@@ -514,6 +714,7 @@ impl Engine {
         let mut old = core::mem::take(&mut self.delays);
         self.streams
             .truncate(self.program.streams as usize * self.block);
+        self.stream_dirty.truncate(self.program.streams as usize);
         self.events
             .truncate(self.program.events as usize * EVENTS_PER_BLOCK);
         self.counts.truncate(self.program.events as usize);
@@ -607,6 +808,8 @@ impl Engine {
                     let first = self.streams.len() / self.block;
                     self.streams
                         .resize(self.streams.len() + channels * self.block, 0.0);
+                    self.stream_dirty
+                        .resize(self.stream_dirty.len() + channels, false);
                     if delay.line.len() != channels * frames {
                         delay.line = vec![0.0; channels * frames];
                         delay.at = 0;
@@ -663,6 +866,7 @@ impl Engine {
         let pour = &mut self.pours[at];
         pour.buffer = (self.streams.len() / self.block) as u32;
         self.streams.resize(self.streams.len() + self.block, 0.0);
+        self.stream_dirty.push(false);
         let input = &mut self.program.steps[pour.step].ins[pour.input];
         // One buffer is one channel, whatever the input takes from a wire.
         (input.slot, input.channels) = (Slot::Stream(pour.buffer), 1);
@@ -708,21 +912,39 @@ impl Engine {
     /// Take over what waits for the inputs of nodes that are in both
     /// programs, where still nothing is wired into them.
     fn carry_pours(&mut self, old: &Engine) {
-        for pour in &old.pours {
-            let was = &old.program.steps[pour.step];
-            let same = |step: &Step| {
-                self.program.nodes[step.node as usize] == old.program.nodes[was.node as usize]
-                    && self.program.kinds[step.kind as usize]
-                        == old.program.kinds[was.kind as usize]
-            };
-            let Some(step) = self.program.steps.iter().position(same) else {
-                continue;
-            };
-            let input = self.program.steps[step].ins.get(pour.input);
-            if input.is_some_and(|input| input.slot == Slot::Stream(SILENCE)) {
-                self.pours.push(pour.moved(step));
-                self.seat(self.pours.len() - 1);
+        if old.pours.is_empty() {
+            return;
+        }
+        let mut added = Vec::new();
+        {
+            let steps: BTreeMap<(&str, &str), usize> =
+                gathered(self.program.steps.iter().enumerate().map(|(at, step)| {
+                    (
+                        (
+                            self.program.nodes[step.node as usize].as_str(),
+                            self.program.kinds[step.kind as usize].as_str(),
+                        ),
+                        at,
+                    )
+                }));
+            for pour in &old.pours {
+                let was = &old.program.steps[pour.step];
+                let key = (
+                    old.program.nodes[was.node as usize].as_str(),
+                    old.program.kinds[was.kind as usize].as_str(),
+                );
+                let Some(&step) = steps.get(&key) else {
+                    continue;
+                };
+                let input = self.program.steps[step].ins.get(pour.input);
+                if input.is_some_and(|input| input.slot == Slot::Stream(SILENCE)) {
+                    added.push(pour.moved(step));
+                }
             }
+        }
+        for pour in added {
+            self.pours.push(pour);
+            self.seat(self.pours.len() - 1);
         }
     }
 
@@ -759,6 +981,90 @@ impl Engine {
         let due = self.now + self.last as u64;
         let at = self.own_list(index, input);
         self.delays[at].wait(due, event)
+    }
+
+    /// Update an unwired constant number input slot in place (both runtime
+    /// value and program constant) and record whether the patch explicitly set
+    /// it, avoiding a full recompile and engine swap on parameter edits.
+    pub fn set_value_in_place(
+        &mut self,
+        clock: u32,
+        step_index: usize,
+        input: usize,
+        slot: Slot,
+        value: f32,
+        given: bool,
+    ) -> bool {
+        let Slot::Value(v) = slot else {
+            return false;
+        };
+        let v = v as usize;
+        if v >= self.values.len() || v >= self.program.values.len() {
+            return false;
+        }
+        let step = match clock {
+            AUDIO => self.program.steps.get_mut(step_index),
+            MAIN => self.program.main.get_mut(step_index),
+            own => self
+                .program
+                .ticks
+                .get_mut(own as usize - 2)
+                .and_then(|c| c.steps.get_mut(step_index)),
+        };
+        let Some(step) = step else {
+            return false;
+        };
+        if step.ins.get(input).map(|i| i.slot) != Some(slot) {
+            return false;
+        }
+        self.values[v] = value;
+        self.program.values[v] = value;
+        if let Some(flag) = step.given.get_mut(input) {
+            *flag = given;
+        }
+        true
+    }
+
+    /// Update an unwired constant colour input slot in place (both runtime
+    /// value and program constant) and record whether the patch explicitly set
+    /// it.
+    pub fn set_colour_in_place(
+        &mut self,
+        clock: u32,
+        step_index: usize,
+        input: usize,
+        slot: Slot,
+        colour: [f32; 4],
+        given: bool,
+    ) -> bool {
+        let Slot::Colour(c) = slot else {
+            return false;
+        };
+        let c = c as usize;
+        if c + 4 > self.values.len() || c + 4 > self.program.values.len() {
+            return false;
+        }
+        let step = match clock {
+            AUDIO => self.program.steps.get_mut(step_index),
+            MAIN => self.program.main.get_mut(step_index),
+            own => self
+                .program
+                .ticks
+                .get_mut(own as usize - 2)
+                .and_then(|c| c.steps.get_mut(step_index)),
+        };
+        let Some(step) = step else {
+            return false;
+        };
+        if step.ins.get(input).map(|i| i.slot) != Some(slot) {
+            return false;
+        }
+        self.values[c..c + 4].copy_from_slice(&colour);
+        self.program.values[c..c + 4].copy_from_slice(&colour);
+        if let Some(flag) = step.given.get_mut(input) {
+            *flag = given;
+        }
+        true
     }
 
     /// The delay the event input `input` of the step at `index` reads
@@ -816,6 +1122,7 @@ impl Engine {
             sample_rate: self.sample_rate,
             block: self.block,
             streams: &mut self.streams,
+            dirty: &mut self.stream_dirty,
             values: &mut self.values,
             events: &mut self.events,
             counts: &mut self.counts,
@@ -963,11 +1270,16 @@ impl Engine {
             let step = &old.program.steps[step];
             steps.get(&name(&old.program, step)).copied()
         };
+        let new_sources: BTreeMap<(usize, usize), usize> = gathered(
+            self.held
+                .sources
+                .iter()
+                .enumerate()
+                .map(|(at, s)| ((s.step, s.out), at)),
+        );
         let mut now = Vec::with_capacity(sources.len());
         for was in &sources {
-            let step = moved(was.step);
-            let at =
-                (self.held.sources.iter()).position(|s| (Some(s.step), s.out) == (step, was.out));
+            let at = moved(was.step).and_then(|step| new_sources.get(&(step, was.out)).copied());
             if let Some(at) = at {
                 self.held.sources[at].keys = was.keys;
             }
@@ -1301,6 +1613,25 @@ impl Engine {
         &self.program
     }
 
+    /// Exclusive upper bound of the hook-free step range starting at `index`.
+    #[inline]
+    fn next_wave_end(&self, index: usize) -> usize {
+        let mut end = self.program.steps.len();
+        if !self.delays.is_empty() {
+            let at = self.delays.partition_point(|d| d.step < index);
+            if let Some(d) = self.delays.get(at) {
+                end = end.min(d.step);
+            }
+        }
+        if let Some(tap) = self.taps.get(self.tapped) {
+            end = end.min(tap.step);
+        }
+        if let Some(src) = self.held.sources.get(self.held.next) {
+            end = end.min(src.step);
+        }
+        end
+    }
+
     /// Run every node of the audio clock once for `frames` frames. Never
     /// allocates.
     ///
@@ -1312,19 +1643,43 @@ impl Engine {
             "block of {frames} frames exceeds the engine's maximum"
         );
         self.next_block(frames);
-        let mut io;
-        for index in 0..self.program.steps.len() {
+        let len = self.program.steps.len();
+        let mut index = 0;
+        while index < len {
             if !self.beside.is_empty() {
                 self.finish(runner, Some(index), frames);
+            }
+            if self.beside.is_empty() {
+                let wave_end = self.next_wave_end(index);
+                if wave_end > index + 1 {
+                    let mut io = Io {
+                        frames,
+                        sample_rate: self.sample_rate,
+                        block: self.block,
+                        streams: &mut self.streams,
+                        dirty: &mut self.stream_dirty,
+                        values: &mut self.values,
+                        events: &mut self.events,
+                        counts: &mut self.counts,
+                        blobs: &mut self.blobs,
+                    };
+                    let done = runner.run_wave(&self.program.steps[index..wave_end], &mut io);
+                    if done > 0 {
+                        debug_assert!(done <= wave_end - index);
+                        index += done.min(wave_end - index);
+                        continue;
+                    }
+                }
             }
             if !self.delays.is_empty() {
                 self.fill(index, frames);
             }
-            io = Io {
+            let mut io = Io {
                 frames,
                 sample_rate: self.sample_rate,
                 block: self.block,
                 streams: &mut self.streams,
+                dirty: &mut self.stream_dirty,
                 values: &mut self.values,
                 events: &mut self.events,
                 counts: &mut self.counts,
@@ -1334,6 +1689,7 @@ impl Engine {
                 self.beside.push(index);
             }
             self.tap(index + 1);
+            index += 1;
         }
         self.finish(runner, None, frames);
     }
@@ -1360,6 +1716,7 @@ impl Engine {
                 sample_rate: self.sample_rate,
                 block: self.block,
                 streams: &mut self.streams,
+                dirty: &mut self.stream_dirty,
                 values: &mut self.values,
                 events: &mut self.events,
                 counts: &mut self.counts,
@@ -1379,6 +1736,7 @@ impl Engine {
     /// Fill the inputs a host gives sound to.
     fn poured(&mut self, frames: usize) {
         for pour in &mut self.pours {
+            self.stream_dirty[pour.buffer as usize] = true;
             let from = pour.buffer as usize * self.block;
             pour.voice
                 .fill(&mut self.streams[from..][..frames], self.sample_rate);
@@ -1472,15 +1830,28 @@ impl Engine {
     /// same id and kind: a wave goes on and a held key stays held through an
     /// edit elsewhere in the patch.
     fn carry_taps(&mut self, old: &Engine) {
+        if old.taps.is_empty() {
+            return;
+        }
+        let steps: BTreeMap<(&str, &str), usize> =
+            gathered(self.program.steps.iter().enumerate().map(|(at, step)| {
+                (
+                    (
+                        self.program.nodes[step.node as usize].as_str(),
+                        self.program.kinds[step.kind as usize].as_str(),
+                    ),
+                    at,
+                )
+            }));
         for (at, tap) in old.taps.iter().enumerate() {
             let was = &old.program.steps[tap.step];
-            let name = &old.program.nodes[was.node as usize];
-            let kind = &old.program.kinds[was.kind as usize];
-            let step = self.program.steps.iter().position(|step| {
-                self.program.nodes[step.node as usize] == *name
-                    && self.program.kinds[step.kind as usize] == *kind
-            });
-            let Some(step) = step else { continue };
+            let key = (
+                old.program.nodes[was.node as usize].as_str(),
+                old.program.kinds[was.kind as usize].as_str(),
+            );
+            let Some(&step) = steps.get(&key) else {
+                continue;
+            };
             let mut tap = tap.clone();
             if at >= old.tapped {
                 old.hear(&mut tap);
@@ -1573,6 +1944,7 @@ impl Engine {
             sample_rate: self.sample_rate,
             block: self.block,
             streams: &mut self.streams,
+            dirty: &mut self.stream_dirty,
             values: &mut self.values,
             events: &mut self.events,
             counts: &mut self.counts,
@@ -1648,6 +2020,7 @@ impl Engine {
             sample_rate: self.sample_rate,
             block: self.block,
             streams: &mut self.streams,
+            dirty: &mut self.stream_dirty,
             values: &mut self.values,
             events: &mut self.events,
             counts: &mut self.counts,

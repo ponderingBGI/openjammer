@@ -59,7 +59,8 @@ mod text;
 
 pub use beat::{Beat, Due};
 pub use compile::{
-    compile, Failed, Input, Program, Slot, Step, Tick, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE,
+    check_unwired, compile, Failed, Input, Program, Slot, Step, Tick, AUDIO, MAIN, NO_BLOB,
+    NO_EVENTS, SILENCE,
 };
 pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
 pub use kind::{

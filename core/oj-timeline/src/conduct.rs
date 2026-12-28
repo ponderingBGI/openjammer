@@ -588,6 +588,9 @@ struct Player {
     voices_active: bool,
     /// Index of its transport in `Conductor::clocks`, if any.
     clock_idx: Option<usize>,
+    /// Earliest beat at which any note start, held-note end, or audio clip
+    /// start can affect this track while playing forward uninterrupted.
+    next_wake_beat: f64,
     /// Cached track metadata from `Conductor::song`, updated off the hot path
     /// (and allocation-free in `comes`).
     has_track: bool,
@@ -637,6 +640,7 @@ impl Player {
             audio_cursor: 0,
             voices_active: false,
             clock_idx: None,
+            next_wake_beat: f64::NEG_INFINITY,
             has_track: false,
             audible: false,
             track_gain: 1.0,
@@ -1031,6 +1035,7 @@ impl Conductor {
             }
             player.gain_lane = gain_lane;
             player.pan_lane = pan_lane;
+            player.next_wake_beat = f64::NEG_INFINITY;
         }
     }
 
@@ -1531,7 +1536,18 @@ impl Conductor {
     /// Whether the track node `node` is armed, said before its transport
     /// runs in a block, so that what the transport plays already knows.
     pub fn arm(&mut self, node: &str, armed: bool) {
-        if let Some(player) = self.player_mut(node) {
+        if let Some(idx) = self.player_index(node) {
+            self.arm_at(idx, armed);
+        }
+    }
+
+    /// [`Conductor::arm`] by pre-resolved player index, avoiding a map lookup
+    /// on the audio thread.
+    pub fn arm_at(&mut self, idx: usize, armed: bool) {
+        if let Some(player) = self.players.get_mut(idx) {
+            if armed && !player.armed {
+                player.next_wake_beat = f64::NEG_INFINITY;
+            }
             player.armed = armed;
             player.arm_said = true;
         }
@@ -1577,6 +1593,7 @@ impl Conductor {
                 }
                 player.done += beats;
                 player.changed = true;
+                player.next_wake_beat = f64::NEG_INFINITY;
                 if player.capturing {
                     player.end_pass(player.taken_to.unwrap_or(0.0));
                     player.ended_between = true;
@@ -1970,6 +1987,9 @@ impl Follower for Conductor {
         }
         let punch = self.punch;
         let soon = to + (map.rate() * GAIN_LEAD) as i64;
+        // Two-frame safety margin above `soon` ensures rounding in `map.frame_at`
+        // can never cause an event or GAIN_LEAD window to be skipped.
+        let soon_beat = map.beat_at((soon + 2) as f64);
         let player_indices = &self.transport_players[clock_idx];
         let players = &mut self.players;
         let tracks = &self.song.tracks;
@@ -1980,6 +2000,10 @@ impl Follower for Conductor {
             // tempo does not move it.
             let jumped = moved || !player.following;
             let reset_cursors = jumped || player.changed;
+            if !reset_cursors && !recording && !player.armed && soon_beat < player.next_wake_beat {
+                player.last_end = Some(at + frames);
+                continue;
+            }
             if jumped {
                 player.release_all(at);
             }
@@ -2068,12 +2092,19 @@ impl Follower for Conductor {
             // The gain of the clip that is heard: of the note about to
             // begin, or else of the last one begun or passed; where the clip
             // draws a line for it, as that has it on the stretch's first frame.
+            let mut has_active_swell = false;
             if !notes.is_empty() {
                 let next = player.note_cursor;
                 let near = notes.get(next).filter(|n| map.frame_at(n.on) < soon);
+                if near.is_some() {
+                    // Stay awake while anticipating an upcoming clip gain so a
+                    // tempo decrease can restore the previous clip's gain.
+                    has_active_swell = true;
+                }
                 if let Some(note) = near.or_else(|| notes[..next].last()) {
                     player.clip_gain = match note.swell {
                         Some(at) => {
+                            has_active_swell = true;
                             let beat = map.beat_at(from as f64).max(note.on);
                             note.gain * swells[at].gain(beat)
                         }
@@ -2098,6 +2129,7 @@ impl Follower for Conductor {
             }
             // The stretches of its sound that the playhead runs through,
             // where its own sound is not replaced by what it records.
+            let mut audio_active = false;
             if let Some(track) = track.filter(|t| !t.audio.is_empty()) {
                 let sounds = track.audio.as_slice();
                 let max_off = track.audio_max_off.as_slice();
@@ -2127,6 +2159,7 @@ impl Follower for Conductor {
                     if off <= from {
                         continue;
                     }
+                    audio_active = true;
                     let (first, last) = (on.max(from), off.min(to));
                     let pieces = match replaced {
                         Some((a, b)) => [(first, last.min(a)), (first.max(b), last)],
@@ -2186,6 +2219,21 @@ impl Follower for Conductor {
                     }
                 }
             }
+            if recording || player.armed || audio_active || has_active_swell {
+                player.next_wake_beat = f64::NEG_INFINITY;
+            } else {
+                let mut wake = f64::INFINITY;
+                for s in &player.sounding {
+                    wake = wake.min(s.off);
+                }
+                if let Some(next_note) = notes.get(player.note_cursor) {
+                    wake = wake.min(next_note.on);
+                }
+                if let Some(next_audio) = track.and_then(|t| t.audio.get(player.audio_cursor)) {
+                    wake = wake.min(next_audio.on);
+                }
+                player.next_wake_beat = wake;
+            }
             player.following = true;
             player.last_end = Some(at + frames);
         }
@@ -2217,6 +2265,7 @@ impl Follower for Conductor {
                 let frame = player.last_end.unwrap_or(0).min(frames.saturating_sub(1));
                 player.release_all(frame);
                 player.following = false;
+                player.next_wake_beat = f64::NEG_INFINITY;
             }
             player.last_end = None;
         }

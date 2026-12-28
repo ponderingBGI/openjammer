@@ -727,6 +727,30 @@ impl Aims {
             io.set_value(aim.slot, value);
         }
     }
+
+    /// Update the fallback constant for a movable number input when its patch
+    /// value changes in place without a full program recompile.
+    pub fn set_constant(&mut self, target: &str, node: u32, slot: Slot, value: f32) {
+        if let Some(to) = self.movable.get_mut(target) {
+            for m in to.iter_mut() {
+                if m.1 == slot {
+                    m.2 = value;
+                }
+            }
+        }
+        for aim in self.now.of(node) {
+            if aim.slot == slot {
+                aim.constant = value;
+            }
+        }
+        if let Some(coming) = &mut self.coming {
+            for aim in coming.of(node) {
+                if aim.slot == slot {
+                    aim.constant = value;
+                }
+            }
+        }
+    }
 }
 
 /// Write `mix` to a `timeline.track` node's `gain`, `pan`, `muted`, and `level` outputs.
@@ -776,6 +800,22 @@ pub fn run_track(
         give_live_only(step, io, frames);
         return;
     };
+    run_track_at(conductor, aims, player_idx, connected, step, io);
+}
+
+/// [`run_track`] using a pre-resolved [`Conductor::player_index`], avoiding a
+/// per-block `HashMap` lookup on the audio thread.
+pub fn run_track_at(
+    conductor: &mut Conductor,
+    aims: &Aims,
+    player_idx: usize,
+    connected: bool,
+    step: &Step,
+    io: &mut Io<'_>,
+) {
+    if io.frames == 0 {
+        return write_mix(conductor.mix_at(player_idx), step, io);
+    }
     // Inputs: clock, input, arm, sound, monitor. Outputs: notes, recording, start, stop,
     // audio, gain, pan, muted, level.
     let armed = step.ins.get(2).is_some_and(|i| io.value(i) >= 0.5);
@@ -835,6 +875,9 @@ const SHORT: usize = 256;
 /// Output only monitored live audio (or silence) onto `step`'s `audio` output
 /// without touching the stack scratch buffer or calling `settle`.
 fn give_live_only(step: &Step, io: &mut Io<'_>, frames: usize) {
+    if matches!(step.outs.get(4), None | Some(Slot::Stream(SILENCE))) {
+        return;
+    }
     let live = step.ins.get(3).filter(|i| i.slot != Slot::Stream(SILENCE));
     let monitoring = live.is_some() && step.ins.get(4).is_some_and(|i| io.value(i) >= 0.5);
     if monitoring && let Some(live) = live {
