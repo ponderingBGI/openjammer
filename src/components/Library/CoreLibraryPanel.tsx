@@ -94,6 +94,18 @@ const PAST = 4;
 
 const close = () => useCoreLibraryPanel.getState().close();
 const NOBODY: ReadonlySet<string> = new Set();
+const EMPTY_ROWS: readonly ShelfRow[] = [];
+const ROW_STYLE_CACHE_MAX = 4096;
+const rowStyleCache = new Map<number, { top: number }>();
+function rowStyle(top: number): { top: number } {
+    let style = rowStyleCache.get(top);
+    if (!style) {
+        if (rowStyleCache.size >= ROW_STYLE_CACHE_MAX) rowStyleCache.clear();
+        style = { top };
+        rowStyleCache.set(top, style);
+    }
+    return style;
+}
 /** What else the + takes: lists of songs, and exports. */
 const LIST_ACCEPT = '.m3u,.m3u8,.pls,.xspf,.csv,.tsv,.txt,.json,.html,.zip';
 /** So many lists stand among the tags; the others are found by their names. */
@@ -156,11 +168,11 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const pressed = searches.includes(keptWords) ? keptWords : null;
     const tags = useMemo(() => tagChoices(mine, wanted.tags, new Set(searchWords(wanted) ? [] : folders.map(({ name }) => keyOf(name)))).filter((tag) => pressed === null || !tag.pressed), [mine, wanted, folders, pressed]);
     /** The row the keys are on: the one chosen, or the first. */
-    const at = Math.max(0, rows.findIndex(({ id }) => id === current));
-    const some = useMemo(() => rows.filter(({ id }) => chosen.has(id)), [rows, chosen]);
+    const at = useMemo(() => (current === null ? 0 : Math.max(0, rows.findIndex(({ id }) => id === current))), [rows, current]);
+    const some = useMemo(() => (chosen.size === 0 ? EMPTY_ROWS : rows.filter(({ id }) => chosen.has(id))), [rows, chosen]);
 
     /** The chosen ones when they are a side of a record: recordings, together longer than a song. */
-    const side = useMemo(() => (some.every(({ kept, file }) => /\.wav$/i.test(file?.sound.path ?? (kept ? endingOf(kept.blob) : ''))) && some.reduce((sum, { seconds = 0 }) => sum + seconds, 0) >= (some.every(({ kept }) => kept) ? SIDE.project : SIDE.folder) ? some : []), [some]);
+    const side = useMemo(() => (some.length > 0 && some.every(({ kept, file }) => /\.wav$/i.test(file?.sound.path ?? (kept ? endingOf(kept.blob) : ''))) && some.reduce((sum, { seconds = 0 }) => sum + seconds, 0) >= (some.every(({ kept }) => kept) ? SIDE.project : SIDE.folder) ? some : EMPTY_ROWS), [some]);
 
     // The card that waits for a sound stays in sight beside it.
     useEffect(() => { if (card) stepBackForCards([card]); }, [card]);
@@ -189,6 +201,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     /** A sound just added, on its way to the shelf. */
     const coming = useRef<string | null>(null);
     useEffect(() => {
+        if (coming.current === null) return;
         const n = rows.findIndex(({ id }) => id === coming.current);
         if (n < 0) return;
         coming.current = null;
@@ -505,7 +518,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
                     chosen={chosen.has(row.id)}
                     into={n === at && !row.lacks ? into : null}
                     said={refusal?.id === row.id ? refusal.words : null}
-                    style={{ top: n * ROW }}
+                    style={rowStyle(n * ROW)}
                     onPress={onPress}
                     onUse={onUse}
                     onHold={onHold}

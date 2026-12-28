@@ -8,6 +8,7 @@ import type { CoreGraphBinding } from '../../../core/coreGraph';
 import { kindActions } from '../../../core/kindActions';
 import type { Kind } from '../../../core/protocol';
 import { _resetForTests, registerAll, type Action } from '../../../store/commandRegistry';
+import { useFolderStore } from '../../../store/folderStore';
 import { runFind, THEIRS } from '../find';
 
 const binding = { idle: async () => {}, session: { blobs: async () => [], patch: { nodes: new Map() }, kinds: new Map() } } as unknown as CoreGraphBinding;
@@ -46,5 +47,29 @@ describe('the search', () => {
     it('leaves to them only what there is', () => {
         const all = [...buildAppCommands(), ...songCommands(), ...projectCommands([], []), { id: 'addon', title: 'Take out Colour', group: 'Add-ons' }] as Action[];
         for (const { of, why } of THEIRS) expect(all.some(of), why).toBe(true);
+    });
+
+    it('finds folder sounds across repeated queries and reflects folder and tag edits immediately', async () => {
+        useFolderStore.setState({
+            folders: {
+                vault: {
+                    id: 'vault',
+                    name: 'Vault',
+                    place: { files: 'none' },
+                    sounds: [
+                        { path: 'Pads/Warm Cloud.wav', size: 1000, modified: 1, seconds: 4, bpm: 120, key: 'Am' },
+                        { path: 'Drums/Tight Kick.wav', size: 1000, modified: 1, seconds: 0.5 },
+                    ],
+                },
+            },
+            said: {},
+        });
+        expect((await say('warm cloud')).summary).toContain('Warm Cloud');
+        expect((await say('tight kick')).summary).toContain('Tight Kick');
+
+        // Updating `said` must invalidate the cached shelf rows immediately.
+        useFolderStore.setState({ said: { 'vault/Pads/Warm Cloud.wav': { name: 'Velvet Pad', more: ['lush'] } } });
+        expect((await say('velvet pad')).summary).toContain('Velvet Pad');
+        useFolderStore.setState({ folders: {}, said: {} });
     });
 });

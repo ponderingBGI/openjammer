@@ -1,6 +1,6 @@
 /** What makes the list shorter by a press: the searches that are kept, the folders, and the tags that fit what is shown. */
 
-import { useState, type DragEvent } from 'react';
+import { memo, useMemo, useState, type DragEvent } from 'react';
 import { Chip, Hint, IconButton, IconFolder, IconKeep, IconList } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { whenKept } from '../../core/keptDrag';
@@ -31,7 +31,16 @@ interface ShelfTagsProps extends ShelfLists {
     onKeep: (folder: Folder, constant: string) => void;
 }
 
-export function ShelfTags({ searches, pressed, tags, folders, onSearch, onTag, onTakeOff, onKeep, ...lists }: ShelfTagsProps) {
+export const ShelfTags = memo(function ShelfTags({ searches, pressed, tags, folders, onSearch, onTag, onTakeOff, onKeep, ...lists }: ShelfTagsProps) {
+    const folderByKey = useMemo(() => {
+        const map = new Map<string, Folder>();
+        for (let i = 0; i < folders.length; i++) {
+            const folder = folders[i]!;
+            const key = keyOf(folder.name);
+            if (!map.has(key)) map.set(key, folder);
+        }
+        return map;
+    }, [folders]);
     if (!searches.length && !tags.length && !lists.lists.length && !lists.open) return null;
     return <div className="sound-shelf__tags" role="group" aria-label="Tags">
         <ListTags {...lists} />
@@ -39,13 +48,13 @@ export function ShelfTags({ searches, pressed, tags, folders, onSearch, onTag, o
             <Chip pressed={words === pressed} glyph={<IconKeep size={11} />}>{words.replaceAll('#', '')}</Chip>
         </button>)}
         {tags.map((tag) => {
-            const folder = folders.find(({ name }) => keyOf(name) === tag.key);
+            const folder = folderByKey.get(tag.key);
             return folder
                 ? <FolderTag key={tag.key} tag={tag} folder={folder} onTag={onTag} onTakeOff={onTakeOff} onKeep={onKeep} />
                 : <button key={tag.key} type="button" className="sound-shelf__tag" aria-pressed={tag.pressed} onClick={() => onTag(tag.key)}><Chip pressed={tag.pressed}>{tag.name}</Chip></button>;
         })}
     </div>;
-}
+});
 
 /** The lists. The open one stands alone, with what it lacks beside it, and can be taken away. */
 function ListTags({ lists, open, onList, onLacking, onRemoveList }: ShelfLists) {

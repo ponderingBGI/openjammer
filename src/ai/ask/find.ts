@@ -9,18 +9,19 @@ import { fittingCommands, moreOf, nameOf, scopeOf, sectionsIn, soundsFor, type F
 import { placeIn, SCOPES } from '../../components/Ask/narrower';
 import { relatedTo } from '../../components/Ask/related';
 import { valueOf } from '../../components/Ask/settingWords';
-import { shelfRows } from '../../components/Library/shelf';
+import { shelfRows, type ShelfRow } from '../../components/Library/shelf';
 import { storedSounds } from '../../components/Library/useShelf';
 import { placeRow } from '../../components/Library/useSound';
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import type { StoredBlob } from '../../core/coreLive';
 import { songEditsSent } from '../../core/coreSongQueue';
 import { libraryRows } from '../../core/coreLibrary';
 import { kindActionId } from '../../core/kindActions';
 import { buildPaletteCtx } from '../../store/actionContext';
 import type { Action } from '../../store/commandRegistry';
-import { foldersOn, loadFolders, useFolderStore } from '../../store/folderStore';
+import { foldersOn, loadFolders, useFolderStore, type Folder, type Said } from '../../store/folderStore';
 import { useHistoryStore, type HistoryEntry } from '../../store/historyStore';
-import { useLibraryStore } from '../../store/libraryStore';
+import { useLibraryStore, type LibraryItem } from '../../store/libraryStore';
 import type { Found } from './runTool';
 
 const no = (why: string): Found => ({ ok: false, summary: `find: ${why}` });
@@ -50,32 +51,82 @@ function lineOf(fit: Fitting): string {
     return `${idOf(fit)}   ${nameOf(action)}${said ? `   (${said})` : ''}`;
 }
 
+/** Stable `ShelfRow[]` cache so repeated `find` calls preserve `WeakMap<ShelfRow[], ShelfIndex>` hits. */
+let cachedShelf: {
+    blobs: readonly StoredBlob[];
+    items: Readonly<Record<string, LibraryItem>>;
+    folders: Readonly<Record<string, Folder>>;
+    said: Readonly<Record<string, Said>>;
+    rows: readonly ShelfRow[];
+} | null = null;
+
+function sameBlobs(a: readonly StoredBlob[], b: readonly StoredBlob[]): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        const x = a[i]!;
+        const y = b[i]!;
+        if (x.hash !== y.hash || x.size !== y.size || x.where !== y.where || x.name !== y.name || (x.readers.length > 0) !== (y.readers.length > 0)) return false;
+    }
+    return true;
+}
+
+function shelfRowsForFind(
+    blobs: readonly StoredBlob[],
+    items: Readonly<Record<string, LibraryItem>>,
+    folders: Readonly<Record<string, Folder>>,
+    said: Readonly<Record<string, Said>>,
+): readonly ShelfRow[] {
+    if (cachedShelf && cachedShelf.items === items && cachedShelf.folders === folders && cachedShelf.said === said && sameBlobs(cachedShelf.blobs, blobs)) {
+        return cachedShelf.rows;
+    }
+    const rows = shelfRows(libraryRows(blobs, items, ''), foldersOn({ folders }), said);
+    cachedShelf = { blobs, items, folders, said, rows };
+    return rows;
+}
+
 /** Everything the words find: what the search shows for them, and more of it. */
 async function search(binding: CoreGraphBinding, words: string): Promise<Section[]> {
     const ctx = buildPaletteCtx();
+    // Kick off semantic lookup immediately so it runs concurrently with folder/blob I/O.
+    const relatedPromise = relatedTo(words, ctx);
     const scoped = scopeOf(words, ctx);
     const top = scoped?.path[0]!.id;
     const found: Section[] = [];
-    if (scoped) found.push(...sectionsIn(scoped, ctx));
-    else {
+    const known = new Set<string>();
+    const remember = (things: readonly Fitting[]) => {
+        for (let i = 0; i < things.length; i++) known.add(things[i]!.action.id);
+    };
+    if (scoped) {
+        const parts = sectionsIn(scoped, ctx);
+        for (const part of parts) remember(part.things);
+        found.push(...parts);
+    } else {
         const fits = fittingCommands(words, ctx).filter(({ say }) => say === undefined);
+        remember(fits);
         found.push({ as: 'rows', things: fits });
         // What the search leads to with one press more is said at once here.
         for (const { say } of moreOf(words, fits, ctx)) {
             const all = scopeOf(say!, ctx);
-            const known = new Set(found.flatMap(({ things }) => things.map(({ action }) => action.id)));
-            if (all) found.push(...sectionsIn(all, ctx).map((part) => ({ ...part, things: part.things.filter(({ action }) => !known.has(action.id)) })));
+            if (!all) continue;
+            for (const part of sectionsIn(all, ctx)) {
+                const fresh = part.things.filter(({ action }) => !known.has(action.id));
+                remember(fresh);
+                found.push({ ...part, things: fresh });
+            }
         }
     }
     if (!scoped || top === 'sounds' || (top === 'instruments' && scoped.rest)) {
-        await loadFolders();
+        const [, blobs] = await Promise.all([loadFolders(), storedSounds(binding.session)]);
         const { folders, said } = useFolderStore.getState();
-        const rows = shelfRows(libraryRows((await storedSounds(binding.session)) ?? [], useLibraryStore.getState().items, ''), foldersOn({ folders }), said);
+        const rows = shelfRowsForFind(blobs ?? [], useLibraryStore.getState().items, folders, said);
         const sounds = soundsFor(scoped ? scoped.rest : words, rows, (sound, { point }) => void placeRow(binding, sound, point), true);
-        if (sounds) found.push(sounds);
+        if (sounds) {
+            remember(sounds.things);
+            found.push(sounds);
+        }
     }
-    const known = new Set(found.flatMap(({ things }) => things.map(({ action }) => action.id)));
-    const related = (await relatedTo(words, ctx)).filter(({ action }) => !known.has(action.id));
+    const related = (await relatedPromise).filter(({ action }) => !known.has(action.id));
     return [...found, { name: 'Related in meaning', as: 'rows' as const, things: related }].filter(({ things }) => things.length);
 }
 

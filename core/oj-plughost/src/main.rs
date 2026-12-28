@@ -63,13 +63,14 @@
 use oj_hosting::{
     HostedEvent, HostedPlugin, MainSide, ParamGesture, Place, PluginDescriptor, Song,
 };
-use oj_wire::{first, kind, Region};
+use oj_wire::{first, kind, Door, Region};
+use std::cell::UnsafeCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -376,12 +377,216 @@ impl GestureQueue {
     }
 }
 
-/// One plugin instance and the thread that runs its blocks.
+/// How an instance's blocks are run: either pinned to one shard of the host's
+/// bounded [`WorkerPool`] (when the engine created a shared [`Door`]) or on a
+/// dedicated fallback thread.
+enum RunnerHandle {
+    Pooled {
+        door: Arc<Door>,
+        lane: usize,
+        state: Arc<LaneState>,
+        stopped: Arc<AtomicBool>,
+    },
+    Dedicated(std::thread::JoinHandle<()>),
+}
+
+struct PoolSlot {
+    region: Arc<Region>,
+    plugin: Arc<Mutex<HostedPlugin>>,
+    gestures: Arc<GestureQueue>,
+    stop: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
+    ins: Vec<Vec<f32>>,
+    outs: Vec<Vec<f32>>,
+    last: u32,
+    lost: usize,
+}
+
+/// Fixed-capacity per-shard SPSC inbox capacity (power of two). With 4–8
+/// shards this covers 256–512 simultaneous pooled instances per host process;
+/// any overflow falls back to a dedicated thread on the main thread without
+/// locking or allocating on an audio lane.
+const LANE_CAP: usize = 64;
+const LANE_MASK: usize = LANE_CAP - 1;
+
+/// Lock-free, zero-allocation SPSC ring buffer transferring [`PoolSlot`]s
+/// between the single main thread and one sharded audio worker lane.
+struct SlotQueue<T> {
+    cells: Box<[UnsafeCell<Option<T>>; LANE_CAP]>,
+    head: AtomicUsize,
+    tail: AtomicUsize,
+}
+
+// SAFETY: Each `SlotQueue` is strictly single-producer and single-consumer
+// (main -> lane for `inbox`, lane -> main for `retired`); each slot index is
+// exclusively owned by producer or consumer as synchronized by Acquire/Release
+// ordering on `head` and `tail`.
+unsafe impl<T: Send> Sync for SlotQueue<T> {}
+
+impl<T> SlotQueue<T> {
+    fn new() -> Self {
+        Self {
+            cells: Box::new(std::array::from_fn(|_| UnsafeCell::new(None))),
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+        }
+    }
+
+    /// Push one item from the single producer thread. Returns `Err(item)` if full.
+    fn try_push(&self, item: T) -> Result<(), T> {
+        let head = self.head.load(Ordering::Relaxed);
+        let tail = self.tail.load(Ordering::Acquire);
+        if head.wrapping_sub(tail) >= LANE_CAP {
+            return Err(item);
+        }
+        // SAFETY: `head - tail < LANE_CAP`, so this cell is not read by the
+        // consumer until `self.head` advances with `Ordering::Release`.
+        unsafe {
+            *self.cells[head & LANE_MASK].get() = Some(item);
+        }
+        self.head.store(head.wrapping_add(1), Ordering::Release);
+        Ok(())
+    }
+
+    /// Pop one item from the single consumer thread without locking or allocating.
+    fn try_pop(&self) -> Option<T> {
+        let tail = self.tail.load(Ordering::Relaxed);
+        let head = self.head.load(Ordering::Acquire);
+        if tail == head {
+            return None;
+        }
+        // SAFETY: `tail != head`, so the producer has finished writing this
+        // cell and will not touch it again until `self.tail` advances.
+        let item = unsafe { (*self.cells[tail & LANE_MASK].get()).take() };
+        self.tail.store(tail.wrapping_add(1), Ordering::Release);
+        item
+    }
+
+    /// True if at least one item is waiting to be popped.
+    fn has_pending(&self) -> bool {
+        self.tail.load(Ordering::Relaxed) != self.head.load(Ordering::Acquire)
+    }
+}
+
+struct LaneState {
+    /// Main thread -> audio lane: newly opened slots.
+    inbox: SlotQueue<PoolSlot>,
+    /// Audio lane -> main thread: stopped slots returned for main-thread drop
+    /// so the audio worker never frees `Vec`s or `Arc`s.
+    retired: SlotQueue<PoolSlot>,
+    /// Total instances across `inbox + active + retired` (capped at `LANE_CAP`
+    /// so neither the audio worker's `slots` Vec nor `retired` ever overflows).
+    active: AtomicUsize,
+}
+
+impl LaneState {
+    /// Drain retired slots on the main thread, marking each stopped and
+    /// releasing its `Vec`/`Arc` memory off the audio thread.
+    fn drain_retired(&self) {
+        while let Some(slot) = self.retired.try_pop() {
+            slot.stopped.store(true, Ordering::Release);
+            self.active.fetch_sub(1, Ordering::AcqRel);
+            drop(slot);
+        }
+    }
+}
+
+/// Bounded audio worker pool sharded by `instance % lanes`.
+///
+/// Every plugin instance is permanently pinned to one shard thread so CLAP's
+/// `process()` and `stop_processing()` always execute on the exact same audio
+/// thread, while capping total OS audio threads at `min(cores, 8)` instead of
+/// spawning one thread per instance.
+struct WorkerPool {
+    door: Arc<Door>,
+    stop: Arc<AtomicBool>,
+    lanes: Vec<Arc<LaneState>>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl WorkerPool {
+    fn new(door: Door) -> Result<Self, String> {
+        let door = Arc::new(door);
+        let stop = Arc::new(AtomicBool::new(false));
+        let count = door.lanes();
+        let mut lanes = Vec::with_capacity(count);
+        let mut threads: Vec<std::thread::JoinHandle<()>> = Vec::with_capacity(count);
+        for lane in 0..count {
+            let state = Arc::new(LaneState {
+                inbox: SlotQueue::new(),
+                retired: SlotQueue::new(),
+                active: AtomicUsize::new(0),
+            });
+            let (d, s, st) = (Arc::clone(&door), Arc::clone(&stop), Arc::clone(&state));
+            let handle = match std::thread::Builder::new()
+                .name("oj-plughost-audio".into())
+                .spawn(move || run_lane(lane, d, s, st))
+            {
+                Ok(handle) => handle,
+                Err(e) => {
+                    stop.store(true, Ordering::Release);
+                    door.ring_all();
+                    for thread in threads {
+                        let _ = thread.join();
+                    }
+                    return Err(e.to_string());
+                }
+            };
+            lanes.push(state);
+            threads.push(handle);
+        }
+        Ok(Self {
+            door,
+            stop,
+            lanes,
+            threads,
+        })
+    }
+
+    /// Hand `slot` to its shard lane without blocking the audio thread.
+    /// Returns `Err(slot)` if the lane is already at its fixed `LANE_CAP` so
+    /// the caller can fall back to a dedicated thread without allocating on
+    /// the audio worker.
+    fn try_add(&self, instance: u32, slot: PoolSlot) -> Result<RunnerHandle, PoolSlot> {
+        let lane = self.door.lane_for(instance);
+        let state = &self.lanes[lane];
+        state.drain_retired();
+        if state.active.load(Ordering::Acquire) >= LANE_CAP {
+            return Err(slot);
+        }
+        let stopped = Arc::clone(&slot.stopped);
+        state.active.fetch_add(1, Ordering::AcqRel);
+        if let Err(slot) = state.inbox.try_push(slot) {
+            state.active.fetch_sub(1, Ordering::AcqRel);
+            return Err(slot);
+        }
+        self.door.ring_lane(lane);
+        Ok(RunnerHandle::Pooled {
+            door: Arc::clone(&self.door),
+            lane,
+            state: Arc::clone(state),
+            stopped,
+        })
+    }
+
+    fn shutdown(self) {
+        self.stop.store(true, Ordering::Release);
+        self.door.ring_all();
+        for thread in self.threads {
+            let _ = thread.join();
+        }
+        for state in &self.lanes {
+            state.drain_retired();
+        }
+    }
+}
+
+/// One plugin instance and how its blocks are run.
 struct Instance {
     region: Arc<Region>,
     plugin: Arc<Mutex<HostedPlugin>>,
     stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    runner: Option<RunnerHandle>,
     /// Lock-free SPSC queue carrying gestures from the audio thread to the main thread.
     gestures: Arc<GestureQueue>,
     /// Parameter ids that emitted `gesture begin` without a matching `end` yet.
@@ -408,14 +613,40 @@ const STILL: Duration = Duration::from_millis(500);
 
 impl Instance {
     fn close(mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.region.nudge();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.stop.store(true, Ordering::Release);
+        let audio_stopped = match self.runner.take() {
+            Some(RunnerHandle::Pooled {
+                door,
+                lane,
+                state,
+                stopped,
+            }) => {
+                // Wait until the shard audio thread has called `stop_processing()`
+                // and retired the slot so CLAP audio-thread affinity is preserved
+                // and teardown never races an active audio block.
+                door.ring_lane(lane);
+                loop {
+                    state.drain_retired();
+                    if stopped.load(Ordering::Acquire) {
+                        break;
+                    }
+                    door.ring_lane(lane);
+                    std::thread::sleep(Duration::from_micros(100));
+                }
+                true
+            }
+            Some(RunnerHandle::Dedicated(thread)) => {
+                self.region.nudge();
+                let _ = thread.join();
+                false
+            }
+            None => false,
+        };
         self.main.editor_close();
         let mut plugin = self.plugin.lock().unwrap_or_else(|e| e.into_inner());
-        plugin.stop_processing();
+        if !audio_stopped {
+            plugin.stop_processing();
+        }
         plugin.deactivate();
     }
 }
@@ -424,9 +655,242 @@ impl Instance {
 /// tenth of a second at 48 kHz.
 const LOST_AFTER: usize = 4800;
 
-/// Run blocks of one instance as the engine posts them, until told to stop.
-/// The gestures the plugin makes go to the main thread via `gesture_queue`
-/// without allocating or locking on the audio thread.
+/// Non-blocking plugin lock for sharded audio workers: returns `None` while the
+/// main thread holds the plugin mutex (e.g. during `state-set`) so sibling
+/// instances on the same shard never stall.
+fn try_lock_plugin(plugin: &Mutex<HostedPlugin>) -> Option<MutexGuard<'_, HostedPlugin>> {
+    match plugin.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+/// Process one block `seq` of an already-locked plugin instance using
+/// caller-owned scratch buffers. Drops `plugin` before writing shared outputs.
+#[allow(clippy::too_many_arguments)]
+fn process_block_locked(
+    seq: u32,
+    region: &Region,
+    mut plugin: MutexGuard<'_, HostedPlugin>,
+    gesture_queue: &GestureQueue,
+    ins: &mut [Vec<f32>],
+    outs: &mut [Vec<f32>],
+    lost: &mut usize,
+    gestures: &mut Vec<ParamGesture>,
+    made: &mut Vec<HostedEvent>,
+    notes: &mut Vec<oj_wire::Event>,
+) {
+    let frames = region.frames() as usize;
+    let (n_ins, n_outs) = (ins.len(), outs.len());
+    for i in 0..region.events() {
+        let e = region.event(i);
+        let at_frame = e.frame.min(frames.saturating_sub(1) as u32);
+        let note = |on: bool| {
+            let (port, channel, key, note_id) = (0, e.b.min(15) as i16, e.a.min(127) as i16, -1);
+            let velocity = e.value.clamp(0.0, 1.0);
+            match on {
+                true => HostedEvent::NoteOn {
+                    at_frame,
+                    port,
+                    channel,
+                    key,
+                    note_id,
+                    velocity,
+                },
+                false => HostedEvent::NoteOff {
+                    at_frame,
+                    port,
+                    channel,
+                    key,
+                    note_id,
+                    velocity,
+                },
+            }
+        };
+        let event = match e.kind {
+            kind::PARAM if e.a <= u16::MAX as u32 && e.value.is_finite() => HostedEvent::Param {
+                at_frame,
+                id: e.a as u16,
+                value: e.value,
+            },
+            kind::NOTE_ON => note(true),
+            kind::NOTE_OFF => note(false),
+            kind::MIDI if e.a & !0x7f == 0x80 && e.b & !0x7f7f == 0 => HostedEvent::Midi {
+                at_frame,
+                port: 0,
+                data: [e.a as u8, e.b as u8, (e.b >> 8) as u8],
+            },
+            _ => continue,
+        };
+        plugin.queue_event(event);
+    }
+    let song = region.song();
+    plugin.set_song(
+        song.map(|s| Song {
+            playing: s.playing,
+            bpm: f64::from(s.bpm),
+            beats: f64::from(s.beats),
+            bar: s.bar as i32 - 1,
+            bar_start: f64::from(s.bar_start),
+            meter: (s.per_bar as u16, s.unit as u16),
+        }),
+        frames,
+    );
+    for (channel, buffer) in ins.iter_mut().enumerate() {
+        region.read_in(channel, &mut buffer[..frames]);
+    }
+    {
+        let mut in_refs: [&[f32]; oj_wire::MAX_CHANNELS as usize] =
+            [&[]; oj_wire::MAX_CHANNELS as usize];
+        for (slot, buffer) in in_refs.iter_mut().zip(ins.iter()) {
+            *slot = &buffer[..frames];
+        }
+        let mut out_refs: [&mut [f32]; oj_wire::MAX_CHANNELS as usize] =
+            std::array::from_fn(|_| &mut [][..]);
+        for (slot, buffer) in out_refs.iter_mut().zip(outs.iter_mut()) {
+            *slot = &mut buffer[..frames];
+        }
+        // As every host does: many plugins count on it.
+        oj_wire::tiny::as_zero(|| {
+            plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames)
+        });
+    }
+    // A filter or an echo that took one such number in gives nothing else
+    // for ever: the engine starts the plugin again.
+    *lost = match plugin.take_output_fault() {
+        true => *lost + frames,
+        false => 0,
+    };
+    if *lost > LOST_AFTER {
+        region.set_status(oj_wire::LOST);
+    }
+    plugin.drain_param_gestures(gestures);
+    plugin.drain_output_events(made);
+    // Before the plugin is let go of: whoever holds it next knows that
+    // everything this block did has been said. Wait-free, zero-alloc push
+    // into the per-instance SPSC ring buffer.
+    for gesture in gestures.drain(..) {
+        let _ = gesture_queue.push(gesture);
+    }
+    drop(plugin);
+    for (channel, buffer) in outs.iter().enumerate() {
+        region.write_out(channel, &buffer[..frames]);
+    }
+    notes.extend(made.drain(..).filter_map(|event| note_made(&event)));
+    region.set_notes(notes);
+    notes.clear();
+    region.finish(seq);
+}
+
+/// Sharded worker thread: runs all instances assigned to `lane` with zero
+/// audio-thread allocations and zero blocking locks (busy instances whose
+/// plugin lock is held by `state-set` are skipped until released so sibling
+/// plugins on the same shard never stall).
+fn run_lane(lane: usize, door: Arc<Door>, pool_stop: Arc<AtomicBool>, state: Arc<LaneState>) {
+    let mut gestures: Vec<ParamGesture> = Vec::with_capacity(256);
+    let mut made: Vec<HostedEvent> = Vec::with_capacity(oj_wire::MAX_EVENTS);
+    let mut notes: Vec<oj_wire::Event> = Vec::with_capacity(oj_wire::MAX_EVENTS);
+    let mut guest = first::Guest::new(first::Carries::Blocks);
+    // Pre-allocated to LANE_CAP; `WorkerPool::try_add` caps `active <= LANE_CAP`
+    // so `slots.push` never reallocates on this audio thread.
+    let mut slots: Vec<PoolSlot> = Vec::with_capacity(LANE_CAP);
+    let mut busy_flags = [false; LANE_CAP];
+
+    'outer: loop {
+        while let Some(slot) = state.inbox.try_pop() {
+            slots.push(slot);
+        }
+
+        let mut did_work = false;
+        let mut had_busy = false;
+        let mut idx = 0;
+        while idx < slots.len() {
+            busy_flags[idx] = false;
+            if slots[idx].stop.load(Ordering::Acquire) {
+                let Some(mut guard) = try_lock_plugin(&slots[idx].plugin) else {
+                    busy_flags[idx] = true;
+                    had_busy = true;
+                    idx += 1;
+                    continue;
+                };
+                // CLAP audio-thread affinity: stop_processing on the exact thread that ran process().
+                guard.stop_processing();
+                drop(guard);
+                let slot = slots.swap_remove(idx);
+                // Return slot to main thread for Drop so no Vec/Arc deallocation runs on the audio lane.
+                // `active <= LANE_CAP` guarantees `retired` has room.
+                let _ = state.retired.try_push(slot);
+                did_work = true;
+                continue;
+            }
+            let req = slots[idx].region.request();
+            if req != slots[idx].last {
+                let slot = &mut slots[idx];
+                let Some(guard) = try_lock_plugin(&slot.plugin) else {
+                    busy_flags[idx] = true;
+                    had_busy = true;
+                    idx += 1;
+                    continue;
+                };
+                slot.last = req;
+                process_block_locked(
+                    req,
+                    &slot.region,
+                    guard,
+                    &slot.gestures,
+                    &mut slot.ins,
+                    &mut slot.outs,
+                    &mut slot.lost,
+                    &mut gestures,
+                    &mut made,
+                    &mut notes,
+                );
+                did_work = true;
+            }
+            idx += 1;
+        }
+        if did_work {
+            continue;
+        }
+        if pool_stop.load(Ordering::Acquire) && slots.is_empty() && !state.inbox.has_pending() {
+            break;
+        }
+        if let Some(first_slot) = slots.first() {
+            first_slot.region.set_wants_first(guest.wants());
+        }
+        // Read door sequence BEFORE rechecking inbox and non-busy slots so no wakeup can be lost.
+        let seen = door.seq_lane(lane);
+        if state.inbox.has_pending() {
+            continue;
+        }
+        for (i, slot) in slots.iter().enumerate() {
+            if busy_flags[i] {
+                continue;
+            }
+            if slot.stop.load(Ordering::Acquire) || slot.region.request() != slot.last {
+                continue 'outer;
+            }
+        }
+        // If only busy (state-restoring) slot(s) remain pending, wait briefly until
+        // either `Request::State` rings this lane on unlock or a sibling receives a block.
+        let patience = if had_busy {
+            Duration::from_micros(200)
+        } else {
+            Duration::from_millis(100)
+        };
+        let _ = door.wait_lane(lane, seen, patience);
+    }
+    for slot in slots.drain(..) {
+        slot.plugin
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop_processing();
+        let _ = state.retired.try_push(slot);
+    }
+}
+
+/// Fallback dedicated thread for one instance when no shared [`Door`] is present.
 fn run(
     region: Arc<Region>,
     plugin: Arc<Mutex<HostedPlugin>>,
@@ -440,14 +904,8 @@ fn run(
     let block = shape.max_block as usize;
     let mut ins = vec![vec![0.0f32; block]; shape.ins as usize];
     let mut outs = vec![vec![0.0f32; block]; shape.outs as usize];
-    let (n_ins, n_outs) = (ins.len(), outs.len());
-    // The engine waits for each block of this thread, and sees to it that it
-    // comes first: this process is confined and cannot.
     let mut guest = first::Guest::new(first::Carries::Blocks);
-    // A new region starts at block 0: the engine may post the first block
-    // before this thread looks.
     let mut last = 0;
-    // For how many frames each block had something in it that is no number.
     let mut lost = 0;
     while !stop.load(Ordering::Relaxed) {
         region.set_wants_first(guest.wants());
@@ -455,112 +913,20 @@ fn run(
             continue;
         };
         last = seq;
-        let frames = region.frames() as usize;
-        let mut plugin = plugin.lock().unwrap_or_else(|e| e.into_inner());
-        for i in 0..region.events() {
-            let e = region.event(i);
-            let at_frame = e.frame.min(frames.saturating_sub(1) as u32);
-            let note = |on: bool| {
-                let (port, channel, key, note_id) =
-                    (0, e.b.min(15) as i16, e.a.min(127) as i16, -1);
-                let velocity = e.value.clamp(0.0, 1.0);
-                match on {
-                    true => HostedEvent::NoteOn {
-                        at_frame,
-                        port,
-                        channel,
-                        key,
-                        note_id,
-                        velocity,
-                    },
-                    false => HostedEvent::NoteOff {
-                        at_frame,
-                        port,
-                        channel,
-                        key,
-                        note_id,
-                        velocity,
-                    },
-                }
-            };
-            let event = match e.kind {
-                kind::PARAM if e.a <= u16::MAX as u32 && e.value.is_finite() => {
-                    HostedEvent::Param {
-                        at_frame,
-                        id: e.a as u16,
-                        value: e.value,
-                    }
-                }
-                kind::NOTE_ON => note(true),
-                kind::NOTE_OFF => note(false),
-                kind::MIDI if e.a & !0x7f == 0x80 && e.b & !0x7f7f == 0 => HostedEvent::Midi {
-                    at_frame,
-                    port: 0,
-                    data: [e.a as u8, e.b as u8, (e.b >> 8) as u8],
-                },
-                _ => continue,
-            };
-            plugin.queue_event(event);
-        }
-        let song = region.song();
-        plugin.set_song(
-            song.map(|s| Song {
-                playing: s.playing,
-                bpm: f64::from(s.bpm),
-                beats: f64::from(s.beats),
-                bar: s.bar as i32 - 1,
-                bar_start: f64::from(s.bar_start),
-                meter: (s.per_bar as u16, s.unit as u16),
-            }),
-            frames,
+        let guard = plugin.lock().unwrap_or_else(|e| e.into_inner());
+        process_block_locked(
+            seq,
+            &region,
+            guard,
+            &gesture_queue,
+            &mut ins,
+            &mut outs,
+            &mut lost,
+            &mut gestures,
+            &mut made,
+            &mut notes,
         );
-        for (channel, buffer) in ins.iter_mut().enumerate() {
-            region.read_in(channel, &mut buffer[..frames]);
-        }
-        {
-            let mut in_refs: [&[f32]; oj_wire::MAX_CHANNELS as usize] =
-                [&[]; oj_wire::MAX_CHANNELS as usize];
-            for (slot, buffer) in in_refs.iter_mut().zip(&ins) {
-                *slot = &buffer[..frames];
-            }
-            let mut out_refs: [&mut [f32]; oj_wire::MAX_CHANNELS as usize] =
-                std::array::from_fn(|_| &mut [][..]);
-            for (slot, buffer) in out_refs.iter_mut().zip(outs.iter_mut()) {
-                *slot = &mut buffer[..frames];
-            }
-            // As every host does: many plugins count on it.
-            oj_wire::tiny::as_zero(|| {
-                plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames)
-            });
-        }
-        // A filter or an echo that took one such number in gives nothing else
-        // for ever: the engine starts the plugin again.
-        lost = match plugin.take_output_fault() {
-            true => lost + frames,
-            false => 0,
-        };
-        if lost > LOST_AFTER {
-            region.set_status(oj_wire::LOST);
-        }
-        plugin.drain_param_gestures(&mut gestures);
-        plugin.drain_output_events(&mut made);
-        // Before the plugin is let go of: whoever holds it next knows that
-        // everything this block did has been said. Wait-free, zero-alloc push
-        // into the per-instance SPSC ring buffer.
-        for gesture in gestures.drain(..) {
-            let _ = gesture_queue.push(gesture);
-        }
-        drop(plugin);
-        for (channel, buffer) in outs.iter().enumerate() {
-            region.write_out(channel, &buffer[..frames]);
-        }
-        notes.extend(made.drain(..).filter_map(|event| note_made(&event)));
-        region.set_notes(&notes);
-        notes.clear();
-        region.finish(seq);
     }
-    // CLAP has a plugin stop processing on the thread that processed, so
-    // it is done here, before this thread is joined, and not by `close`.
     plugin
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -672,6 +1038,7 @@ fn serve() -> i32 {
     std::thread::spawn(move || read_requests(requests));
     let mut known: HashMap<(String, String), PluginDescriptor> = HashMap::new();
     let mut instances: HashMap<u32, Instance> = HashMap::new();
+    let mut pool: Option<WorkerPool> = None;
     let mut answers = answers();
     loop {
         // JUCE's waiting work first, holding no plugin; while JUCE runs, its
@@ -688,7 +1055,7 @@ fn serve() -> i32 {
         };
         let mut said: Vec<u8> = Vec::new();
         if let Some(request) = request {
-            said = answer(request, &mut known, &mut instances, &regions);
+            said = answer(request, &mut known, &mut instances, &regions, &mut pool);
         }
         said.extend(main_thread_work(&mut instances));
         if said.is_empty() {
@@ -704,6 +1071,9 @@ fn serve() -> i32 {
     }
     for (_, instance) in instances.drain() {
         instance.close();
+    }
+    if let Some(pool) = pool {
+        pool.shutdown();
     }
     0
 }
@@ -733,13 +1103,20 @@ fn answer(
     known: &mut HashMap<(String, String), PluginDescriptor>,
     instances: &mut HashMap<u32, Instance>,
     regions: &Arc<Mutex<Vec<Arc<Region>>>>,
+    pool: &mut Option<WorkerPool>,
 ) -> Vec<u8> {
     let words = match request {
         Request::State(n, bytes) => {
             return match instances.get(&n.parse().unwrap_or(u32::MAX)) {
                 Some(instance) => {
-                    let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
-                    match plugin.restore_state_checked(&bytes) {
+                    let ok = {
+                        let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
+                        plugin.restore_state_checked(&bytes)
+                    };
+                    if let Some(RunnerHandle::Pooled { door, lane, .. }) = &instance.runner {
+                        door.ring_lane(*lane);
+                    }
+                    match ok {
                         true => format!("ok\t{n}\n").into_bytes(),
                         false => {
                             format!("failed\t{n}\tthe plugin refused the state\n").into_bytes()
@@ -756,7 +1133,7 @@ fn answer(
     match words.as_slice() {
         ["open", n, rate, block, region, id, file] => {
             let n: u32 = n.parse().unwrap_or(0);
-            match open(known, rate, block, region, id, file) {
+            match open(known, n, rate, block, region, id, file, pool) {
                 Ok(instance) => {
                     let latency = instance.region.latency();
                     regions
@@ -1047,14 +1424,18 @@ fn ready(_fds: &[(i32, u32)]) -> Vec<(i32, u32)> {
     Vec::new()
 }
 
-/// Load a plugin, activate it and start the thread that runs its blocks.
+/// Load a plugin, activate it and attach it to the host's sharded worker pool
+/// (or a dedicated fallback thread when no shared wake door is present).
+#[allow(clippy::too_many_arguments)]
 fn open(
     known: &mut HashMap<(String, String), PluginDescriptor>,
+    n: u32,
     rate: &str,
     block: &str,
     region: &str,
     id: &str,
     file: &str,
+    pool: &mut Option<WorkerPool>,
 ) -> Result<Instance, String> {
     let rate: f32 = rate.parse().map_err(|_| "bad rate".to_string())?;
     let block: usize = block.parse().map_err(|_| "bad block".to_string())?;
@@ -1068,7 +1449,8 @@ fn open(
     let desc = known
         .get(&key)
         .ok_or_else(|| format!("{file} holds no plugin '{id}'"))?;
-    let region = Region::open(Path::new(region)).map_err(|e| format!("{region}: {e}"))?;
+    let region_path = Path::new(region);
+    let region = Region::open(region_path).map_err(|e| format!("{region}: {e}"))?;
     let shape = region.shape();
     if shape.ins != desc.ports.audio_in as u32 || shape.outs != desc.ports.audio_out as u32 {
         return Err(format!(
@@ -1094,23 +1476,50 @@ fn open(
     for (idx, param) in desc.params.iter().enumerate() {
         id_to_index.entry(param.id).or_insert(idx);
     }
-    let thread = {
+    if pool.is_none()
+        && let Some(parent) = region_path.parent()
+        && let Ok(door) = Door::open(&parent.join("door"))
+        && let Ok(created) = WorkerPool::new(door)
+    {
+        *pool = Some(created);
+    }
+    let pooled = if let Some(pool) = pool.as_ref() {
+        let max_block = shape.max_block as usize;
+        let slot = PoolSlot {
+            region: Arc::clone(&region),
+            plugin: Arc::clone(&plugin),
+            gestures: Arc::clone(&gestures),
+            stop: Arc::clone(&stop),
+            stopped: Arc::new(AtomicBool::new(false)),
+            ins: vec![vec![0.0f32; max_block]; shape.ins as usize],
+            outs: vec![vec![0.0f32; max_block]; shape.outs as usize],
+            last: 0,
+            lost: 0,
+        };
+        pool.try_add(n, slot).ok()
+    } else {
+        None
+    };
+    let runner = if let Some(handle) = pooled {
+        handle
+    } else {
         let (region, plugin, stop, gestures) = (
             Arc::clone(&region),
             Arc::clone(&plugin),
             Arc::clone(&stop),
             Arc::clone(&gestures),
         );
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("oj-plughost-audio".into())
             .spawn(move || run(region, plugin, stop, gestures))
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        RunnerHandle::Dedicated(thread)
     };
     Ok(Instance {
         region,
         plugin,
         stop,
-        thread: Some(thread),
+        runner: Some(runner),
         gestures,
         open_gestures: HashSet::new(),
         id_to_index,
@@ -1196,5 +1605,25 @@ mod tests {
         let mut tail = Vec::new();
         q.drain(|g| tail.push(g));
         assert_eq!(tail, vec![ParamGesture::End { id: 42 }]);
+    }
+
+    #[test]
+    fn slot_queue_roundtrips_wraps_and_rejects_overflow_lock_free() {
+        let q: SlotQueue<usize> = SlotQueue::new();
+        assert!(!q.has_pending());
+        assert_eq!(q.try_pop(), None);
+        for i in 0..LANE_CAP {
+            assert_eq!(q.try_push(i), Ok(()));
+        }
+        assert!(q.has_pending());
+        assert_eq!(q.try_push(999), Err(999));
+        for i in 0..LANE_CAP {
+            assert_eq!(q.try_pop(), Some(i));
+        }
+        assert!(!q.has_pending());
+        assert_eq!(q.try_pop(), None);
+        // Verify wrap-around after a full cycle.
+        assert_eq!(q.try_push(77), Ok(()));
+        assert_eq!(q.try_pop(), Some(77));
     }
 }

@@ -169,9 +169,13 @@ const learn = (id: string, facts: ReadonlyMap<string, Partial<FolderSound>>) =>
 
 const byNameAndSize = (sounds: readonly Listed[]) => {
     const found = new Map<string, Listed[]>();
-    for (const sound of sounds) {
-        const key = `${sound.size}/${sound.path.split('/').at(-1)}`;
-        found.set(key, [...found.get(key) ?? [], sound]);
+    for (let i = 0; i < sounds.length; i++) {
+        const sound = sounds[i]!;
+        const slash = sound.path.lastIndexOf('/');
+        const key = `${sound.size}/${slash >= 0 ? sound.path.slice(slash + 1) : sound.path}`;
+        const list = found.get(key);
+        if (list) list.push(sound);
+        else found.set(key, [sound]);
     }
     return found;
 };
@@ -339,30 +343,34 @@ function settle(id: string, found: readonly Listed[], known: boolean): string[] 
     for (const [path, at] of came) if (!paths.has(path) || now - at > LATELY) came.delete(path);
     for (const sound of had.values()) if (!paths.has(sound.path)) gone.set(sound.path, { sound, at: now });
     if (known) for (const { path } of found) if (!had.has(path)) came.set(path, now);
-    const moved = movedTo([...gone.values()].map(({ sound }) => sound), found.filter(({ path }) => !had.has(path) || came.has(path)));
-    const cameFrom = new Map([...moved].map(([from, to]) => [to, gone.get(from)!.sound]));
-    const before = ({ path }: Listed) => had.get(path) ?? cameFrom.get(path);
+    const moved = gone.size ? movedTo([...gone.values()].map(({ sound }) => sound), found.filter(({ path }) => !had.has(path) || came.has(path))) : EMPTY_MOVED;
+    const cameFrom = moved.size ? new Map([...moved].map(([from, to]) => [to, gone.get(from)!.sound])) : null;
+    const before = ({ path }: Listed) => had.get(path) ?? cameFrom?.get(path);
     const same = (was: FolderSound | undefined, is: Listed) => was?.size === is.size && was.modified === is.modified;
     const sounds = found.map((is): FolderSound => {
         const was = before(is);
         return !was || !same(was, is) ? is : was.path === is.path ? was : { ...was, path: is.path };
     });
-    const says = { ...said };
+    let says: Record<string, Said> | null = null;
     let words = false;
     for (const [from, to] of moved) {
         gone.delete(from);
         came.delete(to);
-        const about = says[soundId(id, from)];
+        const fromId = soundId(id, from);
+        const toId = soundId(id, to);
+        const about = (says ?? said)[fromId];
         // What was said of it where it is now counts more.
-        if (!about || says[soundId(id, to)]) continue;
-        says[soundId(id, to)] = about;
-        delete says[soundId(id, from)];
+        if (!about || (says ?? said)[toId]) continue;
+        says ??= { ...said };
+        says[toId] = about;
+        delete says[fromId];
         words = true;
     }
     if (known && !words && sounds.length === had.size && sounds.every((is) => had.get(is.path) === is)) return null;
-    useFolderStore.setState({ folders: { ...folders, [id]: { ...folders[id], sounds } }, ...(words ? { said: says } : {}) });
+    useFolderStore.setState({ folders: { ...folders, [id]: { ...folders[id], sounds } }, ...(words && says ? { said: says } : {}) });
     return found.flatMap((is) => (same(before(is), is) ? [] : [is.path]));
 }
+const EMPTY_MOVED: ReadonlyMap<string, string> = new Map();
 
 /** How many files are read together for what they say of themselves. */
 const TOGETHER = 6;

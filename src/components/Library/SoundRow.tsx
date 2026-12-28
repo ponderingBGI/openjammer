@@ -126,17 +126,59 @@ export const SoundRow = memo(function SoundRow({ id, session, row, current, chos
     </ListRow>;
 });
 
+type SightListener = (visible: boolean) => void;
+let sharedSightObserver: IntersectionObserver | null = null;
+const sightListeners = new Map<Element, Set<SightListener>>();
+const sightVisible = new WeakSet<Element>();
+
+function getSharedSightObserver(): IntersectionObserver {
+    if (!sharedSightObserver) {
+        sharedSightObserver = new IntersectionObserver((entries) => {
+            // Multiple entries for the same element in one batch: latest wins.
+            const latest = new Map<Element, boolean>();
+            for (let i = 0; i < entries.length; i++) {
+                const entry = entries[i]!;
+                latest.set(entry.target, entry.isIntersecting);
+            }
+            for (const [target, visible] of latest) {
+                if (visible) sightVisible.add(target);
+                else sightVisible.delete(target);
+                const listeners = sightListeners.get(target);
+                if (!listeners) continue;
+                for (const notify of listeners) notify(visible);
+            }
+        });
+    }
+    return sharedSightObserver;
+}
+
 /** Begin something each time an element comes into sight; `inSight` says whether it is there still. */
 function whileInSight(element: Element, begin: (inSight: () => boolean) => void): () => void {
     let turn = 0;
-    const sight = new IntersectionObserver((entries) => {
+    const notify: SightListener = (visible) => {
         const mine = ++turn;
-        if (entries.at(-1)!.isIntersecting) begin(() => mine === turn);
-    });
-    sight.observe(element);
+        if (visible) begin(() => mine === turn);
+    };
+    let set = sightListeners.get(element);
+    if (!set) {
+        set = new Set();
+        sightListeners.set(element, set);
+        getSharedSightObserver().observe(element);
+    } else if (sightVisible.has(element)) {
+        const mine = ++turn;
+        begin(() => mine === turn);
+    }
+    set.add(notify);
     return () => {
         turn++;
-        sight.disconnect();
+        const current = sightListeners.get(element);
+        if (!current) return;
+        current.delete(notify);
+        if (current.size === 0) {
+            sightListeners.delete(element);
+            sightVisible.delete(element);
+            sharedSightObserver?.unobserve(element);
+        }
     };
 }
 

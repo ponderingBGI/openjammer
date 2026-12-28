@@ -248,4 +248,78 @@ it('matches naive Collator ordering, substring/BPM/key/tag search, and tagChoice
     const mixedRows = shelfRows([], [mixedDigits], {});
     const expectedMixed = [...mixedRows].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
     expect(mixedRows.map(({ name }) => name)).toEqual(expectedMixed.map(({ name }) => name));
+
+    // Derived subsets returned by searched() narrow cleanly (matching full-table search) across multi-word & faceted queries.
+    const step1 = searched(rowsList, { words: 'track', tags: [] });
+    const step2 = searched(step1, { words: 'track deep', tags: [] });
+    const step3 = searched(step2, { words: 'track deep Am', tags: [] });
+    expect(step2.map(({ id }) => id)).toEqual(searched(rowsList, { words: 'track deep', tags: [] }).map(({ id }) => id));
+    expect(step3.map(({ id }) => id)).toEqual(searched(rowsList, { words: 'track deep Am', tags: [] }).map(({ id }) => id));
+
+    // >1024 rows exercises bucket-partitioned sort; verify exact Intl.Collator equivalence across digits, punctuation, and case.
+    const bucketFolder: Folder = {
+        id: 'bkt',
+        name: 'BucketVault',
+        place: { files: 'none' },
+        sounds: Array.from({ length: 1_200 }, (_, n) => {
+            const prefixes = ['01', '2', '10', 'Hat', 'hat', 'Kick', '_fx', 'Alpha', 'zeta', 'Beta'];
+            return sound(`Drums/${prefixes[n % prefixes.length]!} ${(n * 17) % 1200}.wav`);
+        }),
+    };
+    const bucketRows = shelfRows([], [bucketFolder], {});
+    const expectedBucket = [...bucketRows].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(bucketRows.map(({ id }) => id)).toEqual(expectedBucket.map(({ id }) => id));
+
+    // Incremental said patching: tag-only edit keeps position; rename binary-inserts in exact Collator order; undo restores cleanly.
+    const targetId = bucketRows[500]!.id;
+    const target2Id = bucketRows[900]!.id;
+    const tagged = shelfRows([], [bucketFolder], { [targetId]: { more: ['favorite'] } });
+    expect(tagged[500]!.id).toBe(targetId);
+    expect(tagged[500]!.tags).toContain('favorite');
+    const renamed = shelfRows([], [bucketFolder], {
+        [targetId]: { name: ' 000_very_first', more: ['favorite'] },
+        [target2Id]: { name: 'zzzz_very_last' },
+    });
+    const expectedRenamed = [...renamed].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(renamed.map(({ id }) => id)).toEqual(expectedRenamed.map(({ id }) => id));
+    expect(renamed[0]!.id).toBe(targetId);
+    expect(renamed.at(-1)!.id).toBe(target2Id);
+    // Removing said entries reverts to the exact original order.
+    const reverted = shelfRows([], [bucketFolder], {});
+    expect(reverted.map(({ id }) => id)).toEqual(bucketRows.map(({ id }) => id));
+
+    // Multi-folder k-way merge when one folder changes matches full Collator sort identically.
+    const fA: Folder = { id: 'fa', name: 'Alpha', place: { files: 'none' }, sounds: Array.from({ length: 300 }, (_, n) => sound(`A/snd_${n}.wav`)) };
+    const fB: Folder = { id: 'fb', name: 'Beta', place: { files: 'none' }, sounds: Array.from({ length: 300 }, (_, n) => sound(`B/beat_${n}.wav`)) };
+    const merged1 = shelfRows([], [fA, fB], {});
+    const fB2: Folder = { ...fB, sounds: [...fB.sounds, sound('B/00_new_drop.wav')] };
+    const merged2 = shelfRows([], [fA, fB2], {});
+    const expectedMerged2 = [...merged2].sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+    expect(merged2.length).toBe(merged1.length + 1);
+    expect(merged2.map(({ id }) => id)).toEqual(expectedMerged2.map(({ id }) => id));
+
+    // Incremental typing in searched() must stay exact across monotonic prefixes and non-monotonic key/BPM transitions.
+    const typingFolder: Folder = {
+        id: 'typ',
+        name: 'Typing',
+        place: { files: 'none' },
+        sounds: [
+            ...Array.from({ length: 300 }, (_, n) => sound(`Synths/Warm Pad ${n}.wav`, { bpm: 120 + (n % 10), key: n % 2 === 0 ? 'Cm' : 'Dm' })),
+            sound('Drums/Kick 01.ogg', { bpm: 124, key: 'Am' }),
+            sound('Atmosphere/Ambient Drone.wav', { bpm: 90, key: 'Cm' }),
+        ],
+    };
+    const typingRows = shelfRows([], [typingFolder], {});
+    // Monotonic typing sequence: "w" -> "wa" -> "war" -> "warm" -> "warm " -> "warm p" -> "warm pad".
+    for (const q of ['w', 'wa', 'war', 'warm', 'warm ', 'warm p', 'warm pa', 'warm pad']) {
+        const expected = typingRows.filter((r) => q.trim().split(/\s+/).every((w) => r.found.includes(w.toLowerCase())));
+        expect(searched(typingRows, { words: q, tags: [] }).map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+    }
+    // Non-monotonic transitions: "A" (text) -> "Am" (key matching "Kick 01" which has no 'a') -> "Amb" (text matching "Ambient").
+    expect(searched(typingRows, { words: 'A', tags: [] }).some(({ name }) => name === 'Kick 01')).toBe(false);
+    expect(searched(typingRows, { words: 'Am', tags: [] }).map(({ name }) => name)).toEqual(['Kick 01']);
+    expect(searched(typingRows, { words: 'Amb', tags: [] }).map(({ name }) => name)).toEqual(['Ambient Drone']);
+    // Non-monotonic BPM transition: "120-12" (text, 0 matches) -> "120-128" (BPM range, matches > 0).
+    expect(searched(typingRows, { words: '120-12', tags: [] })).toEqual([]);
+    expect(searched(typingRows, { words: '120-128', tags: [] }).length).toBeGreaterThan(200);
 });
