@@ -594,6 +594,49 @@ describe('HeadlessPages on CoreSession', () => {
             await headless.close();
         }
     });
+
+    it('applies shared-send automation (plan.moves) and provisions tracks & transport timing in edit_song', async () => {
+        const engine = new FakeEngine([
+            'node clock ctl.transport bpm=120 autoplay=0',
+            'node out audio.out',
+            'node keys audio.poly',
+            'wire keys.audio -> out.audio',
+        ]);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        const headless = new HeadlessPages('/tmp/fake-moves-verbs.oj', {
+            engine: { patchPath: '/tmp/fake-moves-verbs.oj', session, owned: false, close: async () => session.close() },
+        });
+        try {
+            // 1. edit_song addTrack + setTempo + setTimeSignature must provision timeline.track and sync ctl.transport.
+            const verbRes = await headless.call('edit_song', {
+                verbs: [
+                    { kind: 'addTrack', track: { id: 'pad', ref: 'keys', name: 'Pad', clips: [] } },
+                    { kind: 'setTempo', tempoBpm: 98 },
+                    { kind: 'setTimeSignature', timeSignature: [3, 4] },
+                ],
+            });
+            expect(verbRes.ok, verbRes.text).toBe(true);
+            expect(session.patch.nodes.get('pad')?.kind).toBe('timeline.track');
+            expect(session.patch.nodes.get('clock')?.sets.get('bpm')).toBe('98');
+            expect(session.patch.nodes.get('clock')?.sets.get('per_bar')).toBe('3');
+
+            // 2. Shared-send automation (`automate room.pad 1=0.1 2=0.6`) must apply plan.moves onto the send's amount port.
+            const autoRes = await headless.call('edit', {
+                lines: [
+                    'share room audio.reverb <- pad=0.2',
+                    'automate room.pad 1=0.1 2=0.6',
+                ].join('\n'),
+            });
+            expect(autoRes.ok, autoRes.text).toBe(true);
+            const songView = await headless.call('look', { what: 'song' });
+            expect(songView.text).toContain('automate');
+            expect(songView.text).toContain('1=0.1');
+            expect(songView.text).toContain('2=0.6');
+        } finally {
+            await headless.close();
+        }
+    });
 });
 
 const REAL_OJ = process.env.OJ_BIN && existsSync(process.env.OJ_BIN) ? process.env.OJ_BIN : undefined;

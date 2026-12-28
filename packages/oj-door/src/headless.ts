@@ -668,6 +668,65 @@ export class HeadlessPages {
         return 'refused' in plan ? plan.refused : null;
     }
 
+    async #provisionTracks(
+        session: CoreSession,
+        after: Arrangement,
+        names: SongNames,
+        stepUndo: UndoStep,
+    ): Promise<string | null> {
+        const { lines: trackLines, tracks: madeTracks } = trackPatchLines(after, session.patch, new Set(), names, session.kinds);
+        const voiced = after.tracks.flatMap((track) => {
+            const node = songId(track.id ?? track.ref, names);
+            if (!track.voice || !madeTracks.includes(node)) return [];
+            return [{
+                node,
+                name: track.name ?? '',
+                voice: track.voice,
+                ...(track.shared ? { hears: (track.hears ?? []).map((id) => songId(id, names)) } : {}),
+            }];
+        });
+        const allTrackLines = voiced.length
+            ? [...trackLines, ...instrumentLines(patchAfter(session.patch, trackLines), session.layout, voiced, session.kinds)]
+            : trackLines;
+        if (!allTrackLines.length) return null;
+        const res = await session.edit(allTrackLines, undefined, { together: true });
+        if (!res.ok) return `Engine refused track setup: ${res.reasons.join('; ')}`;
+        stepUndo.patchUndo.unshift(...res.undo);
+        return null;
+    }
+
+    async #syncTransportToPatch(
+        session: CoreSession,
+        base: Arrangement,
+        after: Arrangement,
+        stepUndo: UndoStep,
+    ): Promise<void> {
+        const transportEntry = [...session.patch.nodes].find(([, n]) => n.kind === 'ctl.transport');
+        if (!transportEntry) return;
+        const [transport, tNode] = transportEntry;
+        const tLines: string[] = [];
+        const [perBar, unit] = after.timeSignature ?? [4, 4];
+        const [basePerBar, baseUnit] = base.timeSignature ?? [4, 4];
+        if (after.tempoBpm !== base.tempoBpm || tNode.sets.get('bpm') !== formatNumber(after.tempoBpm)) {
+            tLines.push(`set ${transport}.bpm ${formatNumber(after.tempoBpm)}`);
+        }
+        if (perBar !== basePerBar || (tNode.sets.has('per_bar') && Number(tNode.sets.get('per_bar')) !== perBar) || perBar !== 4) {
+            tLines.push(`set ${transport}.per_bar ${Math.round(perBar)}`);
+        }
+        if (unit !== baseUnit || (tNode.sets.has('unit') && Number(tNode.sets.get('unit')) !== unit) || unit !== 4) {
+            tLines.push(`set ${transport}.unit ${Math.round(unit)}`);
+        }
+        const nextMap = after.tempos?.length || after.meters?.length ? mapText(after) : '';
+        const curMap = tNode.sets.has('map') ? unquoteText(tNode.sets.get('map')!) : '';
+        if (nextMap !== curMap) {
+            tLines.push(nextMap ? `set ${transport}.map ${quoteText(nextMap)}` : `unset ${transport}.map`);
+        }
+        if (tLines.length) {
+            const res = await session.edit(tLines, undefined, { together: true });
+            if (res.ok) stepUndo.patchUndo.unshift(...res.undo);
+        }
+    }
+
     async #writeMusic(
         session: CoreSession,
         ops: readonly MusicOp[],
@@ -684,39 +743,31 @@ export class HeadlessPages {
         const names = session.song.nodes.size ? songNames(session.song.nodes.keys(), this.#names) : this.#names;
 
         // 1. Add timeline.track nodes, audio strips, and voiced instruments/shared effects for any new tracks.
-        const { lines: trackLines, tracks: madeTracks } = trackPatchLines(after, session.patch, new Set(), names, session.kinds);
-        const voiced = after.tracks.flatMap((track) => {
-            const node = songId(track.id ?? track.ref, names);
-            if (!track.voice || !madeTracks.includes(node)) return [];
-            return [{
-                node,
-                name: track.name ?? '',
-                voice: track.voice,
-                ...(track.shared ? { hears: (track.hears ?? []).map((id) => songId(id, names)) } : {}),
-            }];
-        });
-        const allTrackLines = voiced.length
-            ? [...trackLines, ...instrumentLines(patchAfter(session.patch, trackLines), session.layout, voiced, session.kinds)]
-            : trackLines;
-        if (allTrackLines.length) {
-            const res = await session.edit(allTrackLines, undefined, { together: true });
-            if (!res.ok) return { ok: false, text: `Engine refused track setup: ${res.reasons.join('; ')}`, tracks: new Map() };
-            stepUndo.patchUndo.unshift(...res.undo);
-        }
+        const trackErr = await this.#provisionTracks(session, after, names, stepUndo);
+        if (trackErr) return { ok: false, text: trackErr, tracks: new Map() };
 
-        // 2. Wire any shared-effect sends (`share room audio.reverb <- lead=0.25 pad=0.3`).
-        if (plan.sends.length) {
+        // 2. Wire any shared-effect sends (`share room audio.reverb <- lead=0.25 pad=0.3`), plus sends needed for `plan.moves`.
+        const allSends = [
+            ...plan.sends,
+            ...plan.moves.flatMap(({ from, to, line }) =>
+                line.points.length
+                    ? [{ from, to, amount: Math.max(...line.points.map(({ value }) => value), 0.01), first: true }]
+                    : [],
+            ),
+        ];
+        if (allSends.length) {
             const taken = new Set(session.patch.nodes.keys());
-            const free = (base: string, p: CoreDoc) => {
-                let id = base;
-                for (let n = 2; taken.has(id) || p.nodes.has(id); n++) id = `${base}${n}`;
+            const free = (baseId: string, p: CoreDoc) => {
+                let id = baseId;
+                for (let n = 2; taken.has(id) || p.nodes.has(id); n++) id = `${baseId}${n}`;
                 taken.add(id);
                 return id;
             };
             const sLines: string[] = [];
             let currentPatch = session.patch;
-            for (const { from, to, amount } of plan.sends) {
-                const one = sendLines({ patch: currentPatch, kinds: session.kinds }, from, to, amount, free);
+            for (const item of allSends) {
+                if ('first' in item && sendsOf(currentPatch).get(item.to)?.has(item.from)) continue;
+                const one = sendLines({ patch: currentPatch, kinds: session.kinds }, item.from, item.to, item.amount, free);
                 if (one.length) {
                     sLines.push(...one);
                     currentPatch = patchAfter(currentPatch, one, session.kinds);
@@ -740,37 +791,28 @@ export class HeadlessPages {
         }
 
         // 4. Sync tempo, meter (per_bar/unit), and multi-point tempo/meter map onto ctl.transport.
-        const transportEntry = [...session.patch.nodes].find(([, n]) => n.kind === 'ctl.transport');
-        if (transportEntry) {
-            const [transport, tNode] = transportEntry;
-            const tLines: string[] = [];
-            const [perBar, unit] = after.timeSignature ?? [4, 4];
-            const [basePerBar, baseUnit] = base.timeSignature ?? [4, 4];
-            if (after.tempoBpm !== base.tempoBpm || tNode.sets.get('bpm') !== formatNumber(after.tempoBpm)) {
-                tLines.push(`set ${transport}.bpm ${formatNumber(after.tempoBpm)}`);
-            }
-            if (perBar !== basePerBar || (tNode.sets.has('per_bar') && Number(tNode.sets.get('per_bar')) !== perBar) || perBar !== 4) {
-                tLines.push(`set ${transport}.per_bar ${Math.round(perBar)}`);
-            }
-            if (unit !== baseUnit || (tNode.sets.has('unit') && Number(tNode.sets.get('unit')) !== unit) || unit !== 4) {
-                tLines.push(`set ${transport}.unit ${Math.round(unit)}`);
-            }
-            const nextMap = after.tempos?.length || after.meters?.length ? mapText(after) : '';
-            const curMap = tNode.sets.has('map') ? unquoteText(tNode.sets.get('map')!) : '';
-            if (nextMap !== curMap) {
-                tLines.push(nextMap ? `set ${transport}.map ${quoteText(nextMap)}` : `unset ${transport}.map`);
-            }
-            if (tLines.length) {
-                const res = await session.edit(tLines, undefined, { together: true });
-                if (res.ok) stepUndo.patchUndo.unshift(...res.undo);
-            }
-        }
+        await this.#syncTransportToPatch(session, base, after, stepUndo);
 
         if (plan.loop !== undefined) this.#loopEnabled = plan.loop;
         this.#names = names;
         setSongNames(names);
         this.#recordIds(after, session.song);
         this.#arrangement = after;
+
+        // 5. Apply shared-send automation lanes (`automate room.lead 1=0.1 2=0.6`) onto the resolved send nodes.
+        if (plan.moves.length) {
+            const there = sendsOf(session.patch);
+            const moveOps = plan.moves.flatMap(({ from, to, line }) =>
+                (there.get(to)?.get(from) ?? []).map(({ node }) => ({ ...line, node, port: 'amount' })),
+            );
+            if (moveOps.length) {
+                const moved = await this.#writeMusic(session, moveOps, stepUndo);
+                if (!moved.ok) return moved;
+                const combined = [plan.said.join(' '), moved.text].filter(Boolean).join(' ');
+                return { ok: true, text: combined, tracks: plan.tracks };
+            }
+        }
+
         return { ok: true, text: plan.said.join(' '), tracks: plan.tracks };
     }
 
@@ -986,14 +1028,31 @@ export class HeadlessPages {
         const applied = applyVerbs(base, verbs);
         const after = applied.next;
         const names = session.song.nodes.size ? songNames(session.song.nodes.keys(), this.#names) : this.#names;
+        const stepUndo: UndoStep = { patchUndo: [], songUndo: [] };
+
+        // Provision timeline.track / voice nodes for any newly added tracks.
+        const trackErr = await this.#provisionTracks(session, after, names, stepUndo);
+        if (trackErr) return { ok: false, text: `edit_song: ${trackErr}` };
+
         const diff = songOps(session.song, songFromArrangement(after, names, songHeader(session.song)));
         if (diff.length) {
             const res = await session.songAtOnce(songOpGroups(diff), () => {});
-            if (!res.ok) return { ok: false, text: `edit_song: ${res.reasons.join('; ')}` };
-            this.#undoStack.push({ patchUndo: [], songUndo: res.undo });
+            if (!res.ok) {
+                if (stepUndo.patchUndo.length) await session.edit(stepUndo.patchUndo, undefined, { together: true });
+                return { ok: false, text: `edit_song: ${res.reasons.join('; ')}` };
+            }
+            stepUndo.songUndo.unshift(...res.undo);
+        }
+
+        // Sync tempo, meter, and tempo/meter map verbs onto ctl.transport.
+        await this.#syncTransportToPatch(session, base, after, stepUndo);
+
+        if (stepUndo.patchUndo.length || stepUndo.songUndo.length) {
+            this.#undoStack.push(stepUndo);
         }
         this.#names = names;
         setSongNames(names);
+        this.#recordIds(after, session.song);
         this.#arrangement = after;
         return { ok: true, text: `Applied ${verbs.length} verb(s).` };
     }
