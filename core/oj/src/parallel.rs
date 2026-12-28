@@ -239,13 +239,10 @@ impl ShardWave {
                     &task.step,
                     &mut io,
                 ) {
-                    for (p, &out) in task.step.outs.iter().enumerate() {
-                        if matches!(out, Slot::Stream(_)) {
-                            for ch in 0..task.step.channels[p] as usize {
-                                io.channel_out(&task.step, p, ch).fill(0.0);
-                            }
-                        }
-                    }
+                    // Apply Fail::Bypass / Fail::Silence / Fail::Hold using this
+                    // shard's un-aliased staged inputs before `copy_outputs` publishes
+                    // them back to the engine's potentially recycled stream slots.
+                    oj_core::abi::silence(&task.step, &mut io);
                     self.failed.push((task.node, reason));
                 }
             }

@@ -2020,7 +2020,9 @@ impl Runner for Sandbox {
             }
             for (node, reason) in faults {
                 if let Some(step) = steps[..n].iter().find(|s| s.node == node) {
-                    self.fault(step, io, &reason);
+                    // ShardWave::execute already applied `oj_core::silence` using
+                    // its un-aliased staged inputs and published the result.
+                    self.record_fault(step, &reason);
                 }
             }
         }
@@ -4355,7 +4357,9 @@ impl Sandbox {
     /// and in a render, it is stopped until the patch is edited. A job only
     /// loses this run: it is a function of its inputs, so it runs again when
     /// they change.
-    fn fault(&mut self, step: &Step, io: &mut Io<'_>, reason: &str) {
+    /// Record a node failure (fault log, silenced/ended tracking, and restart
+    /// scheduling) without touching `io` outputs.
+    fn record_fault(&mut self, step: &Step, reason: &str) {
         let rises = !self.plan[step.node as usize].job && self.rises(step.node);
         let node = &self.node_ids[step.node as usize];
         let plan = &mut self.plan[step.node as usize];
@@ -4377,6 +4381,10 @@ impl Sandbox {
         if self.once {
             self.ended_badly.insert(node.clone());
         }
+    }
+
+    fn fault(&mut self, step: &Step, io: &mut Io<'_>, reason: &str) {
+        self.record_fault(step, reason);
         silence(step, io);
     }
 }
