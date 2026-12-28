@@ -675,8 +675,8 @@ impl Pool {
         self.wave_by_first_node = vec![None; program.nodes.len()];
         self.worker_wave_of_node = vec![None; program.nodes.len()];
         if live || !self.enabled || program.steps.len() < MIN_WAVE_STEPS {
-            // Reclaim any nodes that previously lived on worker shards.
-            for step in &program.steps {
+            // Reclaim any nodes across all clocks that previously lived on worker shards.
+            for step in program.all_steps() {
                 if let Some(k) = wasm_kind_of[step.node as usize] {
                     let node = &program.nodes[step.node as usize];
                     self.reclaim_to_main(node, k, main_wasm)?;
@@ -777,7 +777,7 @@ impl Pool {
         }
 
         if raw_waves.is_empty() {
-            for step in &program.steps {
+            for step in program.all_steps() {
                 if let Some(k) = wasm_kind_of[step.node as usize] {
                     let node = &program.nodes[step.node as usize];
                     self.reclaim_to_main(node, k, main_wasm)?;
@@ -795,7 +795,7 @@ impl Pool {
             }
         }
         if self.workers.is_empty() {
-            for step in &program.steps {
+            for step in program.all_steps() {
                 if let Some(k) = wasm_kind_of[step.node as usize] {
                     let node = &program.nodes[step.node as usize];
                     self.reclaim_to_main(node, k, main_wasm)?;
@@ -805,14 +805,15 @@ impl Pool {
         }
 
         // Track which nodes are placed in any parallel wave so any node NOT in
-        // a wave is reclaimed to main_wasm.
+        // a wave (on any clock, including main or own-clock schedules) is
+        // reclaimed to main_wasm.
         let mut in_any_wave: HashSet<u32> = HashSet::new();
         for &(start, end) in &raw_waves {
             for step in &steps[start..end] {
                 in_any_wave.insert(step.node);
             }
         }
-        for step in &program.steps {
+        for step in program.all_steps() {
             if !in_any_wave.contains(&step.node)
                 && let Some(k) = wasm_kind_of[step.node as usize]
             {
