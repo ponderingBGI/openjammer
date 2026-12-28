@@ -541,6 +541,59 @@ describe('HeadlessPages on CoreSession', () => {
             await headless.close();
         }
     });
+
+    it('preserves raw engine song node names like bass_1 and clip_1 across subsequent edits', async () => {
+        const engine = new FakeEngine([
+            'node clock ctl.transport bpm=120 autoplay=0',
+            'node out audio.out',
+            'node bass audio.poly',
+            'wire bass.audio -> out.audio',
+            'node bass_1 timeline.track',
+            'wire clock.beat -> bass_1.clock',
+            'wire bass_1.notes -> bass.notes',
+        ]);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        session.loadSong = async () => {
+            session.song.nodes.set('song', { kind: 'song', sets: new Map([['name', '"handwritten"'], ['ppq', '960']]) });
+            session.song.nodes.set('src_1', { kind: 'midi', sets: new Map([['len', '3840']]) });
+            session.song.nodes.set('note_1', {
+                kind: 'note',
+                sets: new Map([['of', '"src_1"'], ['at', '0'], ['len', '3840'], ['key', '36'], ['vel', '100']]),
+            });
+            session.song.nodes.set('bass_1', {
+                kind: 'track',
+                sets: new Map([['ref', '"bass"'], ['name', '"Bass 1"'], ['order', '0']]),
+            });
+            session.song.nodes.set('clip_1', {
+                kind: 'clip',
+                sets: new Map([['track', '"bass_1"'], ['source', '"src_1"'], ['at', '0'], ['len', '3840']]),
+            });
+            return session.song;
+        };
+        const sentSongOps: string[] = [];
+        const origSongAtOnce = session.songAtOnce.bind(session);
+        session.songAtOnce = async (groups, onUndo) => {
+            for (const g of groups) sentSongOps.push(...g);
+            return origSongAtOnce(groups, onUndo);
+        };
+        const headless = new HeadlessPages('/tmp/fake-encoded.oj', {
+            engine: { patchPath: '/tmp/fake-encoded.oj', session, owned: false, close: async () => session.close() },
+        });
+        try {
+            const edited = await headless.call('edit', { lines: 'notes bass_1 3 C2:4' });
+            expect(edited.ok, edited.text).toBe(true);
+            // Must keep original engine names `bass_1`, `src_1`, `note_1`, `clip_1` — never replace with `_5f`-encoded duplicates.
+            expect(sentSongOps.some((l) => l.includes('del bass_1') || l.includes('bass_5f1'))).toBe(false);
+            expect(sentSongOps.some((l) => l.includes('del clip_1') || l.includes('clip_5f1'))).toBe(false);
+            expect(sentSongOps.some((l) => l.includes('del src_1') || l.includes('src_5f1'))).toBe(false);
+            expect(sentSongOps.some((l) => l.includes('del note_1') || l.includes('note_5f1'))).toBe(false);
+            expect(session.patch.nodes.has('bass_1')).toBe(true);
+            expect(session.patch.nodes.has('bass_5f1')).toBe(false);
+        } finally {
+            await headless.close();
+        }
+    });
 });
 
 const REAL_OJ = process.env.OJ_BIN && existsSync(process.env.OJ_BIN) ? process.env.OJ_BIN : undefined;

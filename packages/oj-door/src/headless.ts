@@ -23,7 +23,7 @@ import {
     trackPatchLines,
     whyNoTrack,
 } from '../../../src/core/coreSong';
-import { songId, songNames, type SongNames } from '../../../src/core/coreSongNotes';
+import { setSongNames, songId, songNames, type SongNames } from '../../../src/core/coreSongNotes';
 import { coreTrackParams, laneTrouble } from '../../../src/core/coreAutomation';
 import { isGroupKind } from '../../../src/core/coreGroups';
 import { patchAfter } from '../../../src/core/joins';
@@ -317,18 +317,17 @@ export class HeadlessPages {
         const ppqRaw = Number(songHeaderNode?.sets.get('ppq') ?? 960);
         const ppq = Number.isFinite(ppqRaw) && ppqRaw > 0 ? ppqRaw : 960;
         const timing = this.#transportTiming(session, ppq);
+        const names = songNames(songDoc.nodes.keys(), this.#names);
         const arr = arrangementFromSong(
             songDoc,
             {
                 ...timing,
                 patch: session.patch,
             },
-            this.#names,
+            names,
         );
-        this.#names = songNames(
-            arr.tracks.map((t) => t.id ?? t.ref),
-            this.#names,
-        );
+        this.#names = names;
+        setSongNames(names);
         this.#recordIds(arr, songDoc);
         this.#arrangement = arr;
         return arr;
@@ -682,10 +681,7 @@ export class HeadlessPages {
         if ('refused' in plan) return { ok: false, text: `Nothing was changed: ${plan.refused}`, tracks: new Map() };
 
         const after = plan.after;
-        const names = songNames(
-            after.tracks.map((t) => t.id ?? t.ref),
-            this.#names,
-        );
+        const names = session.song.nodes.size ? songNames(session.song.nodes.keys(), this.#names) : this.#names;
 
         // 1. Add timeline.track nodes, audio strips, and voiced instruments/shared effects for any new tracks.
         const { lines: trackLines, tracks: madeTracks } = trackPatchLines(after, session.patch, new Set(), names, session.kinds);
@@ -772,6 +768,7 @@ export class HeadlessPages {
 
         if (plan.loop !== undefined) this.#loopEnabled = plan.loop;
         this.#names = names;
+        setSongNames(names);
         this.#recordIds(after, session.song);
         this.#arrangement = after;
         return { ok: true, text: plan.said.join(' '), tracks: plan.tracks };
@@ -988,10 +985,7 @@ export class HeadlessPages {
         const base = this.#arrangement ?? { ...EMPTY_SONG, name: basename(this.#patchPath, extname(this.#patchPath)) };
         const applied = applyVerbs(base, verbs);
         const after = applied.next;
-        const names = songNames(
-            after.tracks.map((t) => t.id ?? t.ref),
-            this.#names,
-        );
+        const names = session.song.nodes.size ? songNames(session.song.nodes.keys(), this.#names) : this.#names;
         const diff = songOps(session.song, songFromArrangement(after, names, songHeader(session.song)));
         if (diff.length) {
             const res = await session.songAtOnce(songOpGroups(diff), () => {});
@@ -999,6 +993,7 @@ export class HeadlessPages {
             this.#undoStack.push({ patchUndo: [], songUndo: res.undo });
         }
         this.#names = names;
+        setSongNames(names);
         this.#arrangement = after;
         return { ok: true, text: `Applied ${verbs.length} verb(s).` };
     }
