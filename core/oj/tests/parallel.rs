@@ -120,14 +120,14 @@ fn wave_parallel_matches_sequential_bit_for_bit_on_256_voices() {
 fn swap_preserves_state_across_sequential_and_parallel_waves() {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let library = Library::discover(&[core.join("kinds"), core.join("oj/host")]);
-    // Start small (4 voices -> sequential), swap to 32 voices (parallel), then back to 4 voices (sequential).
+    // Start small (4 voices -> sequential), swap to 100 voices (>= MIN_WAVE_STEPS parallel), then back to 4 voices (sequential).
     let small = oj_core::compile(
         &oj_core::Patch::parse(&make_voices_patch(4)).unwrap(),
         &library.specs(),
     )
     .unwrap();
     let wide = oj_core::compile(
-        &oj_core::Patch::parse(&make_voices_patch(32)).unwrap(),
+        &oj_core::Patch::parse(&make_voices_patch(100)).unwrap(),
         &library.specs(),
     )
     .unwrap();

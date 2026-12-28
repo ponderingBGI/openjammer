@@ -674,8 +674,15 @@ impl Wasm {
         }
     }
 
+    /// Read-only view of a node's raw state bytes inside `self.loaded[k]`.
+    #[inline]
+    pub(crate) fn state_slice(&self, k: usize, at: usize) -> &[u8] {
+        let loaded = &self.loaded[k];
+        &loaded.memory.data(&self.store)[at..at + loaded.state_bytes]
+    }
+
     /// Copy `bytes` into `node`'s state (creating it first if needed) when its
-    /// size matches, and notify `oj_kept` if the module exports it.
+    /// size matches, for same-source ownership migration between worker and main stores.
     pub(crate) fn write_state_bytes(
         &mut self,
         node: &str,
@@ -687,12 +694,6 @@ impl Wasm {
         if bytes.len() == loaded.state_bytes {
             loaded.memory.data_mut(&mut self.store)[at..at + loaded.state_bytes]
                 .copy_from_slice(bytes);
-            if let Some(kept) = loaded.kept.clone() {
-                let seconds = loaded.seconds;
-                self.allow(seconds);
-                kept.call(&mut self.store, at as i32)
-                    .map_err(|e| format!("node '{node}': its kind's oj_kept failed: {e}"))?;
-            }
         }
         Ok(at)
     }

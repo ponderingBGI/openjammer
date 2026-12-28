@@ -429,6 +429,10 @@ struct WaveMeta {
     valid: bool,
     /// All `(node_id, node_name)` entries owned by background workers in this wave.
     worker_nodes: Vec<(u32, String)>,
+    /// `(step_offset, input_index)` pairs that were unwired `Slot::Stream(SILENCE)`
+    /// when prepared, so `Player::pour` (`Engine::seat`) replacing a slot with a
+    /// poured stream buffer invalidates the wave and reclaims cleanly.
+    unwired_streams: Vec<(usize, usize)>,
     /// Shard 0 (runs on the main thread concurrently with background workers).
     main: ShardWave,
 }
@@ -528,7 +532,7 @@ impl Pool {
             {
                 let _ = main_wasm.write_state_bytes(&node, main_k, &bytes);
             }
-            self.owner.insert(node, 0);
+            self.owner.remove(&node);
         }
     }
 
@@ -569,7 +573,7 @@ impl Pool {
             if let Some(entry) = self.worker_wave_of_node.get_mut(node_id as usize) {
                 *entry = None;
             }
-            self.owner.insert(node_name, 0);
+            self.owner.remove(&node_name);
         }
         updated
     }
@@ -653,7 +657,7 @@ impl Pool {
                 main_wasm.write_state_bytes(node, main_kind, &bytes)?;
             }
         }
-        self.owner.insert(node.to_string(), 0);
+        self.owner.remove(node);
         Ok(())
     }
 
@@ -877,6 +881,14 @@ impl Pool {
                     worker_nodes.push((step.node, program.nodes[step.node as usize].clone()));
                 }
             }
+            let mut unwired_streams = Vec::new();
+            for (rel, step) in steps[start..end].iter().enumerate() {
+                for (inp_idx, inp) in step.ins.iter().enumerate() {
+                    if inp.slot == Slot::Stream(SILENCE) {
+                        unwired_streams.push((rel, inp_idx));
+                    }
+                }
+            }
             let first_node = steps[start].node;
             self.wave_by_first_node[first_node as usize] = Some(wave_idx);
             self.waves.push(WaveMeta {
@@ -884,6 +896,7 @@ impl Pool {
                 len: end - start,
                 valid: true,
                 worker_nodes,
+                unwired_streams,
                 main: main_shard,
             });
         }
@@ -912,6 +925,15 @@ impl Pool {
             return WaveStatus::None;
         }
         if wave.len > steps.len() {
+            return WaveStatus::Truncated(wave_idx);
+        }
+        // If `Player::pour` (`Engine::seat`) replaced an unwired `SILENCE` slot
+        // with a poured stream buffer after `prepare()`, reclaim and run sequentially.
+        if wave
+            .unwired_streams
+            .iter()
+            .any(|&(rel, inp_idx)| steps[rel].ins[inp_idx].slot != Slot::Stream(SILENCE))
+        {
             return WaveStatus::Truncated(wave_idx);
         }
         WaveStatus::Ready(wave_idx, wave.len)

@@ -2096,6 +2096,11 @@ impl Follower for Conductor {
             if !notes.is_empty() {
                 let next = player.note_cursor;
                 let near = notes.get(next).filter(|n| map.frame_at(n.on) < soon);
+                if near.is_some() {
+                    // Stay awake while anticipating an upcoming clip gain so a
+                    // tempo decrease can restore the previous clip's gain.
+                    has_active_swell = true;
+                }
                 if let Some(note) = near.or_else(|| notes[..next].last()) {
                     player.clip_gain = match note.swell {
                         Some(at) => {

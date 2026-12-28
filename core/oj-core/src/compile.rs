@@ -402,7 +402,11 @@ pub fn check_unwired(patch: &Patch, kinds: &Kinds) -> Result<(), Vec<Error>> {
             )));
             continue;
         };
-        if spec.is_patch() || spec.switched || spec.ins.iter().any(|p| p.shared.is_some()) {
+        if spec.is_patch()
+            || spec.patch.is_some()
+            || spec.switched
+            || spec.ins.iter().any(|p| p.shared.is_some())
+        {
             return compile(patch, kinds).map(|_| ());
         }
         check_node_sets(node, spec, &mut set_errors);
