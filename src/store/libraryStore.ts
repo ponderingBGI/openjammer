@@ -96,6 +96,7 @@ export const useLibraryStore = create<LibraryStore>()(
       // Custom storage with error handling for quota exceeded (I8)
       storage: {
         getItem: (name: string) => {
+          if (typeof localStorage === 'undefined') return null;
           try {
             const value = localStorage.getItem(name);
             return value ? JSON.parse(value) : null;
@@ -105,6 +106,7 @@ export const useLibraryStore = create<LibraryStore>()(
           }
         },
         setItem: (name: string, value: unknown) => {
+          if (typeof localStorage === 'undefined') return;
           try {
             localStorage.setItem(name, JSON.stringify(value));
           } catch (e) {
@@ -117,6 +119,7 @@ export const useLibraryStore = create<LibraryStore>()(
           }
         },
         removeItem: (name: string) => {
+          if (typeof localStorage === 'undefined') return;
           try {
             localStorage.removeItem(name);
           } catch (e) {

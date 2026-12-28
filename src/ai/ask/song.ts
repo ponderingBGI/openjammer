@@ -27,7 +27,7 @@ import { songId } from '../../core/coreSongNotes';
 import { nextLine } from '../../core/songGrid';
 import { SHARED_HEIGHT } from '../../components/Arrangement/sending';
 import { useHistoryStore } from '../../store/historyStore';
-import { describeArrangement } from '../../song/describe';
+import { describeArrangement, isLargeArrangement } from '../../song/describe';
 import { applyVerbs, type Verb } from '../../song/verbs';
 import {
     copyNotes,
@@ -119,8 +119,21 @@ const EMPTY_SONG: Arrangement = { name: 'Untitled song', tempoBpm: 120, ppq: 960
 /** How an agent names what a lane moves, said with every read of the song. */
 const LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one number input of a node, a recorded instrument or a group too: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved, the wire wins; one a knob or fader of a device is wired to is, while no hand turns it.';
 
+export interface ReadSongArgs {
+    /** Track ids, refs, or names (comma-separated string or array) to inspect in detail. */
+    tracks?: string | string[];
+    /** First 1-based bar to include. */
+    from?: number;
+    /** Last 1-based bar to include. */
+    to?: number;
+    /** Compact one-line-per-track summary (auto-enabled on huge songs when no filter is given). */
+    summary?: boolean;
+    /** 1-based page number over matching tracks. */
+    page?: number;
+}
+
 /** The song in words, with the ids and ticks an edit needs. */
-export function readSong(): Found {
+export function readSong(args: ReadSongArgs = {}): Found {
     const arr = useArrangementStore.getState().arrangement;
     if (!arr) return { ok: true, summary: 'No song is open on the timeline yet.' };
     const editing = useEditingContextStore.getState();
@@ -128,9 +141,19 @@ export function readSong(): Found {
     const ticksPerBar = timebase(arr).ticksPerBar;
     const record = useArrangementStore.getState();
     const recordingState = `Recording: ${record.isRecording ? 'RECORDING' : 'stopped'}; armed [${record.armedTrackIds.join(', ') || 'none'}]; click ${record.clickEnabled ? 'on' : 'off'}; loop ${record.loopEnabled ? 'on' : 'off, so the song goes past its end'}; count-in ${record.countInBars} bar(s); punch ${record.punchEnabled ? 'on' : 'off'}.`;
+    const tracks = Array.isArray(args.tracks)
+        ? args.tracks.map(String).map((s) => s.trim()).filter(Boolean)
+        : typeof args.tracks === 'string'
+            ? args.tracks.split(',').map((s) => s.trim()).filter(Boolean)
+            : undefined;
+    const fromBar = typeof args.from === 'number' && Number.isFinite(args.from) ? args.from : undefined;
+    const toBar = typeof args.to === 'number' && Number.isFinite(args.to) ? args.to : undefined;
+    const page = typeof args.page === 'number' && Number.isFinite(args.page) ? args.page : undefined;
+    const hasFilter = Boolean(tracks?.length || fromBar !== undefined || toBar !== undefined);
+    const summary = args.summary !== undefined ? args.summary : !hasFilter && isLargeArrangement(arr);
     return {
         ok: true,
-        summary: `${describeArrangement(arr)}\n${recordingState}`,
+        summary: `${describeArrangement(arr, { tracks, fromBar, toBar, summary, page })}\n${recordingState}`,
         data: {
             selection: editing.viewports.arrangement.selection, grid: editing.gridUnit, editMode: editing.editMode, clipboard: { ...clipboard, durationBars: clipboard.durationTick / ticksPerBar }, lastQueuedEditResult: record.lastQueuedEditResult,
             notOnTheCore: CORE_SONG_LACKS,

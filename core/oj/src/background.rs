@@ -13,7 +13,9 @@ use std::sync::{Mutex, OnceLock};
 /// slow down the whole engine, the sound with it.
 pub fn give_way() {
     #[cfg(target_os = "linux")]
-    let _ = rustix::process::setpriority_process(None, 19);
+    if std::env::var_os("OJ_FOREGROUND").is_none() {
+        let _ = rustix::process::setpriority_process(None, 19);
+    }
 }
 
 /// Start a program beside the sound, a worker or a compiler, so that it gives

@@ -16,7 +16,7 @@ import { addSection, drawNotes, ownNotes, splitAt, writtenOut } from '../../song
 import { sectionSpans } from '../../song/sections';
 import { soundsIn } from '../../song/soundsIn';
 import { heardOfTakes, picksOf, pickTake, takeRows } from '../../song/takes';
-import { tickInSource } from '../../song/rounds';
+import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { arrangementLengthTicks, barEnd, barOf, barStart, barToTick, DEFAULT_PPQ, meterAt, timebase, type Timebase } from '../../song/time';
 import { ticksPerMsAt } from '../../song/tempoMap';
 import { linePoints, tempoLine } from '../../song/tempoChanges';
@@ -1238,9 +1238,40 @@ function keyIn(song: Arrangement, kindOf: (node: string) => string | undefined):
 const plainKey = (key: Key) => keyName(key).replace('♯', '#').replace('♭', 'b');
 const namer = (key: Key | null) => (key ? (pitch: number) => spelled(pitch, key) : noteLabel);
 
-/** The timeline in the lines that write it, or some `bars` of it, first and last. `kindOf` tells drums from pitches, and `sends` how much of which track goes to an effect they share. */
-export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: string) => string | undefined, sends: ReturnType<typeof sendsOf> = new Map(), bars?: readonly [number, number]): string {
+/** Heard notes of one track's non-muted MIDI clips, bounded to `[from, to)` when a bar range is asked. */
+function trackHeardNotes(song: Arrangement, track: ArrangementTrack, from: number, to: number, bounded: boolean): HeardNote[] {
+    const out: HeardNote[] = [];
+    for (const clip of track.clips) {
+        if (clip.mute) continue;
+        const clipEnd = clip.startTick + clip.lengthTick;
+        if (bounded && (clip.startTick >= to || clipEnd <= from)) continue;
+        const source = song.sources?.[clip.sourceId];
+        if (source?.kind !== 'midi' || !source.notes.length) continue;
+        const rounds = roundsOf(clip);
+        for (const note of source.notes) {
+            const vel = note.vel ?? PLAIN;
+            for (const h of heardOf(note, clip, rounds)) {
+                if (h.tick !== note.tick + h.shift) continue;
+                const end = Math.min(clipEnd, h.tick + note.durTick);
+                if (bounded && (h.tick >= to || end <= from)) continue;
+                out.push({ tick: h.tick, end, key: note.pitch, vel });
+            }
+        }
+    }
+    return out;
+}
+
+/** The timeline in the lines that write it, or some `bars` / `onlyTracks` of it. `kindOf` tells drums from pitches, and `sends` how much of which track goes to an effect they share. */
+export function printMusic(
+    song: Arrangement,
+    looping: boolean,
+    kindOf: (node: string) => string | undefined,
+    sends: ReturnType<typeof sendsOf> = new Map(),
+    bars?: readonly [number, number],
+    onlyTracks?: readonly ArrangementTrack[],
+): string {
     const tb = timebase(song);
+    const bounded = bars !== undefined;
     const [from, to] = bars ? [barToTick(tb, bars[0]), barToTick(tb, bars[1] + 1)] : [0, Infinity];
     const loose: ({ id: string } & Straight)[] = [];
     const lines = [song.tempos ? `tempo ${linePoints(song.tempos).map(({ tick, bpm }) => `${placeOf(tb, tick)}=${short(bpm)}`).join(' ')}` : `tempo ${short(song.tempoBpm)}`];
@@ -1248,11 +1279,13 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
     const key = keyIn(song, kindOf);
     if (key && song.key) lines.push(`key ${plainKey(key)}`);
     const loop = song.locations?.find((location) => location.kind === 'loop' && location.endTick !== undefined);
-    if (loop && looping && !bars) lines.push(`loop ${barOf(tb, loop.startTick)} ${barOf(tb, loop.endTick! - 1)}`);
+    if (loop && looping && !bars && !onlyTracks) lines.push(`loop ${barOf(tb, loop.startTick)} ${barOf(tb, loop.endTick! - 1)}`);
     for (const { location, fromTick, toTick } of sectionSpans(song.locations ?? [], arrangementLengthTicks(song))) if (fromTick < to && toTick > from) lines.push(`section ${barOf(tb, fromTick)} ${barOf(tb, toTick - 1)} ${location.name}`);
+    const tracks = onlyTracks ?? song.tracks;
     /** What an input of the patch is called in a line: `room.lead` for how much of the lead goes to the room. */
     const called = new Map<string, string>();
-    for (const track of song.tracks) {
+    const nameKey = namer(key);
+    for (const track of tracks) {
         const id = songId(nameOf(track));
         if (track.shared) {
             if (bars) continue;
@@ -1269,28 +1302,34 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
         if (track.solo) lines.push(`set ${id}.solo 1`);
         if (track.gainDb && !bars) lines.push(`set ${id}.gain ${short(track.gainDb)}`);
         if (track.pan && !bars) lines.push(`set ${id}.pan ${short(track.pan)}`);
-        const heard = heardNotes(track.clips.flatMap((clip) => (clip.mute ? [] : heldOf(song, { clipIds: [clip.id!] }, true))));
-        const straight = straightened(tb, heard, drums);
-        if (straight) loose.push({ id, ...straight });
-        lines.push(...noteLines(tb, id, (straight?.notes ?? heard).filter(({ tick, end }) => isWithin({ at: tick, end }, from, to, tb.ppq)), drums, MOST_SHOWN, namer(key)));
-        const [rows, picks] = [takeRows(song, track), picksOf(song, track)];
-        for (const clip of track.clips) {
-            const source = song.sources?.[clip.sourceId];
-            const take = rows.findIndex((row) => row.includes(clip)) + 1;
-            // Notes are written out above, and what was picked of a take is said of the take.
-            const end = clip.startTick + clip.lengthTick;
-            if (picks.has(clip) || (source?.kind !== 'audio' && !take) || clip.startTick >= to || end <= from) continue;
-            const heard = take ? heardOfTakes(song, track, clip.startTick, end).filter((one) => one.take === clip) : [];
-            const whole = heard.length === 1 && heard[0]!.from === clip.startTick && heard[0]!.to === end;
-            const where = !take || whole ? '' : heard.length ? `, heard from ${heard.map(({ from, to }) => `${near(tb, from)} to ${near(tb, to)}`).join(', ')}` : ', not heard: another take is';
-            const sounds = source?.kind !== 'audio' || clip.mute || (take && !heard.length) ? '' : printSounds(tb, clip, soundsIn(source, clip, song, tb.ppq));
-            lines.push(`# ${id} has ${take ? `take ${take} of ${rows.length}` : `the recording ${clip.name ?? clip.id}`} from ${near(tb, clip.startTick)} to ${near(tb, end)}${clip.mute ? ', muted' : `${where}${sounds}`}`);
+        const heard = trackHeardNotes(song, track, from, to, bounded);
+        if (heard.length) {
+            const straight = straightened(tb, heard, drums);
+            if (straight) loose.push({ id, ...straight });
+            const shown = bounded ? (straight?.notes ?? heard).filter(({ tick, end }) => isWithin({ at: tick, end }, from, to, tb.ppq)) : (straight?.notes ?? heard);
+            if (shown.length) lines.push(...noteLines(tb, id, shown, drums, MOST_SHOWN, nameKey));
+        }
+        const hasAudioOrMulti = track.clips.length > 1 || track.clips.some((clip) => song.sources?.[clip.sourceId]?.kind === 'audio');
+        if (hasAudioOrMulti) {
+            const [rows, picks] = [takeRows(song, track), picksOf(song, track)];
+            for (const clip of track.clips) {
+                const source = song.sources?.[clip.sourceId];
+                const take = rows.findIndex((row) => row.includes(clip)) + 1;
+                // Notes are written out above, and what was picked of a take is said of the take.
+                const end = clip.startTick + clip.lengthTick;
+                if (picks.has(clip) || (source?.kind !== 'audio' && !take) || clip.startTick >= to || end <= from) continue;
+                const heard = take ? heardOfTakes(song, track, clip.startTick, end).filter((one) => one.take === clip) : [];
+                const whole = heard.length === 1 && heard[0]!.from === clip.startTick && heard[0]!.to === end;
+                const where = !take || whole ? '' : heard.length ? `, heard from ${heard.map(({ from, to }) => `${near(tb, from)} to ${near(tb, to)}`).join(', ')}` : ', not heard: another take is';
+                const sounds = source?.kind !== 'audio' || clip.mute || (take && !heard.length) ? '' : printSounds(tb, clip, soundsIn(source, clip, song, tb.ppq));
+                lines.push(`# ${id} has ${take ? `take ${take} of ${rows.length}` : `the recording ${clip.name ?? clip.id}`} from ${near(tb, clip.startTick)} to ${near(tb, end)}${clip.mute ? ', muted' : `${where}${sounds}`}`);
+            }
         }
     }
     if (loose.length) lines.push(sayLoose(song, loose));
     if (bars) return lines.join('\n');
     // After all the tracks, for one of them may play what another moves.
-    for (const track of song.tracks) lines.push(...(track.automation ?? []).filter(({ points }) => points.length).map((lane) => laneLine(tb, songId(nameOf(track)), track, called.has(lane.ref) ? { ...lane, ref: called.get(lane.ref)! } : lane)));
+    for (const track of tracks) lines.push(...(track.automation ?? []).filter(({ points }) => points.length).map((lane) => laneLine(tb, songId(nameOf(track)), track, called.has(lane.ref) ? { ...lane, ref: called.get(lane.ref)! } : lane)));
     return lines.join('\n');
 }
 

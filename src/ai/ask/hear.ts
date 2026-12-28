@@ -20,7 +20,7 @@ import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { asMusic, atRate } from '../voice/ear';
 import { SINK_KIND } from './listen';
-import { analyzeAudio, course, formatMeasured, mixDiagnostics, mono, SILENT } from './measure';
+import { analyzeAudio, course, formatMeasured, mixDiagnostics, mono, sectionArc, SILENT, stemMasking, type SectionSpanSec, type StemMeasurement } from './measure';
 import { isCalled } from './music';
 import type { Found } from './runTool';
 import { roundsOf } from '../../song/rounds';
@@ -161,19 +161,24 @@ function busiest(song: Arrangement, track: ArrangementTrack, from: number, to: n
 }
 
 /** Where in the sound the bars and sections are: a listener knows seconds, and the song is written in bars. */
-function clock(song: Arrangement, from: number, to: number): { said: string; starts: number[]; every: number } {
+function clock(song: Arrangement, from: number, to: number): { said: string; starts: number[]; every: number; sections: SectionSpanSec[] } {
     const at = (tick: number) => tickToSeconds(song, tick) - tickToSeconds(song, from);
     const tb = timebase(song);
     const bars = barsIn(song, from, to);
     let every = 1;
     while (bars.length / every > MOST_MARKS) every *= 2;
     const marked = bars.filter((_, k) => k % every === 0);
-    const sections = spansOf(song).filter(({ fromTick, toTick }) => fromTick < to && toTick > from);
+    const rawSections = spansOf(song).filter(({ fromTick, toTick }) => fromTick < to && toTick > from);
+    const sections: SectionSpanSec[] = rawSections.map(({ location, fromTick, toTick }) => ({
+        name: location.name,
+        fromSec: Math.max(0, at(fromTick)),
+        toSec: Math.max(0, at(Math.min(to, toTick))),
+    }));
     const said = [
         `Bars by their second in it: ${marked.map((tick) => `${tickToBarBeat(tb, tick).bar}=${at(tick).toFixed(1)}`).join(' ')}.`,
-        ...(sections.length ? [`Sections: ${sections.map(({ location, fromTick }) => `${location.name}=${Math.max(0, at(fromTick)).toFixed(1)}`).join(', ')}.`] : []),
+        ...(rawSections.length ? [`Sections: ${rawSections.map(({ location, fromTick }) => `${location.name}=${Math.max(0, at(fromTick)).toFixed(1)}`).join(', ')}.`] : []),
     ].join(' ');
-    return { said, starts: marked.map(at), every };
+    return { said, starts: marked.map(at), every, sections };
 }
 
 /** As a model takes it. */
@@ -295,6 +300,7 @@ async function listenToEach(binding: CoreGraphBinding, song: Arrangement, tracks
     const some = playing.slice(0, MOST_EACH);
     const pieces: Float32Array[] = [];
     const lines: string[] = [];
+    const stems: StemMeasurement[] = [];
     let rate = 48_000;
     let at = 0;
     for (const track of some) {
@@ -310,11 +316,17 @@ async function listenToEach(binding: CoreGraphBinding, song: Arrangement, tracks
         const warn = analysis.notes.length ? ` [${analysis.notes.join('; ')}]` : '';
         lines.push(`${called(track)}${voice && voice !== 'timeline.track' ? ` (${voice})` : ''}, ${bars}: ${how === SILENT ? 'silent, though it has notes there: its sound reaches no audio.out, or is turned off' : `from ${at.toFixed(1)} s, ${how}${warn}`}`);
         if (how === SILENT) continue;
+        stems.push({ name: called(track), analysis });
         pieces.push(mono(got.sides));
         at += seconds;
     }
+    const masking = stemMasking(stems);
     const quiet = tracks.length - playing.length;
-    const rest = [...(playing.length > some.length ? [`${playing.length - some.length} more are left out: name them in \`only\`.`] : []), ...(quiet ? [`${quiet} play nothing there.`] : [])];
+    const rest = [
+        ...(masking ? [masking] : []),
+        ...(playing.length > some.length ? [`${playing.length - some.length} more are left out: name them in \`only\`.`] : []),
+        ...(quiet ? [`${quiet} play nothing there.`] : []),
+    ];
     const summary = [`Each by itself, one after the other, as loud as it is in the song and without the master:`, ...lines, ...rest].join('\n');
     if (!pieces.length) return { ok: true, summary };
     const all = new Float32Array(pieces.reduce((sum, { length }) => sum + length, 0));
@@ -369,7 +381,8 @@ export async function listenToSong(binding: CoreGraphBinding, args: Record<strin
     const how = formatMeasured(analysis);
     const diag = mixDiagnostics(analysis);
     const what = only.length ? `Only ${only.map(called).join(' and ')}, without the master` : until - from === end ? 'The whole song' : 'The song';
-    const { said, starts, every } = clock(song, from, until);
+    const { said, starts, every, sections } = clock(song, from, until);
+    const arc = how === SILENT ? '' : sectionArc(sides, rate, sections);
     const plays = (only.length ? only : there).filter((track) => playsIn(song, track, from, until) > 0);
     const playsListed = plays.slice(0, MOST_LISTED_TRACKS).map(called);
     const playsMore = plays.length > playsListed.length ? `, and ${plays.length - playsListed.length} more` : '';
@@ -377,7 +390,7 @@ export async function listenToSong(binding: CoreGraphBinding, args: Record<strin
     const told = got.notes.filter((note) => !note.startsWith('audio.in hears silence'));
     const summary = [
         `${what} from ${formatBarBeat(tb, from)} to ${formatBarBeat(tb, until)}, ${takes(until).toFixed(1)} s: ${how}.`,
-        ...(how === SILENT ? [] : [diag, said, ...(starts.length > 1 ? [`How loud ${every > 1 ? `each ${every} bars are` : 'each bar is'}, in dB: ${course(sides, rate, starts)}.`] : [])]),
+        ...(how === SILENT ? [] : [diag, arc, said, ...(starts.length > 1 ? [`How loud ${every > 1 ? `each ${every} bars are` : 'each bar is'}, in dB: ${course(sides, rate, starts)}.`] : [])]),
         ...(only.length ? [] : [`In it: ${playsListed.join(', ') || 'no track'}${playsMore}.`]),
         ...(until < to ? [`There is more, up to ${formatBarBeat(tb, to)}: listen to that by its bars.`] : []),
         ...(told.length ? [`The engine said: ${told.join(' ')}`] : []),
