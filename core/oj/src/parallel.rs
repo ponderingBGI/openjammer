@@ -632,17 +632,19 @@ impl Pool {
     }
 
     /// Move any node state held by background workers back into `main_wasm`
-    /// when a node is no longer scheduled in a parallel wave.
+    /// when a node is no longer scheduled in a parallel wave, or discard its
+    /// worker state and ownership when its new target is ineligible for waves.
     fn reclaim_to_main(
         &mut self,
         node: &str,
-        main_kind: usize,
+        main_kind: Option<usize>,
         main_wasm: &mut Wasm,
     ) -> Result<(), String> {
         let Some(&shard) = self.owner.get(node) else {
             return Ok(());
         };
         if shard == 0 {
+            self.owner.remove(node);
             return Ok(());
         }
         let migrated = self.workers.get(shard - 1).and_then(|worker| {
@@ -651,13 +653,49 @@ impl Pool {
             inner.wasm.remove_state(node);
             state
         });
-        if let Some((src, bytes)) = migrated {
+        if let (Some(main_kind), Some((src, bytes))) = (main_kind, migrated) {
             let dest = &main_wasm.loaded[main_kind].from;
             if src.kind == dest.kind && src.identity == dest.identity {
                 main_wasm.write_state_bytes(node, main_kind, &bytes)?;
             }
         }
         self.owner.remove(node);
+        Ok(())
+    }
+
+    /// Reclaim every node across all clocks not in `in_any_wave`, and drop
+    /// worker ownership for any other surviving `self.owner` entries whose
+    /// new targets are ineligible (e.g. `audio.gain`, `audio.out`, jobs, plugins).
+    fn reclaim_unassigned(
+        &mut self,
+        program: &Program,
+        wasm_kind_of: &[Option<usize>],
+        in_any_wave: Option<&HashSet<u32>>,
+        main_wasm: &mut Wasm,
+    ) -> Result<(), String> {
+        for step in program.all_steps() {
+            if in_any_wave.is_some_and(|set| set.contains(&step.node)) {
+                continue;
+            }
+            let node = &program.nodes[step.node as usize];
+            self.reclaim_to_main(node, wasm_kind_of[step.node as usize], main_wasm)?;
+        }
+        let wave_names: HashSet<&str> = in_any_wave
+            .map(|set| {
+                set.iter()
+                    .filter_map(|&n| program.nodes.get(n as usize).map(String::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let leftover: Vec<String> = self
+            .owner
+            .keys()
+            .filter(|name| !wave_names.contains(name.as_str()))
+            .cloned()
+            .collect();
+        for name in leftover {
+            self.reclaim_to_main(&name, None, main_wasm)?;
+        }
         Ok(())
     }
 
@@ -679,14 +717,7 @@ impl Pool {
         self.wave_by_first_node = vec![None; program.nodes.len()];
         self.worker_wave_of_node = vec![None; program.nodes.len()];
         if live || !self.enabled || program.steps.len() < MIN_WAVE_STEPS {
-            // Reclaim any nodes across all clocks that previously lived on worker shards.
-            for step in program.all_steps() {
-                if let Some(k) = wasm_kind_of[step.node as usize] {
-                    let node = &program.nodes[step.node as usize];
-                    self.reclaim_to_main(node, k, main_wasm)?;
-                }
-            }
-            return Ok(());
+            return self.reclaim_unassigned(program, wasm_kind_of, None, main_wasm);
         }
 
         // 1. Identify maximal independent pure-WASM waves.
@@ -781,13 +812,7 @@ impl Pool {
         }
 
         if raw_waves.is_empty() {
-            for step in program.all_steps() {
-                if let Some(k) = wasm_kind_of[step.node as usize] {
-                    let node = &program.nodes[step.node as usize];
-                    self.reclaim_to_main(node, k, main_wasm)?;
-                }
-            }
-            return Ok(());
+            return self.reclaim_unassigned(program, wasm_kind_of, None, main_wasm);
         }
 
         // 2. Lazily spawn background worker threads (threads - 1).
@@ -799,32 +824,19 @@ impl Pool {
             }
         }
         if self.workers.is_empty() {
-            for step in program.all_steps() {
-                if let Some(k) = wasm_kind_of[step.node as usize] {
-                    let node = &program.nodes[step.node as usize];
-                    self.reclaim_to_main(node, k, main_wasm)?;
-                }
-            }
-            return Ok(());
+            return self.reclaim_unassigned(program, wasm_kind_of, None, main_wasm);
         }
 
         // Track which nodes are placed in any parallel wave so any node NOT in
-        // a wave (on any clock, including main or own-clock schedules) is
-        // reclaimed to main_wasm.
+        // a wave (on any clock, or whose new target is ineligible) releases its
+        // worker state and ownership cleanly.
         let mut in_any_wave: HashSet<u32> = HashSet::new();
         for &(start, end) in &raw_waves {
             for step in &steps[start..end] {
                 in_any_wave.insert(step.node);
             }
         }
-        for step in program.all_steps() {
-            if !in_any_wave.contains(&step.node)
-                && let Some(k) = wasm_kind_of[step.node as usize]
-            {
-                let node = &program.nodes[step.node as usize];
-                self.reclaim_to_main(node, k, main_wasm)?;
-            }
-        }
+        self.reclaim_unassigned(program, wasm_kind_of, Some(&in_any_wave), main_wasm)?;
 
         // 3. Build shard plans for each wave and provision worker Wasm instances/states.
         let num_shards = self.workers.len() + 1;
