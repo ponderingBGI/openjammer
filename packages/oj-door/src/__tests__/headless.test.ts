@@ -637,6 +637,49 @@ describe('HeadlessPages on CoreSession', () => {
             await headless.close();
         }
     });
+
+    it('strips the song prefix when rolling back failed multi-step edits', async () => {
+        const engine = new FakeEngine([
+            'node clock ctl.transport bpm=120 autoplay=0',
+            'node out audio.out',
+            'node keys audio.poly',
+            'wire keys.audio -> out.audio',
+        ]);
+        engine.kinds = (shipped as unknown[]).map((k) => JSON.stringify(k));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
+        const headless = new HeadlessPages('/tmp/fake-rollback.oj', {
+            engine: { patchPath: '/tmp/fake-rollback.oj', session, owned: false, close: async () => session.close() },
+        });
+        try {
+            const init = await headless.call('edit', { lines: 'track pad -> keys\nshare room audio.reverb <- pad=0.2' });
+            expect(init.ok, init.text).toBe(true);
+
+            // Force the 2nd songAtOnce call (during plan.moves automation) to fail, triggering rollback of the 1st songAtOnce call
+            // whose returned undo ops carry a leading `song ` prefix.
+            const rollbackGroups: (readonly string[])[] = [];
+            let songCalls = 0;
+            const origSongAtOnce = session.songAtOnce.bind(session);
+            session.songAtOnce = async (groups, onUndo) => {
+                songCalls++;
+                if (songCalls === 1) {
+                    return { ok: true, undo: ['song del clip-99'], reasons: [] };
+                }
+                if (songCalls === 2) {
+                    return { ok: false, undo: [], reasons: ['simulated move failure'] };
+                }
+                rollbackGroups.push(...groups);
+                return origSongAtOnce(groups, onUndo);
+            };
+            const failed = await headless.call('edit', {
+                lines: ['notes pad 1 C4:4', 'automate room.pad 1=0.1 2=0.6'].join('\n'),
+            });
+            expect(failed.ok).toBe(false);
+            expect(rollbackGroups.flat()).toEqual(['del clip-99']);
+            expect(rollbackGroups.flat().some((l) => l.startsWith('song '))).toBe(false);
+        } finally {
+            await headless.close();
+        }
+    });
 });
 
 const REAL_OJ = process.env.OJ_BIN && existsSync(process.env.OJ_BIN) ? process.env.OJ_BIN : undefined;

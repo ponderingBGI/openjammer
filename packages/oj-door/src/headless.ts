@@ -585,11 +585,18 @@ export class HeadlessPages {
         }
 
         const rollback = async () => {
+            const remaining: UndoStep = { patchUndo: [], songUndo: [] };
             if (stepUndo.songUndo.length) {
-                await session.songAtOnce(songOpGroups(stepUndo.songUndo), () => {});
+                const rawSongUndo = stepUndo.songUndo.map((l) => (l.startsWith('song ') ? l.slice(5) : l));
+                const sRes = await session.songAtOnce(songOpGroups(rawSongUndo), () => {});
+                if (!sRes.ok) remaining.songUndo.push(...stepUndo.songUndo);
             }
             if (stepUndo.patchUndo.length) {
-                await session.edit(stepUndo.patchUndo, undefined, { together: true });
+                const pRes = await session.edit(stepUndo.patchUndo, undefined, { together: true });
+                if (!pRes.ok) remaining.patchUndo.push(...stepUndo.patchUndo);
+            }
+            if (remaining.songUndo.length || remaining.patchUndo.length) {
+                this.#undoStack.push(remaining);
             }
             this.#syncArrangement(session);
         };

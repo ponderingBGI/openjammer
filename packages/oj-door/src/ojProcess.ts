@@ -138,7 +138,7 @@ export async function openHeadlessEngine(
     }
 
     const args = ['serve', absPatch, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'];
-    for (const dir of opts.kindsDirs ?? []) args.push('--kinds', dir);
+    for (const dir of opts.kindsDirs ?? []) args.push('--kinds', resolve(dir));
 
     const prebuilt =
         process.env.OJ_PREBUILT
