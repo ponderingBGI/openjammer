@@ -119,7 +119,7 @@ libc = "0.2.192"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Asks the desktop and the system not to sleep while something plays (`awake`).
 # Already in the tree (the opener plugin and the keyring use it).
-zbus = "5.19"
+zbus = "6.9"
 # A window whose page crashed is loaded again. The version wry uses.
 webkit2gtk = "3.1"
 
